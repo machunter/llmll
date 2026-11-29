@@ -4,7 +4,7 @@
 
 <a id="Latest"></a>
 
-## Unreleased (on `main` after v0.42.0)
+## v0.43.0: division and `mod` by a variable divisor (2026-11-29)
 
 **Division and `mod` by a variable (`DIV-VAR-1`). No version stamp changes:
 `checker_soundness_version` (9), `proof_artifact_version` (0.4.0), `trust_report_version`
@@ -16,18 +16,21 @@ JSON-AST schema are unchanged. Measured on liquid-fixpoint 0.9.6.3.7 and z3 4.15
   `division-facts`) is added per constraint, in one pass with the MUL-VAR-1 product facts.
 - **A false claim is `refuted` only after native z3 finds a counterexample** that Haskell `div`
   and `mod` confirm. An unprovable true claim falls back with `abstraction:nonlinear:/`.
-- **Witness table:** 166 of 166 counted tasks as expected through `llmll verify` (148 refuted,
-  17 verified, 1 `ill-defined`). `scripts/tests/test_div_var_1.py` (34 cells) runs in a new CI
-  step pinned at 34 cells with no skip.
+- **Witness table:** 164 of 166 counted tasks as expected through `llmll verify` (146 refuted,
+  17 verified, 1 `ill-defined`). Two wrong fills of `hflip-at` that the oracle refutes are no
+  longer refuted after the step-5 fix: `m-hflip-at-07` falls back and `m-hflip-at-49` stops at the
+  2048 MB solver memory limit (`DIV-POST-WD-EVIDENCE-1`). `scripts/tests/test_div_var_1.py`
+  (37 cells) runs in a new CI step pinned at 37 cells with no skip.
 - **The fallback census:** one function changes over 299 files against v0.42.0,
   `examples/totp_rfc6238` `compute-time-step`, from fallback to body-faithful. No new `refuted`,
   and the netpbm, netpbm-swarm and y4m trust reports (803 entries) do not change.
-- **Tests:** hspec 3467 → 3527, pytest 983 → 1017 passed (10 skipped).
+- **Tests:** hspec 3467 → 3529, pytest 983 → 1020 passed (10 skipped).
 
 ### Added: division and `mod` by a variable — `DIV-VAR-1`
 
 `37634197` (atoms and facts), `0aa9685e` (emitter, recheck, strict core), `50c45e92`
-(messages, holes, replay), `c852b700` (CI), `50e7e643` (shadowed `mod`). Implemented as settled in
+(messages, holes, replay), `c852b700` (CI), `50e7e643` (shadowed `mod`), `b84fc190` (soundness
+fixes). Implemented as settled in
 [`docs/design/image-library-proposal.md`](docs/design/image-library-proposal.md) Part C.
 
 - **Strict core admits a non-ground divisor** in a `def` body and guard, in S-expression and
@@ -48,6 +51,14 @@ JSON-AST schema are unchanged. Measured on liquid-fixpoint 0.9.6.3.7 and z3 4.15
   divisor: `(post (>= (mod x 2) 0))` over a parameter `mod: (fn [int int] -> int)` verified on
   v0.42.0 and now falls back with `contract-post-outside-fragment`. The run-time check of such a
   clause still calls the builtin (`CLAUSE-SHADOW-BUILTIN-1`, open).
+- **Soundness fixes before release** (found by an adversarial pass on the branch; v0.42.0 is not
+  affected, it falls back on all three). Each needs a `def-shell` caller of a callee that is not
+  proved. A caller assumed `d ≥ 1` from a division in a callee post, which a post that held at
+  `d = -2` does not give: it now assumes `d ≠ 0`. A callee clause called with a ground divisor of
+  0 or less reached liquid-fixpoint as SMT division, which rounds toward −∞ only for a positive
+  divisor; it is now refused, and the call falls back. The first gave a false `verified`, the
+  second a false `verified` or a false refutation. Fixtures in
+  `scripts/tests/fixtures/div_var_1_adversary/`.
 - **Run time:** a clause's run-time check still stops only at a divisor of 0. At `d < 0` the clause
   runs with Haskell `div` and `mod`, and `verify` reports a clause that can reach it `ill-defined`.
 - **Spec:** `LLMLL.md` §0, §4.4.1 (`ill-defined`), §5.3.3, §5.3.4, §5.3.5, §12 `core-expr`, §13.1;
@@ -61,7 +72,7 @@ divisor 0; INV-G3 and F03 assert that a variable divisor is core.
 
 ### Roadmap
 
-- Closed: `DIV-VAR-1`. Filed: `QUAL-PROBE-STOP-1` (G1, PLAN).
+- Closed: `DIV-VAR-1`. Filed: `QUAL-PROBE-STOP-1` (G1, PLAN), `DIV-POST-WD-EVIDENCE-1` (G1, PLAN).
 
 ## v0.42.0: a byte buffer is built in linear time from a verified per-index function (2026-11-24)
 
