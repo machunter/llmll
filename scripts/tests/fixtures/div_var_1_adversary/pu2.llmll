@@ -1,0 +1,6 @@
+;; EXPECT cgt NOT verified (run time: 7 div -2 = -4, gt's pre (> -4 -4) fails)
+(module pu2
+  (import pl)
+  (def-shell cgt [u: int] -> int
+    (post (= result 1))
+    (pl.gt 7 (- 0 2))))

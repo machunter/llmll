@@ -1,0 +1,6 @@
+;; EXPECT clt NOT refuted: at run time 7 div -2 = -4 and lt's pre (< -4 -3) holds
+(module pu3
+  (import pl)
+  (def-shell clt [u: int] -> int
+    (post (= result 1))
+    (pl.lt 7 (- 0 2))))

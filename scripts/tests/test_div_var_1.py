@@ -539,3 +539,40 @@ def test_dv_x1_tabulate_over_hflip_at(tmp_path: Path, geom_dir: Path) -> None:
     assert re.search(r"\([^()]*_bv_tab_idx_\d+[^()]*\)", t3[0]) and re.search(
         r"\((?=[^()]*_bv_tab_idx_\d+)(?=[^()]*(?:div|mod)##\d+)[^()]*\)", t3[0]), "no division fact over the index"
     assert "div##" not in t2[0] and "mod##" not in t2[0]
+
+
+# Soundness-adversary findings (2026-11-29). Each callee is a def-shell whose
+# clause divides by a parameter; the def-shell caller passes a divisor below 1.
+# At run time Haskell `div` rounds down and the clause check stops only at 0.
+ADVERSARY = REPO_ROOT / "scripts" / "tests" / "fixtures" / "div_var_1_adversary"
+
+
+def _adversary(tmp_path: Path, callee: str, caller: str) -> dict:
+    for f in (callee, caller):
+        shutil.copy(ADVERSARY / f, tmp_path / f)
+    _run(tmp_path, "--json", "verify", callee)
+    p = _run(tmp_path, "--json", "verify", "--trust-report", caller)
+    return _last_json(p.stdout)
+
+
+@needs_solver
+def test_dv_adversary_f1_callee_post_division_does_not_assume_d_at_least_1(tmp_path: Path) -> None:
+    """F1: (hl.h 7 -2) returns -4 and h's post check passes; k's post (= result 99)
+    must not verify from an assumed (0 - 2) >= 1."""
+    doc = _adversary(tmp_path, "hl.llmll", "s3.llmll")
+    for fn in ("k", "k2"):
+        assert _verdict(doc, fn) not in ("verified", "refuted"), (fn, doc)
+
+
+@needs_solver
+def test_dv_adversary_f2_ground_negative_divisor_is_not_proved_by_smt_division(tmp_path: Path) -> None:
+    """F2: (pl.gt 7 (- 0 2)) fails gt's pre at run time (7 div -2 = -4); SMT gives -3."""
+    doc = _adversary(tmp_path, "pl.llmll", "pu2.llmll")
+    assert _verdict(doc, "cgt") not in ("verified", "refuted"), doc
+
+
+@needs_solver
+def test_dv_adversary_f3_ground_negative_divisor_is_not_refuted_by_smt_division(tmp_path: Path) -> None:
+    """F3: (pl.lt 7 (- 0 2)) satisfies lt's pre at run time (-4 < -3)."""
+    doc = _adversary(tmp_path, "pl.llmll", "pu3.llmll")
+    assert _verdict(doc, "clt") not in ("verified", "refuted"), doc

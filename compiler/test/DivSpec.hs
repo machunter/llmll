@@ -27,7 +27,7 @@ import LLMLL.FixpointEmit
   ( EmitResult(..), EmitOptions(..), FallbackCause(..), BodyVC(..), CallBinder(..)
   , emitFixpointWith, exprToPred, exprToPredWD, WDObl(..), PartialOp(..), partialPre, wdSiteText
   , refusedConstructs, bodyToPredFrom, aNormalizeBody, collectCallBinders, exactDivBuiltins
-  , sealedAxiomBuiltins, sigmaAutoPred, measureToPred, extractQualifiers, exprHasVarDiv )
+  , sealedAxiomBuiltins, sigmaAutoPred, measureToPred, extractQualifiers, exprHasVarDiv, assumedPostWD )
 import LLMLL.DiagnosticFQ (FQVerifyResult(..), ConstraintOrigin(..), isWdClause
   , fqResultToReportWD, emptyWdReportCtx, WdReportCtx(..), divisionObligationText)
 import LLMLL.Diagnostic (mkBodyFallbackProduct, ProductWhy(..), DiagnosticReport(..), Severity(..))
@@ -525,3 +525,17 @@ divStep2Spec = describe "DIV-VAR-1 step 2: messages, holes and other callers" $ 
       `shouldBe` "'f' was not proved: a division is in the failing constraint, and native z3 found no counterexample (abstraction:nonlinear:/). Its postcondition was assumed."
     notProvedMessage (PatchedFn "f" False (Just "abstraction-unsafe") ["abstraction:nonlinear:*"])
       `shouldBe` "'f' was not proved: a product is in the failing constraint, and native z3 found no counterexample (abstraction:nonlinear:*). Its postcondition was assumed."
+  it "DV-A-1 adversary F1: a callee post's division gives the caller d /= 0, not d >= 1" $ do
+    let post = op "=" [v "result", op "/" [v "x", v "y"]]
+        cs   = maybe [] (\q -> PF.flatConjuncts [q]) (assumedPostWD post)
+    cs `shouldSatisfy` (FQBinPred FQNeq (FQVar "y") (FQLit 0) `elem`)
+    cs `shouldSatisfy` (FQBinPred FQGe (FQVar "y") (FQLit 1) `notElem`)
+  it "DV-A-2 adversary F2/F3: a ground divisor of 0 or less is not a positive literal to hasVarDiv" $ do
+    let d e = FQBinArith FQDiv (FQVar "x") e
+        m e = FQBinArith FQMod (FQVar "x") e
+    PF.hasVarDiv (d (FQBinArith FQSub (FQLit 0) (FQLit 2))) `shouldBe` True
+    PF.hasVarDiv (d (FQLit 0)) `shouldBe` True
+    PF.hasVarDiv (m (FQLit (-3))) `shouldBe` True
+    PF.hasVarDiv (d (FQVar "y")) `shouldBe` True
+    PF.hasVarDiv (d (FQLit 4)) `shouldBe` False
+    PF.hasVarDiv (m (FQBinArith FQAdd (FQLit 1) (FQLit 1))) `shouldBe` False

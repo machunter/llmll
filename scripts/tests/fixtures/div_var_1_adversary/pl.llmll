@@ -1,0 +1,10 @@
+(module pl
+  (export gt lt)
+  (def-shell gt [x: int y: int] -> int
+    (pre (> (/ x y) (- 0 4)))
+    (post (= result 1))
+    1)
+  (def-shell lt [x: int y: int] -> int
+    (pre (< (/ x y) (- 0 3)))
+    (post (= result 1))
+    1))

@@ -683,8 +683,8 @@ jobs:
           if grep -q SKIPPED "$RUNNER_TEMP/div-var-1.log"; then
             echo "a DIV-VAR-1 cell skipped; LLMLL_BIN, fixpoint and z3 must be on PATH here"; exit 1
           fi
-          grep -q ' 34 passed' "$RUNNER_TEMP/div-var-1.log" \
-            || { echo "DIV-VAR-1: expected 34 passed cells"; exit 1; }
+          grep -q ' 37 passed' "$RUNNER_TEMP/div-var-1.log" \
+            || { echo "DIV-VAR-1: expected 37 passed cells"; exit 1; }
 
       # CALL-RESULT-MARK-1 and ABSTRACTION-LEN-EXACT-1 (byte-io-proposal
       # Amendment Rev 2b): the clause-1 cone of influence and the exact length

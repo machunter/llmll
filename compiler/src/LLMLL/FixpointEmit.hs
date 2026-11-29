@@ -63,6 +63,7 @@ module LLMLL.FixpointEmit
   , exprHasVarDiv                 -- DIV-VAR-1: a division by a divisor that is not ground
   , exactDivBuiltins              -- DIV-VAR-1: the exact division arms (unit tests)
   , measureToPred                 -- MUL-VAR-1, DIV-VAR-1: what a measure may hold (unit tests)
+  , assumedPostWD                 -- DIV-VAR-1 F1: a callee post as a caller assumes it (unit tests)
   , extractQualifiers             -- DIV-VAR-1: a division gives no qualifier (unit tests)
   , bodyRefusalLabels             -- SHELL-FALLBACK-SILENT-1: per-body refusal labels
   , aNormalizeBody                -- AND-GUARD-PRE-1: unit tests read the lowering
@@ -4459,9 +4460,18 @@ assumedPostWD e = do
   (p, obls0) <- exprToPredWD [] e
   let obls = filter (\o -> not (wdGoalInContext (woCtx o) (woGoal o))) obls0
       wdFact o = case woCtx o of
-        [] -> woGoal o
-        cs -> FQOr [FQNot (conjoinAll cs), woGoal o]
+        [] -> assumedGoal o
+        cs -> FQOr [FQNot (conjoinAll cs), assumedGoal o]
   pure (if null obls then p else conjoinAll (p : map wdFact obls))
+  where
+    -- DIV-VAR-1 (adversary F1, 2026-11-29): a post that evaluated to true
+    -- shows its divisions did not stop, which is only @d /= 0@. The clause's
+    -- run-time check runs at a negative divisor, so the obligation's
+    -- @d >= 1@ is not a fact the caller may assume.
+    assumedGoal o = case (woOp o, woGoal o) of
+      (EApp op [_, _], FQBinPred FQGe d (FQLit 1))
+        | op `Set.member` exactDivBuiltins -> FQBinPred FQNeq d (FQLit 0)
+      _ -> woGoal o
 
 -- | MUL-VAR-1 (design edge case 16): a decreases measure with a product of
 -- two non-constant terms stays refused. Descent is proved over exact terms,

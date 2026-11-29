@@ -161,11 +161,15 @@ hasProduct = \case
       Just _ -> False
       Nothing -> True
 
--- | Does the predicate hold a @/@ or @mod@ whose divisor is not ground
--- (DIV-VAR-1)?
+-- | Does the predicate hold a @/@ or @mod@ whose divisor is not a positive
+-- ground value (DIV-VAR-1)? A ground divisor of 0 or less counts: a callee
+-- clause instantiated at a call site can hold one, and the solver's division
+-- differs from Haskell's there (adversary F2/F3, 2026-11-29). Such a division
+-- gets no atom ('divisionPass' pairs only divisors that are not ground), so
+-- the product pass refuses it and the constraint falls back.
 hasVarDiv :: FQPred -> Bool
 hasVarDiv = \case
-  FQBinArith op _ r | op `elem` [FQDiv, FQMod], not (isGroundSyntax r) -> True
+  FQBinArith op _ r | op `elem` [FQDiv, FQMod], not (posGround r) -> True
   FQBinArith _ l r -> hasVarDiv l || hasVarDiv r
   FQBinPred _ l r -> hasVarDiv l || hasVarDiv r
   FQAnd ps -> any hasVarDiv ps
@@ -176,6 +180,8 @@ hasVarDiv = \case
   FQIte c a b -> hasVarDiv c || hasVarDiv a || hasVarDiv b
   FQImplies p q -> hasVarDiv p || hasVarDiv q
   _ -> False
+  where
+    posGround r = isGroundSyntax r && maybe False (> 0) (groundValue r)
 
 -- | The fact set of one constraint, from its hypotheses (binder refinements
 -- and @lhs@ conjuncts, with the ground-fact families the emitter adds) and its

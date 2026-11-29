@@ -1,0 +1,10 @@
+;; EXPECT k not verified: run time h 7 -2 = -4 passes h's post; k claims 99
+(module s3
+  (import hl)
+  (def-shell k [u: int] -> int
+    (post (= result 99))
+    (hl.h 7 (- 0 2)))
+  (def-shell k2 [u: int] -> int
+    (pre (= u (- 0 2)))
+    (post (= result 99))
+    (hl.h 7 u)))
