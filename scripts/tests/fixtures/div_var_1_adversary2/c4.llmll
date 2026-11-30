@@ -1,0 +1,8 @@
+(module c4
+  (import hd)
+  ;; EXPECT not verified: hctx post (or (= y 0) (= result (/ x y))); division under a context
+  (def-shell m1 [u: int] -> int (pre (= u (- 0 2))) (post (= result 99)) (hd.hctx 7 u))
+  ;; EXPECT not verified: u < 0
+  (def-shell m2 [u: int] -> int (pre (< u 0)) (post (= result 99)) (hd.hctx 7 u))
+  ;; EXPECT not verified: hneg division under (and (= result 300) ...) context, divisor -1-u
+  (def-shell m3 [u: int] -> int (pre (= u 2)) (post (= result 99)) (hd.hneg 0 u)))

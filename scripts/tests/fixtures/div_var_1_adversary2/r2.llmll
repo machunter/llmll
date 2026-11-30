@@ -1,0 +1,4 @@
+(module r2
+  (import r1)
+  ;; EXPECT not verified: Haskell 7 div -2 = -4, refinement false; runtime check?
+  (def-shell cq [u: int] -> int (post (= result 1)) (r1.q (- 0 2))))

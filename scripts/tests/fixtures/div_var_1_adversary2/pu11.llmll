@@ -1,0 +1,4 @@
+(module pu11
+  (import pa)
+  ;; EXPECT not refuted: (> 4 3) holds at run time
+  (def-shell cla [u: int] -> int (post (= result 1)) (pa.la 7 (- 0 2))))

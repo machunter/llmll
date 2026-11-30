@@ -1,0 +1,5 @@
+(module pn
+  (export gn ln gb)
+  (def-shell gn [x: int y: int] -> int (pre (not (<= (/ x y) (- 0 4)))) (post (= result 1)) 1)
+  (def-shell ln [x: int y: int] -> int (pre (not (>= (/ x y) (- 0 3)))) (post (= result 1)) 1)
+  (def-shell gb [b: bytes x: int y: int] -> int (pre (and (= (bytes-length b) 4) (= (bytes-get b (+ 1 (/ x y))) 0))) (post (= result 1)) 1))

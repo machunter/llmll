@@ -1,0 +1,4 @@
+(module pa
+  (export ga la)
+  (def-shell ga [x: int y: int] -> int (pre (< (abs (/ x y)) 4)) (post (= result 1)) 1)
+  (def-shell la [x: int y: int] -> int (pre (> (abs (/ x y)) 3)) (post (= result 1)) 1))

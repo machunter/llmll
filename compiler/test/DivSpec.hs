@@ -539,3 +539,23 @@ divStep2Spec = describe "DIV-VAR-1 step 2: messages, holes and other callers" $ 
     PF.hasVarDiv (d (FQVar "y")) `shouldBe` True
     PF.hasVarDiv (d (FQLit 4)) `shouldBe` False
     PF.hasVarDiv (m (FQBinArith FQAdd (FQLit 1) (FQLit 1))) `shouldBe` False
+  it "DV-A-3 adversary2 (mutant A2): a division under a context gives the caller d /= 0, not d >= 1" $ do
+    let post = op "or" [op "=" [v "y", i 0], op "=" [v "result", op "/" [v "x", v "y"]]]
+        sub q = q : case q of
+          FQAnd ps -> concatMap sub ps
+          FQOr ps -> concatMap sub ps
+          FQNot r -> sub r
+          FQImplies a b -> sub a ++ sub b
+          _ -> []
+        atoms = maybe [] sub (assumedPostWD post)
+    atoms `shouldSatisfy` (FQBinPred FQNeq (FQVar "y") (FQLit 0) `elem`)
+    atoms `shouldSatisfy` (FQBinPred FQGe (FQVar "y") (FQLit 1) `notElem`)
+  it "DV-A-4 adversary2 (mutants H11, H12, H14): hasVarDiv sees a variable divisor under not, an application and an ite" $ do
+    let dv = FQBinArith FQDiv (FQVar "x") (FQVar "y")
+        d4 = FQBinArith FQDiv (FQVar "x") (FQLit 4)
+    PF.hasVarDiv (FQNot (FQBinPred FQLe dv (FQLit 0))) `shouldBe` True
+    PF.hasVarDiv (FQApp "bytesGet" [FQVar "b", FQBinArith FQAdd (FQLit 4) dv]) `shouldBe` True
+    PF.hasVarDiv (FQIte (FQBinPred FQGe dv (FQLit 0)) dv (FQLit 0)) `shouldBe` True
+    PF.hasVarDiv (FQNot (FQBinPred FQLe d4 (FQLit 0))) `shouldBe` False
+    PF.hasVarDiv (FQApp "bytesGet" [FQVar "b", d4]) `shouldBe` False
+    PF.hasVarDiv (FQIte (FQBinPred FQGe d4 (FQLit 0)) d4 (FQLit 0)) `shouldBe` False

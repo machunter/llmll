@@ -1,0 +1,18 @@
+(module hd
+  (export hdiv hmod hneg hctx hgen)
+  (def-shell hdiv [x: int y: int] -> int
+    (post (= result (/ x y)))
+    (if (= y 0) 0 (/ x y)))
+  (def-shell hmod [x: int y: int] -> int
+    (post (= result (mod x y)))
+    (if (= y 0) 0 (mod x y)))
+  (def-shell hneg [x: int y: int] -> int
+    (post (and (= result 300) (<= (/ 1 (- (- 0 1) y)) 0)))
+    300)
+  (def-shell hctx [x: int y: int] -> int
+    (post (or (= y 0) (= result (/ x y))))
+    (if (= y 0) 0 (/ x y)))
+  (def hgen [i: int] -> int
+    (pre (>= i 0))
+    (post (and (= result 300) (<= (/ 1 (- (- 0 1) i)) 0)))
+    300))

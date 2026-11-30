@@ -1,0 +1,9 @@
+(module s1
+  (def-shell h [x: int y: int] -> int
+    (post (= result (/ x y)))
+    (if (= y 0) 0 (/ x y)))
+  ;; EXPECT not verified: same-module twin of F1
+  (def-shell k [u: int] -> int (post (= result 99)) (h 7 (- 0 2)))
+  (def gen [i: int] -> int (pre (>= i 0)) (post (and (= result 300) (<= (/ 1 (- (- 0 1) i)) 0))) 300)
+  ;; EXPECT not verified: same-module tabulate generator twin
+  (def-shell t [n: int] -> bytes (pre (>= n 1)) (post (= (bytes-length result) n)) (bytes-tabulate n gen)))
