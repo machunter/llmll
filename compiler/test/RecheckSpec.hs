@@ -35,7 +35,7 @@ import LLMLL.ProductRecheck
 emitSrc :: Text -> IO EmitResult
 emitSrc src = case parseTopLevel GrammarCoreInversion "<mul-var>" src of
   Left err    -> error ("parse failed: " <> show err)
-  Right stmts -> emitFixpointWith (EmitOptions True Nothing Set.empty) "mul-var.llmll" stmts
+  Right stmts -> emitFixpointWith (EmitOptions True Nothing Set.empty False) "mul-var.llmll" stmts
 
 constraintsOf :: EmitResult -> [FQConstraint]
 constraintsOf = fqConstraints . erFQFile

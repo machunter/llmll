@@ -1,0 +1,10 @@
+;; IMAGE-LIB-1 step 1, adversary attempt 2: returns of sort other than int or
+;; bool. Each post pins the result, and each must still report
+;; `post_exact: false`: the step records no determinacy VC for these sorts
+;; (FixpointEmit, body-post site, `retSort notElem [FQInt, FQBool]`).
+(module adv_sorts
+  (export sid pid)
+  (def sid [s: string] -> string (post (= result s)) s)
+  (def pid [x: int y: int] -> (int, int)
+    (post (and (= (first result) x) (= (second result) y)))
+    (pair x y)))

@@ -1,0 +1,5 @@
+(module adv_effective
+  (export g f loop)
+  (def-shell g [x: int] -> int (post (= result (+ x 1))) (+ (string-length (string-concat "a" "")) x))
+  (def-shell f [x: int] -> int (post (= result (+ x 1))) (g x))
+  (def-shell loop [n: int] -> int (pre (>= n 0)) (post (= result 0)) (if (= n 0) 0 (loop (- n 1)))))

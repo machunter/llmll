@@ -58,6 +58,7 @@ module LLMLL.TrustReport
   , markRefuted        -- VERIFY-RPT-1: stamp refuted + depends-on-refuted post-solver
   , markMeasureNotDecreasing  -- REC-DESCENT: stamp measure-not-decreasing post-solver
   , markIllDefined            -- CLAUSE-WELLDEF-1: stamp ill-defined post-solver
+  , markExactPosts            -- IMAGE-LIB-1: stamp post_exact post-solver (--determinacy)
   , markDescentDischarged  -- REC-DESCENT Phase 3: drop the mark for descent-discharged SCCs
   , markTerminationAssumed -- HEADLINE-TERM-1: the caller closure of the undischarged cycles
   , sidecarDischargedSet   -- TERM-REPORT-PLAIN: persisted discharge for the render-only path
@@ -185,6 +186,13 @@ data TrustEntry = TrustEntry
   -- only-when-present, no 'trust_report_version' change. Informational: it
   -- feeds no tier and no admission.
   , teGenericNote        :: Maybe Text
+  -- IMAGE-LIB-1 (1.13.0): under @verify --trust-report --determinacy@, on an
+  -- entry of the module just verified whose post level is verified: whether
+  -- the compiler proved the post's determinacy VC (the post admits exactly one
+  -- result on every input in the pre domain). Set by 'markExactPosts' after
+  -- the solver; 'Nothing' everywhere else. Informational: it feeds no tier,
+  -- no admission, no sidecar and no proof artifact.
+  , tePostExact          :: Maybe Bool
   } deriving (Show, Eq)
 
 -- | GENERICS-1 (verification step 8): the label of an uninstantiated generic.
@@ -476,8 +484,13 @@ data TierProfile = TierProfile
 -- each 'bytes-tabulate' generator, so a closure or effective level a consumer
 -- computes from them changes; and the 'body_fallback' cause
 -- @tabulate-gen-unverified@.
+-- IMAGE-LIB-1 (1.13.0): additive per-entry 'post_exact' (a boolean, present
+-- only under @verify --trust-report --determinacy@, on an entry of the
+-- verified module whose post level is verified). @true@ means the compiler
+-- proved the post's determinacy VC; @false@ means it did not (not exact, not
+-- proved, or the run gave no answer). Never persisted.
 trustReportEmitVersion :: Text
-trustReportEmitVersion = "1.12.0"
+trustReportEmitVersion = "1.13.0"
 
 -- | EFFECT-RESP: the harness-level residue a console program carries.
 --
@@ -761,6 +774,33 @@ markRefuted refuted report =
   in report { trEntries    = map stamp (trEntries report)
             , trRefutedFns = refuted
             }
+
+-- | IMAGE-LIB-1 (image-library-proposal Rev 4b, Part D): stamp 'tePostExact'
+-- post-solver. The map holds the functions of the module just verified that
+-- the run checked for determinacy ('LLMLL.FixpointEmit.exactPostsOf'). Only
+-- an entry whose headline level is verified and that is not refuted gets the
+-- key; every other entry, including imported ones, keeps 'Nothing'.
+markExactPosts :: Map Name Bool -> TrustReport -> TrustReport
+markExactPosts exact report = report { trEntries = map stamp (trEntries report) }
+  where
+    stamp e
+      | Just b <- Map.lookup (teName e) exact
+      , isVerifiedLevel (entryHeadlineLevel e)
+      , not (Set.member (teName e) (trRefutedFns report))
+      = e { tePostExact = Just b }
+      | otherwise = e
+    isVerifiedLevel (Just (DLVerified _)) = True
+    isVerifiedLevel _                     = False
+
+-- | IMAGE-LIB-1: the text summary line, @determinacy: N of M verified posts
+-- exact@. Present only when some entry carries 'tePostExact', that is under
+-- @--determinacy@ with at least one verified post.
+determinacyLines :: TrustReport -> [Text]
+determinacyLines report =
+  case [ b | e <- trEntries report, Just b <- [tePostExact e] ] of
+    [] -> []
+    bs -> [ "", "determinacy: " <> T.pack (show (length (filter id bs))) <> " of "
+              <> T.pack (show (length bs)) <> " verified posts exact" ]
 
 -- | REC-DESCENT (v0.14.25): stamp measure-not-decreasing functions post-solver.
 -- Sets 'trMeasureNotDecreasingFns' and adds a per-entry drift note. Distinct
@@ -1456,6 +1496,7 @@ mkEntry qname params contract body allCS =
        , teGroundFacts        = []       -- TRUST-AXIOM family C: filled by markGroundFacts post-emit
        , teFfiAssumptions     = []       -- FFI-TIER1-1 (D9): filled by markFfiAssumptions
        , teGenericNote        = Nothing  -- GENERICS-1: set by 'buildEntry' on a generic source
+       , tePostExact          = Nothing  -- IMAGE-LIB-1: set by 'markExactPosts' under --determinacy
        }
 
 -- | FFI-TIER1-1 (D9): stamp each entry with the Hackage functions its verdict
@@ -2202,7 +2243,7 @@ formatTrustReport report =
         | trUnboundedEntryLoop report =
             [ "Entry loop: :mode cli runs until :done? holds; its termination is not checked (unbounded_entry_loop)." ]
         | otherwise = []
-  in T.unlines ([header] ++ entryLoopLines ++ [separator] ++ entryLines ++ suppressionLines ++ staleLines ++ jointLines ++ partialLines ++ termCallerLines ++ openRowLines ++ [separator] ++ summaryLines)
+  in T.unlines ([header] ++ entryLoopLines ++ [separator] ++ entryLines ++ suppressionLines ++ staleLines ++ jointLines ++ partialLines ++ termCallerLines ++ openRowLines ++ [separator] ++ summaryLines ++ determinacyLines report)
 
 -- | Display the leading 12 hex chars after the 'sha256:' prefix; the full
 -- hash remains in the JSON emit.
@@ -2457,6 +2498,9 @@ formatTrustReportJsonWith discarded report =
       [ "termination_unverified" .= True | Set.member (teName e) (trPartialFns report) ] ++
       -- GENERICS-1 (verification step 8): only-when-present.
       [ "generic" .= g | Just g <- [teGenericNote e] ] ++
+      -- IMAGE-LIB-1 (1.13.0): only-when-present, so a report without
+      -- --determinacy keeps its shape.
+      [ "post_exact" .= b | Just b <- [tePostExact e] ] ++
       -- HEADLINE-TERM-1 (1.7.0): only-on-true, the same shape.
       [ "termination_assumed" .= True | Map.member (teName e) (trTermAssumed report) ] ++
       -- TRUST-CC-1: per-entry body-fallback marker, only-when-present so an

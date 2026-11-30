@@ -66,7 +66,7 @@ import LLMLL.Diagnostic
   , formatReportJson, megaparsecToDiagnostic, mkSpecWeakness, mkCandidateUnvalidated
   , mkReuseWarning, decodeSourceUtf8, importNeedsFile)
 -- D4: liquid-fixpoint verification backend
-import LLMLL.FixpointEmit (emitFixpoint, emitFixpointWith, emitFixpointWithCache, EmitResult(..), FallbackCause(..), renderFallbackCause, EmitOptions(..), defaultEmitOptions, buildAliasMap, augmentContractPost, AliasMap, BuiltinAxiom(..))
+import LLMLL.FixpointEmit (emitFixpoint, emitFixpointWith, emitFixpointWithCache, EmitResult(..), FallbackCause(..), renderFallbackCause, EmitOptions(..), defaultEmitOptions, buildAliasMap, augmentContractPost, AliasMap, BuiltinAxiom(..), exactPostsOf)
 import LLMLL.DiagnosticFQ (solveFQText, resourceStopText, resourceStopValue, fqPathFor, runDirFor, fqResultToReportWD, FQVerifyResult(..), ConstraintOrigin(..), nonSafeHeadline)
 import LLMLL.SolverGuard (SolverLimits(..), defaultSolverLimits, setSolverLimits, getSolverLimits, renderLimits, parseLimits, installSolverSignalHandlers)
 -- ABSTRACTION-VERDICT-1: every solver consumer that turns UNSAFE into a claim
@@ -91,7 +91,7 @@ import LLMLL.LeanTranslate (translateObligation, TranslateResult(..))
 import LLMLL.MCPClient (MCPResult(..), callLeanstral, proveWithLeanstral, sanitizeProof, defaultMCPConfig, MCPConfig(..))
 import LLMLL.ProofCache (loadProofCache, saveProofCache, lookupProof, insertProof, ProofEntry(..), computeObligationHash, upgradeLeanstralPosts, liveObligationHashes)
 import LLMLL.ProgramGraph (qualifiedCallGraph, undischargedCycleMembers, cachedDischargedFns, withImportDischarge, importUnprovedFns, importProvedFns, callerClosure)
-import LLMLL.TrustReport (downgradeStaleVerifiedSidecarIn, carryForwardTested, markBodyFallback, markBuiltinAxioms, markInheritedAxioms, markGroundFacts, buildTrustReport, buildTrustReportWithCDP, formatTrustReport, formatTrustReportJson, formatTrustReportWith, formatTrustReportJsonWith, TrustReport(..), TrustEntry(..), CallerObligation(..), markRefuted, markMeasureNotDecreasing, markIllDefined, markDescentDischarged, markTerminationAssumed, sidecarDischargedSet, uncheckedCallPres, refutedClosure, downgradeContradictedTiers, callerObligationJson, injectOpenedAliases, entryHeadlineLevel)
+import LLMLL.TrustReport (markExactPosts, downgradeStaleVerifiedSidecarIn, carryForwardTested, markBodyFallback, markBuiltinAxioms, markInheritedAxioms, markGroundFacts, buildTrustReport, buildTrustReportWithCDP, formatTrustReport, formatTrustReportJson, formatTrustReportWith, formatTrustReportJsonWith, TrustReport(..), TrustEntry(..), CallerObligation(..), markRefuted, markMeasureNotDecreasing, markIllDefined, markDescentDischarged, markTerminationAssumed, sidecarDischargedSet, uncheckedCallPres, refutedClosure, downgradeContradictedTiers, callerObligationJson, injectOpenedAliases, entryHeadlineLevel)
 import LLMLL.ProofArtifact
 import qualified Crypto.Hash.SHA256 as PASHA
 import qualified Data.ByteString as PABS
@@ -107,7 +107,7 @@ import LLMLL.ObligationMining (mineObligations, formatObligations, formatObligat
 import LLMLL.SpecCoverage (runCoverage, runCoverageWithLevels, formatCoverageText, formatCoverageJson, formatCoverageJsonWith)
 import LLMLL.ObligationAssembly (assembleReport, holeContractBrief, assembleConsumedGuarantees, trustLabel, recursiveNames, recursiveSCCs, descentDischargedFns, exprToSExpr, importedContractedFns)
 import LLMLL.FixpointEmit (cacheAwareAliasMap, cacheAwareContractEnv, KeyEnv, buildKeyEnv)
-import LLMLL.FixpointIR (FQFile(..))
+import LLMLL.FixpointIR (FQFile(..), emitFQFile)
 import LLMLL.Feasibility (feasibilityOf, renderWitness, FeasVerdict(..))
 import LLMLL.HoleAnalysis (enclosingFunc)
 import System.Process (createProcess, proc, std_in, std_out, std_err, StdStream(..), waitForProcess, readCreateProcessWithExitCode, cwd)
@@ -134,7 +134,7 @@ data Command
   | CmdHub      FilePath                                    -- Phase 2a: hub fetch --from-file <tarball>
   | CmdHubScaffold T.Text (Maybe FilePath)                  -- v0.3: hub scaffold <template> [--output DIR]
   | CmdHubQuery T.Text                                      -- v0.6.1: hub query --signature <sig>
-  | CmdVerify   FilePath (Maybe FilePath) LeanstralOpts Bool Bool Bool Bool Bool Bool Bool Bool (Maybe FilePath) -- D4: file, .fq output, leanstral, --trust-report, --weakness-check, --obligations, --spec-coverage, --strict-verified-core, --obligation-report, --cdp, --strict-verify, --proof-artifact (PROOF-ARTIFACT)
+  | CmdVerify   FilePath (Maybe FilePath) LeanstralOpts Bool Bool Bool Bool Bool Bool Bool Bool (Maybe FilePath) Bool -- D4: file, .fq output, leanstral, --trust-report, --weakness-check, --obligations, --spec-coverage, --strict-verified-core, --obligation-report, --cdp, --strict-verify, --proof-artifact (PROOF-ARTIFACT), --determinacy (IMAGE-LIB-1)
   | CmdReplayArtifact FilePath  -- PROOF-ARTIFACT: re-derive + check a recorded artifact (fail-closed)
   | CmdTrustReport FilePath     -- TRUST-REPORT-GATE-1: solver-less trust report from the saved sidecar
   | CmdSpecCoverage FilePath    -- TRUST-REPORT-GATE-1: solver-less spec coverage from the saved sidecar
@@ -357,6 +357,8 @@ optionsParser = info (helper <*> versionFlag <*> opts) $
       <*> optional (strOption
             (long "proof-artifact" <> metavar "FILE"
             <> help "Write a unified, replayable verification record to FILE"))
+      <*> switch (long "determinacy"
+            <> help "With --trust-report: also check whether each verified post is exact (admits one result per input) and report post_exact")
 
     leanstralOpts = LeanstralOpts
       <$> switch (long "leanstral-mock"
@@ -460,7 +462,7 @@ main = do
     CmdHub   tarball              -> doHubFetch json tarball
     CmdHubScaffold tmpl mOut      -> doHubScaffold json gm tmpl mOut
     CmdHubQuery sig               -> doHubQuery json GrammarLegacy sig
-    CmdVerify fp mFqOut lsOpts trustRpt weakCheck obligs specCov strictCore obligReport cdpFlag strictVerify mPa -> doVerify json gm fp mFqOut lsOpts trustRpt weakCheck obligs specCov strictCore obligReport cdpFlag strictVerify mPa
+    CmdVerify fp mFqOut lsOpts trustRpt weakCheck obligs specCov strictCore obligReport cdpFlag strictVerify mPa determinacy -> doVerify json gm fp mFqOut lsOpts trustRpt weakCheck obligs specCov strictCore obligReport cdpFlag strictVerify mPa determinacy
     CmdReplayArtifact af -> doReplayArtifact json gm af
     CmdTrustReport fp             -> doTrustReport json gm fp
     CmdSpecCoverage fp            -> doSpecCoverage json gm fp
@@ -1357,8 +1359,16 @@ fqExitCode (FQError _)   = ExitFailure 1
 -- solver) and 4 (contradicted evidence), so an agent can raise the limit.
 fqExitCode (FQResourceLimit _) = ExitFailure 5
 
-doVerify :: Bool -> GrammarMode -> FilePath -> Maybe FilePath -> LeanstralOpts -> Bool -> Bool -> Bool -> Bool -> Bool -> Bool -> Bool -> Bool -> Maybe FilePath -> IO ()
-doVerify json gm fp mFqOut lsOpts trustReportArg weaknessCheckArg obligations specCoverageArg strictCore obligationReport cdpFlagArg strictVerify mProofArtifact = do
+-- | IMAGE-LIB-1: did the main solver run give an answer over every
+-- constraint? Only then does '--determinacy' run its second solve.
+mainFinished :: FQVerifyResult -> Bool
+mainFinished r = case r of
+  FQSafe     -> True
+  FQUnsafe _ -> True
+  _          -> False
+
+doVerify :: Bool -> GrammarMode -> FilePath -> Maybe FilePath -> LeanstralOpts -> Bool -> Bool -> Bool -> Bool -> Bool -> Bool -> Bool -> Bool -> Maybe FilePath -> Bool -> IO ()
+doVerify json gm fp mFqOut lsOpts trustReportArg weaknessCheckArg obligations specCoverageArg strictCore obligationReport cdpFlagArg strictVerify mProofArtifact determinacy = do
   -- --strict-verify is sugar for --trust-report --weakness-check
   -- --spec-coverage --cdp together (the roadmap's "CDP default-on" recommended
   -- serious-verify path); shadowing here means every downstream reference to
@@ -1368,6 +1378,11 @@ doVerify json gm fp mFqOut lsOpts trustReportArg weaknessCheckArg obligations sp
       weaknessCheck = weaknessCheckArg || strictVerify
       specCoverage  = specCoverageArg  || strictVerify
       cdpFlag       = cdpFlagArg       || strictVerify
+  -- IMAGE-LIB-1 (F3): the determinacy VC is reported only in the trust report,
+  -- so the flag is a usage error without it. Exit 2, before any work.
+  when (determinacy && not trustReport) $ do
+    hPutStrLn stderr "ERROR: --determinacy needs --trust-report"
+    exitWith (ExitFailure 2)
   -- 1. Parse + type-check
   mResult <- loadStatementsMulti json gm fp
   case mResult of
@@ -1462,7 +1477,9 @@ doVerify json gm fp mFqOut lsOpts trustReportArg weaknessCheckArg obligations sp
             exitWith code
       -- 2. Emit .fq constraints + build ConstraintTable (v0.8.0: body VCs enabled)
       -- DIV-POST-WD-EVIDENCE-1: the imports whose post is proved give d >= 1.
-      let emitOpts = defaultEmitOptions { emitBodyVCs = True, emitProvedCallees = importProvedFns _cache }
+      -- IMAGE-LIB-1: '--determinacy' builds the determinacy file beside the
+      -- main one ('erDeterminacy'); the main .fq is the same either way.
+      let emitOpts = defaultEmitOptions { emitBodyVCs = True, emitProvedCallees = importProvedFns _cache, emitDeterminacy = determinacy }
       -- ABSTRACTION-VERDICT-1: 'emitR0' is the emitter's own result. After the
       -- solver ran, 'emitR' (below) is the same result with each function the
       -- abstraction rule reclassified moved to the fallback lists; everything
@@ -1685,6 +1702,18 @@ doVerify json gm fp mFqOut lsOpts trustReportArg weaknessCheckArg obligations sp
           -- validated loses the product mark, so the rule below reads it as
           -- complete (refuted); every other answer keeps the mark.
           (avOut, recheckAnswers) <- recheckVerdict emitR0 fqResultRaw
+          -- IMAGE-LIB-1 (Part D, "Exact posts"): one more solver run, on the
+          -- determinacy file, only under '--determinacy' and only when the main
+          -- run gave an answer over every constraint. Its answer changes no
+          -- verdict, exit code, sidecar or artifact: it is read once, by
+          -- 'exactPostsOf', for the 'post_exact' key. 'Nothing' (not run) reads
+          -- as not exact.
+          detAnswer <- case erDeterminacy emitR0 of
+            Just (detFile, owners)
+              | determinacy, not (Map.null owners), mainFinished fqResultRaw -> do
+                  (r, _) <- solveFQText lfBin (length (fqConstraints detFile)) (emitFQFile detFile) []
+                  pure (Just r)
+            _ -> pure Nothing
           let -- VERDICT-UNSTABLE-1: the exit code is part of the verdict. A
               -- solver that died must not be reported as a refutation.
               -- ABSTRACTION-VERDICT-1 (byte-io-proposal Rev 2, Part 0, clause
@@ -1728,6 +1757,13 @@ doVerify json gm fp mFqOut lsOpts trustReportArg weaknessCheckArg obligations sp
               -- body (V12).
               measureNotDecreasingSet = aoMeasureBad avOut
               refutedSet = aoRefuted avOut
+              -- IMAGE-LIB-1: the exact-post answer of each body-faithful,
+              -- unrefuted function of this module. Applied only under
+              -- '--determinacy' ('withExact'), at the '--trust-report' renders.
+              exactPosts = exactPostsOf
+                             [ n | n <- erBodyFaithfulFns emitR, not (Set.member n refutedSet) ]
+                             (maybe Map.empty snd (erDeterminacy emitR0)) detAnswer
+              withExact = if determinacy then markExactPosts exactPosts else id
               illDefinedSet = aoIllDefined avOut
               -- REC-DESCENT Phase 3: the descent-discharged (total-correctness) set.
               -- Extracted to 'ObligationAssembly.descentDischargedFns' (testable): a
@@ -2272,7 +2308,7 @@ doVerify json gm fp mFqOut lsOpts trustReportArg weaknessCheckArg obligations sp
             -- VERIFY-RPT-1 (Commit 4): mark refuted on the post-solver path
             -- so 'refuted_fns' / per-entry 'refuted' are populated (the field
             -- emitters already exist; they were being fed an unmarked report).
-            let report = markTerminationAssumed termClosure $ markGroundFacts (erGroundFactFamilies emitR) (markInheritedAxioms recordedAxiomMap (markBuiltinAxioms (erBuiltinAxioms emitR) (markBodyFallback bodyFallbackMarks
+            let report = withExact $ markTerminationAssumed termClosure $ markGroundFacts (erGroundFactFamilies emitR) (markInheritedAxioms recordedAxiomMap (markBuiltinAxioms (erBuiltinAxioms emitR) (markBodyFallback bodyFallbackMarks
                            (markDescentDischarged (withImportDischarge _cache descentDischargedSet)
                              (markMeasureNotDecreasing measureNotDecreasingSet
                               (markIllDefined illDefinedSet
@@ -2308,7 +2344,7 @@ doVerify json gm fp mFqOut lsOpts trustReportArg weaknessCheckArg obligations sp
             -- even pre-existing/untouched functions. The sibling non-strict
             -- branch above (not strictCore) already threads 'cdpResults'
             -- correctly; this branch just never did.
-            let stReport = markTerminationAssumed termClosure $ markGroundFacts (erGroundFactFamilies emitR) (markInheritedAxioms recordedAxiomMap (markBuiltinAxioms (erBuiltinAxioms emitR) (markBodyFallback bodyFallbackMarks (markDescentDischarged (withImportDischarge _cache descentDischargedSet) (markMeasureNotDecreasing measureNotDecreasingSet (markIllDefined illDefinedSet (markRefuted refutedSet (buildTrustReportWithCDP _cache trStmts stSidecar cdpResults))))))))
+            let stReport = withExact $ markTerminationAssumed termClosure $ markGroundFacts (erGroundFactFamilies emitR) (markInheritedAxioms recordedAxiomMap (markBuiltinAxioms (erBuiltinAxioms emitR) (markBodyFallback bodyFallbackMarks (markDescentDischarged (withImportDischarge _cache descentDischargedSet) (markMeasureNotDecreasing measureNotDecreasingSet (markIllDefined illDefinedSet (markRefuted refutedSet (buildTrustReportWithCDP _cache trStmts stSidecar cdpResults))))))))
                 refusal  = refutedClosure refutedSet stReport
                 -- ABSTRACTION-VERDICT-1: a function the rule reclassified fell
                 -- back AFTER the pre-solver gate read the fallback list, so

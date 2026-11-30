@@ -1,0 +1,38 @@
+;; IMAGE-LIB-1 step 1: witnesses for `verify --trust-report --determinacy`.
+;; Each function verifies. The comment above each says whether its post is
+;; exact (`post_exact`), per Part D of docs/design/image-library-proposal.md.
+(module det
+  (export hflip-x hflip-range or-post row-of is-pos pn string-post)
+  ;; edge case 13: exact.
+  (def hflip-x [w: int x: int] -> int
+    (pre (and (>= w 1) (and (>= x 0) (< x w))))
+    (post (= result (- (- w 1) x)))
+    (- (- w 1) x))
+  ;; edge case 13: range only, verified, not exact.
+  (def hflip-range [w: int x: int] -> int
+    (pre (and (>= w 1) (and (>= x 0) (< x w))))
+    (post (and (>= result 0) (< result w)))
+    (- (- w 1) x))
+  ;; Part D: mentions result and still admits many values; not exact.
+  (def or-post [v: int] -> int
+    (pre (and (>= v 0) (<= v 255)))
+    (post (or (= result (- 255 v)) (>= result 0)))
+    (- 255 v))
+  ;; the geom fixture's row-of: exact through one shared div##k.
+  (def row-of [w: int c: int h: int i: int] -> int
+    (pre (and (>= w 1) (and (>= c 1) (and (>= h 1) (and (>= i 0) (< i (* (* w h) c)))))))
+    (post (and (= result (/ i (* w c))) (and (>= result 0) (< result h))))
+    (/ i (* w c)))
+  ;; a bool return: exact.
+  (def is-pos [x: int] -> bool
+    (post (= result (> x 0)))
+    (> x 0))
+  ;; exact only with the pre: without it, x < 0 admits every result >= 0.
+  (def pn [x: int] -> int
+    (pre (>= x 0))
+    (post (or (and (>= x 0) (= result x)) (and (< x 0) (>= result 0))))
+    x)
+  ;; a post outside the fragment: falls back, so no post_exact key.
+  (def-shell string-post [a: string b: string] -> int
+    (post (> (string-length (string-concat a b)) 0))
+    1))

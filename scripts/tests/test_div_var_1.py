@@ -495,7 +495,7 @@ def test_dv_t1_trust_report_discloses_division_facts(tmp_path: Path) -> None:
     fams = {e["name"]: e.get("ground_fact_families", []) for e in tr["entries"]}
     assert "division-facts" in fams["row-of"], fams
     assert "division-facts" not in fams["offset"] and "division-facts" not in fams["hflip-x"], fams
-    assert tr["trust_report_version"] == "1.12.0", tr.get("trust_report_version")
+    assert tr["trust_report_version"] == "1.13.0", tr.get("trust_report_version")
 
 
 FLIP_SRC = """(module flip
