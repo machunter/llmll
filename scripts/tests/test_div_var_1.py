@@ -576,3 +576,101 @@ def test_dv_adversary_f3_ground_negative_divisor_is_not_refuted_by_smt_division(
     """F3: (pl.lt 7 (- 0 2)) satisfies lt's pre at run time (-4 < -3)."""
     doc = _adversary(tmp_path, "pl.llmll", "pu3.llmll")
     assert _verdict(doc, "clt") not in ("verified", "refuted"), doc
+
+
+# The second adversary pass on v0.43.0 (2026-11-29). Each cell pins a twin of
+# F1 to F3 that v0.43.0 handles and that a mutant of the fix brings back; the
+# mutant each one kills is named. vf/vg in the fixture directory are the
+# DIV-WD-REFUTE-LOST-1 repro (not a cell: a lost refutation, not a wrong one).
+ADVERSARY2 = REPO_ROOT / "scripts" / "tests" / "fixtures" / "div_var_1_adversary2"
+
+
+@pytest.fixture
+def adv2(tmp_path: Path) -> Path:
+    for f in ADVERSARY2.glob("*.llmll"):
+        shutil.copy(f, tmp_path)
+    return tmp_path
+
+
+def _adv2_verify(path: Path) -> dict:
+    p = _run(path.parent, "--json", "verify", "--trust-report", path.name)
+    return json.loads(p.stdout)
+
+
+def _adv2_level(doc: dict, name: str) -> str:
+    return str(next(e for e in doc["trust_report"]["entries"] if e["name"] == name).get("post_level"))
+
+
+def _adv2_refuted(doc: dict) -> set:
+    return set(doc["trust_report"].get("refuted_fns") or [])
+
+
+@needs_solver
+def test_dv_adversary2_callee_post_division_twins_are_not_verified(adv2: Path) -> None:
+    """Pre-fix twins of F1/F2: each caller's post is false at run time on every input."""
+    _adv2_verify(adv2 / "hd.llmll")
+    doc = _adv2_verify(adv2 / "c1.llmll")
+    for fn in ("k1", "k4", "k4b", "k5", "k6", "k8"):
+        assert not _adv2_level(doc, fn).startswith("verified"), fn
+
+
+@needs_solver
+def test_dv_adversary2_negative_variable_divisor_is_refuted_not_verified(adv2: Path) -> None:
+    """k2 is false at u = -1; k3 holds at run time (Haskell div) though z3's Euclidean div
+    breaks it at u = -8, so refuting k3 would be false."""
+    _adv2_verify(adv2 / "hd.llmll")
+    doc = _adv2_verify(adv2 / "c1.llmll")
+    assert "k2" in _adv2_refuted(doc)
+    assert "k3" not in _adv2_refuted(doc)
+
+
+@needs_solver
+def test_dv_adversary2_tabulate_generator_post_division_fact_is_not_d_ge_1(adv2: Path) -> None:
+    """Kills mutants A2 and C2: hgen's post divides by (- (- 0 1) i), negative at every
+    index; d >= 1 makes T3 vacuous. The refutation is real (generator value 300)."""
+    _adv2_verify(adv2 / "hd.llmll")
+    assert "t1" in _adv2_refuted(_adv2_verify(adv2 / "c2.llmll"))
+    assert "t" in _adv2_refuted(_adv2_verify(adv2 / "s1.llmll"))
+
+
+@needs_solver
+def test_dv_adversary2_refinement_param_with_ground_negative_divisor(adv2: Path) -> None:
+    """(> (/ 7 v) -4) at v = -2 is false in Haskell (-4), true in SMT (-3)."""
+    _adv2_verify(adv2 / "r1.llmll")
+    assert not _adv2_level(_adv2_verify(adv2 / "r2.llmll"), "cq").startswith("verified")
+    r3 = _adv2_verify(adv2 / "r3.llmll")
+    assert not _adv2_level(r3, "cq").startswith("verified")
+    assert "cq2" not in _adv2_refuted(r3)
+
+
+@needs_solver
+def test_dv_adversary2_callee_post_division_under_a_context(adv2: Path) -> None:
+    """Kills mutant A2 (the context arm of assumedPostWD keeps d >= 1)."""
+    _adv2_verify(adv2 / "hd.llmll")
+    doc = _adv2_verify(adv2 / "c4.llmll")
+    for fn in ("m1", "m2", "m3"):
+        assert not _adv2_level(doc, fn).startswith("verified"), fn
+
+
+@needs_solver
+def test_dv_adversary2_division_under_not_in_a_callee_pre(adv2: Path) -> None:
+    """Kills mutant H11 (the FQNot arm of hasVarDiv)."""
+    _adv2_verify(adv2 / "pn.llmll")
+    assert not _adv2_level(_adv2_verify(adv2 / "pu5.llmll"), "cgn").startswith("verified")
+    assert not _adv2_level(_adv2_verify(adv2 / "pu6.llmll"), "cgnv2").startswith("verified")
+    assert "cln" not in _adv2_refuted(_adv2_verify(adv2 / "pu4.llmll"))
+
+
+@needs_solver
+def test_dv_adversary2_division_inside_an_application_argument(adv2: Path) -> None:
+    """Kills mutant H12 (the FQApp arm): SMT index 1, Haskell index 0; cgc returns 1."""
+    _adv2_verify(adv2 / "pq.llmll")
+    assert "cgc" not in _adv2_refuted(_adv2_verify(adv2 / "pu9.llmll"))
+
+
+@needs_solver
+def test_dv_adversary2_division_under_abs_in_a_callee_pre(adv2: Path) -> None:
+    """Kills mutant H14 (the FQIte arm): (abs (/ 7 -2)) is 4 at run time, 3 in SMT."""
+    _adv2_verify(adv2 / "pa.llmll")
+    assert not _adv2_level(_adv2_verify(adv2 / "pu10.llmll"), "cga").startswith("verified")
+    assert "cla" not in _adv2_refuted(_adv2_verify(adv2 / "pu11.llmll"))

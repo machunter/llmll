@@ -1,0 +1,4 @@
+(module pu10
+  (import pa)
+  ;; EXPECT not verified: Haskell abs (7 div -2) = 4, (< 4 4) false; run time stops at the pre
+  (def-shell cga [u: int] -> int (post (= result 1)) (pa.ga 7 (- 0 2))))

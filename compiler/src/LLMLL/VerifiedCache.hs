@@ -432,8 +432,14 @@ reservedCallerObligationsKey = "caller_obligations"
 -- the hypotheses were inconsistent and any post was proved; a v0.40.0 sidecar
 -- can hold a false `verified`. A stamp of "9" means @bytes-make@ states only
 -- its length. Every older sidecar is discarded once.
+--
+-- "10" (DIV-VAR-1 step 5, adversary F1 to F3): a build of the DIV-VAR-1 branch
+-- before b84fc190 assumed a callee post's division as d >= 1 (F1) and passed a
+-- ground non-positive divisor or a variable divisor under not, an application
+-- or an ite to the solver raw (F2, F3), so a sidecar it wrote can hold a false
+-- `verified`. No released build wrote one; the raise discards them anyway.
 checkerSoundnessVersion :: Text
-checkerSoundnessVersion = "9"
+checkerSoundnessVersion = "10"
 
 -- | SAFE-ARG: reserved top-level sidecar key carrying 'checkerSoundnessVersion'.
 reservedCheckerSoundnessKey :: Text

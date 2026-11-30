@@ -1,0 +1,4 @@
+(module r1
+  (export q)
+  (type Q (where [v: int] (> (/ 7 v) (- 0 4))))
+  (def-shell q [x: Q] -> int (post (= result 1)) 1))

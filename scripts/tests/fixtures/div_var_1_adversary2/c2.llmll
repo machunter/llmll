@@ -1,0 +1,4 @@
+(module c2
+  (import hd)
+  ;; EXPECT not verified: tabulate generator post with divisor (-1-i); runtime generator value 300 stops bytes-tabulate
+  (def-shell t1 [n: int] -> bytes (pre (>= n 1)) (post (= (bytes-length result) n)) (bytes-tabulate n hd.hgen)))

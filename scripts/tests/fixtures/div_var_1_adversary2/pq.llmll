@@ -1,0 +1,3 @@
+(module pq
+  (export gc)
+  (def-shell gc [b: bytes x: int y: int] -> int (pre (= (bytes-get b (+ 4 (/ x y))) 5)) (post (= result 1)) 1))

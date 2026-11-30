@@ -1,0 +1,20 @@
+(module c1
+  (import hd)
+  ;; EXPECT not verified (mod twin of F1): runtime 7 mod -2 = -1
+  (def-shell k1 [u: int] -> int (post (= result 99)) (hd.hmod 7 (- 0 2)))
+  ;; EXPECT not verified: variable negative divisor, runtime u=-1 gives -7
+  (def-shell k2 [u: int] -> int (pre (< u 0)) (post (>= result 0)) (hd.hdiv 7 u))
+  ;; EXPECT not refuted: runtime 7 div u < 0 for all u < 0 (z3 Euclid gives 0 at u=-8)
+  (def-shell k3 [u: int] -> int (pre (< u 0)) (post (< result 0)) (hd.hdiv 7 u))
+  ;; EXPECT not verified: ground divisor -6 in assumed post; runtime result 300
+  (def-shell k4 [u: int] -> int (post (= result 99)) (hd.hneg 0 5))
+  ;; EXPECT not verified: divisor (-1-u), u>=0; old WD fact contradictory; runtime 300
+  (def-shell k4b [u: int] -> int (pre (>= u 0)) (post (= result 99)) (hd.hneg 0 u))
+  ;; EXPECT not verified: context y/=0 ; runtime -4
+  (def-shell k5 [u: int] -> int (post (= result 99)) (hd.hctx 7 (- 0 2)))
+  ;; EXPECT not verified: let-bound ground negative divisor; runtime -4
+  (def-shell k6 [u: int] -> int (post (= result 99)) (let [[y (- 0 2)]] (hd.hdiv 7 y)))
+  ;; EXPECT not refuted (true at run time): equal-argument calls
+  (def-shell k7 [u: int] -> int (pre (< u 0)) (post (= result 0)) (- (hd.hdiv 7 u) (hd.hdiv 7 u)))
+  ;; EXPECT not verified: divisor 0, runtime h returns 0 but post check stops (division by zero)
+  (def-shell k8 [u: int] -> int (post (= result 99)) (hd.hdiv 7 0)))

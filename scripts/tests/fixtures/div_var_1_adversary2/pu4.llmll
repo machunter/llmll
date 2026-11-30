@@ -1,0 +1,10 @@
+(module pu4
+  (import pn)
+  ;; EXPECT not verified: Haskell 7 div -2 = -4, so (not (<= -4 -4)) is false; runtime pre violation
+  (def-shell cgn [u: int] -> int (post (= result 1)) (pn.gn 7 (- 0 2)))
+  ;; EXPECT not refuted: (not (>= -4 -3)) holds at run time
+  (def-shell cln [u: int] -> int (post (= result 1)) (pn.ln 7 (- 0 2)))
+  ;; EXPECT not verified: variable divisor under not, u = -2 violates
+  (def-shell cgnv [u: int] -> int (pre (< u 0)) (post (= result 1)) (pn.gn 7 u))
+  ;; EXPECT not verified: index 1 + (7 div -2) = -3 out of range at run time (pre stops)
+  (def-shell cgb [u: int] -> int (post (= result 1)) (pn.gb (bytes-make 4 0) 7 (- 0 2))))

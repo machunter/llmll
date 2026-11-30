@@ -1,0 +1,9 @@
+(module r3
+  (type Q (where [v: int] (> (/ 7 v) (- 0 4))))
+  (def-shell q [x: Q] -> int (post (= result 1)) 1)
+  ;; EXPECT not verified (same module refinement twin)
+  (def-shell cq [u: int] -> int (post (= result 1)) (q (- 0 2)))
+  ;; EXPECT not refuted (Haskell -4 < -3 true)
+  (type Q2 (where [v: int] (< (/ 7 v) (- 0 3))))
+  (def-shell q2 [x: Q2] -> int (post (= result 1)) 1)
+  (def-shell cq2 [u: int] -> int (post (= result 1)) (q2 (- 0 2))))

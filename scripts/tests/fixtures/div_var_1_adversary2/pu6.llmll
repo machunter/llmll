@@ -1,0 +1,4 @@
+(module pu6
+  (import pn)
+  ;; EXPECT not verified: variable divisor under not
+  (def-shell cgnv2 [u: int] -> int (pre (= u (- 0 2))) (post (= result 1)) (pn.gn 7 u)))

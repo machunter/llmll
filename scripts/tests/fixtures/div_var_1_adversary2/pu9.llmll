@@ -1,0 +1,4 @@
+(module pu9
+  (import pq)
+  ;; EXPECT not refuted: Haskell index 4 + (7 div -2) = 0, and (bytes-get b 0) = 5 by the pre
+  (def-shell cgc [b: bytes] -> int (pre (and (= (bytes-length b) 1) (= (bytes-get b 0) 5))) (post (= result 1)) (pq.gc b 7 (- 0 2))))
