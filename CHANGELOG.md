@@ -4,6 +4,39 @@
 
 <a id="Latest"></a>
 
+## v0.43.1: the variable-division fixes are pinned by tests, and the soundness stamp moves (2026-11-29)
+
+**`checker_soundness_version` 9 → 10. No other version stamp changes: `proof_artifact_version`
+(0.4.0), `trust_report_version` (1.12.0), `verify_json_version` (1.3.0),
+`codegen_semantics_version` (`int-unbounded-1`) and the JSON-AST schema are unchanged. No
+verdict changes against v0.43.0; the release adds tests and the stamp.**
+
+### Changed: `checker_soundness_version` is `10`
+
+- **Every sidecar stamped `9` is discarded once.** A build of the `DIV-VAR-1` branch before its
+  step-5 fix (`b84fc190`) stamped `9` and could write a false `verified` (adversary findings F1
+  to F3: a callee post's division assumed as `d ≥ 1`, and a divisor of 0 or less, or a variable
+  divisor under `not`, an application or an `ite`, given to the solver as SMT division). No
+  released build wrote such a record; the stamp moves so that none is reused. Cell `T-V21`.
+
+### Added: tests from a second soundness-adversary pass on v0.43.0
+
+- **The pass found no wrong verdict in v0.43.0.** Five mutants of the step-5 fix passed the
+  v0.43.0 suite, and four of them give a false `verified` or a false refutation on a program
+  that was run: the context arm of `assumedPostWD` keeping `d ≥ 1` (A2), the `bytes-tabulate`
+  call site keeping it (C2, a lost refutation only), and `hasVarDiv` not looking under `not`
+  (H11), an application argument such as `bytes-get` (H12), or an `ite` from `abs`, `min` or
+  `max` (H14).
+- **8 cells in `scripts/tests/test_div_var_1.py`** (fixtures
+  `scripts/tests/fixtures/div_var_1_adversary2/`), each failing on the mutant it names; the CI
+  step is pinned at 45 cells (was 37). hspec cells `DV-A-3` and `DV-A-4` pin the same arms
+  without a solver.
+- **Filed `DIV-WD-REFUTE-LOST-1`:** a call that breaks a verified callee's ground `(>= y 1)` pre
+  falls back with "over the limit for divisions" instead of being refuted. Safe: a lost
+  refutation, not a wrong one.
+- **Tests:** hspec 3529 → 3532, pytest 1020 → 1028 passed (10 skipped).
+- Filed: `DIV-WD-REFUTE-LOST-1` (G1, PLAN).
+
 ## v0.43.0: division and `mod` by a variable divisor (2026-11-29)
 
 **Division and `mod` by a variable (`DIV-VAR-1`). No version stamp changes:
