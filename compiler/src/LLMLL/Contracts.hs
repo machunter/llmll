@@ -33,6 +33,11 @@ module LLMLL.Contracts
   , evalExprStatic
   , evalExprStaticWith
   , evalExprStaticWithCtors
+  , evalExprPBT
+  , Halt(..)
+  , Clause(..)
+  , Frame(..)
+  , EvalMode(..)
   , modeledBuiltins
   , builtinCtorNames
   , FuncEnv
@@ -500,11 +505,41 @@ buildFuncEnv stmts = Map.fromList
 evalExprStatic :: Map Name Expr -> Expr -> Maybe Expr
 evalExprStatic = evalExprStaticWith Map.empty maxFuel
 
+-- | PBT-CALLEE-PRE-1: why a reduction stopped. Only 'Stuck' is produced so
+-- far (the step-1 refactor is behaviour-neutral); 'OutOfDomain' and 'Blame'
+-- are reserved for the callee-pre semantics of PBT mode.
+data Halt
+  = Stuck                          -- ^ the term does not reduce (an unmodelled form, a resource cap, a non-literal)
+  | OutOfDomain Name               -- ^ a callee's pre is false in the property frame
+  | Blame Name Name Clause Text    -- ^ caller, callee, violated clause, sample text
+  deriving (Show, Eq)
+
+-- | A clause of a callee's contract.
+data Clause = Pre | Post
+  deriving (Show, Eq)
+
+-- | Where the evaluator stands: the property body itself, or inside the body
+-- of the named user function (set at the user-call unfold).
+data Frame = PropFrame | InFn Name
+  deriving (Show, Eq)
+
+-- | Which entry point is evaluating. Only 'PBT' will evaluate callee pres.
+data EvalMode = Legacy | PBT
+  deriving (Show, Eq)
+
+-- | 'Maybe' to the evaluator's result: 'Nothing' is 'Stuck'.
+orStuck :: Maybe a -> Either Halt a
+orStuck = maybe (Left Stuck) Right
+
+-- | The legacy 'Maybe' view of a result: every 'Halt' is 'Nothing'.
+haltToMaybe :: Either Halt a -> Maybe a
+haltToMaybe = either (const Nothing) Just
+
 -- | Evaluate with separate function and value environments.
 -- Fuel counter prevents non-termination on recursive calls. No constructor
 -- set: a user constructor does not reduce (the 'DivergenceCheck' behaviour).
 evalExprStaticWith :: FuncEnv -> Int -> Map Name Expr -> Expr -> Maybe Expr
-evalExprStaticWith = evalC Set.empty
+evalExprStaticWith fe fuel env e = haltToMaybe (evalC Legacy PropFrame Set.empty fe fuel env e)
 
 -- | PBT-EVAL-PARITY-1: as 'evalExprStaticWith', with the constructor names in
 -- scope. A name in the set is a value: @(Box x)@ reduces to @EApp "Box" [x']@
@@ -512,43 +547,48 @@ evalExprStaticWith = evalC Set.empty
 -- 'LLMLL.PBT' passes the module's sum-type constructors plus
 -- 'builtinCtorNames'.
 evalExprStaticWithCtors :: Set Name -> FuncEnv -> Int -> Map Name Expr -> Expr -> Maybe Expr
-evalExprStaticWithCtors = evalC
+evalExprStaticWithCtors cs fe fuel env e = haltToMaybe (evalC Legacy PropFrame cs fe fuel env e)
+
+-- | PBT-CALLEE-PRE-1: the PBT entry point. As 'evalExprStaticWithCtors', in
+-- 'PBT' mode from the property frame, with the 'Halt' kept.
+evalExprPBT :: Set Name -> FuncEnv -> Int -> Map Name Expr -> Expr -> Either Halt Expr
+evalExprPBT = evalC PBT PropFrame
 
 -- | The sealed 'Response' constructors (TypeCheck.hs builtinEnv, EFFECT-RESP).
 -- Pure values, so a property may build one and pass it to a step function.
 builtinCtorNames :: Set Name
 builtinCtorNames = Set.fromList ["RNone", "RText", "RCode", "RErr", "RList", "RBytes"]
 
-evalC :: Set Name -> FuncEnv -> Int -> Map Name Expr -> Expr -> Maybe Expr
+evalC :: EvalMode -> Frame -> Set Name -> FuncEnv -> Int -> Map Name Expr -> Expr -> Either Halt Expr
 
-evalC _cs _fe fuel _env _expr | fuel <= 0 = Nothing
+evalC _ _ _cs _fe fuel _env _expr | fuel <= 0 = Left Stuck
 
-evalC cs _fe _fuel env (EVar name) = case Map.lookup name env of
-  Just v -> Just v
+evalC _ _ cs _fe _fuel env (EVar name) = case Map.lookup name env of
+  Just v -> Right v
   Nothing
-    | name `Set.member` cs -> Just (EApp name [])
-    | otherwise            -> Nothing
-evalC _cs _fe _fuel _   (ELit lit)  = Just (ELit lit)
+    | name `Set.member` cs -> Right (EApp name [])
+    | otherwise            -> Left Stuck
+evalC _ _ _cs _fe _fuel _   (ELit lit)  = Right (ELit lit)
 
-evalC cs fe fuel env (EOp op args) = do
-  argVals <- mapM (evalC cs fe fuel env) args
-  evalOp op argVals
+evalC md fr cs fe fuel env (EOp op args) = do
+  argVals <- mapM (evalC md fr cs fe fuel env) args
+  orStuck (evalOp op argVals)
 
-evalC cs fe fuel env (EIf cond thenE elseE) = do
-  condVal <- evalC cs fe fuel env cond
+evalC md fr cs fe fuel env (EIf cond thenE elseE) = do
+  condVal <- evalC md fr cs fe fuel env cond
   case condVal of
-    ELit (LitBool True)  -> evalC cs fe fuel env thenE
-    ELit (LitBool False) -> evalC cs fe fuel env elseE
-    _                    -> Nothing
+    ELit (LitBool True)  -> evalC md fr cs fe fuel env thenE
+    ELit (LitBool False) -> evalC md fr cs fe fuel env elseE
+    _                    -> Left Stuck
 
-evalC cs fe fuel env (ELet bindings body) = do
+evalC md fr cs fe fuel env (ELet bindings body) = do
   env' <- foldM extendEnv env bindings
-  evalC cs fe fuel env' body
+  evalC md fr cs fe fuel env' body
   where
     extendEnv acc (PVar n, _mTy, expr) = do
-      val <- evalC cs fe fuel acc expr
+      val <- evalC md fr cs fe fuel acc expr
       pure (Map.insert n val acc)
-    extendEnv _ _ = Nothing  -- non-variable patterns: bail
+    extendEnv _ _ = Left Stuck  -- non-variable patterns: bail
 
 -- FN-SHADOW-1 (fn-param-uf-1-proposal R1): a call head bound in the
 -- environment (a parameter, a let or match binder, a captured closure name)
@@ -559,55 +599,55 @@ evalC cs fe fuel env (ELet bindings body) = do
 -- PBT-FN-PARAM-1: a head bound to a closure value (a lambda, with its free
 -- variables already captured by the ELambda clause below) is applied to the
 -- evaluated arguments. Any other bound value does not reduce.
-evalC cs fe fuel env (EApp func args)
+evalC md fr cs fe fuel env (EApp func args)
   | Just bound <- Map.lookup func env = case bound of
       lam@(ELambda _ _) -> do
-        argVals <- mapM (evalC cs fe fuel env) args
-        applyLambda cs fe (fuel - 1) lam argVals
-      _ -> Nothing
+        argVals <- mapM (evalC md fr cs fe fuel env) args
+        applyLambda md fr cs fe (fuel - 1) lam argVals
+      _ -> Left Stuck
 -- BYTES-TABULATE-1: the generator slot names a program function, which is not
 -- a value here, so it reaches 'evalBuiltinApp' as the name. n and the extra
 -- arguments are evaluated in order, as the built program forces them. A
 -- generator name bound in the environment is a binder (FN-SHADOW-1): the
 -- generic path below evaluates it, and the arm does not reduce.
-evalC cs fe fuel env (EApp "bytes-tabulate" (nE : EVar g : aEs))
+evalC md fr cs fe fuel env (EApp "bytes-tabulate" (nE : EVar g : aEs))
   | Map.notMember g env = do
-      nV  <- evalC cs fe fuel env nE
-      aVs <- mapM (evalC cs fe fuel env) aEs
-      evalBuiltinApp cs fe fuel "bytes-tabulate" (nV : EVar g : aVs)
-evalC cs fe fuel env (EApp func args) = do
-  argVals <- mapM (evalC cs fe fuel env) args
+      nV  <- evalC md fr cs fe fuel env nE
+      aVs <- mapM (evalC md fr cs fe fuel env) aEs
+      evalBuiltinApp md fr cs fe fuel "bytes-tabulate" (nV : EVar g : aVs)
+evalC md fr cs fe fuel env (EApp func args) = do
+  argVals <- mapM (evalC md fr cs fe fuel env) args
   case Map.lookup func fe of
     Just (paramNames, funcBody)
       | length paramNames == length argVals ->
           let paramEnv = Map.fromList (zip paramNames argVals)
-          in evalC cs fe (fuel - 1) paramEnv funcBody
-      | otherwise -> Nothing  -- arity mismatch
+          in evalC md (InFn func) cs fe (fuel - 1) paramEnv funcBody
+      | otherwise -> Left Stuck  -- arity mismatch
     Nothing
-      | func `Set.member` cs -> Just (EApp func argVals)
-      | otherwise            -> evalBuiltinApp cs fe fuel func argVals
+      | func `Set.member` cs -> Right (EApp func argVals)
+      | otherwise            -> evalBuiltinApp md fr cs fe fuel func argVals
 
 -- Delegate holes: evaluate fallback if present
-evalC cs fe fuel env (EHole (HDelegate spec)) =
+evalC md fr cs fe fuel env (EHole (HDelegate spec)) =
   case delegateOnFailure spec of
-    Just fb -> evalC cs fe fuel env fb
-    Nothing -> Nothing
+    Just fb -> evalC md fr cs fe fuel env fb
+    Nothing -> Left Stuck
 
-evalC _ _ _ _ (EHole _) = Nothing
+evalC _ _ _ _ _ _ (EHole _) = Left Stuck
 
 -- Match expressions
-evalC cs fe fuel env (EMatch scrutinee arms) = do
-  scrVal <- evalC cs fe fuel env scrutinee
-  matchArms cs fe fuel env scrVal arms
+evalC md fr cs fe fuel env (EMatch scrutinee arms) = do
+  scrVal <- evalC md fr cs fe fuel env scrutinee
+  matchArms md fr cs fe fuel env scrVal arms
 
 -- OBLIG-PBT-2 / F-032: pairs and lambdas are values that need to flow through
 -- the evaluator unchanged so higher-order builtins (list-fold, list-map) and
 -- pair-destructuring builtins (first, second) can operate on PBT-generated
 -- samples. Pairs reduce element-wise; lambdas are first-class values handled
 -- by applyLambda when invoked.
-evalC cs fe fuel env (EPair a b) = do
-  va <- evalC cs fe fuel env a
-  vb <- evalC cs fe fuel env b
+evalC md fr cs fe fuel env (EPair a b) = do
+  va <- evalC md fr cs fe fuel env a
+  vb <- evalC md fr cs fe fuel env b
   pure (EPair va vb)
 
 -- LAMBDA-CLOSURE-1: a lambda is a closure. Its free variables take their
@@ -622,15 +662,15 @@ evalC cs fe fuel env (EPair a b) = do
 -- head is a name, not a term), so it is re-bound by a let at the top of the
 -- body. Applying the closure then finds the head in its environment and
 -- resolves it to the captured binder, not to a program function.
-evalC _ _ _ env (ELambda ps body) =
+evalC _ _ _ _ _ env (ELambda ps body) =
   let m     = foldr (Map.delete . fst) env ps
       heads = [ h | h <- Set.toList (freeCallHeads body), Just _ <- [Map.lookup h m] ]
       body' = substValues m body
       wrap  = if null heads then body'
               else ELet [ (PVar h, Nothing, m Map.! h) | h <- heads ] body'
-  in Just (ELambda ps wrap)
+  in Right (ELambda ps wrap)
 
-evalC _ _ _ _ _ = Nothing
+evalC _ _ _ _ _ _ _ = Left Stuck
 
 -- ---------------------------------------------------------------------------
 -- Built-in Function Applications
@@ -646,36 +686,36 @@ evalC _ _ _ _ _ = Nothing
 -- Lists are encoded as cons/nil chains, mirroring how @ok@/@err@ encode
 -- @Result@ at the AST level (see 'matchPattern' at line 414 — patterns
 -- expect EApp ConstructorName).
-evalBuiltinApp :: Set Name -> FuncEnv -> Int -> Name -> [Expr] -> Maybe Expr
+evalBuiltinApp :: EvalMode -> Frame -> Set Name -> FuncEnv -> Int -> Name -> [Expr] -> Either Halt Expr
 -- Result constructors (already canonical to Success/Error tags for match)
 -- LAMBDA-CLOSURE-1: Success / Error are also the VALUES ok / err reduce to.
 -- A closure's substitution can put one back into a body, where it is
 -- evaluated again, so each reduces to itself.
-evalBuiltinApp _ _ _ "Success" [val] = Just (EApp "Success" [val])
-evalBuiltinApp _ _ _ "Error"   [val] = Just (EApp "Error" [val])
-evalBuiltinApp _ _ _ "ok"  [val] = Just (EApp "Success" [val])
-evalBuiltinApp _ _ _ "err" [val] = Just (EApp "Error" [val])
-evalBuiltinApp _ _ _ "is-ok" [EApp "Success" _] = Just (ELit (LitBool True))
-evalBuiltinApp _ _ _ "is-ok" [EApp "Error" _]   = Just (ELit (LitBool False))
-evalBuiltinApp _ _ _ "is-ok" _                  = Nothing
+evalBuiltinApp _ _ _ _ _ "Success" [val] = Right (EApp "Success" [val])
+evalBuiltinApp _ _ _ _ _ "Error"   [val] = Right (EApp "Error" [val])
+evalBuiltinApp _ _ _ _ _ "ok"  [val] = Right (EApp "Success" [val])
+evalBuiltinApp _ _ _ _ _ "err" [val] = Right (EApp "Error" [val])
+evalBuiltinApp _ _ _ _ _ "is-ok" [EApp "Success" _] = Right (ELit (LitBool True))
+evalBuiltinApp _ _ _ _ _ "is-ok" [EApp "Error" _]   = Right (ELit (LitBool False))
+evalBuiltinApp _ _ _ _ _ "is-ok" _                  = Left Stuck
 
 -- Pair constructors and destructors
-evalBuiltinApp _ _ _ "pair"   [a, b]      = Just (EPair a b)
-evalBuiltinApp _ _ _ "first"  [EPair a _] = Just a
-evalBuiltinApp _ _ _ "second" [EPair _ b] = Just b
-evalBuiltinApp _ _ _ "first"  _           = Nothing
-evalBuiltinApp _ _ _ "second" _           = Nothing
+evalBuiltinApp _ _ _ _ _ "pair"   [a, b]      = Right (EPair a b)
+evalBuiltinApp _ _ _ _ _ "first"  [EPair a _] = Right a
+evalBuiltinApp _ _ _ _ _ "second" [EPair _ b] = Right b
+evalBuiltinApp _ _ _ _ _ "first"  _           = Left Stuck
+evalBuiltinApp _ _ _ _ _ "second" _           = Left Stuck
 
 -- List constructors (cons/nil are the canonical list shape; downstream
 -- builtins pattern-match on EApp "cons" / EApp "nil" exactly as match
 -- patterns would under 'matchPattern').
-evalBuiltinApp _ _ _ "cons" [hd, tl] = Just (EApp "cons" [hd, tl])
-evalBuiltinApp _ _ _ "nil"  []       = Just (EApp "nil" [])
+evalBuiltinApp _ _ _ _ _ "cons" [hd, tl] = Right (EApp "cons" [hd, tl])
+evalBuiltinApp _ _ _ _ _ "nil"  []       = Right (EApp "nil" [])
 -- F-034: 'list-empty' is the nullary alias for 'nil' (TypeCheck.hs:95).
-evalBuiltinApp _ _ _ "list-empty" [] = Just (EApp "nil" [])
+evalBuiltinApp _ _ _ _ _ "list-empty" [] = Right (EApp "nil" [])
 -- F-034: 'list-prepend a xs' is the spec-surface name for 'cons a xs'
 -- (TypeCheck.hs:97). Distinct from 'list-append', which appends at the tail.
-evalBuiltinApp _ _ _ "list-prepend" [x, list] = Just (EApp "cons" [x, list])
+evalBuiltinApp _ _ _ _ _ "list-prepend" [x, list] = Right (EApp "cons" [x, list])
 
 -- List destructors and length.
 -- F-034: 'list-head' / 'list-tail' signatures per TypeCheck.hs:100-101 are
@@ -686,78 +726,78 @@ evalBuiltinApp _ _ _ "list-prepend" [x, list] = Just (EApp "cons" [x, list])
 -- failed to reduce. Empty-list arms were absent and fell through to Nothing;
 -- post-F-034 they return Error-tagged so 'unwrap-or (list-head xs) def' and
 -- '(match (list-head xs) ((Success ...) ...) ((Error _) ...))' both reduce.
-evalBuiltinApp _ _ _ "list-head" [EApp "cons" [hd, _]] =
-  Just (EApp "Success" [hd])
-evalBuiltinApp _ _ _ "list-head" [EApp "nil"  []]      =
-  Just (EApp "Error" [ELit (LitString "list-head: empty list")])
-evalBuiltinApp _ _ _ "list-tail" [EApp "cons" [_, tl]] =
-  Just (EApp "Success" [tl])
-evalBuiltinApp _ _ _ "list-tail" [EApp "nil"  []]      =
-  Just (EApp "Error" [ELit (LitString "list-tail: empty list")])
-evalBuiltinApp _ _ _ "list-is-empty?" [EApp "nil"  []]      = Just (ELit (LitBool True))
-evalBuiltinApp _ _ _ "list-is-empty?" [EApp "cons" [_, _]]  = Just (ELit (LitBool False))
-evalBuiltinApp _ _ _ "list-length" [list]
-  | Just n <- listLengthCons list = Just (ELit (LitInt (toInteger n)))
-  | otherwise                     = Nothing
+evalBuiltinApp _ _ _ _ _ "list-head" [EApp "cons" [hd, _]] =
+  Right (EApp "Success" [hd])
+evalBuiltinApp _ _ _ _ _ "list-head" [EApp "nil"  []]      =
+  Right (EApp "Error" [ELit (LitString "list-head: empty list")])
+evalBuiltinApp _ _ _ _ _ "list-tail" [EApp "cons" [_, tl]] =
+  Right (EApp "Success" [tl])
+evalBuiltinApp _ _ _ _ _ "list-tail" [EApp "nil"  []]      =
+  Right (EApp "Error" [ELit (LitString "list-tail: empty list")])
+evalBuiltinApp _ _ _ _ _ "list-is-empty?" [EApp "nil"  []]      = Right (ELit (LitBool True))
+evalBuiltinApp _ _ _ _ _ "list-is-empty?" [EApp "cons" [_, _]]  = Right (ELit (LitBool False))
+evalBuiltinApp _ _ _ _ _ "list-length" [list]
+  | Just n <- listLengthCons list = Right (ELit (LitInt (toInteger n)))
+  | otherwise                     = Left Stuck
 
 -- List append: append element to end (per builtinEnv: list[a] -> a -> list[a])
-evalBuiltinApp _ _ _ "list-append" [list, elt]
-  | Just appended <- consAppendElt list elt = Just appended
-  | otherwise                               = Nothing
+evalBuiltinApp _ _ _ _ _ "list-append" [list, elt]
+  | Just appended <- consAppendElt list elt = Right appended
+  | otherwise                               = Left Stuck
 
 -- Higher-order list operations: fold, map, filter invoke a lambda.
-evalBuiltinApp cs fe fuel "list-fold"   [list, acc, fn] = foldCons   cs fe fuel list acc fn
-evalBuiltinApp cs fe fuel "list-map"    [list, fn]      = mapCons    cs fe fuel list fn
+evalBuiltinApp md fr cs fe fuel "list-fold"   [list, acc, fn] = foldCons   md fr cs fe fuel list acc fn
+evalBuiltinApp md fr cs fe fuel "list-map"    [list, fn]      = mapCons    md fr cs fe fuel list fn
 -- F-034: 'list-filter xs (fn [x] body)' keeps cons cells whose predicate
 -- reduces to True. Mirrors mapCons' fuel discipline.
-evalBuiltinApp cs fe fuel "list-filter" [list, fn]      = filterCons cs fe fuel list fn
+evalBuiltinApp md fr cs fe fuel "list-filter" [list, fn]      = filterCons md fr cs fe fuel list fn
 
 -- F-034: 'int-to-string' (TypeCheck.hs:119): canonical decimal, includes
 -- sign for negative values. Required by c02 transfer log-entry bodies.
-evalBuiltinApp _ _ _ "int-to-string" [ELit (LitInt n)] =
-  Just (ELit (LitString (T.pack (show n))))
-evalBuiltinApp _ _ _ "int-to-string" _ = Nothing
+evalBuiltinApp _ _ _ _ _ "int-to-string" [ELit (LitInt n)] =
+  Right (ELit (LitString (T.pack (show n))))
+evalBuiltinApp _ _ _ _ _ "int-to-string" _ = Left Stuck
 
 -- F-034: 'string-concat-many xs' (TypeCheck.hs:115) concatenates a
 -- fully-evaluated cons-chain of string literals. Returns Nothing on
 -- non-literal elements or unresolved structure (property body discards,
 -- conservative behaviour).
-evalBuiltinApp _ _ _ "string-concat-many" [list]
-  | Just s <- stringConcatMany list = Just (ELit (LitString s))
-  | otherwise                       = Nothing
+evalBuiltinApp _ _ _ _ _ "string-concat-many" [list]
+  | Just s <- stringConcatMany list = Right (ELit (LitString s))
+  | otherwise                       = Left Stuck
 
 -- Option-like helpers: unwrap-or extracts Success payload or returns fallback.
-evalBuiltinApp _ _ _ "unwrap-or" [EApp "Success" [v], _]   = Just v
-evalBuiltinApp _ _ _ "unwrap-or" [EApp "Error"   [_], def] = Just def
-evalBuiltinApp _ _ _ "unwrap-or" _                         = Nothing
+evalBuiltinApp _ _ _ _ _ "unwrap-or" [EApp "Success" [v], _]   = Right v
+evalBuiltinApp _ _ _ _ _ "unwrap-or" [EApp "Error"   [_], def] = Right def
+evalBuiltinApp _ _ _ _ _ "unwrap-or" _                         = Left Stuck
 -- 'unwrap' extracts Success payload; Error is irreducible in the static
 -- evaluator (no panic value), so the property body discards on Error
 -- samples. F-033: 'unwrap' is registered in TypeCheck.hs:128 but had no
 -- clause here, so c02-shape bodies dereferencing '(unwrap (balance …))'
 -- discarded universally.
-evalBuiltinApp _ _ _ "unwrap" [EApp "Success" [v]] = Just v
-evalBuiltinApp _ _ _ "unwrap" [EApp "Error"   [_]] = Nothing
-evalBuiltinApp _ _ _ "unwrap" _                    = Nothing
+evalBuiltinApp _ _ _ _ _ "unwrap" [EApp "Success" [v]] = Right v
+evalBuiltinApp _ _ _ _ _ "unwrap" [EApp "Error"   [_]] = Left Stuck
+evalBuiltinApp _ _ _ _ _ "unwrap" _                    = Left Stuck
 -- Some / None / is-some: Option-shaped helpers commonly used by agent emissions.
 -- Treat 'some'/'none' as Result-shaped tags (Success payload / Error unit) so
 -- pattern-matching and is-ok stay consistent.
-evalBuiltinApp _ _ _ "some" [val] = Just (EApp "Success" [val])
-evalBuiltinApp _ _ _ "none" []    = Just (EApp "Error" [ELit LitUnit])
-evalBuiltinApp _ _ _ "is-some" [EApp "Success" _] = Just (ELit (LitBool True))
-evalBuiltinApp _ _ _ "is-some" [EApp "Error"   _] = Just (ELit (LitBool False))
-evalBuiltinApp _ _ _ "is-some" _                  = Nothing
+evalBuiltinApp _ _ _ _ _ "some" [val] = Right (EApp "Success" [val])
+evalBuiltinApp _ _ _ _ _ "none" []    = Right (EApp "Error" [ELit LitUnit])
+evalBuiltinApp _ _ _ _ _ "is-some" [EApp "Success" _] = Right (ELit (LitBool True))
+evalBuiltinApp _ _ _ _ _ "is-some" [EApp "Error"   _] = Right (ELit (LitBool False))
+evalBuiltinApp _ _ _ _ _ "is-some" _                  = Left Stuck
 
 -- F-GATE-8: string-length and string-empty? are registered in TypeCheck.hs:109,118
 -- but were absent from the static evaluator. Adding them here allows check blocks
 -- that test string-predicate properties to evaluate on literal arguments.
 -- Both are constant-folding only: non-literal arguments fall through to Nothing.
-evalBuiltinApp _ _ _ "string-length" [ELit (LitString s)] =
-  Just (ELit (LitInt (toInteger (T.length s))))
-evalBuiltinApp _ _ _ "string-length" _ = Nothing
+evalBuiltinApp _ _ _ _ _ "string-length" [ELit (LitString s)] =
+  Right (ELit (LitInt (toInteger (T.length s))))
+evalBuiltinApp _ _ _ _ _ "string-length" _ = Left Stuck
 
-evalBuiltinApp _ _ _ "string-empty?" [ELit (LitString s)] =
-  Just (ELit (LitBool (T.null s)))
-evalBuiltinApp _ _ _ "string-empty?" _ = Nothing
+evalBuiltinApp _ _ _ _ _ "string-empty?" [ELit (LitString s)] =
+  Right (ELit (LitBool (T.null s)))
+evalBuiltinApp _ _ _ _ _ "string-empty?" _ = Left Stuck
 
 -- Map operations (test-path static evaluator). Constructors reduce to a
 -- normalized store-chain over 'map-empty'; destructors walk it outermost-first
@@ -766,87 +806,87 @@ evalBuiltinApp _ _ _ "string-empty?" _ = Nothing
 -- so PBT discards the sample per the 'map-has' precondition (LLMLL.md §13.12).
 -- Keys and values are already-reduced literals here (the EApp handler reduces
 -- args before dispatch), compared by derived Eq.
-evalBuiltinApp _ _ _ "map-empty" []      = Just (EApp "map-empty" [])
-evalBuiltinApp _ _ _ "map-put" [m, k, v] = Just (EApp "map-put" [m, k, v])
-evalBuiltinApp _ _ _ "map-has" [m, k]    = Just (ELit (LitBool (mapChainHas m k)))
-evalBuiltinApp _ _ _ "map-get" [m, k]    = mapChainLookup m k
+evalBuiltinApp _ _ _ _ _ "map-empty" []      = Right (EApp "map-empty" [])
+evalBuiltinApp _ _ _ _ _ "map-put" [m, k, v] = Right (EApp "map-put" [m, k, v])
+evalBuiltinApp _ _ _ _ _ "map-has" [m, k]    = Right (ELit (LitBool (mapChainHas m k)))
+evalBuiltinApp _ _ _ _ _ "map-get" [m, k]    = orStuck (mapChainLookup m k)
 
 -- Bytes operations (test-path static evaluator). 'bytes-zero' is length-tagged
 -- by 'buildFuncEnv'; 'bytes-set' builds an override chain over it. 'bytes-get'
 -- is PARTIAL on the 0<=i<n precondition (LLMLL.md §13.12): an out-of-bounds
 -- index (or an untagged, length-unknown base) returns Nothing, so PBT discards
 -- the sample rather than fabricating a byte. 'bytes-length' reads the tag.
-evalBuiltinApp _ _ _ "bytes-zero" [ELit (LitInt n)] =
-  Just (EApp "bytes-zero" [ELit (LitInt n)])
+evalBuiltinApp _ _ _ _ _ "bytes-zero" [ELit (LitInt n)] =
+  Right (EApp "bytes-zero" [ELit (LitInt n)])
 -- BYTES-SET-PBT-PRE-1: 'bytes-set' is PARTIAL on its precondition too
 -- (0 <= i < n, 0 <= v <= 255; LLMLL.md §13.12). A sample outside it fails at
 -- run time in the built program, so the evaluator discards it (Nothing), as
 -- 'bytes-get' does, instead of building a store the program never reaches.
 -- An untagged base, whose length is unknown, cannot certify the bound and
 -- discards as well. LLMLL.md §5.1 "Precondition-guarded samples".
-evalBuiltinApp _ _ _ "bytes-set" [b, ELit (LitInt i), ELit (LitInt v)]
+evalBuiltinApp _ _ _ _ _ "bytes-set" [b, ELit (LitInt i), ELit (LitInt v)]
   | Just n <- bytesChainLen b, i >= 0, i < n, v >= 0, v <= 255 =
-      Just (EApp "bytes-set" [b, ELit (LitInt i), ELit (LitInt v)])
+      Right (EApp "bytes-set" [b, ELit (LitInt i), ELit (LitInt v)])
 -- BYTES-UNSIZED-1 (step 3, S4): on the canonical value 'bytesValTag' (both
 -- byte types), the three operations run the runtime's ByteString instance.
 -- The pre is decided here first, so a failed one discards (Nothing) and the
 -- runtime's error is never raised in the checker.
-evalBuiltinApp _ _ _ "bytes-set" [b, ELit (LitInt i), ELit (LitInt v)]
+evalBuiltinApp _ _ _ _ _ "bytes-set" [b, ELit (LitInt i), ELit (LitInt v)]
   | Just bs <- bytesFlat b, i >= 0, i < toInteger (BS.length bs), v >= 0, v <= 255 =
-      Just (bytesValE (RP.bytes_set bs i v))
-evalBuiltinApp _ _ _ "bytes-set" _                  = Nothing
-evalBuiltinApp _ _ _ "bytes-length" [b]
-  | Just bs <- bytesFlat b = Just (ELit (LitInt (toInteger (RP.bytes_length bs))))
-evalBuiltinApp _ _ _ "bytes-length" [b]             = ELit . LitInt <$> bytesChainLen b
-evalBuiltinApp _ _ _ "bytes-get" [b, ELit (LitInt i)]
+      Right (bytesValE (RP.bytes_set bs i v))
+evalBuiltinApp _ _ _ _ _ "bytes-set" _                  = Left Stuck
+evalBuiltinApp _ _ _ _ _ "bytes-length" [b]
+  | Just bs <- bytesFlat b = Right (ELit (LitInt (toInteger (RP.bytes_length bs))))
+evalBuiltinApp _ _ _ _ _ "bytes-length" [b]             = orStuck (ELit . LitInt <$> bytesChainLen b)
+evalBuiltinApp _ _ _ _ _ "bytes-get" [b, ELit (LitInt i)]
   | Just bs <- bytesFlat b =
-      if i >= 0 && i < toInteger (BS.length bs) then Just (ELit (LitInt (RP.bytes_get bs i))) else Nothing
-evalBuiltinApp _ _ _ "bytes-get" [b, ELit (LitInt i)] = bytesChainGet b i
+      if i >= 0 && i < toInteger (BS.length bs) then Right (ELit (LitInt (RP.bytes_get bs i))) else Left Stuck
+evalBuiltinApp _ _ _ _ _ "bytes-get" [b, ELit (LitInt i)] = orStuck (bytesChainGet b i)
 -- BYTES-UNSIZED-1 (step 3, S4): the nine new operations, each answered by its
 -- 'LLMLL.RuntimePure' body (PBT-EVAL-PARITY-1). A partial one (bytes-make,
 -- bytes-slice) decides its pre first and discards on failure, as bytes-get
 -- does. bytes-make and bytes-widen of a length past 'rangeCap' discard, as
 -- 'range' does, so the value is never built in the checker's memory. A
 -- Result's Error carries the int offset the runtime gives.
-evalBuiltinApp _ _ _ "bytes#" [xs]
-  | Just _ <- bytesFlat (EApp bytesValTag [xs]) = Just (EApp bytesValTag [xs])
-evalBuiltinApp _ _ _ "bytes-make" [ELit (LitInt n), ELit (LitInt v)]
-  | n >= 0, n <= rangeCap, v >= 0, v <= 255 = Just (bytesValE (RP.bytes_make n v))
+evalBuiltinApp _ _ _ _ _ "bytes#" [xs]
+  | Just _ <- bytesFlat (EApp bytesValTag [xs]) = Right (EApp bytesValTag [xs])
+evalBuiltinApp _ _ _ _ _ "bytes-make" [ELit (LitInt n), ELit (LitInt v)]
+  | n >= 0, n <= rangeCap, v >= 0, v <= 255 = Right (bytesValE (RP.bytes_make n v))
 -- BYTES-TABULATE-1: each byte is the generator's value at its index, by the
 -- evaluator's own user-call step, then the runtime body builds the value. A
 -- length past 'rangeCap', a reduction that fails or a value outside 0..255
 -- discards the sample (the built program stops there).
-evalBuiltinApp cs fe fuel "bytes-tabulate" (ELit (LitInt n) : EVar g : aVs)
+evalBuiltinApp md _  cs fe fuel "bytes-tabulate" (ELit (LitInt n) : EVar g : aVs)
   | n >= 0, n <= rangeCap
   , Just (ps, body) <- Map.lookup g fe
   , length ps == length aVs + 1 = do
-      vs <- mapM (\i -> evalC cs fe (fuel - 1) (Map.fromList (zip ps (aVs ++ [ELit (LitInt i)]))) body)
+      vs <- mapM (\i -> evalC md (InFn g) cs fe (fuel - 1) (Map.fromList (zip ps (aVs ++ [ELit (LitInt i)]))) body)
                  [0 .. n - 1]
-      ws <- mapM tabByte vs
+      ws <- orStuck (mapM tabByte vs)
       let m = Map.fromList (zip [0 ..] ws)
       pure (bytesValE (RP.bytes_tabulate n (m Map.!)))
   where
     tabByte (ELit (LitInt v)) | v >= 0, v <= 255 = Just v
     tabByte _                                    = Nothing
-evalBuiltinApp _ _ _ "bytes-slice" [b, ELit (LitInt s), ELit (LitInt e)] = do
-  bs <- bytesFlat b
+evalBuiltinApp _ _ _ _ _ "bytes-slice" [b, ELit (LitInt s), ELit (LitInt e)] = do
+  bs <- orStuck (bytesFlat b)
   if s >= 0 && s <= e && e <= toInteger (BS.length bs)
-    then Just (bytesValE (RP.bytes_slice bs s e))
-    else Nothing
-evalBuiltinApp _ _ _ "bytes-concat" [a, b] =
+    then Right (bytesValE (RP.bytes_slice bs s e))
+    else Left Stuck
+evalBuiltinApp _ _ _ _ _ "bytes-concat" [a, b] = orStuck $
   bytesValE <$> (RP.bytes_concat <$> bytesFlat a <*> bytesFlat b)
-evalBuiltinApp _ _ _ "bytes-concat-many" [xs] =
+evalBuiltinApp _ _ _ _ _ "bytes-concat-many" [xs] = orStuck $
   bytesValE . RP.bytes_concat_many <$> (mapM bytesFlat =<< consToList xs)
-evalBuiltinApp _ _ _ "bytes-to-list" [b] =
+evalBuiltinApp _ _ _ _ _ "bytes-to-list" [b] = orStuck $
   listE . map (ELit . LitInt) . RP.bytes_to_list <$> bytesFlat b
-evalBuiltinApp _ _ _ "bytes-widen" [b] = bytesValE . RP.bytes_widen <$> bytesWords b
-evalBuiltinApp _ _ _ "bytes-from-list" [xs] = do
+evalBuiltinApp _ _ _ _ _ "bytes-widen" [b] = orStuck $ bytesValE . RP.bytes_widen <$> bytesWords b
+evalBuiltinApp _ _ _ _ _ "bytes-from-list" [xs] = orStuck $ do
   vs <- mapM intLit =<< consToList xs
   pure $ case RP.bytes_from_list vs of
     Left k   -> EApp "Error" [ELit (LitInt k)]
     Right bs -> EApp "Success" [bytesValE bs]
-evalBuiltinApp _ _ _ "bytes-from-string" [s] = bytesValE . RP.bytes_from_string <$> strV s
-evalBuiltinApp _ _ _ "bytes-to-string" [b] = do
+evalBuiltinApp _ _ _ _ _ "bytes-from-string" [s] = orStuck $ bytesValE . RP.bytes_from_string <$> strV s
+evalBuiltinApp _ _ _ _ _ "bytes-to-string" [b] = orStuck $ do
   bs <- bytesFlat b
   pure $ case RP.bytes_to_string bs of
     Left k  -> EApp "Error" [ELit (LitInt k)]
@@ -859,81 +899,81 @@ evalBuiltinApp _ _ _ "bytes-to-string" [b] = do
 -- exactly as the Class A shims in 'CodegenHs.emitApp' narrow it, an
 -- 'Either' becomes the Success / Error tags 'matchPattern' reads, and a list
 -- is the cons/nil chain. A non-literal argument does not reduce (Nothing).
-evalBuiltinApp _ _ _ "mod" [ELit (LitInt a), ELit (LitInt b)]
-  | b /= 0 = Just (ELit (LitInt (a `mod` b)))
-evalBuiltinApp _ _ _ "abs" [ELit (LitInt a)] = Just (ELit (LitInt (RP.llmll_abs a)))
-evalBuiltinApp _ _ _ "min" [ELit (LitInt a), ELit (LitInt b)] = Just (ELit (LitInt (RP.llmll_min a b)))
-evalBuiltinApp _ _ _ "max" [ELit (LitInt a), ELit (LitInt b)] = Just (ELit (LitInt (RP.llmll_max a b)))
-evalBuiltinApp _ _ _ "string-concat" [a, b] =
+evalBuiltinApp _ _ _ _ _ "mod" [ELit (LitInt a), ELit (LitInt b)]
+  | b /= 0 = Right (ELit (LitInt (a `mod` b)))
+evalBuiltinApp _ _ _ _ _ "abs" [ELit (LitInt a)] = Right (ELit (LitInt (RP.llmll_abs a)))
+evalBuiltinApp _ _ _ _ _ "min" [ELit (LitInt a), ELit (LitInt b)] = Right (ELit (LitInt (RP.llmll_min a b)))
+evalBuiltinApp _ _ _ _ _ "max" [ELit (LitInt a), ELit (LitInt b)] = Right (ELit (LitInt (RP.llmll_max a b)))
+evalBuiltinApp _ _ _ _ _ "string-concat" [a, b] = orStuck $
   strE <$> (RP.string_concat <$> strV a <*> strV b)
-evalBuiltinApp _ _ _ "string-contains" [h, n] =
+evalBuiltinApp _ _ _ _ _ "string-contains" [h, n] = orStuck $
   boolE <$> (RP.string_contains <$> strV h <*> strV n)
-evalBuiltinApp _ _ _ "string-slice" [s, f, t] =
+evalBuiltinApp _ _ _ _ _ "string-slice" [s, f, t] = orStuck $
   strE <$> (RP.string_slice <$> strV s <*> intIx f <*> intIx t)
-evalBuiltinApp _ _ _ "string-char-at" [s, i] =
+evalBuiltinApp _ _ _ _ _ "string-char-at" [s, i] = orStuck $
   strE <$> (RP.string_char_at <$> strV s <*> intIx i)
 -- CHAR-CODE-1 / BITWISE-1. The runtime raises on a failed pre, so the sample
 -- discards there (Nothing), as 'bytes-get' does ("Precondition-guarded samples",
 -- LLMLL.md §5.1). A large left shift discards too, as 'range' does past
 -- 'rangeCap': the value would be built in the checker's own memory.
-evalBuiltinApp _ _ _ "string-code-at" [s, ELit (LitInt i)] = do
-  sv <- strV s
+evalBuiltinApp _ _ _ _ _ "string-code-at" [s, ELit (LitInt i)] = do
+  sv <- orStuck (strV s)
   case RP.string_char_at sv i of
-    "" -> Nothing
-    _  -> Just (ELit (LitInt (RP.string_code_at sv i)))
-evalBuiltinApp _ _ _ "string-from-code" [ELit (LitInt c)]
-  | c >= 0, c <= 1114111, c < 55296 || c > 57343 = Just (strE (RP.string_from_code c))
-evalBuiltinApp _ _ _ "bit-and" [ELit (LitInt a), ELit (LitInt b)]
-  | a >= 0, b >= 0 = Just (ELit (LitInt (RP.bit_and a b)))
-evalBuiltinApp _ _ _ "bit-or" [ELit (LitInt a), ELit (LitInt b)]
-  | a >= 0, b >= 0 = Just (ELit (LitInt (RP.bit_or a b)))
-evalBuiltinApp _ _ _ "bit-xor" [ELit (LitInt a), ELit (LitInt b)]
-  | a >= 0, b >= 0 = Just (ELit (LitInt (RP.bit_xor a b)))
-evalBuiltinApp _ _ _ "bit-shl" [ELit (LitInt a), ELit (LitInt k)]
-  | a >= 0, k >= 0, k <= rangeCap = Just (ELit (LitInt (RP.bit_shl a k)))
-evalBuiltinApp _ _ _ "bit-shr" [ELit (LitInt a), ELit (LitInt k)]
-  | a >= 0, k >= 0 = Just (ELit (LitInt (RP.bit_shr a k)))
-evalBuiltinApp _ _ _ "string-split" [sep, s] =
+    "" -> Left Stuck
+    _  -> Right (ELit (LitInt (RP.string_code_at sv i)))
+evalBuiltinApp _ _ _ _ _ "string-from-code" [ELit (LitInt c)]
+  | c >= 0, c <= 1114111, c < 55296 || c > 57343 = Right (strE (RP.string_from_code c))
+evalBuiltinApp _ _ _ _ _ "bit-and" [ELit (LitInt a), ELit (LitInt b)]
+  | a >= 0, b >= 0 = Right (ELit (LitInt (RP.bit_and a b)))
+evalBuiltinApp _ _ _ _ _ "bit-or" [ELit (LitInt a), ELit (LitInt b)]
+  | a >= 0, b >= 0 = Right (ELit (LitInt (RP.bit_or a b)))
+evalBuiltinApp _ _ _ _ _ "bit-xor" [ELit (LitInt a), ELit (LitInt b)]
+  | a >= 0, b >= 0 = Right (ELit (LitInt (RP.bit_xor a b)))
+evalBuiltinApp _ _ _ _ _ "bit-shl" [ELit (LitInt a), ELit (LitInt k)]
+  | a >= 0, k >= 0, k <= rangeCap = Right (ELit (LitInt (RP.bit_shl a k)))
+evalBuiltinApp _ _ _ _ _ "bit-shr" [ELit (LitInt a), ELit (LitInt k)]
+  | a >= 0, k >= 0 = Right (ELit (LitInt (RP.bit_shr a k)))
+evalBuiltinApp _ _ _ _ _ "string-split" [sep, s] = orStuck $
   strListE <$> (RP.string_split <$> strV sep <*> strV s)
-evalBuiltinApp _ _ _ "string-trim"    [s] = strE . RP.string_trim    <$> strV s
-evalBuiltinApp _ _ _ "string-lower"   [s] = strE . RP.string_lower   <$> strV s
-evalBuiltinApp _ _ _ "string-upper"   [s] = strE . RP.string_upper   <$> strV s
-evalBuiltinApp _ _ _ "path-normalize" [s] = strE . RP.path_normalize <$> strV s
+evalBuiltinApp _ _ _ _ _ "string-trim"    [s] = orStuck $ strE . RP.string_trim    <$> strV s
+evalBuiltinApp _ _ _ _ _ "string-lower"   [s] = orStuck $ strE . RP.string_lower   <$> strV s
+evalBuiltinApp _ _ _ _ _ "string-upper"   [s] = orStuck $ strE . RP.string_upper   <$> strV s
+evalBuiltinApp _ _ _ _ _ "path-normalize" [s] = orStuck $ strE . RP.path_normalize <$> strV s
 -- STR-ORDER-1.
-evalBuiltinApp _ _ _ "string-compare" [a, b] =
+evalBuiltinApp _ _ _ _ _ "string-compare" [a, b] = orStuck $
   ELit . LitInt <$> (RP.string_compare <$> strV a <*> strV b)
 -- GENERIC-COMPARE-1. The runtime's llmll_compare over 'OrdK', whose derived
 -- Ord is the generated program's Ord at each type in O (see LIST-SORT-1
 -- below). An operand outside O, or not yet a value, does not reduce.
-evalBuiltinApp _ _ _ "compare" [a, b] = do
+evalBuiltinApp _ _ _ _ _ "compare" [a, b] = orStuck $ do
   ka <- ordKeyOf a
   kb <- ordKeyOf b
   pure (ELit (LitInt (RP.llmll_compare ka kb)))
-evalBuiltinApp _ _ _ "string-to-int" [s] =
+evalBuiltinApp _ _ _ _ _ "string-to-int" [s] = orStuck $
   eitherE (ELit . LitInt) . RP.string_to_int <$> strV s
-evalBuiltinApp _ _ _ "regex-match" [p, s] =
+evalBuiltinApp _ _ _ _ _ "regex-match" [p, s] = orStuck $
   boolE <$> (RP.regex_match <$> strV p <*> strV s)
-evalBuiltinApp _ _ _ "regex-find" [p, s] =
+evalBuiltinApp _ _ _ _ _ "regex-find" [p, s] = orStuck $
   strListE <$> (RP.regex_find <$> strV p <*> strV s)
-evalBuiltinApp _ _ _ "regex-find-all" [p, s] =
+evalBuiltinApp _ _ _ _ _ "regex-find-all" [p, s] = orStuck $
   listE . map strListE <$> (RP.regex_find_all <$> strV p <*> strV s)
-evalBuiltinApp _ _ _ "regex-replace-all" [p, s, r] =
+evalBuiltinApp _ _ _ _ _ "regex-replace-all" [p, s, r] = orStuck $
   strE <$> (RP.regex_replace_all <$> strV p <*> strV s <*> strV r)
-evalBuiltinApp _ _ _ "regex-spans" [p, s] =
+evalBuiltinApp _ _ _ _ _ "regex-spans" [p, s] = orStuck $
   listE . map (\(a, b) -> EPair (ELit (LitInt a)) (ELit (LitInt b)))
     <$> (RP.regex_spans <$> strV p <*> strV s)
 -- 'range' is capped: a property such as (range 0 (* x 1000000)) would build a
 -- chain of millions of cells. Past 'rangeCap' the sample discards.
-evalBuiltinApp _ _ _ "range" [ELit (LitInt a), ELit (LitInt b)]
-  | b - a <= rangeCap = Just (listE (map (ELit . LitInt) (RP.range a b)))
-evalBuiltinApp _ _ _ "list-nth" [xs, i] = do
+evalBuiltinApp _ _ _ _ _ "range" [ELit (LitInt a), ELit (LitInt b)]
+  | b - a <= rangeCap = Right (listE (map (ELit . LitInt) (RP.range a b)))
+evalBuiltinApp _ _ _ _ _ "list-nth" [xs, i] = orStuck $ do
   elts <- consToList xs
   ix   <- intIx i
   pure (eitherE id (RP.list_nth elts ix))
 -- 'list_contains' is 'flip elem' over the runtime's derived Eq; here Eq is
 -- 'valueEq', which declines (Nothing) where the Expr encoding is not
 -- canonical (map / bytes chains, lambdas).
-evalBuiltinApp _ _ _ "list-contains" [xs, x] = do
+evalBuiltinApp _ _ _ _ _ "list-contains" [xs, x] = orStuck $ do
   elts <- consToList xs
   hits <- mapM (valueEq x) elts
   pure (boolE (or hits))
@@ -942,25 +982,25 @@ evalBuiltinApp _ _ _ "list-contains" [xs, x] = do
 -- program's list_sort uses. An element outside O (or not yet a value) does
 -- not reduce. list-sort-by applies the key lambda once per element, under
 -- mapCons' fuel discipline, and sorts with the runtime's stable sortOn.
-evalBuiltinApp _ _ _ "list-sort" [xs] = do
+evalBuiltinApp _ _ _ _ _ "list-sort" [xs] = orStuck $ do
   ks <- mapM ordKeyOf =<< consToList xs
   pure (listE (map fromOrdK (RP.list_sort ks)))
-evalBuiltinApp cs fe fuel "list-sort-by" [xs, fn] = do
-  elts <- consToList xs
-  keys <- consToList =<< mapCons cs fe fuel xs fn
-  ks   <- mapM ordKeyOf keys
+evalBuiltinApp md fr cs fe fuel "list-sort-by" [xs, fn] = do
+  elts <- orStuck (consToList xs)
+  keys <- orStuck . consToList =<< mapCons md fr cs fe fuel xs fn
+  ks   <- orStuck (mapM ordKeyOf keys)
   pure (listE (map snd (RP.list_sort_by (zip ks elts) fst)))
-evalBuiltinApp _ _ _ "list-reverse" [xs] = listE . RP.list_reverse <$> consToList xs
+evalBuiltinApp _ _ _ _ _ "list-reverse" [xs] = orStuck $ listE . RP.list_reverse <$> consToList xs
 -- MAP-ITER-1. The store-chain is made canonical (one entry per key, last
 -- writer wins) as a Data.Map keyed by 'OrdK', and the runtime's map_keys /
 -- map_entries list it. So two maps built in different orders list alike, the
 -- extensionality that map = has and that 'valueEq' cannot see on a chain.
-evalBuiltinApp _ _ _ "map-keys" [m] =
+evalBuiltinApp _ _ _ _ _ "map-keys" [m] = orStuck $
   listE . map fromOrdK . RP.map_keys <$> mapChainToMap m
-evalBuiltinApp _ _ _ "map-entries" [m] =
+evalBuiltinApp _ _ _ _ _ "map-entries" [m] = orStuck $
   listE . map snd . RP.map_entries <$> mapChainToMap m
 
-evalBuiltinApp _ _ _ _ _ = Nothing
+evalBuiltinApp _ _ _ _ _ _ _ = Left Stuck
 
 -- | PBT-EVAL-PARITY-1: every builtin name 'evalBuiltinApp' and 'evalOp' reduce.
 -- The coverage gate in Spec.hs subtracts this set from 'builtinEnv' and
@@ -1186,37 +1226,37 @@ consAppendElt (EApp "cons" [hd, tl]) elt = do
 consAppendElt _ _ = Nothing
 
 -- | Fold over a cons-chain: list-fold xs acc (fn [acc, x] body) → final acc.
-foldCons :: Set Name -> FuncEnv -> Int -> Expr -> Expr -> Expr -> Maybe Expr
-foldCons _  _  _    (EApp "nil"  []) acc _  = Just acc
-foldCons cs fe fuel (EApp "cons" [hd, tl]) acc fn = do
-  acc' <- applyLambda cs fe (fuel - 1) fn [acc, hd]
-  foldCons cs fe (fuel - 1) tl acc' fn
-foldCons _ _ _ _ _ _ = Nothing
+foldCons :: EvalMode -> Frame -> Set Name -> FuncEnv -> Int -> Expr -> Expr -> Expr -> Either Halt Expr
+foldCons _  _  _  _  _    (EApp "nil"  []) acc _  = Right acc
+foldCons md fr cs fe fuel (EApp "cons" [hd, tl]) acc fn = do
+  acc' <- applyLambda md fr cs fe (fuel - 1) fn [acc, hd]
+  foldCons md fr cs fe (fuel - 1) tl acc' fn
+foldCons _ _ _ _ _ _ _ _ = Left Stuck
 
 -- | Map over a cons-chain: list-map xs (fn [x] body) → cons-chain of body
 -- results, preserving order.
-mapCons :: Set Name -> FuncEnv -> Int -> Expr -> Expr -> Maybe Expr
-mapCons _  _  _    (EApp "nil"  []) _  = Just (EApp "nil" [])
-mapCons cs fe fuel (EApp "cons" [hd, tl]) fn = do
-  hd' <- applyLambda cs fe (fuel - 1) fn [hd]
-  tl' <- mapCons cs fe (fuel - 1) tl fn
+mapCons :: EvalMode -> Frame -> Set Name -> FuncEnv -> Int -> Expr -> Expr -> Either Halt Expr
+mapCons _  _  _  _  _    (EApp "nil"  []) _  = Right (EApp "nil" [])
+mapCons md fr cs fe fuel (EApp "cons" [hd, tl]) fn = do
+  hd' <- applyLambda md fr cs fe (fuel - 1) fn [hd]
+  tl' <- mapCons md fr cs fe (fuel - 1) tl fn
   pure (EApp "cons" [hd', tl'])
-mapCons _ _ _ _ _ = Nothing
+mapCons _ _ _ _ _ _ _ = Left Stuck
 
 -- | Filter a cons-chain by a predicate lambda: list-filter xs (fn [x] body) →
 -- cons-chain of elements for which body reduces to True. Returns Nothing on
 -- unresolved structure or if the predicate fails to reduce to a Bool literal
 -- (conservative: property body discards). Fuel discipline mirrors mapCons.
-filterCons :: Set Name -> FuncEnv -> Int -> Expr -> Expr -> Maybe Expr
-filterCons _  _  _    (EApp "nil"  []) _  = Just (EApp "nil" [])
-filterCons cs fe fuel (EApp "cons" [hd, tl]) fn = do
-  predVal <- applyLambda cs fe (fuel - 1) fn [hd]
-  tl'     <- filterCons cs fe (fuel - 1) tl fn
+filterCons :: EvalMode -> Frame -> Set Name -> FuncEnv -> Int -> Expr -> Expr -> Either Halt Expr
+filterCons _  _  _  _  _    (EApp "nil"  []) _  = Right (EApp "nil" [])
+filterCons md fr cs fe fuel (EApp "cons" [hd, tl]) fn = do
+  predVal <- applyLambda md fr cs fe (fuel - 1) fn [hd]
+  tl'     <- filterCons md fr cs fe (fuel - 1) tl fn
   case predVal of
     ELit (LitBool True)  -> pure (EApp "cons" [hd, tl'])
     ELit (LitBool False) -> pure tl'
-    _                    -> Nothing
-filterCons _ _ _ _ _ = Nothing
+    _                    -> Left Stuck
+filterCons _ _ _ _ _ _ _ = Left Stuck
 
 -- | Concatenate a fully-evaluated cons-chain of LitString literals. Returns
 -- Nothing on unresolved structure or non-string elements; the property body
@@ -1287,25 +1327,25 @@ substValues m0 = go m0
 
 -- | Apply a lambda to argument values via beta reduction. Fuel-decremented
 -- per call so recursive use under higher-order builtins terminates.
-applyLambda :: Set Name -> FuncEnv -> Int -> Expr -> [Expr] -> Maybe Expr
-applyLambda cs fe fuel (ELambda params body) args
+applyLambda :: EvalMode -> Frame -> Set Name -> FuncEnv -> Int -> Expr -> [Expr] -> Either Halt Expr
+applyLambda md fr cs fe fuel (ELambda params body) args
   | length params == length args =
       let paramEnv = Map.fromList (zip (map fst params) args)
-      in evalC cs fe fuel paramEnv body
-  | otherwise = Nothing
-applyLambda _ _ _ _ _ = Nothing
+      in evalC md fr cs fe fuel paramEnv body
+  | otherwise = Left Stuck
+applyLambda _ _ _ _ _ _ _ = Left Stuck
 
 -- ---------------------------------------------------------------------------
 -- Pattern Matching
 -- ---------------------------------------------------------------------------
 
 -- | Try to match a scrutinee value against a list of arms.
-matchArms :: Set Name -> FuncEnv -> Int -> Map Name Expr -> Expr -> [(Pattern, Expr)] -> Maybe Expr
-matchArms _  _  _    _   _ [] = Nothing
-matchArms cs fe fuel env scrVal ((pat, body):rest) =
+matchArms :: EvalMode -> Frame -> Set Name -> FuncEnv -> Int -> Map Name Expr -> Expr -> [(Pattern, Expr)] -> Either Halt Expr
+matchArms _  _  _  _  _    _   _ [] = Left Stuck
+matchArms md fr cs fe fuel env scrVal ((pat, body):rest) =
   case matchPattern scrVal pat of
-    Just bindings -> evalC cs fe fuel (Map.union bindings env) body
-    Nothing       -> matchArms cs fe fuel env scrVal rest
+    Just bindings -> evalC md fr cs fe fuel (Map.union bindings env) body
+    Nothing       -> matchArms md fr cs fe fuel env scrVal rest
 
 -- | Try to match a value against a pattern, returning bindings on success.
 matchPattern :: Expr -> Pattern -> Maybe (Map Name Expr)

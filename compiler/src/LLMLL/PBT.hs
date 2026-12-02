@@ -69,7 +69,7 @@ import Data.IORef (IORef, newIORef, modifyIORef', readIORef)
 import qualified Crypto.Hash.SHA256 as SHA256
 
 import LLMLL.Syntax
-import LLMLL.Contracts (evalExprStaticWithCtors, FuncEnv, buildFuncEnv, maxFuel, modeledBuiltins, builtinCtorNames, bytesValE, bytesFlat)
+import LLMLL.Contracts (evalExprPBT, FuncEnv, buildFuncEnv, maxFuel, modeledBuiltins, builtinCtorNames, bytesValE, bytesFlat)
 import Data.Word (Word8)
 import LLMLL.Ffi (FfiEntry(..), ffiEntriesOf, camelName)
 import LLMLL.BuildScope (stripModuleQualifiers, longestModulePrefix)
@@ -401,9 +401,9 @@ runPropertyWith mSeed ctors ffi funcEnv aliasEnv prop = do
 -- Returns Just True/False for concrete results, Nothing for non-evaluable.
 evalPropertyBodyWith :: Set Name -> FuncEnv -> Map Name Expr -> Expr -> Maybe Bool
 evalPropertyBodyWith ctors funcEnv env body =
-  case evalExprStaticWithCtors ctors funcEnv maxFuel env body of
-    Just (ELit (LitBool b)) -> Just b
-    _                       -> Nothing
+  case evalExprPBT ctors funcEnv maxFuel env body of
+    Right (ELit (LitBool b)) -> Just b
+    _                        -> Nothing
 
 -- ---------------------------------------------------------------------------
 -- Sample Generation (PBT-GEN-NEG-1)
@@ -732,9 +732,9 @@ runQC seed preSamples ctors funcEnv body = do
   -- safe and correct.
   bodyDiscardCount <- newIORef (0 :: Int)
   let prop :: Map Name Expr -> QC.Property
-      prop env = case evalExprStaticWithCtors ctors funcEnv maxFuel env body of
-        Just (ELit (LitBool b)) -> QC.property b
-        _                       -> QC.ioProperty $ do
+      prop env = case evalExprPBT ctors funcEnv maxFuel env body of
+        Right (ELit (LitBool b)) -> QC.property b
+        _                        -> QC.ioProperty $ do
                                       modifyIORef' bodyDiscardCount (+1)
                                       pure (QC.discard :: QC.Property)
 
