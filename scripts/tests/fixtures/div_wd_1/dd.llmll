@@ -1,0 +1,3 @@
+(module dd
+  (export h)
+  (def h [x: int y: int] -> int (post (and (= result 300) (<= (/ 1 (- (- 0 1) y)) 0))) 300))

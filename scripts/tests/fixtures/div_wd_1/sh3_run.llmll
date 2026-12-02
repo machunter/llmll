@@ -1,0 +1,5 @@
+;; Run-time replay for sh3.k (finding C1): k 1 returns 0, not 99.
+(import sh3)
+(check "k 1 is 99"
+  (for-all [n: int]
+    (= (sh3.k 1) 99)))

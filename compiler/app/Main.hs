@@ -90,7 +90,7 @@ import LLMLL.Replay (parseEventLog, EventLogEntry(..), runReplay, ReplayResult(.
 import LLMLL.LeanTranslate (translateObligation, TranslateResult(..))
 import LLMLL.MCPClient (MCPResult(..), callLeanstral, proveWithLeanstral, sanitizeProof, defaultMCPConfig, MCPConfig(..))
 import LLMLL.ProofCache (loadProofCache, saveProofCache, lookupProof, insertProof, ProofEntry(..), computeObligationHash, upgradeLeanstralPosts, liveObligationHashes)
-import LLMLL.ProgramGraph (qualifiedCallGraph, undischargedCycleMembers, cachedDischargedFns, withImportDischarge, importUnprovedFns, callerClosure)
+import LLMLL.ProgramGraph (qualifiedCallGraph, undischargedCycleMembers, cachedDischargedFns, withImportDischarge, importUnprovedFns, importProvedFns, callerClosure)
 import LLMLL.TrustReport (downgradeStaleVerifiedSidecarIn, carryForwardTested, markBodyFallback, markBuiltinAxioms, markInheritedAxioms, markGroundFacts, buildTrustReport, buildTrustReportWithCDP, formatTrustReport, formatTrustReportJson, formatTrustReportWith, formatTrustReportJsonWith, TrustReport(..), TrustEntry(..), CallerObligation(..), markRefuted, markMeasureNotDecreasing, markIllDefined, markDescentDischarged, markTerminationAssumed, sidecarDischargedSet, uncheckedCallPres, refutedClosure, downgradeContradictedTiers, callerObligationJson, injectOpenedAliases, entryHeadlineLevel)
 import LLMLL.ProofArtifact
 import qualified Crypto.Hash.SHA256 as PASHA
@@ -1461,7 +1461,8 @@ doVerify json gm fp mFqOut lsOpts trustReportArg weaknessCheckArg obligations sp
                 , veNested        = nfs })
             exitWith code
       -- 2. Emit .fq constraints + build ConstraintTable (v0.8.0: body VCs enabled)
-      let emitOpts = defaultEmitOptions { emitBodyVCs = True }
+      -- DIV-POST-WD-EVIDENCE-1: the imports whose post is proved give d >= 1.
+      let emitOpts = defaultEmitOptions { emitBodyVCs = True, emitProvedCallees = importProvedFns _cache }
       -- ABSTRACTION-VERDICT-1: 'emitR0' is the emitter's own result. After the
       -- solver ran, 'emitR' (below) is the same result with each function the
       -- abstraction rule reclassified moved to the fallback lists; everything
@@ -3835,7 +3836,9 @@ rerunRecheckForReplay json gm art rerunFQ = do
       let (_, rt0, sites) = typeCheckWithCacheRetSites gm cache emptyEnv srcStmts
           (stmts, _, copyRets) = specializeWithRet rt0 cache sites srcStmts
           retTypes = Map.union copyRets rt0
-      emitR <- emitFixpointWithCache defaultEmitOptions { emitBodyVCs = True } fp cache retTypes stmts
+      -- DIV-POST-WD-EVIDENCE-1: the same proved-callee set as the verify path,
+      -- so the recheck emits the stored VC byte for byte.
+      emitR <- emitFixpointWithCache defaultEmitOptions { emitBodyVCs = True, emitProvedCallees = importProvedFns cache } fp cache retTypes stmts
       if erFQText emitR /= paVc art
         then pure (RecheckNotRerun "the named source no longer emits the stored VC")
         else do

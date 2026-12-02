@@ -1,0 +1,7 @@
+;; An asserted (routed) callee whose post divides by a negative divisor.
+(module qa
+  (export f)
+  (def-shell f [x: int y: int] -> int
+    (pre (>= y 1))
+    (post (>= (/ x (- 0 y)) (- 0 1000000000)))
+    (+ (/ x (- 0 2)) 0)))

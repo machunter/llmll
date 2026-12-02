@@ -57,10 +57,10 @@ FORGED_SRC = """(module sq
 """
 
 FORGED = {
-    # The current stamp (DIV-VAR-1 step 5 moved it to "10"): a forged record
+    # The current stamp (DIV-POST-WD-EVIDENCE-1 moved it to "11"): a forged record
     # must be refused by the evidence checks, not merely discarded for an old
     # stamp.
-    "checker_soundness_version": "10",
+    "checker_soundness_version": "11",
     "sq3": {
         "post": {"display_level": {"level": "verified", "prover": "liquid-fixpoint"}},
         "pre": {"display_level": {"level": "asserted"}},

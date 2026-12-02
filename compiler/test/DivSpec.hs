@@ -9,7 +9,7 @@ import Test.Hspec
 
 import Control.Monad (forM, forM_)
 import Control.Monad.State.Strict (evalState)
-import Data.List (isPrefixOf, isSuffixOf, sort)
+import Data.List (isInfixOf, isPrefixOf, isSuffixOf, sort)
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
 import Data.Text (Text)
@@ -27,7 +27,8 @@ import LLMLL.FixpointEmit
   ( EmitResult(..), EmitOptions(..), FallbackCause(..), BodyVC(..), CallBinder(..)
   , emitFixpointWith, exprToPred, exprToPredWD, WDObl(..), PartialOp(..), partialPre, wdSiteText
   , refusedConstructs, bodyToPredFrom, aNormalizeBody, collectCallBinders, exactDivBuiltins
-  , sealedAxiomBuiltins, sigmaAutoPred, measureToPred, extractQualifiers, exprHasVarDiv, assumedPostWD )
+  , sealedAxiomBuiltins, sigmaAutoPred, measureToPred, extractQualifiers, exprHasVarDiv, assumedPostWD
+  , productPass, ProductPass(..), firstGroundDivisorBelow1 )
 import LLMLL.DiagnosticFQ (FQVerifyResult(..), ConstraintOrigin(..), isWdClause
   , fqResultToReportWD, emptyWdReportCtx, WdReportCtx(..), divisionObligationText)
 import LLMLL.Diagnostic (mkBodyFallbackProduct, ProductWhy(..), DiagnosticReport(..), Severity(..))
@@ -45,7 +46,7 @@ import LLMLL.ProductRecheck
 emitSrc :: Text -> IO EmitResult
 emitSrc src = case parseTopLevel GrammarCoreInversion "<div-var>" src of
   Left err    -> error ("parse failed: " <> show err)
-  Right stmts -> emitFixpointWith (EmitOptions True Nothing) "div-var.llmll" stmts
+  Right stmts -> emitFixpointWith (EmitOptions True Nothing Set.empty) "div-var.llmll" stmts
 
 constraintsOf :: EmitResult -> [FQConstraint]
 constraintsOf = fqConstraints . erFQFile
@@ -264,7 +265,7 @@ divSpec = describe "DIV-VAR-1 step 1b: the emitter, the gates and the recheck" $
       want <- TIO.readFile "test/fixtures/div_var_1/const.fq"
       er <- case parseTopLevel GrammarCoreInversion "const.llmll" src of
         Left e -> error (show e)
-        Right stmts -> emitFixpointWith (EmitOptions True Nothing) "const.llmll" stmts
+        Right stmts -> emitFixpointWith (EmitOptions True Nothing Set.empty) "const.llmll" stmts
       T.unpack (qualifiersToBraces (erFQText er)) `shouldBe` T.unpack want
     it "DV-E-11 no kept constraint holds a raw division, over the div_var_1 and mul_var_1 witnesses" $ do
       let dv = "../scripts/tests/fixtures/div_var_1/"
@@ -527,7 +528,7 @@ divStep2Spec = describe "DIV-VAR-1 step 2: messages, holes and other callers" $ 
       `shouldBe` "'f' was not proved: a product is in the failing constraint, and native z3 found no counterexample (abstraction:nonlinear:*). Its postcondition was assumed."
   it "DV-A-1 adversary F1: a callee post's division gives the caller d /= 0, not d >= 1" $ do
     let post = op "=" [v "result", op "/" [v "x", v "y"]]
-        cs   = maybe [] (\q -> PF.flatConjuncts [q]) (assumedPostWD post)
+        cs   = maybe [] (\q -> PF.flatConjuncts [q]) (assumedPostWD False post)
     cs `shouldSatisfy` (FQBinPred FQNeq (FQVar "y") (FQLit 0) `elem`)
     cs `shouldSatisfy` (FQBinPred FQGe (FQVar "y") (FQLit 1) `notElem`)
   it "DV-A-2 adversary F2/F3: a ground divisor of 0 or less is not a positive literal to hasVarDiv" $ do
@@ -547,9 +548,66 @@ divStep2Spec = describe "DIV-VAR-1 step 2: messages, holes and other callers" $ 
           FQNot r -> sub r
           FQImplies a b -> sub a ++ sub b
           _ -> []
-        atoms = maybe [] sub (assumedPostWD post)
+        atoms = maybe [] sub (assumedPostWD False post)
     atoms `shouldSatisfy` (FQBinPred FQNeq (FQVar "y") (FQLit 0) `elem`)
     atoms `shouldSatisfy` (FQBinPred FQGe (FQVar "y") (FQLit 1) `notElem`)
+  it "DW-1 DIV-POST-WD-EVIDENCE-1: a proved callee's post division gives d >= 1, an unproved one's d /= 0" $ do
+    let post = op "=" [v "result", op "/" [v "x", v "y"]]
+        cs b = maybe [] (\q -> PF.flatConjuncts [q]) (assumedPostWD b post)
+    cs True `shouldSatisfy` (FQBinPred FQGe (FQVar "y") (FQLit 1) `elem`)
+    cs True `shouldSatisfy` (FQBinPred FQNeq (FQVar "y") (FQLit 0) `notElem`)
+    cs False `shouldSatisfy` (FQBinPred FQNeq (FQVar "y") (FQLit 0) `elem`)
+    cs False `shouldSatisfy` (FQBinPred FQGe (FQVar "y") (FQLit 1) `notElem`)
+  forM_ [("call arm", 0 :: Int), ("bytes-tabulate arm", 1)] $ \(armLabel, armIx) ->
+   it ("DW-A3-1 adversary3 C1: a local function with a proved import's name gets no d >= 1 (" <> armLabel <> ")") $ do
+    -- The proved set holds qualified import names as bare text. A local
+    -- definition with the same text shadows the import in the ContractEnv, so
+    -- a set naming it must change nothing. The tabulate twin cannot be reached
+    -- end to end (a generator is a `def`, whose own wd-post would refute), so
+    -- it is checked here at the emitter.
+    --
+    -- AST-NAME-DOT-1 (plan amendment 2026-12-01): both parsers now refuse a
+    -- dotted binder, so the dotted local is built here as an AST. The source
+    -- spells it with the placeholder `cqZcq` / `tbZgb`, and 'dotted' renames
+    -- the definition and its uses. The emitter's subtraction stays as
+    -- belt-and-braces for an AST that reaches it by another road.
+    let emitWith pv stmts = emitFixpointWith (EmitOptions True Nothing pv) "dw-a3.llmll" stmts
+        parseOk src = case parseTopLevel GrammarCoreInversion "<dw-a3>" src of
+          Left err    -> error ("parse failed: " <> show err)
+          Right stmts -> stmts
+        callSrc = T.unlines
+          [ "(def-shell cqZcq [x: int y: int] -> int (pre (>= y 1)) (post (>= (/ x (- 0 y)) (- 0 1000000000))) (+ (/ x (- 0 2)) 0))"
+          , "(def-shell k [u: int] -> int (pre (>= u 1)) (post (= result 99)) (let [(r (cqZcq 0 u))] 0))" ]
+        tabSrc = T.unlines
+          [ "(def tbZgb [i: int] -> int (pre (>= i 0)) (post (and (>= result 0) (>= (mod 7 (- 256 result)) 0))) (mod i 200))"
+          , "(def tbl [n: int] -> bytes (pre (>= n 0)) (post (= (bytes-length result) n)) (bytes-tabulate n tbZgb))" ]
+        (src, placeholder, callee, caller) =
+          [(callSrc, "cqZcq", "cq.cq", "k"), (tabSrc, "tbZgb", "tb.gb", "tbl")] !! armIx
+        rn n = if n == placeholder then callee else n
+        rnE e = case e of
+          EVar n      -> EVar (rn n)
+          EApp f as   -> EApp (rn f) (map rnE as)
+          EOp o as    -> EOp o (map rnE as)
+          ELet bs b   -> ELet [ (p, t, rnE x) | (p, t, x) <- bs ] (rnE b)
+          EIf c t f   -> EIf (rnE c) (rnE t) (rnE f)
+          EMatch x as -> EMatch (rnE x) [ (p, rnE b) | (p, b) <- as ]
+          EPair a b   -> EPair (rnE a) (rnE b)
+          EAwait x    -> EAwait (rnE x)
+          ELambda ps b -> ELambda ps (rnE b)
+          other       -> other
+        dotted st = case st of
+          SDefShell n ps r c b d tps -> SDefShell (rn n) ps r c (rnE b) d tps
+          SDef n ps r c b            -> SDef (rn n) ps r c (rnE b)
+          other                      -> other
+        stmts = map dotted (parseOk src)
+    -- The rename took: the dotted name is defined and used, the placeholder gone.
+    length (filter (== T.unpack callee) (words (filter (`notElem` ("\"(),[]{}" :: String)) (show stmts))))
+      `shouldSatisfy` (>= 2)
+    show stmts `shouldNotSatisfy` isInfixOf (T.unpack placeholder)
+    base  <- emitWith Set.empty stmts
+    named <- emitWith (Set.singleton callee) stmts
+    caller `elem` erBodyFaithfulFns base `shouldBe` True
+    erFQText named `shouldBe` erFQText base
   it "DV-A-4 adversary2 (mutants H11, H12, H14): hasVarDiv sees a variable divisor under not, an application and an ite" $ do
     let dv = FQBinArith FQDiv (FQVar "x") (FQVar "y")
         d4 = FQBinArith FQDiv (FQVar "x") (FQLit 4)
@@ -559,3 +617,188 @@ divStep2Spec = describe "DIV-VAR-1 step 2: messages, holes and other callers" $ 
     PF.hasVarDiv (FQNot (FQBinPred FQLe d4 (FQLit 0))) `shouldBe` False
     PF.hasVarDiv (FQApp "bytesGet" [FQVar "b", d4]) `shouldBe` False
     PF.hasVarDiv (FQIte (FQBinPred FQGe d4 (FQLit 0)) d4 (FQLit 0)) `shouldBe` False
+
+  -- DIV-WD-REFUTE-LOST-1 (div-wd-plan.md step 2): a refused call-pre keeps a
+  -- refute-only copy whose goal is the conjunct prefix before the first
+  -- refused conjunct.
+  let negTwo   = FQBinArith FQSub (FQLit 0) (FQLit 2)
+      preFirst = FQBinPred FQGe negTwo (FQLit 1)
+      divConj  = FQBinPred FQGt (FQBinArith FQDiv (FQLit 7) negTwo) (FQLit 0)
+      con k lhs goal tag = FQConstraint k [] (FQReft "v" FQInt lhs) (FQReft "v" FQInt goal) ["g", tag]
+      goalOf k pp' = [ reftPred (conRhs c) | c <- ppConstraints pp', conId c == k ]
+  it "DW-2 a refused call-pre keeps a refute-only copy with the prefix -2 >= 1; a refused post keeps none" $ do
+    let cp   = con 1 FQTrue (FQAnd [preFirst, divConj]) "call-pre:vf.f"
+        post = con 2 FQTrue (FQAnd [preFirst, divConj]) "post"
+        pp'  = productPass (Set.singleton 1) (Set.fromList [1, 2]) Map.empty 100 [cp, post]
+    ppRefuteOnly pp' `shouldBe` [1]
+    goalOf 1 pp' `shouldBe` [preFirst]
+    goalOf 2 pp' `shouldBe` [FQAnd [preFirst, divConj]]
+    map (conId . fst) (ppRefused pp') `shouldBe` [1, 2]
+    [ c | (c, _) <- ppRefused pp', conId c == 1 ] `shouldBe` [cp]
+    firstGroundDivisorBelow1 cp `shouldBe` Just (-2)
+    firstGroundDivisorBelow1 (con 3 FQTrue preFirst "post") `shouldBe` Nothing
+  it "DW-3 with the division conjunct first the prefix is empty: no refute-only copy" $ do
+    let cp  = con 1 FQTrue (FQAnd [divConj, preFirst]) "call-pre:vf.f"
+        pp' = productPass (Set.singleton 1) (Set.singleton 1) Map.empty 100 [cp]
+    ppRefuteOnly pp' `shouldBe` []
+    goalOf 1 pp' `shouldBe` [FQAnd [divConj, preFirst]]
+    map (conId . fst) (ppRefused pp') `shouldBe` [1]
+  it "DW-4 a refused division in the hypotheses refuses the copy too: no refute-only copy" $ do
+    let hyp = FQBinPred FQGe (FQBinArith FQDiv (FQVar "x") negTwo) (FQLit 0)
+        cp  = con 1 hyp (FQAnd [preFirst, divConj]) "call-pre:vf.f"
+        pp' = productPass (Set.singleton 1) (Set.singleton 1) Map.empty 100 [cp]
+    ppRefuteOnly pp' `shouldBe` []
+    goalOf 1 pp' `shouldBe` [FQAnd [preFirst, divConj]]
+  it "DW-5 aoRefuted holds a fallback function only through a refute-only id; SAFE refutes nothing" $ do
+    er <- emitSrc $ T.unlines
+      [ "(module m (export f g)"
+      , "  (def f [x: int y: int] -> int (pre (and (>= y 1) (> (/ x y) 0))) (post (> result 0)) (/ x y))"
+      , "  (def g [u: int] -> int (post (> result 0)) (f 7 (- 0 2))))" ]
+    let ros = Set.toList (erRefuteOnlyIds er)
+    ros `shouldSatisfy` ((== 1) . length)
+    "g" `elem` erBodyFallback er `shouldBe` True
+    "g" `elem` erBodyFaithfulFns er `shouldBe` False
+    "g" `elem` erCallPreFns er `shouldBe` False
+    [ reftPred (conRhs c) | c <- constraintsOf er, conId c `elem` ros ] `shouldBe` [preFirst]
+    aoRefuted (applyAbstractionVerdict Set.empty er (FQUnsafe ros)) `shouldBe` Set.fromList ["g"]
+    -- the same UNSAFE id, not refute-only, leaves the fallback function alone
+    aoRefuted (applyAbstractionVerdict Set.empty er { erRefuteOnlyIds = Set.empty } (FQUnsafe ros))
+      `shouldBe` Set.empty
+    aoRefuted (applyAbstractionVerdict Set.empty er FQSafe) `shouldBe` Set.empty
+
+  -- Adversary round 1 on step 2 (ADV-1, ADV-2 and the surviving mutants F2,
+  -- A4, F7, F9).
+
+  -- ADV-1: a refute-only id that carries the abstraction mark (a
+  -- string-code-at result in its cone) refutes nothing, and the answer
+  -- becomes SAFE when it was the only failing id.
+  it "ADV-U1 an abstraction-marked refute-only id does not refute its function" $ do
+    er <- emitSrc $ T.unlines
+      [ "(module m (export f s1)"
+      , "  (def f [a: int x: int y: int] -> int (pre (and (>= a 1) (or (< y 1) (> (/ x y) 0)))) (post (> result 0)) 1)"
+      , "  (def-shell s1 [u: int] -> int (post (> result 0)) (let [(c (string-code-at \"A\" 0))] (f c 7 (- 0 2)))))" ]
+    let ros = Set.toList (erRefuteOnlyIds er)
+    ros `shouldSatisfy` ((== 1) . length)
+    Map.keys (erAbstracted er) `shouldSatisfy` (\ks -> all (`elem` ks) ros)
+    let ao = applyAbstractionVerdict Set.empty er (FQUnsafe ros)
+    aoRefuted ao `shouldBe` Set.empty
+    aoResult ao `shouldBe` FQSafe
+    -- the same id without the mark refutes
+    aoRefuted (applyAbstractionVerdict Set.empty er { erAbstracted = Map.empty } (FQUnsafe ros))
+      `shouldBe` Set.fromList ["s1"]
+
+  -- mutant F2: an id outside withOrigin gets no refute-only copy, even when
+  -- the call-pre set names it.
+  it "ADV-U2 productPass keeps no copy for an id without an origin" $ do
+    let negTwo = FQBinArith FQSub (FQLit 0) (FQLit 2)
+        pre1   = FQBinPred FQGe negTwo (FQLit 1)
+        divC   = FQBinPred FQGt (FQBinArith FQDiv (FQLit 7) negTwo) (FQLit 0)
+        cp     = FQConstraint 1 [] (FQReft "v" FQInt FQTrue) (FQReft "v" FQInt (FQAnd [pre1, divC])) ["g", "call-pre:vf.f"]
+        pp'    = productPass (Set.singleton 1) Set.empty Map.empty 100 [cp]
+    ppRefuteOnly pp' `shouldBe` []
+
+  -- mutant A4: a refute-only id whose clause is not TRUTH refutes nothing.
+  it "ADV-U3 a refute-only id outside the TRUTH partition does not refute" $ do
+    er <- emitSrc $ T.unlines
+      [ "(module m (export f g)"
+      , "  (def f [x: int y: int] -> int (pre (and (>= y 1) (> (/ x y) 0))) (post (> result 0)) (/ x y))"
+      , "  (def g [u: int] -> int (post (> result 0)) (f 7 (- 0 2))))" ]
+    let ros = Set.toList (erRefuteOnlyIds er)
+        er' = er { erConstraintTable = foldr (Map.adjust (\o -> o { coClause = "wd-pre" })) (erConstraintTable er) ros }
+    ros `shouldSatisfy` ((== 1) . length)
+    aoRefuted (applyAbstractionVerdict Set.empty er' (FQUnsafe ros)) `shouldBe` Set.empty
+
+  -- mutant F9: a function the name-collision guard routed keeps no
+  -- refute-only copy.
+  it "ADV-U4 a collision-routed function keeps no refute-only copy" $ do
+    er <- emitSrc $ T.unlines
+      [ "(module m (export f c1)"
+      , "  (def f [a: int x: int y: int] -> int (pre (and (>= a 1) (or (< y 1) (> (/ x y) 0)))) (post (> result 0)) 1)"
+      , "  (def-shell c1 [p-q: int p_q: int] -> int (pre (>= p_q 1)) (post (> result 0)) (f p_q 7 (- 0 2))))" ]
+    erRefuteOnlyIds er `shouldBe` Set.empty
+    "c1" `elem` erBodyFallback er `shouldBe` True
+
+  -- mutant F7 and ADV-2: a prefix of conjuncts true on their face keeps no
+  -- copy; liquid-fixpoint rejects a goal it simplifies to true ("RHS without
+  -- single conjunct") and the whole file stops.
+  it "ADV-U5 a prefix of true conjuncts keeps no refute-only copy" $ do
+    let negTwo = FQBinArith FQSub (FQLit 0) (FQLit 2)
+        divC   = FQBinPred FQGt (FQBinArith FQDiv (FQLit 7) negTwo) (FQLit 0)
+        cpWith g = FQConstraint 1 [] (FQReft "v" FQInt FQTrue) (FQReft "v" FQInt (FQAnd [g, divC])) ["g", "call-pre:vf.f"]
+        run g  = ppRefuteOnly (productPass (Set.singleton 1) (Set.singleton 1) Map.empty 100 [cpWith g])
+    run FQTrue `shouldBe` []
+    run (FQBinPred FQGe (FQLit 1) (FQLit 1)) `shouldBe` []
+    run (FQBinPred FQGe (FQVar "t") (FQVar "t")) `shouldBe` []
+    run (FQOr [FQBinPred FQLt negTwo (FQLit 1), FQVar "b"]) `shouldBe` []
+    -- a ground conjunct that is false is kept: it is the refutation
+    run (FQBinPred FQGe negTwo (FQLit 1)) `shouldBe` [1]
+    run (FQBinPred FQGe (FQVar "t") (FQLit 1)) `shouldBe` [1]
+
+  -- ADV-2 end to end: the call with a ground-true prefix emits no
+  -- refute-only copy, so the file's other constraints still reach the solver.
+  it "ADV-U6 a call whose prefix is ground-true emits no refute-only copy" $ do
+    er <- emitSrc $ T.unlines
+      [ "(module m (export f t1)"
+      , "  (def f [a: int x: int y: int] -> int (pre (and (>= a 1) (or (< y 1) (> (/ x y) 0)))) (post (> result 0)) 1)"
+      , "  (def-shell t1 [u: int] -> int (post (> result 0)) (f 1 7 (- 0 2))))" ]
+    erRefuteOnlyIds er `shouldBe` Set.empty
+
+  -- Adversary R3 (mutants S2, S3, S4): the `silent` filter of
+  -- applyAbstractionVerdict, one disjunct per mark. ADV-U1 pins only the
+  -- abstraction mark. The id is g's refute-only call-pre (unmarked in the
+  -- emitted result); each case adds one mark by hand.
+  it "ADV-R3-U1 a refute-only id with the callee-post-unassumed or an uncleared product mark refutes nothing; a cleared product mark refutes" $ do
+    er <- emitSrc $ T.unlines
+      [ "(module m (export f g)"
+      , "  (def f [x: int y: int] -> int (pre (and (>= y 1) (> (/ x y) 0))) (post (> result 0)) (/ x y))"
+      , "  (def g [u: int] -> int (post (> result 0)) (f 7 (- 0 2))))" ]
+    let ros = Set.toList (erRefuteOnlyIds er)
+    ros `shouldSatisfy` ((== 1) . length)
+    -- unmarked: refutes
+    aoRefuted (applyAbstractionVerdict Set.empty er (FQUnsafe ros)) `shouldBe` Set.fromList ["g"]
+    -- S2: the callee-post-unassumed mark
+    let erC = er { erPostUnassumed = Map.fromList [ (i, "pos-only") | i <- ros ] }
+        aoC = applyAbstractionVerdict Set.empty erC (FQUnsafe ros)
+    aoRefuted aoC `shouldBe` Set.empty
+    aoResult aoC `shouldBe` FQSafe
+    -- S3: the product mark, not cleared
+    let erP = er { erProductMarked = Set.fromList ros }
+        aoP = applyAbstractionVerdict Set.empty erP (FQUnsafe ros)
+    aoRefuted aoP `shouldBe` Set.empty
+    aoResult aoP `shouldBe` FQSafe
+    -- S4: the product mark, cleared by the native recheck: refutes
+    aoRefuted (applyAbstractionVerdict (Set.fromList ros) erP (FQUnsafe ros)) `shouldBe` Set.fromList ["g"]
+
+  -- Adversary R3 (mutants T6, T7, T8, CGT, CLT, CNE): the arms of
+  -- refutePrefix's `trivTrue` that ADV-U5 does not reach. A conjunct true on
+  -- its face is dropped; a ground conjunct that is false is kept (it is the
+  -- refutation). liquid-fixpoint 0.9.6.3.7 crashes ("RHS without single
+  -- conjunct") on a goal of `2 /= 1` as on `1 >= 1`.
+  it "ADV-R3-U2 trivTrue: not, nested and/or, implication and the strict and /= comparisons" $ do
+    let negTwo = FQBinArith FQSub (FQLit 0) (FQLit 2)
+        divC   = FQBinPred FQGt (FQBinArith FQDiv (FQLit 7) negTwo) (FQLit 0)
+        cpWith g = FQConstraint 1 [] (FQReft "v" FQInt FQTrue) (FQReft "v" FQInt (FQAnd [g, divC])) ["g", "call-pre:vf.f"]
+        run g  = ppRefuteOnly (productPass (Set.singleton 1) (Set.singleton 1) Map.empty 100 [cpWith g])
+    run (FQNot FQFalse) `shouldBe` []                                      -- T6
+    run (FQOr [FQAnd [FQTrue, FQTrue], FQVar "b"]) `shouldBe` []           -- T8
+    run (FQImplies (FQVar "b") FQTrue) `shouldBe` []                       -- T7
+    run (FQBinPred FQNeq (FQLit 2) (FQLit 1)) `shouldBe` []
+    run (FQBinPred FQGt (FQLit 1) (FQLit 1)) `shouldBe` [1]                -- CGT
+    run (FQBinPred FQLt (FQLit 1) (FQLit 1)) `shouldBe` [1]                -- CLT
+    run (FQBinPred FQNeq (FQLit 1) (FQLit 1)) `shouldBe` [1]               -- CNE
+
+  -- Adversary R3 (mutant F8): a function the FREEVAR guard routed keeps no
+  -- refute-only copy. k's post names the constructor Leaf, which the
+  -- constraint environment does not declare (the DL-7 witness); its call
+  -- breaks f's pre conjunct a >= 1 before the division by -2. Without the
+  -- exclusion, k keeps the copy 0 >= 1 and is refuted while its twin kc (no
+  -- refused division) is routed whole and is not.
+  it "ADV-R3-U3 a FREEVAR-routed function keeps no refute-only copy" $ do
+    er <- emitSrc $ T.unlines
+      [ "(module m (export f k)"
+      , "  (type Tree (| Leaf) (| Node Result[Tree, string]))"
+      , "  (def f [a: int x: int y: int] -> int (pre (and (>= a 1) (or (< y 1) (> (/ x y) 0)))) (post (> result 0)) 1)"
+      , "  (def-shell k [u: int] -> Tree (post (= result (Node (ok Leaf)))) (let [(r (f 0 7 (- 0 2)))] (Node (ok Leaf)))))" ]
+    any (T.isInfixOf "W-FQ-FREEVAR: 'k'" . diagMessage) (erDiagnostics er) `shouldBe` True
+    erRefuteOnlyIds er `shouldBe` Set.empty
+    "k" `elem` erBodyFallback er `shouldBe` True

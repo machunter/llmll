@@ -63,16 +63,6 @@ REFUSALS = [
 ]
 
 
-
-# DIV-VAR-1 step 5 (adversary F1, 2026-11-29): a caller assumes only d /= 0
-# from a division in a callee post, so these two wrong fills, which call
-# geom.row-of, are no longer refuted. The oracle still says refuted; the
-# verifier now reports no verdict. DIV-POST-WD-EVIDENCE-1 restores them.
-POST_WD_LOSSES = {
-    "m-hflip-at-07": ["fallback"],
-    "m-hflip-at-49": ["solver-resource-limit", "fallback"],
-}
-
 def render(t, imported):
     """A script s-expression as LLMLL text: n-ary and/or/+/* nest to the right, a geom call is qualified
     when the module imports geom, and the script's (let ((x e)) b) is LLMLL's (let [(x e)] b)."""
@@ -133,8 +123,6 @@ def main():
             write(stem, module(stem, f"row 1: mutant {n} of {label}, operator {t['op']}. Oracle: {t['oracle']}.", [label],
                                [definition(label, t["f"], t["body"], imported)], ["geom"] if imported else ()))
             entry.update(file=stem + ".llmll", id=label, op=t["op"], body=t["body"], first="geom.llmll" if imported else None)
-            if stem in POST_WD_LOSSES:
-                entry["expected"] = POST_WD_LOSSES[stem]
             tasks[stem] = entry
         elif row == "1":
             entry.update(file="at.llmll" if label == "hflip-at" else "geom.llmll", id=label,

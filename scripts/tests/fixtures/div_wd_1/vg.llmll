@@ -1,0 +1,8 @@
+(module vg
+  (import vf)
+  ;; W2-a (DIV-WD-REFUTE-LOST-1): refuted. The call breaks vf.f's pre
+  ;; conjunct (>= y 1), which comes before the division by -2 that the
+  ;; product pass refuses; the run time stops with "Precondition violated in f".
+  (def g [u: int] -> int (post (> result 0)) (vf.f 7 (- 0 2)))
+  ;; control: variable divisor
+  (def g2 [u: int] -> int (pre (< u 0)) (post (> result 0)) (vf.f 7 u)))

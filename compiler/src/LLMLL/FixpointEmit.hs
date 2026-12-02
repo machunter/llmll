@@ -64,6 +64,8 @@ module LLMLL.FixpointEmit
   , exactDivBuiltins              -- DIV-VAR-1: the exact division arms (unit tests)
   , measureToPred                 -- MUL-VAR-1, DIV-VAR-1: what a measure may hold (unit tests)
   , assumedPostWD                 -- DIV-VAR-1 F1: a callee post as a caller assumes it (unit tests)
+  , productPass, ProductPass(..)  -- DIV-WD-REFUTE-LOST-1: the product pass and its refute-only copies (unit tests)
+  , firstGroundDivisorBelow1      -- DIV-WD-REFUTE-LOST-1: the fallback text's constant divisor
   , extractQualifiers             -- DIV-VAR-1: a division gives no qualifier (unit tests)
   , bodyRefusalLabels             -- SHELL-FALLBACK-SILENT-1: per-body refusal labels
   , aNormalizeBody                -- AND-GUARD-PRE-1: unit tests read the lowering
@@ -217,10 +219,17 @@ data EmitOptions = EmitOptions
       -- (contract-position holes are excluded from checkout, 'HoleAnalysis') and VCs
       -- are assume-guarantee modular ('FixpointEmit' has no cross-function body
       -- coupling), so only the patched function's body-VC differs.
+  , emitProvedCallees :: Set.Set Name
+      -- ^ DIV-POST-WD-EVIDENCE-1: the imported functions (qualified) whose post
+      -- is proved, from the staleness-gated sidecars
+      -- ('LLMLL.ProgramGraph.importProvedFns'). A caller assumes @d >= 1@ from
+      -- a division in the post of a function in this set, and only @d /= 0@
+      -- from any other callee ('assumedPostWD'). Empty by default, which is
+      -- conservative.
   } deriving (Show, Eq)
 
 defaultEmitOptions :: EmitOptions
-defaultEmitOptions = EmitOptions { emitBodyVCs = False, emitBodyVCTargets = Nothing }
+defaultEmitOptions = EmitOptions { emitBodyVCs = False, emitBodyVCTargets = Nothing, emitProvedCallees = Set.empty }
 
 -- | R8: is this function targeted for body-VC emission? @Nothing@ targets = all.
 bodyVCTargeted :: EmitOptions -> Name -> Bool
@@ -422,6 +431,12 @@ data EmitResult = EmitResult
     -- too. 'LLMLL.ProductRecheck' assumes @d >= 1@ in a recheck of the same
     -- function only for a divisor with a constraint here that the solver did
     -- not report UNSAFE.
+  , erRefuteOnlyIds      :: Set.Set FQConstraintId
+    -- ^ DIV-WD-REFUTE-LOST-1: the refute-only call-pre constraints in the
+    -- file ('ppRefuteOnly'). Each is a refused call-pre cut down to the
+    -- conjunct prefix before its first refused conjunct. Its function is in
+    -- the fallback set. An UNSAFE answer on one refutes the function
+    -- ('LLMLL.AbstractionVerdict'); a SAFE answer proves nothing.
   } deriving (Show)
 
 -- ---------------------------------------------------------------------------
@@ -971,9 +986,19 @@ buildKeyEnv cache retTypes stmts =
        }
 
 emitFixpointWithCache :: EmitOptions -> FilePath -> ModuleCache -> Map Name Type -> [Statement] -> IO EmitResult
-emitFixpointWithCache opts srcFile cache retTypes stmts = do
+emitFixpointWithCache opts0 srcFile cache retTypes stmts = do
   let ke = buildKeyEnv cache retTypes stmts
       aliases = keAliases ke
+  -- DIV-POST-WD-EVIDENCE-1 (adversary C1): 'emitProvedCallees' holds qualified
+  -- import names as bare text, and an entry statement may carry the same text
+  -- (a local `def-shell cq.cq` beside `(import cq)`). Entry contracts shadow
+  -- imports in the ContractEnv, so such a call resolves to the LOCAL function,
+  -- whose post is not proved. Drop every name the entry module defines, so
+  -- membership holds only for a call that resolves to the cached import. Both
+  -- readers (the user-call arm and the bytes-tabulate arm) see this set.
+  let opts = opts0 { emitProvedCallees =
+                       emitProvedCallees opts0
+                         `Set.difference` Map.keysSet (buildContractEnvWith aliases stmts) }
   -- xmod-ag: the DATATYPE-DECL scan (only) widens to imported statements, so an
   -- assumed imported post mentioning a Pair2/Result constructor has its decl in
   -- the .fq. Per-function VC emission below stays entry-only — imported bodies
@@ -1265,7 +1290,10 @@ emitFixpointWithCache opts srcFile cache retTypes stmts = do
   -- name-collision guards below, so both see the monomial binders. A
   -- constraint with no product of two non-constant terms is returned as it
   -- came, so a product-free file prints byte-identical .fq.
-  let pp      = productPass (Map.keysSet table) (Map.fromList [ (bindId b, b) | b <- binds0 ]) nextBid consts0
+  -- DIV-WD-REFUTE-LOST-1: the call-pre constraints, which may keep a
+  -- refute-only copy when a limit refuses them.
+  let callPreIds = Map.keysSet (Map.filter (("call-pre:" `T.isPrefixOf`) . coClause) table)
+      pp      = productPass callPreIds (Map.keysSet table) (Map.fromList [ (bindId b, b) | b <- binds0 ]) nextBid consts0
       binds   = binds0 ++ ppBinds pp
       consts  = ppConstraints pp
       groundFacts = groundFacts0 ++ [ (n, ["product-facts"]) | n <- ppFactFns pp ]
@@ -1366,8 +1394,18 @@ emitFixpointWithCache opts srcFile cache retTypes stmts = do
       -- ('verify' exits 1 and writes no sidecar).
       collOrphans = [ (cid, syms) | (cid, syms) <- collCons
                     , isNothing (Map.lookup cid table) ]
+      -- DIV-WD-REFUTE-LOST-1: a refute-only call-pre copy stays when its
+      -- function is routed by the product pass alone. A function the FREEVAR
+      -- or name-collision guard routed keeps none: its constraints may name
+      -- an undeclared symbol, or two values as one.
+      refuteOnly = Set.fromList
+        [ cid | cid <- ppRefuteOnly pp
+              , Just o <- [Map.lookup cid table]
+              , not (coFunction o `Set.member` Map.keysSet freeByFn)
+              , not (coFunction o `Set.member` collRouted) ]
       keptCons   = [ c | c <- consts
-                   , maybe True (not . (`Set.member` routed)) (ownerOf c) ]
+                   , conId c `Set.member` refuteOnly
+                     || maybe True (not . (`Set.member` routed)) (ownerOf c) ]
       fqFile     = fqFile0 { fqConstraints = keptCons }
       bfaithful' = [ n | n <- bfaithful, not (n `Set.member` routed) ]
       bfallback' = bfallback
@@ -1412,7 +1450,10 @@ emitFixpointWithCache opts srcFile cache retTypes stmts = do
         -- MUL-VAR-1 ("Messages"): a function a limit refused gets the
         -- W-BODY-FALLBACK product text, pointed at its first refused
         -- constraint. Before, the route was silent.
-        ++ [ mkBodyFallbackProduct n (PNF.refConstruct r) (Just (coJsonPtr o)) ProductOverLimit
+        -- DIV-WD-REFUTE-LOST-1: a constant divisor below 1 is named; the
+        -- constraint is not over a limit.
+        ++ [ mkBodyFallbackProduct n (PNF.refConstruct r) (Just (coJsonPtr o))
+               (maybe ProductOverLimit ProductGroundDivisor (firstGroundDivisorBelow1 c))
            | (n, rs) <- Map.toList prodByFn
            , (_, r, c) : _ <- [sortOn (\(_, _, x) -> conId x) rs]
            , n `notElem` map fst bfallback, not (n `Set.member` collRouted)
@@ -1550,6 +1591,7 @@ emitFixpointWithCache opts srcFile cache retTypes stmts = do
         [ (n, i) | (n, i) <- Map.toList measuredIdx, n `Set.member` recursiveNames ]
     , erTabulateGens       = tabulateGensOf cache stmts
     , erDivDefs            = divDefsOf consts0
+    , erRefuteOnlyIds      = refuteOnly
     }
 
 -- | DIV-VAR-1 ('erDivDefs'): the divisor of each definedness constraint of a
@@ -1663,6 +1705,17 @@ emitFnConstraints opts srcFile freshCid freshBid addBind addConst0 addQuals
   -- to the parameter. Only parameters: a let-, match- or lambda-bound
   -- function value stays outside the fragment.
   let cenv = Map.union (fnParamCallees aliases params) (scopedContractEnv cenvAll params mBody)
+  -- DIV-POST-WD-EVIDENCE-1 (adversary C1): a function-typed parameter re-added
+  -- above shadows a proved import of the same name, so it leaves the
+  -- proved-callee set too; a call through it assumes only @d /= 0@.
+  -- Belt-and-braces, unreachable today: a proved import is always qualified
+  -- (@m.f@) and AST-NAME-DOT-1 refuses a dotted parameter name, so no
+  -- parameter can carry a proved callee's name; and 'fnParamCallees'
+  -- contracts carry no post, so 'assumedPostWD' is never reached through one.
+  -- Kept so a later change to either rule cannot make a parameter inherit a
+  -- proved post.
+      provedCallees = emitProvedCallees opts
+                        `Set.difference` Map.keysSet (fnParamCallees aliases params)
 
   -- NIW (v0.12, F-NIW-1): fold refinement-aliased param predicates into this
   -- function's own effective precondition, so the body VC assumes them
@@ -2274,7 +2327,7 @@ emitFnConstraints opts srcFile freshCid freshBid addBind addConst0 addQuals
             let (newSeed, mBodyVC0) =
                   if isJust mMapRetPair
                     then (seed, Nothing)
-                    else bodyToPredFromRS seed sortEnv refEnv scrutTagMap calleeSorts (buildCtorSums aliases localSums, Map.union (pairParamSorts aliases params) (bytesParamSorts arrParams)) cenv sccSet
+                    else bodyToPredFromRS seed sortEnv refEnv scrutTagMap calleeSorts (buildCtorSums aliases localSums, Map.union (pairParamSorts aliases params) (bytesParamSorts arrParams)) provedCallees cenv sccSet
                            (markIntBuiltins (Set.fromList (map fst params) `Set.union` Map.keysSet cenv)
                                             (reifyBytesZeroLen mRet body'))
             writeIORef bodyCounterRef newSeed
@@ -4455,8 +4508,13 @@ exprToPred = fmap fst . exprToPredWD []
 -- caller assumes it, with its non-tautological definedness facts @C ⟹ π@.
 -- Factored out of the user-call arm of 'bodyToPredM' unchanged, so the
 -- bytes-tabulate arm assumes a generator's post exactly as a call does.
-assumedPostWD :: Expr -> Maybe FQPred
-assumedPostWD e = do
+--
+-- DIV-POST-WD-EVIDENCE-1: the 'Bool' says the callee's post is proved
+-- ('emitProvedCallees'). Its own wd-post obligation then proved @d >= 1@
+-- under its pre, which the caller proves at the call, so the obligation's
+-- goal is kept. For any other callee only @d /= 0@ is assumed.
+assumedPostWD :: Bool -> Expr -> Maybe FQPred
+assumedPostWD calleeProved e = do
   (p, obls0) <- exprToPredWD [] e
   let obls = filter (\o -> not (wdGoalInContext (woCtx o) (woGoal o))) obls0
       wdFact o = case woCtx o of
@@ -4470,7 +4528,8 @@ assumedPostWD e = do
     -- @d >= 1@ is not a fact the caller may assume.
     assumedGoal o = case (woOp o, woGoal o) of
       (EApp op [_, _], FQBinPred FQGe d (FQLit 1))
-        | op `Set.member` exactDivBuiltins -> FQBinPred FQNeq d (FQLit 0)
+        | not calleeProved
+        , op `Set.member` exactDivBuiltins -> FQBinPred FQNeq d (FQLit 0)
       _ -> woGoal o
 
 -- | MUL-VAR-1 (design edge case 16): a decreases measure with a product of
@@ -5109,7 +5168,10 @@ type CtorSums = Map Name (Map Name Int, Map Name FQSort, Maybe (Map Name FQSort)
 type MatchCtx = (CtorSums, SortEnv)
 
 -- | The read-only context of the body translator.
-type BodyCtx = (RefEnv, ScrutTags, CalleeSorts, MatchCtx)
+--
+-- DIV-POST-WD-EVIDENCE-1: the fifth component is the set of proved callees
+-- ('emitProvedCallees'), read by 'assumedPostWD'.
+type BodyCtx = (RefEnv, ScrutTags, CalleeSorts, MatchCtx, Set.Set Name)
 
 bodyToPredFrom :: Int -> SortEnv -> ContractEnv -> Set.Set Name -> Expr -> (Int, Maybe BodyVC)
 bodyToPredFrom seed sortEnv cenv sccSet expr =
@@ -5120,11 +5182,12 @@ bodyToPredFrom seed sortEnv cenv sccSet expr =
 -- ScrutTags from two-arm payload sums; existing callers use 'bodyToPredFrom' (both empty).
 bodyToPredFromR :: Int -> SortEnv -> RefEnv -> ScrutTags -> ContractEnv -> Set.Set Name -> Expr -> (Int, Maybe BodyVC)
 bodyToPredFromR seed sortEnv refEnv scrutTags =
-  bodyToPredFromRS seed sortEnv refEnv scrutTags Map.empty (Map.empty, Map.empty)
+  bodyToPredFromRS seed sortEnv refEnv scrutTags Map.empty (Map.empty, Map.empty) Set.empty
 
 -- | CALLEE-DATA-SORT-1: 'bodyToPredFromR' with the callee return-sort map.
-bodyToPredFromRS :: Int -> SortEnv -> RefEnv -> ScrutTags -> CalleeSorts -> MatchCtx -> ContractEnv -> Set.Set Name -> Expr -> (Int, Maybe BodyVC)
-bodyToPredFromRS seed sortEnv refEnv scrutTags calleeSorts matchCtx cenv sccSet expr =
+-- DIV-POST-WD-EVIDENCE-1: and the proved-callee set ('emitProvedCallees').
+bodyToPredFromRS :: Int -> SortEnv -> RefEnv -> ScrutTags -> CalleeSorts -> MatchCtx -> Set.Set Name -> ContractEnv -> Set.Set Name -> Expr -> (Int, Maybe BodyVC)
+bodyToPredFromRS seed sortEnv refEnv scrutTags calleeSorts matchCtx proved cenv sccSet expr =
   -- LEVER-A1: bytes-get/bytes-set join the ANF hoist set so a nested occurrence
   -- (argument/operator position) lifts into a let and threads its CallVC
   -- (pre obligation + exact-pinning post). Hoisting only fires on occurrence —
@@ -5138,7 +5201,7 @@ bodyToPredFromRS seed sortEnv refEnv scrutTags calleeSorts matchCtx cenv sccSet 
                     `Set.union` bitCharCallNames `Set.union` bytesCallNames
       (result, finalCounter) = runStateFrom seed $ do
         expr' <- aNormalizeBody callNames (expandMapLets (Map.keysSet cenv) expr)
-        runReaderT (bodyToPredM Map.empty sortEnv cenv sccSet expr') (refEnv, scrutTags, calleeSorts, matchCtx)
+        runReaderT (bodyToPredM Map.empty sortEnv cenv sccSet expr') (refEnv, scrutTags, calleeSorts, matchCtx, proved)
   in (finalCounter, result)
   where
     -- Run a State Int computation with a given starting value.
@@ -5441,7 +5504,7 @@ bodyToPredM _ _ _ _ (EVar v)
 
 -- Variables: look up renamed name, check sort env
 bodyToPredM env sortEnv _ _ (EVar v) = do
-  (_, _, _, (_, pairSorts)) <- ask
+  (_, _, _, (_, pairSorts), _) <- ask
   let renamed = fromMaybe v (Map.lookup v env)
   case Map.lookup renamed sortEnv of
        Just FQInt  -> return (Just (SimpleVC [] (FQVar renamed)))
@@ -5509,7 +5572,7 @@ bodyToPredM env se cenv _sccSet (EApp fname args)
     case mArgPreds of
       Nothing -> return Nothing  -- argument translation failed
       Just argPreds -> do
-        (_, _, calleeSorts, _) <- ask
+        (_, _, calleeSorts, _, provedCallees) <- ask
         let (params, contract, mRetType) = cenv Map.! fname
             paramNames = map fst params
             -- LEVER-A1: a callee returning bytes[n] whose contract mentions a
@@ -5648,7 +5711,9 @@ bodyToPredM env se cenv _sccSet (EApp fname args)
                 -- in C; it adds nothing, and blur.llmll assumed 135 of them.
                 -- BYTES-TABULATE-1: one definition, shared with the
                 -- bytes-tabulate arm's T3 hypothesis ('assumedPostWD').
-                postWithWD = assumedPostWD
+                -- DIV-POST-WD-EVIDENCE-1: @fname@ is the qualified name, the
+                -- form 'emitProvedCallees' holds.
+                postWithWD = assumedPostWD (fname `Set.member` provedCallees)
             -- Fresh result variable
             resultVar <- freshName ("call_" <> fname)
             -- LEVER-A2.1: a map-returning callee's post roots result$has/
@@ -6100,6 +6165,7 @@ bodyToPredM env se cenv sccSet (EApp "bytes-tabulate" (nE : EVar g : aEs))
   , length gParams == length aEs + 1
   , all (tabulateParamOk . snd) gParams = do
       mN <- bodyToPredM env se cenv sccSet nE
+      (_, _, _, _, provedCallees) <- ask
       let translateArg (EVar v) = return (Just (FQVar (fromMaybe v (Map.lookup v env))))
           translateArg a = do
             mvc <- bodyToPredM env se cenv sccSet a
@@ -6119,7 +6185,7 @@ bodyToPredM env se cenv sccSet (EApp "bytes-tabulate" (nE : EVar g : aEs))
                         Just pe -> case exprToPred pe of
                                      Just p | noData p -> Just (Just (applySubst subst p))
                                      _                 -> Nothing
-              mPostG = case assumedPostWD gPostE of
+              mPostG = case assumedPostWD (g `Set.member` provedCallees) gPostE of
                          Just p | noData p -> Just (applySubst postSubst p)
                          _                 -> Nothing
           case (mPreG, mPostG) of
@@ -6236,7 +6302,7 @@ bodyToPredM env se cenv sccSet (EIf guard thenE elseE) = do
   -- pairSorts, not in se. The guard sees both, so a reflected compare can take
   -- a pair operand. classifyGuardM's EVar rule admits only int, bool and Str,
   -- so no other guard reads the added entries.
-  (_, _, _, (_, pairSorts)) <- ask
+  (_, _, _, (_, pairSorts), _) <- ask
   mGuard <- lift (guardToPredM env (Map.union se pairSorts) guard)
   case mGuard of
     Nothing -> return Nothing
@@ -6407,7 +6473,7 @@ bodyToPredM env se cenv sccSet (EMatch (EVar r) arms)
   | Just (sV, sB, eV, eB) <- classifyResultArms arms
   , Just okSort  <- Map.lookup (r <> "$ok")  se
   , Just errSort <- Map.lookup (r <> "$err") se
-  = do (refEnv, _, _, _) <- ask
+  = do (refEnv, _, _, _, _) <- ask
        -- Result: arm1 = Success = tag 0 (Result posts are not tag-desugared, so arm order suffices).
        buildOpaqueSumBranch env se cenv sccSet r 0
          (Just (sV, okSort,  Map.lookup (r <> "$ok")  refEnv), sB)
@@ -6434,7 +6500,7 @@ bodyToPredM env se cenv sccSet (EMatch (EVar r) arms)
   | Just (ctorArms, mWild) <- classifyNArmAdtArms arms
   , not (null ctorArms)
   , all (\(c, mv, _) -> armOk c mv) ctorArms
-  = do (refEnv, stm, _, _) <- ask
+  = do (refEnv, stm, _, _, _) <- ask
        -- The scrutinee's declaration-order tag map (from ScrutTags) gives each arm's
        -- tag and the constructor count n (for the tag range fact `tag ∈ {0..n-1}`).
        let tagOf c   = fromMaybe 0 (Map.lookup r stm >>= Map.lookup c)
@@ -6466,7 +6532,7 @@ bodyToPredM env se cenv sccSet (EMatch scr arms)
   | isNothing (classifyResultArms arms)
   , Just (ctorArms@((c0, _, _) : _), mWild) <- classifyNArmAdtArms arms
   , Just target <- scrutTarget scr
-  = do (_, stm, _, (csums, pairSorts)) <- ask
+  = do (_, stm, _, (csums, pairSorts), _) <- ask
        case Map.lookup c0 csums of
          Just (tags, pays, fields) | all (\(c, _, _) -> Map.member c tags) ctorArms ->
            case target of
@@ -6499,7 +6565,7 @@ bodyToPredM env se cenv sccSet (EMatch scr arms)
     -- binds as an unconstrained skolem at the datatype's own field sort. A sum
     -- that reaches recursion (fields = Nothing) takes neither path.
     sumArms r se' tags fields ctorArms mWild = do
-      (refEnv, _, _, _) <- ask
+      (refEnv, _, _, _, _) <- ask
       let linked = isDataSort (Map.lookup r se') && Map.notMember r env
           key c  = r <> "$" <> c
           dead v b = not (payloadUsed v b)
@@ -6511,7 +6577,7 @@ bodyToPredM env se cenv sccSet (EMatch scr arms)
             | linked, dead v b, Just s <- fields >>= Map.lookup c = Just (v, s, Nothing)
           payload _ _ _ = Nothing
       if all armOk ctorArms
-        then local (\(a, m, b, d) -> (a, Map.insert r tags m, b, d)) $
+        then local (\(a, m, b, d, pv) -> (a, Map.insert r tags m, b, d, pv)) $
                buildOpaqueSumBranchN env se' cenv sccSet r (Map.size tags)
                  [ (Map.findWithDefault 0 c tags, payload c mv b, b) | (c, mv, b) <- ctorArms ] mWild
         else return Nothing
@@ -6740,7 +6806,7 @@ buildOpaqueSumBranchN env se cenv sccSet scrutVar nCtors arms mWild = do
   -- guarded by the tag, so two arms never assert contradictory values. A
   -- payload arm carries it on its payload binder; a nullary arm on the tag
   -- binder. Without a value binder nothing changes (byte-identical .fq).
-  (_, stm, _, _) <- ask
+  (_, stm, _, _, _) <- ask
   let linked = case Map.lookup scrutVar se of
         Just (FQData _) -> Map.notMember scrutVar env
         _               -> False
@@ -8151,6 +8217,14 @@ data ProductPass = ProductPass
   , ppPairs       :: Map FQConstraintId Int
     -- ^ the pair count of each rewritten constraint over the pair limit
     -- ('PNF.maxPairs'), whose F4, F5 and F10 facts were omitted
+  , ppRefuteOnly  :: [FQConstraintId]
+    -- ^ DIV-WD-REFUTE-LOST-1: each refused call-pre constraint that kept a
+    -- refute-only copy. The copy is in 'ppConstraints' under the same id, its
+    -- goal cut to the conjunct prefix before the first conjunct with a
+    -- product or a refused division; the original is in 'ppRefused'. The run
+    -- time evaluates the callee pre's @and@ left to right, so a false prefix
+    -- conjunct stops the call before the division runs: an UNSAFE answer on
+    -- the copy is a refutation. A SAFE answer proves nothing.
   }
 
 -- | One constraint, rewritten.
@@ -8193,19 +8267,40 @@ data ProductRewrite = ProductRewrite
 --   sent as @false@.
 -- * A refusal (a limit of "Limits") leaves the constraint as it came and
 --   reports it, so the caller routes its function to the fallback channel.
-productPass :: Set.Set FQConstraintId -> Map FQBindId FQBind -> FQBindId -> [FQConstraint] -> ProductPass
-productPass withOrigin bmap next0 cs0 = go next0 Map.empty cs0 (ProductPass [] [] [] [] Map.empty Map.empty [] [] Map.empty)
+--
+-- DIV-WD-REFUTE-LOST-1: a refused constraint in the first set (the call-pre
+-- constraints) whose goal has a non-empty conjunct prefix before its first
+-- conjunct with a product or a refused division ('refutePrefix') keeps a
+-- refute-only copy with that prefix as its goal, when the pass accepts the
+-- copy. The copy goes through the pass under the same id in place of the
+-- original, and its id is in 'ppRefuteOnly'. The original is reported in
+-- 'ppRefused', so its function is still routed.
+productPass :: Set.Set FQConstraintId -> Set.Set FQConstraintId -> Map FQBindId FQBind -> FQBindId -> [FQConstraint] -> ProductPass
+productPass callPres withOrigin bmap next0 cs0 = go next0 Map.empty cs0 (ProductPass [] [] [] [] Map.empty Map.empty [] [] Map.empty [])
   where
+    -- the copy is kept only when the pass takes it: a refusal in its
+    -- hypotheses refuses it too, so no dropped hypothesis can refute; a goal
+    -- the normal form proved has nothing left to refute
+    acceptable Nothing                = True
+    acceptable (Just (Right (Just _))) = True
+    acceptable _                      = False
     go _ _ [] acc = acc
       { ppConstraints = reverse (ppConstraints acc)
       , ppBinds       = reverse (ppBinds acc)
       , ppRefused     = reverse (ppRefused acc)
       , ppOrphans     = reverse (ppOrphans acc)
       , ppFactFns     = reverse (ppFactFns acc)
-      , ppDivFactFns  = reverse (ppDivFactFns acc) }
+      , ppDivFactFns  = reverse (ppDivFactFns acc)
+      , ppRefuteOnly  = reverse (ppRefuteOnly acc) }
     go next copies (c : rest) acc = case productRewrite bmap c of
       Nothing -> go next copies rest acc { ppConstraints = c : ppConstraints acc }
       Just (Left r)
+        | conId c `Set.member` withOrigin
+        , conId c `Set.member` callPres
+        , Just c' <- refutePrefix c
+        , acceptable (productRewrite bmap c') ->
+            go next copies (c' : rest) acc { ppRefused = (c, r) : ppRefused acc
+                                           , ppRefuteOnly = conId c : ppRefuteOnly acc }
         | conId c `Set.member` withOrigin ->
             go next copies rest acc { ppConstraints = c : ppConstraints acc
                                     , ppRefused = (c, r) : ppRefused acc }
@@ -8253,6 +8348,72 @@ productRefusalCause preOnly rs
   | preOnly = FallbackContractPre
   | otherwise = FallbackBody
   where nonLin p = hasProduct p || hasVarDiv p
+
+-- | DIV-WD-REFUTE-LOST-1 ("Prefix rule"): the constraint with its goal cut to
+-- the conjuncts before the first one that holds a product or a refused
+-- division, in source order (the goal's @and@ flattened left to right, as the
+-- run time evaluates it). 'Nothing' when that prefix is empty. The
+-- hypotheses are unchanged.
+refutePrefix :: FQConstraint -> Maybe FQConstraint
+refutePrefix c = case filter (not . trivial) (takeWhile linear (flat (reftPred (conRhs c)))) of
+  [] -> Nothing
+  ps -> Just c { conRhs = (conRhs c) { reftPred = conjoinAll ps } }
+  where
+    flat (FQAnd qs) = concatMap flat qs
+    flat p          = [p]
+    linear q = not (hasProduct q || hasVarDiv q)
+    -- adversary ADV-2: a conjunct that is true on its face (@true@, a
+    -- comparison of two ground terms that holds, or of a term with itself
+    -- under @>=@, @<=@ or @=@) cannot be falsified, and liquid-fixpoint
+    -- rejects a goal it simplifies to true ("RHS without single conjunct"),
+    -- which stopped the whole file. Such a conjunct is dropped; a prefix of
+    -- only such conjuncts keeps no copy.
+    trivial q = trivTrue q == Just True
+    trivTrue q = case q of
+      FQTrue  -> Just True
+      FQFalse -> Just False
+      FQBinPred op l r
+        | l == r, op `elem` [FQGe, FQLe, FQEq] -> Just True
+        | PNF.isGroundSyntax l, PNF.isGroundSyntax r
+        , Just a <- PNF.groundValue l, Just b <- PNF.groundValue r -> cmp op a b
+      FQAnd qs -> and <$> mapM trivTrue qs
+      FQOr qs
+        | any ((== Just True) . trivTrue) qs -> Just True
+        | otherwise -> or <$> mapM trivTrue qs
+      FQNot p  -> not <$> trivTrue p
+      FQImplies a b
+        | trivTrue b == Just True -> Just True
+        | otherwise -> (\x y -> not x || y) <$> trivTrue a <*> trivTrue b
+      _ -> Nothing
+    cmp op a b = case op of
+      FQGe  -> Just (a >= b)
+      FQGt  -> Just (a > b)
+      FQLe  -> Just (a <= b)
+      FQLt  -> Just (a < b)
+      FQEq  -> Just (a == b)
+      FQNeq -> Just (a /= b)
+      _     -> Nothing
+
+-- | DIV-WD-REFUTE-LOST-1: the first constant divisor below 1 in a
+-- constraint's goal, then its @lhs@, in source order. The product pass
+-- refuses such a division ('hasVarDiv'), and the fallback text names it.
+firstGroundDivisorBelow1 :: FQConstraint -> Maybe Integer
+firstGroundDivisorBelow1 c = listToMaybe (concatMap divs [reftPred (conRhs c), reftPred (conLhs c)])
+  where
+    divs p = case p of
+      FQBinArith op l r
+        | op `elem` [FQDiv, FQMod], PNF.isGroundSyntax r
+        , Just k <- PNF.groundValue r, k < 1 -> k : divs l ++ divs r
+      FQBinArith _ l r  -> divs l ++ divs r
+      FQBinPred _ l r   -> divs l ++ divs r
+      FQAnd ps          -> concatMap divs ps
+      FQOr ps           -> concatMap divs ps
+      FQNot q           -> divs q
+      FQApp _ as        -> concatMap divs as
+      FQKVar _ as       -> concatMap divs as
+      FQIte a b d       -> concatMap divs [a, b, d]
+      FQImplies a b     -> divs a ++ divs b
+      _                 -> []
 
 -- | One constraint through the product pass. 'Nothing': it holds no product
 -- and no division by a divisor that is not ground.

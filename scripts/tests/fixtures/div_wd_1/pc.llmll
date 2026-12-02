@@ -1,0 +1,6 @@
+;; DIV-POST-WD-EVIDENCE-1 adversary (kills PA1): c is verified only through
+;; d >= 1 from pm.p's proved post; the patch path must reach the same verdict.
+(module pc
+  (import pm)
+  (export c)
+  (def c [u: int] -> int (pre (>= u 0)) (post (>= result 0)) (let [(r (pm.p u))] r)))

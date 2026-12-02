@@ -1,0 +1,5 @@
+;; DIV-POST-WD-EVIDENCE-1 adversary (kills FE3f): a proved generator whose post
+;; bounds result <= 255 only through the definedness of (mod 7 (- 256 result)).
+(module tb
+  (export gb)
+  (def gb [i: int] -> int (pre (>= i 0)) (post (and (>= result 0) (>= (mod 7 (- 256 result)) 0))) (mod i 200)))

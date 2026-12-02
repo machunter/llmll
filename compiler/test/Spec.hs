@@ -8799,7 +8799,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
     describe "IMPL-SUGAR (=> / <=> implication sugar)" $ do
       let emitS src = case parseStatements GrammarCoreInversion "test" src of
             Left err    -> error ("parse failed: " <> show err)
-            Right stmts -> emitFixpointWith (EmitOptions True Nothing) "test.llmll" stmts
+            Right stmts -> emitFixpointWith (EmitOptions True Nothing Set.empty) "test.llmll" stmts
 
       it "IMPL-1: (=> p q) emits byte-identical .fq to (or (not p) q)" $ do
         a <- emitS "(def f [x: int] -> int (post (=> (> x 0) (>= result 0))) (if (> x 0) x 0))"
@@ -8832,7 +8832,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
     describe "NIW measure verification (emission)" $ do
       let emitSrc src = case parseStatements GrammarCoreInversion "test" src of
             Left err    -> error ("parse failed: " <> show err)
-            Right stmts -> emitFixpointWith (EmitOptions True Nothing) "test.llmll" stmts
+            Right stmts -> emitFixpointWith (EmitOptions True Nothing Set.empty) "test.llmll" stmts
 
       it "NIW-B1: string-length post is body-faithful with carrier binder, range fact, constant" $ do
         er <- emitSrc "(def-shell f [s: string] (post (>= result 0)) (string-length s))"
@@ -8890,7 +8890,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
     describe "BOOL-FRAG (bool in the body-faithful fragment)" $ do
       let emitB src = case parseStatements GrammarCoreInversion "test" src of
             Left err    -> error ("parse failed: " <> show err)
-            Right stmts -> emitFixpointWith (EmitOptions True Nothing) "test.llmll" stmts
+            Right stmts -> emitFixpointWith (EmitOptions True Nothing Set.empty) "test.llmll" stmts
 
       it "BOOL-1 bool param + bool-if + bool-atom-mixed-with-int post is body-faithful" $ do
         er <- emitB "(def gate-mac [n: int mac_ok: bool] -> int (pre (>= n 0)) (post (and (>= result 0) (and (<= result n) (or (<= result 0) mac_ok)))) (if mac_ok n 0))"
@@ -8959,7 +8959,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
     describe "TRUST-AXIOM (sealed-builtin axiom disclosure)" $ do
       let emitTA src = case parseStatements GrammarCoreInversion "test" src of
             Left err    -> error ("parse failed: " <> show err)
-            Right stmts -> emitFixpointWith (EmitOptions True Nothing) "test.llmll" stmts
+            Right stmts -> emitFixpointWith (EmitOptions True Nothing Set.empty) "test.llmll" stmts
           axiomsFor n er = concat [ as | (f, as) <- erBuiltinAxioms er, f == n ]
 
       it "TA-1 (bytes-zero) discloses its constructor axiom, with the length" $ do
@@ -9067,7 +9067,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
     describe "ENUM-EQ-FALLBACK (nullary-enum contract atoms stay body-faithful)" $ do
       let emitE src = case parseStatements GrammarCoreInversion "test" src of
             Left err    -> error ("parse failed: " <> show err)
-            Right stmts -> emitFixpointWith (EmitOptions True Nothing) "test.llmll" stmts
+            Right stmts -> emitFixpointWith (EmitOptions True Nothing Set.empty) "test.llmll" stmts
           solveFq er = do
             tmp <- getTemporaryDirectory
             let fqPath = tmp <> "/enum-eq-spec.fq"
@@ -9183,7 +9183,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
       it "A0-8 verification inertness: a body using array ops falls back (unreflected ops), never crashes emission" $ do
         er <- case parseStatements GrammarCoreInversion "test" (T.pack "(def-shell f [m: map[int,int] k: int] -> int (pre (map-has m k)) (map-get m k))") of
                 Left err -> error (show err)
-                Right stmts -> emitFixpointWith (EmitOptions True Nothing) "test.llmll" stmts
+                Right stmts -> emitFixpointWith (EmitOptions True Nothing Set.empty) "test.llmll" stmts
         erBodyFallback er `shouldSatisfy` elem "f"
 
     -- LEVER-A1 (data-scope-lever-a-arrays-proposal.md §10 stage A1): bytes[n]
@@ -9196,7 +9196,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
     describe "LEVER-A1 (bytes[n] static discharge)" $ do
       let emitA1 src = case parseStatements GrammarCoreInversion "test" (T.pack src) of
             Left err    -> error ("parse failed: " <> show err)
-            Right stmts -> emitFixpointWith (EmitOptions True Nothing) "test.llmll" stmts
+            Right stmts -> emitFixpointWith (EmitOptions True Nothing Set.empty) "test.llmll" stmts
           findSolver = do a <- findExecutable "liquid-fixpoint"
                           maybe (findExecutable "fixpoint") (pure . Just) a
           cruxSrc cmp = unlines
@@ -9574,7 +9574,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
     describe "LEVER-A2 (map[int,int] static discharge)" $ do
       let emitA2 src = case parseStatements GrammarCoreInversion "test" (T.pack src) of
             Left err    -> error ("parse failed: " <> show err)
-            Right stmts -> emitFixpointWith (EmitOptions True Nothing) "test.llmll" stmts
+            Right stmts -> emitFixpointWith (EmitOptions True Nothing Set.empty) "test.llmll" stmts
           findSolver = do a <- findExecutable "liquid-fixpoint"
                           maybe (findExecutable "fixpoint") (pure . Just) a
           solveFq er = do
@@ -10685,7 +10685,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
     describe "STRLIT (string-literal distinctness)" $ do
       let emitStr src = case parseStatements GrammarCoreInversion "test" (T.pack src) of
             Left err    -> error ("parse failed: " <> show err)
-            Right stmts -> emitFixpointWith (EmitOptions True Nothing) "test.llmll" stmts
+            Right stmts -> emitFixpointWith (EmitOptions True Nothing Set.empty) "test.llmll" stmts
           findSolver = do a <- findExecutable "liquid-fixpoint"
                           maybe (findExecutable "fixpoint") (pure . Just) a
           solveStr er = do
@@ -11031,7 +11031,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
     describe "Fixpoint sum-type data declaration emission" $ do
       let emitSrc src = case parseStatements GrammarCoreInversion "test" src of
             Left err    -> error ("parse failed: " <> show err)
-            Right stmts -> emitFixpointWith (EmitOptions True Nothing) "test.llmll" stmts
+            Right stmts -> emitFixpointWith (EmitOptions True Nothing Set.empty) "test.llmll" stmts
           sumSrc = T.concat
             [ "(type Color (| Red unit) (| Green unit) (| Blue unit))\n"
             , "(def f [x: int] -> int (post (>= result 0)) (if (> x 0) x 0))"
@@ -11103,7 +11103,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
             Right stmts ->
               let (_, retTypes) =
                     typeCheckWithCacheRet GrammarCoreInversion Map.empty emptyEnv stmts
-              in emitFixpointWithCache (EmitOptions True Nothing) "test.llmll"
+              in emitFixpointWithCache (EmitOptions True Nothing Set.empty) "test.llmll"
                    Map.empty retTypes stmts
 
       it "FQRS-1: an unannotated bool-literal body sorts result at bool, not int" $ do
@@ -11495,7 +11495,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
             Right stmts ->
               let (_, retTypes) =
                     typeCheckWithCacheRet GrammarCoreInversion Map.empty emptyEnv stmts
-              in emitFixpointWithCache (EmitOptions True Nothing) "test.llmll"
+              in emitFixpointWithCache (EmitOptions True Nothing Set.empty) "test.llmll"
                    Map.empty retTypes stmts
           bslFamiliesOf er fn = concat [ fams | (n, fams) <- erGroundFactFamilies er, n == fn ]
           bslSolve er = do
@@ -11649,7 +11649,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
     describe "NIW refinement-aliased params" $ do
       let emitSrc src = case parseStatements GrammarCoreInversion "test" src of
             Left err    -> error ("parse failed: " <> show err)
-            Right stmts -> emitFixpointWith (EmitOptions True Nothing) "test.llmll" stmts
+            Right stmts -> emitFixpointWith (EmitOptions True Nothing Set.empty) "test.llmll" stmts
           word = "(type Word (where [s: string] (> (string-length s) 0)))\n"
           blockid = "(type BlockID (where [s: string] (regex-match \"^[a-f0-9]+$\" s)))\n"
 
@@ -11705,7 +11705,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
     describe "NIW intro-side call-pre (F-NIW-2)" $ do
       let emitSrc src = case parseStatements GrammarCoreInversion "test" src of
             Left err    -> error ("parse failed: " <> show err)
-            Right stmts -> emitFixpointWith (EmitOptions True Nothing) "test.llmll" stmts
+            Right stmts -> emitFixpointWith (EmitOptions True Nothing Set.empty) "test.llmll" stmts
           word = "(type Word (where [s: string] (> (string-length s) 0)))\n"
           wlen = "(def wlen [w: Word] (post (> result 0)) (string-length w))\n"
 
@@ -11735,7 +11735,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
     describe "F-NIW-3 qualifier/identifier sanitization" $ do
       let emitSrc src = case parseStatements GrammarCoreInversion "test" src of
             Left err    -> error ("parse failed: " <> show err)
-            Right stmts -> emitFixpointWith (EmitOptions True Nothing) "test.llmll" stmts
+            Right stmts -> emitFixpointWith (EmitOptions True Nothing Set.empty) "test.llmll" stmts
 
       it "F3-1: emitPred maps illegal identifier chars to underscore" $ do
         emitPred (FQVar "measure-word") `shouldBe` "measure_word"
@@ -11871,7 +11871,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
         case parseStatements GrammarCoreInversion "test" src of
           Left err -> expectationFailure $ "parse failed: " <> show err
           Right stmts -> do
-            emitR <- emitFixpointWith (EmitOptions True Nothing) "test.llmll" stmts
+            emitR <- emitFixpointWith (EmitOptions True Nothing Set.empty) "test.llmll" stmts
             -- v0.8.0: standalone post is suppressed when body VCs are active.
             -- Instead, body-faithful VC is the correct proof obligation.
             erEmittedPost emitR `shouldBe` []  -- standalone post not emitted
@@ -12032,7 +12032,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
               , "  (let [[t (sub1 x a)]] (sub1 t b)))" ]
         er <- case parseStatements GrammarCoreInversion "test" (T.pack src) of
                 Left e      -> error ("parse failed: " <> show e)
-                Right stmts -> emitFixpointWith (EmitOptions True Nothing) "test.llmll" stmts
+                Right stmts -> emitFixpointWith (EmitOptions True Nothing Set.empty) "test.llmll" stmts
         erBodyFaithfulFns er `shouldSatisfy` elem "sub2"   -- the let-call-chain is body-faithful
         erCallPreFns er      `shouldSatisfy` elem "sub2"   -- the 2nd call emits a call-pre obligation
         erSkipped er         `shouldSatisfy` not . elem "sub2"
@@ -12044,7 +12044,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
     describe "F-NIW-4b let-value into call-pre" $ do
       let emitN4b src = case parseStatements GrammarCoreInversion "test" (T.pack src) of
             Left e      -> error ("parse failed: " <> show e)
-            Right stmts -> emitFixpointWith (EmitOptions True Nothing) "test.llmll" stmts
+            Right stmts -> emitFixpointWith (EmitOptions True Nothing Set.empty) "test.llmll" stmts
           g = "(def-shell g [a: int] (pre (>= a 2)) (post (>= result 0)) a)\n"
 
       it "F4b-1: a let-bound non-call value feeding a callee pre is body-faithful (no free var)" $ do
@@ -12079,7 +12079,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
         case parseStatements GrammarCoreInversion "test.llmll" src of
           Left err -> expectationFailure $ "parse failed: " <> show err
           Right stmts -> do
-            emitR <- emitFixpointWith (EmitOptions True Nothing) "test.llmll" stmts
+            emitR <- emitFixpointWith (EmitOptions True Nothing Set.empty) "test.llmll" stmts
             erCallPreFns emitR `shouldSatisfy` elem "withdraw"
             erBodyFaithfulFns emitR `shouldSatisfy` elem "safe-sub"
             erBodyFaithfulFns emitR `shouldSatisfy` elem "withdraw"
@@ -12173,7 +12173,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
     describe "EMatch on Result + refinement return (COMP-3b)" $ do
       let emitSrc src = case parseStatements GrammarCoreInversion "test" src of
             Left err    -> error ("parse failed: " <> show err)
-            Right stmts -> emitFixpointWith (EmitOptions True Nothing) "test.llmll" stmts
+            Right stmts -> emitFixpointWith (EmitOptions True Nothing Set.empty) "test.llmll" stmts
           word = "(type Word (where [x: int] (and (>= x 0) (<= x 65535))))\n"
           clampSrc = word
             <> "(def clamp-result [r: Result[int, string]] -> Word "
@@ -12220,7 +12220,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
     describe "COMP-3b-general: opaque-sum elimination (nested + localization)" $ do
       let emitSrc src = case parseStatements GrammarCoreInversion "test" src of
             Left err    -> error ("parse failed: " <> show err)
-            Right stmts -> emitFixpointWith (EmitOptions True Nothing) "test.llmll" stmts
+            Right stmts -> emitFixpointWith (EmitOptions True Nothing Set.empty) "test.llmll" stmts
           word = "(type Word (where [x: int] (and (>= x 0) (<= x 65535))))\n"
           nestedSrc = word
             <> "(def clamp-nested [r: Result[int, string]] -> Word "
@@ -12294,7 +12294,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
     describe "COMP-4 (d-elim): two-arm user-ADT opaque-sum elimination" $ do
       let emitSrc src = case parseStatements GrammarCoreInversion "test" src of
             Left err    -> error ("parse failed: " <> show err)
-            Right stmts -> emitFixpointWith (EmitOptions True Nothing) "test.llmll" stmts
+            Right stmts -> emitFixpointWith (EmitOptions True Nothing Set.empty) "test.llmll" stmts
 
       it "DELIM-1: a match on an admissible two-arm USER ADT is body-faithful (beyond Result)" $ do
         er <- emitSrc (T.unlines
@@ -12340,7 +12340,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
     describe "MATCH-WIDEN-2: n-arm payload-bearing sum matches" $ do
       let emitSrc src = case parseStatements GrammarCoreInversion "test" src of
             Left err    -> error ("parse failed: " <> show err)
-            Right stmts -> emitFixpointWith (EmitOptions True Nothing) "test.llmll" stmts
+            Right stmts -> emitFixpointWith (EmitOptions True Nothing Set.empty) "test.llmll" stmts
 
       it "MW2A-1: a 3-arm mixed sum (nullary + two payloads) is body-faithful" $ do
         er <- emitSrc (T.unlines
@@ -12573,7 +12573,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
             Right stmts ->
               let (_, retTypes) =
                     typeCheckWithCacheRet GrammarCoreInversion Map.empty emptyEnv stmts
-              in emitFixpointWithCache (EmitOptions True Nothing) "test.llmll"
+              in emitFixpointWithCache (EmitOptions True Nothing Set.empty) "test.llmll"
                    Map.empty retTypes stmts
           expectSolve er want = do
             tmp <- getTemporaryDirectory
@@ -12688,7 +12688,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
             , "  (pair (- from amount) (+ to amount)))" ]
           emitText src = case parseStatements GrammarCoreInversion "<test>" src of
             Left err    -> error ("parse failed: " <> show err)
-            Right stmts -> erFQText <$> emitFixpointWith (EmitOptions True Nothing) "test.llmll" stmts
+            Right stmts -> erFQText <$> emitFixpointWith (EmitOptions True Nothing Set.empty) "test.llmll" stmts
 
       it "PR-1: exprToPred reflects first/second/pair to the Pair2 selector/ctor terms" $ do
         exprToPred (EApp "first"  [EVar "r"])    `shouldBe` Just (FQApp "pair2_0" [FQVar "r"])
@@ -12739,7 +12739,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
     describe "MEASURE-NONNEG-1: the nonneg fact covers length measures only" $ do
       let emitMN src = case parseStatements GrammarCoreInversion "test" (T.pack src) of
             Left err    -> error ("parse failed: " <> show err)
-            Right stmts -> emitFixpointWith (EmitOptions True Nothing) "test.llmll" stmts
+            Right stmts -> emitFixpointWith (EmitOptions True Nothing Set.empty) "test.llmll" stmts
           solveMN er = do
             tmp <- getTemporaryDirectory
             let fqPath = tmp <> "/measure-nonneg-1-spec.fq"
@@ -12808,7 +12808,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
           treeAm = Map.fromList [("Tree", TSumType [("Node", Just (TCustom "Tree")), ("Leaf", Nothing)])]
           emitR src = case parseStatements GrammarCoreInversion "<test>" src of
             Left err    -> error ("parse failed: " <> show err)
-            Right stmts -> emitFixpointWith (EmitOptions True Nothing) "test.llmll" stmts
+            Right stmts -> emitFixpointWith (EmitOptions True Nothing Set.empty) "test.llmll" stmts
 
       it "PR2-1: typeToSortA lowers (int, Box) to (Pair2 int Box) — sum component preserved" $
         typeToSortA boxAm (TPair TInt (TCustom "Box"))
@@ -12862,7 +12862,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
           treeAm = Map.fromList [("Tree", TSumType [("Node", Just (TCustom "Tree")), ("Leaf", Nothing)])]
           emitR src = case parseStatements GrammarCoreInversion "<test>" src of
             Left err    -> error ("parse failed: " <> show err)
-            Right stmts -> emitFixpointWith (EmitOptions True Nothing) "test.llmll" stmts
+            Right stmts -> emitFixpointWith (EmitOptions True Nothing Set.empty) "test.llmll" stmts
 
       it "CR-1: typeToSortA lowers Result to the native (Result a b) datatype sort" $ do
         typeToSortA Map.empty (TResult TInt TInt) `shouldBe` FQDataApp "Result" [FQInt, FQInt]
@@ -12940,7 +12940,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
           colorTags = buildCtorTagMap colorAliases
           emitSrc src = case parseStatements GrammarCoreInversion "test" src of
             Left err    -> error ("parse failed: " <> show err)
-            Right stmts -> emitFixpointWith (EmitOptions True Nothing) "test.llmll" stmts
+            Right stmts -> emitFixpointWith (EmitOptions True Nothing Set.empty) "test.llmll" stmts
 
       it "CG-1: buildCtorTagMap assigns declaration-index tags to a nullary enum" $
         colorTags `shouldBe` Map.fromList [("Red", 0), ("Green", 1), ("Blue", 2)]
@@ -13702,7 +13702,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
             , "  (post (= result (- b amt)))"
             , "  (withdraw b amt))" ]      -- flat call → emitter supports it
           flatStmts = parse flatSrc
-      flatR <- emitFixpointWith (EmitOptions True Nothing) "<test>" flatStmts
+      flatR <- emitFixpointWith (EmitOptions True Nothing Set.empty) "<test>" flatStmts
       -- Exactly one 'call-pre:withdraw' origin (one call site).
       let flatOrigins = [ o | o <- Map.elems (erConstraintTable flatR)
                             , "call-pre:" `T.isPrefixOf` coClause o ]
@@ -13724,14 +13724,14 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
       -- Nested-call fixture (§10 withdraw-twice): A-normalization lifts the
       -- nested-call argument into a let, so BOTH withdraw call sites now emit a
       -- call-pre origin (the two the proposal prose anticipated).
-      wtR <- emitFixpointWith (EmitOptions True Nothing) "<test>" (parse withdrawTwiceSrc)
+      wtR <- emitFixpointWith (EmitOptions True Nothing Set.empty) "<test>" (parse withdrawTwiceSrc)
       let wtOrigins = [ coClause o | o <- Map.elems (erConstraintTable wtR)
                                    , "call-pre:" `T.isPrefixOf` coClause o ]
       length wtOrigins `shouldBe` 2
       all (== "call-pre:withdraw") wtOrigins `shouldBe` True
 
       -- quadruple over pre-free double: zero call-pre obligations (no pre).
-      qEmit <- emitFixpointWith (EmitOptions True Nothing) "<test>" (parse quadrupleSrc)
+      qEmit <- emitFixpointWith (EmitOptions True Nothing Set.empty) "<test>" (parse quadrupleSrc)
       length [ () | o <- Map.elems (erConstraintTable qEmit)
                   , "call-pre:" `T.isPrefixOf` coClause o ] `shouldBe` 0
 
@@ -13789,7 +13789,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
     -- `/statements/4/body`; an agent could not tell which call it had to fix.
     it "OD4-1: withdraw-twice's two call-pre obligations get DISTINCT ids, each instantiated at its OWN call" $ do
       let stmts = parse bankingWtSrc
-      emitR <- emitFixpointWith (EmitOptions True Nothing) "<test>" stmts
+      emitR <- emitFixpointWith (EmitOptions True Nothing Set.empty) "<test>" stmts
       let wt    = [ o | o <- safePreOf stmts emitR, ooFunction o == "withdraw-twice" ]
           ids   = map ooId wt
           goals = [ g | o <- wt, Just cc <- [ooContractChannel o], Just g <- [ccPostGoal cc] ]
@@ -13813,7 +13813,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
             , "  (pre  (>= x 0))"
             , "  (post (> result x))"
             , "  (- x 1))" ]
-      emitR <- emitFixpointWith (EmitOptions True Nothing) "<test>" stmts
+      emitR <- emitFixpointWith (EmitOptions True Nothing Set.empty) "<test>" stmts
       let ids  = clauseIds emitR "body-post"
           obls = unsafeOf stmts emitR ids
       null ids `shouldBe` False
@@ -13831,12 +13831,12 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
             , "  (post (> result x))"
             , "  ?body)" ]
       -- body-VC mode records the REAL fallback verdict ...
-      vcR <- emitFixpointWith (EmitOptions True Nothing) "<test>" stmts
+      vcR <- emitFixpointWith (EmitOptions True Nothing Set.empty) "<test>" stmts
       erBodyFaithfulFns vcR `shouldBe` []
       elem "unfilled" (erBodyFallback vcR) `shouldBe` True
       -- ... and the standalone-post mode gives the contract obligation to hang
       -- the channel on (a fallback function emits no body-post constraint).
-      plainR <- emitFixpointWith (EmitOptions False Nothing) "<test>" stmts
+      plainR <- emitFixpointWith (EmitOptions False Nothing Set.empty) "<test>" stmts
       let ids  = clauseIds plainR "post"
           obls = assembleConstraintObligations stmts (cenvOf stmts)
                    (erConstraintTable plainR) (Just (FQUnsafe ids))
@@ -13859,7 +13859,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
             , "  (post (= result x))"
             , "  (decreases x)"
             , "  (spin x))" ]
-      emitR <- emitFixpointWith (EmitOptions True Nothing) "<test>" stmts
+      emitR <- emitFixpointWith (EmitOptions True Nothing Set.empty) "<test>" stmts
       let ids  = clauseIds emitR "descent" ++ clauseIds emitR "decreases"
           obls = unsafeOf stmts emitR ids
           terms = [ o | o <- obls, ooKind o == TerminationObligation ]
@@ -13876,7 +13876,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
             [ "(def-shell pick [r: Result[int, int]] -> int"
             , "  (post (>= result 0))"
             , "  (match r ((Success s) ?fill) ((Error e) 0)))" ]
-      emitR <- emitFixpointWith (EmitOptions True Nothing) "<test>" stmts
+      emitR <- emitFixpointWith (EmitOptions True Nothing Set.empty) "<test>" stmts
       let reportJson = assembleReport "test.llmll" stmts Map.empty emitR Nothing
                          (buildTrustReport Map.empty stmts Map.empty)
           branchObjs = [ v | Just (Array os) <- [objLookup "obligations" =<< decodeVal reportJson]
@@ -13888,7 +13888,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
 
     it "OCH-5: the obligation report's schema_version reads 0.12.5" $ do
       let stmts = parse bankingWtSrc
-      emitR <- emitFixpointWith (EmitOptions True Nothing) "<test>" stmts
+      emitR <- emitFixpointWith (EmitOptions True Nothing Set.empty) "<test>" stmts
       let reportJson = assembleReport "test.llmll" stmts Map.empty emitR (Just FQSafe)
                          (buildTrustReport Map.empty stmts Map.empty)
       T.isInfixOf "\"schema_version\":\"0.12.5\"" reportJson `shouldBe` True
@@ -13928,7 +13928,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
     -- object the CLI surfaces on examples/bytes-bounds/read-at-off-by-one.llmll.
     it "TCH-1: a sealed-builtin body's obligation DISCLOSES the axiom it rests on" $ do
       let stmts = parse bytesRdSrc
-      emitR <- emitFixpointWith (EmitOptions True Nothing) "<test>" stmts
+      emitR <- emitFixpointWith (EmitOptions True Nothing Set.empty) "<test>" stmts
       let json = assembleReport "test.llmll" stmts Map.empty emitR
                    (Just FQSafe) (markedRpt stmts emitR)
           obls = ofKind "precondition-obligation" json
@@ -13949,7 +13949,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
     -- Without this cell TCH-1 cannot tell a disclosure from a constant.
     it "TCH-2: a bytes-free, map-free body's obligation carries assumptions []" $ do
       let stmts = parse bankingWtSrc
-      emitR <- emitFixpointWith (EmitOptions True Nothing) "<test>" stmts
+      emitR <- emitFixpointWith (EmitOptions True Nothing Set.empty) "<test>" stmts
       let json = assembleReport "test.llmll" stmts Map.empty emitR
                    (Just FQSafe) (markedRpt stmts emitR)
           obls = ofKind "precondition-obligation" json
@@ -13961,7 +13961,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
     -- obligation — the one whose body has to establish the callee's pre.
     it "TCH-3: contract and precondition obligations each carry a trust_channel" $ do
       let stmts = parse bankingWtSrc
-      emitR <- emitFixpointWith (EmitOptions True Nothing) "<test>" stmts
+      emitR <- emitFixpointWith (EmitOptions True Nothing Set.empty) "<test>" stmts
       let json = assembleReport "test.llmll" stmts Map.empty emitR
                    (Just FQSafe) (markedRpt stmts emitR)
           pre  = ofKind "precondition-obligation" json
@@ -13977,8 +13977,8 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
                          , "  (pre  (>= x 0))"
                          , "  (post (> result x))"
                          , "  (- x 1))" ]
-      vcR2    <- emitFixpointWith (EmitOptions True Nothing) "<test>" stmts2
-      plainR2 <- emitFixpointWith (EmitOptions False Nothing) "<test>" stmts2
+      vcR2    <- emitFixpointWith (EmitOptions True Nothing Set.empty) "<test>" stmts2
+      plainR2 <- emitFixpointWith (EmitOptions False Nothing Set.empty) "<test>" stmts2
       let ids2  = clauseIds plainR2 "post"
           json2 = assembleReport "test.llmll" stmts2 Map.empty plainR2
                     (Just (FQUnsafe ids2)) (markedRpt stmts2 vcR2)
@@ -13996,7 +13996,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
                         , "  (post (= result x))"
                         , "  (decreases x)"
                         , "  (spin x))" ]
-      emitR <- emitFixpointWith (EmitOptions True Nothing) "<test>" stmts
+      emitR <- emitFixpointWith (EmitOptions True Nothing Set.empty) "<test>" stmts
       let json = assembleReport "test.llmll" stmts Map.empty emitR
                    (Just (FQUnsafe (clauseIds emitR "decreases" ++ clauseIds emitR "descent")))
                    (markedRpt stmts emitR)
@@ -14006,7 +14006,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
       let bstmts = parse [ "(def-shell pick [r: Result[int, int]] -> int"
                          , "  (post (>= result 0))"
                          , "  (match r ((Success s) ?fill) ((Error e) 0)))" ]
-      bemitR <- emitFixpointWith (EmitOptions True Nothing) "<test>" bstmts
+      bemitR <- emitFixpointWith (EmitOptions True Nothing Set.empty) "<test>" bstmts
       let bjson   = assembleReport "test.llmll" bstmts Map.empty bemitR Nothing
                       (markedRpt bstmts bemitR)
           branches = ofKind "branch-obligation" bjson
@@ -14044,7 +14044,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
       let stmts = parse [ "(def-shell pick [r: Result[int, int]] -> int"
                         , "  (post (>= result 0))"
                         , "  (match r ((Success s) ?fill) ((Error e) 0)))" ]
-      emitR <- emitFixpointWith (EmitOptions True Nothing) "<test>" stmts
+      emitR <- emitFixpointWith (EmitOptions True Nothing Set.empty) "<test>" stmts
       let json     = assembleReport "test.llmll" stmts Map.empty emitR Nothing
                        (buildTrustReport Map.empty stmts Map.empty)
           branches = ofKind "branch-obligation" json
@@ -14073,7 +14073,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
       let stmts = parse [ "(def-shell pick [r: Result[int, int]] -> int"
                         , "  (post (>= result 0))"
                         , "  (match r ((Success s) ?fill) ((Error e) 0)))" ]
-      emitR <- emitFixpointWith (EmitOptions True Nothing) "<test>" stmts
+      emitR <- emitFixpointWith (EmitOptions True Nothing Set.empty) "<test>" stmts
       let json     = assembleReport "test.llmll" stmts Map.empty emitR Nothing
                        (buildTrustReport Map.empty stmts Map.empty)
           branches = ofKind "branch-obligation" json
@@ -21861,7 +21861,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
   describe "MATCH-TERM-EQ-1: nullary-enum tag domain on the param binder" $ do
     let emitSrc src = case parseStatements GrammarCoreInversion "test" src of
           Left err    -> error ("parse failed: " <> show err)
-          Right stmts -> emitFixpointWith (EmitOptions True Nothing) "test.llmll" stmts
+          Right stmts -> emitFixpointWith (EmitOptions True Nothing Set.empty) "test.llmll" stmts
         level3 = "(type Level (| Lo) (| Mid) (| Hi))\n"
 
     it "MTE-1: a 3-constructor nullary enum param binds at 0..2" $ do
@@ -21905,7 +21905,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
     let fixture name = TIO.readFile ("test/fixtures/match-term-eq/" ++ name ++ ".llmll")
         emitSrc src = case parseStatements GrammarCoreInversion "test" src of
           Left err    -> error ("parse failed: " <> show err)
-          Right stmts -> emitFixpointWith (EmitOptions True Nothing) "test.llmll" stmts
+          Right stmts -> emitFixpointWith (EmitOptions True Nothing Set.empty) "test.llmll" stmts
         solve tag er = do
           tmp <- getTemporaryDirectory
           let fqPath = tmp <> "/match-term-eq-" <> tag <> ".fq"
@@ -21956,7 +21956,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
     let fixture name = TIO.readFile ("test/fixtures/minmax-frag/" ++ name ++ ".llmll")
         emitSrc src = case parseStatements GrammarCoreInversion "test" src of
           Left err    -> error ("parse failed: " <> show err)
-          Right stmts -> emitFixpointWith (EmitOptions True Nothing) "test.llmll" stmts
+          Right stmts -> emitFixpointWith (EmitOptions True Nothing Set.empty) "test.llmll" stmts
         solve tag er = do
           tmp <- getTemporaryDirectory
           let fqPath = tmp <> "/minmax-frag-" <> tag <> ".fq"
@@ -22158,7 +22158,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
         warnsOf src = [ diagMessage d | d <- diagsOf src, diagSeverity d == SevWarning ]
         respErrs  src = [ m | m <- errsOf src, "RESP-FACT-1" `T.isInfixOf` m ]
         respWarns src = [ m | m <- warnsOf src, "RESP-FACT" `T.isInfixOf` m ]
-        emitSrc src = emitFixpointWith (EmitOptions True Nothing) "resp-fact.llmll" (parseSrc src)
+        emitSrc src = emitFixpointWith (EmitOptions True Nothing Set.empty) "resp-fact.llmll" (parseSrc src)
         analyze src = let stmts = parseSrc src in analyzeRespFacts (buildAliasMap stmts) stmts
         bindingsOf src = let stmts = parseSrc src
                              (elems, _) = moduleSites (buildAliasMap stmts) stmts
@@ -22624,11 +22624,11 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
         formatTrustReportJson report `shouldNotSatisfy` T.isInfixOf "assumed_facts"
       -- FN-SHADOW-1 moved the stamp to "4", LET-CALL-CONT-1 to "5" (LCC-6),
       -- AND-GUARD-PRE-1 to "6", CLAUSE-WELLDEF-1 to "7", FQ-NAME-COLLIDE-1 to
-      -- "8" (AGP-9), BYTES-MAKE-ALIAS-1 to "9", DIV-VAR-1 step 5 to "10" (pinned by
-      -- T-V21); FS-13 pins "3"
+      -- "8" (AGP-9), BYTES-MAKE-ALIAS-1 to "9", DIV-VAR-1 step 5 to "10",
+      -- DIV-POST-WD-EVIDENCE-1 to "11" (pinned by T-V22); FS-13 pins "3"
       -- as discarded.
-      it "RF-P4 checker_soundness_version is \"10\" (DIV-VAR-1 step 5): a sidecar stamped \"1\" or \"2\" is discarded" $ do
-        checkerSoundnessVersion `shouldBe` "10"
+      it "RF-P4 checker_soundness_version is \"11\" (DIV-POST-WD-EVIDENCE-1): a sidecar stamped \"1\" or \"2\" is discarded" $ do
+        checkerSoundnessVersion `shouldBe` "11"
         sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "2")]) `shouldBe` True
         sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "1")]) `shouldBe` True
 
@@ -22652,7 +22652,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
   describe "FALLBACK-REASON-CONST-1: every body fallback names its cause" $ do
     let emitFR src = case parseStatements GrammarCoreInversion "test" (T.pack src) of
           Left err    -> error ("parse failed: " <> show err)
-          Right stmts -> emitFixpointWith (EmitOptions True Nothing) "test.llmll" stmts
+          Right stmts -> emitFixpointWith (EmitOptions True Nothing Set.empty) "test.llmll" stmts
         causeOf n er = lookup n (erBodyFallbackCauses er)
 
     it "renderFallbackCause is injective over the closed vocabulary" $ do
@@ -22739,7 +22739,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
         noRename = Map.empty :: Map.Map T.Text T.Text
         emitS src = case parseStatements GrammarCoreInversion "test" (T.pack src) of
           Left err    -> error ("parse failed: " <> show err)
-          Right stmts -> emitFixpointWith (EmitOptions True Nothing) "test.llmll" stmts
+          Right stmts -> emitFixpointWith (EmitOptions True Nothing Set.empty) "test.llmll" stmts
         solve er = do
           tmp <- getTemporaryDirectory
           let fqPath = tmp <> "/sigma-const-arith-spec.fq"
@@ -22944,7 +22944,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
   describe "FALLBACK-CENSUS-1: holes, absent posts and refusing constructs" $ do
     let emitFC src = case parseStatements GrammarCoreInversion "test" (T.pack src) of
           Left err    -> error ("parse failed: " <> show err)
-          Right stmts -> emitFixpointWith (EmitOptions True Nothing) "test.llmll" stmts
+          Right stmts -> emitFixpointWith (EmitOptions True Nothing Set.empty) "test.llmll" stmts
         causeOf n er = lookup n (erBodyFallbackCauses er)
         consOf  n er = lookup n (erFallbackConstructs er)
 
@@ -23093,7 +23093,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
   describe "SHELL-FALLBACK-SILENT-1: the lost body-faithful claim is reported" $ do
     let emitSF src = case parseStatements GrammarCoreInversion "test" (T.pack src) of
           Left err    -> error ("parse failed: " <> show err)
-          Right stmts -> emitFixpointWith (EmitOptions True Nothing) "test.llmll" stmts
+          Right stmts -> emitFixpointWith (EmitOptions True Nothing Set.empty) "test.llmll" stmts
         checkSF src = case parseStatements GrammarCoreInversion "test" (T.pack src) of
           Left err    -> error ("parse failed: " <> show err)
           Right stmts -> typeCheck GrammarCoreInversion emptyEnv stmts
@@ -23546,7 +23546,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
                              , ("Color", TSumType [("Red", Nothing)]), ("Loop", TCustom "Loop") ]
         emitFC src = case parseStatements GrammarCoreInversion "test" (T.pack src) of
           Left err    -> error ("parse failed: " <> show err)
-          Right stmts -> emitFixpointWith (EmitOptions True Nothing) "test.llmll" stmts
+          Right stmts -> emitFixpointWith (EmitOptions True Nothing Set.empty) "test.llmll" stmts
         runProps src = case parseStatements GrammarCoreInversion "<t>" (T.unlines src) of
           Left e      -> error (show e)
           Right stmts -> map pbtStatus . pbtResults <$> runPropertyTests stmts
@@ -23647,7 +23647,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
         e0     = EApp "map-empty" []
         emitFC src = case parseStatements GrammarCoreInversion "test" (T.pack src) of
           Left err    -> error ("parse failed: " <> show err)
-          Right stmts -> emitFixpointWith (EmitOptions True Nothing) "test.llmll" stmts
+          Right stmts -> emitFixpointWith (EmitOptions True Nothing Set.empty) "test.llmll" stmts
     it "MI-1 both builtins type over int and string keys" $
       errs [ "(def-shell a [m: map[string, int]] -> list[string] (map-keys m))"
            , "(def-shell b [m: map[int, string]] -> list[(int, string)] (map-entries m))"
@@ -24331,7 +24331,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
         -- The obligation report for a module, its trust report built over the
         -- same cache, exactly as 'verify --obligation-report' assembles it.
         reportOf cache ss = do
-          emitR <- emitFixpointWithCache (EmitOptions True Nothing) "<test>" cache Map.empty ss
+          emitR <- emitFixpointWithCache (EmitOptions True Nothing Set.empty) "<test>" cache Map.empty ss
           let rpt = buildTrustReport cache ss Map.empty
           pure (rpt, assembleReport "test.llmll" ss cache emitR Nothing rpt)
         obligsOf json = arr (decodeV json >>= lk "obligations")
@@ -24386,7 +24386,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
                        , "  (post (and (>= result 0) (<= result 255)))"
                        , "  (bytes-get b i))"
                        , "(def-shell run [x: int] -> int (+ x ?h))" ]
-      emitR <- emitFixpointWith (EmitOptions True Nothing) "<test>" ss
+      emitR <- emitFixpointWith (EmitOptions True Nothing Set.empty) "<test>" ss
       let rpt  = markGroundFacts (erGroundFactFamilies emitR)
                    (markBuiltinAxioms (erBuiltinAxioms emitR) (buildTrustReport Map.empty ss Map.empty))
           json = assembleReport "test.llmll" ss Map.empty emitR (Just FQSafe) rpt
@@ -27577,7 +27577,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
       callPreLhs (erFQText r) `shouldBe` ["  lhs { v : int | true }"]
     -- CLAUSE-WELLDEF-1 moved the stamp past "6" (CW-S1 pins "6" as discarded);
     -- FQ-NAME-COLLIDE-1 moved it past "7", BYTES-MAKE-ALIAS-1 past "8", DIV-VAR-1
-    -- step 5 past "9" (T-V21 pins "10").
+    -- step 5 past "9", DIV-POST-WD-EVIDENCE-1 past "10" (T-V22 pins "11").
     it "AGP-9 a sidecar stamped \"5\" or \"7\" is discarded" $ do
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "5")]) `shouldBe` True
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "7")]) `shouldBe` True
@@ -28107,7 +28107,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
 
     it "A4 the writer emits the epoch member" $ do
       let js = BLC.unpack (encode liveComposedVersions)
-      js `shouldSatisfy` isInfixOf "\"checker_soundness_version\":\"10\""
+      js `shouldSatisfy` isInfixOf "\"checker_soundness_version\":\"11\""
 
     it "A5 proof_artifact_version is 0.4.0 (BYTES-TABULATE-1)" $
       proofArtifactVersion `shouldBe` "0.4.0"
@@ -28589,7 +28589,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
         fnc file = fqNameCollisions file
         emitSrcN src = case parseStatements GrammarCoreInversion "test" src of
           Left err    -> error ("parse failed: " <> show err)
-          Right stmts -> emitFixpointWith (EmitOptions True Nothing) "test.llmll" stmts
+          Right stmts -> emitFixpointWith (EmitOptions True Nothing Set.empty) "test.llmll" stmts
     it "FNC-1: R1 flags two source spellings that print as one symbol" $ do
       let f = emptyFQFile { fqBinds = [intB 0 "a-b", intB 1 "a_b", intB 2 "result"]
                           , fqConstraints = [con [0, 1, 2] (ge "a-b" 1) (ge "a_b" 1)] }
@@ -28631,7 +28631,6 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
       let srcs =
             [ ("collide", "(def collide [a-b: int a_b: int] -> int (pre (>= a-b 1)) (post (>= a_b 1)) 0)")
             , ("f", "(def f [a?b: int a_b: int] -> int (pre (>= a?b 1)) (post (>= a_b 1)) 0)")
-            , ("f", "(def f [a.b: int a_b: int] -> int (pre (>= a.b 1)) (post (>= a_b 1)) 0)")
             , ("f", "(def f [a-b: bool a_b: bool] -> int (pre a-b) (post a_b) 0)")
             , ("f", "(def f [a-b: string a_b: string] -> int (pre (>= (string-length a-b) 1)) (post (>= (string-length a_b) 1)) 0)")
             , ("f", "(type Box (| B int) (| C int))\n(def f [s: Box s_tag: int] -> int (post (or (= s_tag 0) (= s_tag 1))) (match s ((B q) 0) ((C q) 0)))")
@@ -28672,6 +28671,77 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
           dClean = ([("x", TInt)], Just TInt, mkC (Just (geE "x" 0)) (Just (geE "result" 0)))
       fmap fqNameCollisions (buildSubsumptionFQ Map.empty s dClash) `shouldSatisfy` maybe False (not . null)
       fmap fqNameCollisions (buildSubsumptionFQ Map.empty s dClean) `shouldBe` Just []
+    it "FNC-8b: the dotted a.b witness no longer reaches the emitter; the parser refuses it (AST-NAME-DOT-1)" $ do
+      case parseStatements GrammarCoreInversion "test" "(def f [a.b: int a_b: int] -> int (pre (>= a.b 1)) (post (>= a_b 1)) 0)" of
+        Left err -> show err `shouldSatisfy` isInfixOf "invalid-name: parameter name 'a.b'"
+        Right _  -> expectationFailure "a dotted parameter parsed"
+
+  -- -----------------------------------------------------------------------
+  -- AST-NAME-DOT-1 (decided 2026-12-01 with DIV-POST-WD-EVIDENCE-1 adversary
+  -- round 3, A3-C2/A3-P1): both parsers refuse a dot in a binder name. A
+  -- local `def-shell cq.cq` had the text of the qualified reference to module
+  -- cq's function, and the verifier resolved the call to the wrong contract.
+  -- Module names and qualified references stay legal.
+  -- -----------------------------------------------------------------------
+  describe "AST-NAME-DOT-1 dotted binder names" $ do
+    let refusedS src = case parseTopLevel GrammarCoreInversion "<nd>" src of
+          Left err -> show err `shouldSatisfy` isInfixOf "invalid-name: "
+          Right _  -> expectationFailure ("parsed: " <> T.unpack src)
+        acceptedS src = case parseTopLevel GrammarCoreInversion "<nd>" src of
+          Left err -> expectationFailure ("refused: " <> T.unpack src <> "\n" <> show err)
+          Right _  -> pure ()
+        jsonDoc stmt = BLC.pack ("{\"schemaVersion\":\"" <> T.unpack expectedSchemaVersion <> "\",\"statements\":[" <> stmt <> "]}")
+        var n = "{\"kind\":\"var\",\"name\":\"" <> n <> "\"}"
+        shellJ name params body =
+          "{\"kind\":\"def-shell\",\"name\":\"" <> name <> "\",\"params\":[" <> params <> "],\"body\":" <> body <> "}"
+        intParam n = "{\"name\":\"" <> n <> "\",\"param_type\":{\"kind\":\"primitive\",\"name\":\"int\"}}"
+        parseJ stmt = parseJSONAST GrammarCoreInversion "<nd>" (jsonDoc stmt)
+        refusedJ stmt = case parseJ stmt of
+          Left d  -> (diagKind d, T.isInfixOf "holds '.'" (diagMessage d)) `shouldBe` (Just "invalid-name", True)
+          Right _ -> expectationFailure ("parsed: " <> stmt)
+    it "ND-1: the S-expression parser refuses a dot in every binder position" $
+      mapM_ refusedS
+        [ "(def-shell cq.cq [x: int] -> int x)"
+        , "(def cq.cq [x: int] -> int x)"
+        , "(def-invariant a.b [x: int] (>= x 0))"
+        , "(def-shell f [a.b: int] -> int 0)"
+        , "(def-shell f [x: int] -> int (let [(a.b x)] 0))"
+        , "(def-shell f [x: int] -> int (match x (a.b 0)))"
+        , "(def-shell f [x: int] -> int (let [(g (fn [a.b: int] 0))] x))"
+        , "(type P (where [a.b: int] (>= a.b 0)))"
+        , "(check \"c\" (for-all [a.b: int] (>= a.b a.b)))"
+        , "(module m (def-shell cq.cq [x: int] -> int x))" ]
+    it "ND-2: module names, import paths and qualified references still parse" $
+      mapM_ acceptedS
+        [ "(module lib.pm (export p) (def-shell p [u: int] -> int u))"
+        , "(module e (import lib.pm) (def-shell c [u: int] -> int (lib.pm.p u)))"
+        , "(import cq)\n(def-shell k [u: int] -> int (let [(r (cq.cq 0 u))] r))"
+        , "(def-shell f [x: int] -> int (match x (y y)))" ]
+    it "ND-3: the JSON-AST parser refuses the same binders with kind invalid-name" $
+      mapM_ refusedJ
+        [ shellJ "cq.cq" (intParam "x") (var "x")
+        , "{\"kind\":\"def\",\"name\":\"cq.cq\",\"params\":[" <> intParam "x" <> "],\"body\":" <> var "x" <> "}"
+        , shellJ "f" (intParam "a.b") (var "x")
+        , shellJ "f" (intParam "x") ("{\"kind\":\"let\",\"bindings\":[{\"name\":\"a.b\",\"expr\":" <> var "x" <> "}],\"body\":" <> var "x" <> "}")
+        , shellJ "f" (intParam "x") ("{\"kind\":\"match\",\"scrutinee\":" <> var "x" <> ",\"arms\":[{\"pattern\":{\"kind\":\"bind\",\"name\":\"a.b\"},\"body\":" <> var "x" <> "}]}") ]
+    it "ND-5: both parsers refuse a dot in an interface, method, type, constructor or type-param name" $ do
+      mapM_ refusedS
+        [ "(def-interface a.I [m (fn [int] -> int)])"
+        , "(def-interface I [a.m (fn [int] -> int)])"
+        , "(type a.T int)"
+        , "(type T (| a.C int) (| D int))"
+        , "(def-shell f :type-params [a.t] [x: a.t] -> a.t x)"
+        , "(def-shell f :type-params [(a.t ord)] [x: a.t] -> a.t x)" ]
+      let intT = "{\"kind\":\"primitive\",\"name\":\"int\"}"
+          fnT = "{\"kind\":\"fn-type\",\"params\":[" <> intParam "p" <> "],\"return_type\":" <> intT <> "}"
+          iface n m = "{\"kind\":\"def-interface\",\"name\":\"" <> n <> "\",\"methods\":[{\"name\":\"" <> m <> "\",\"fn_type\":" <> fnT <> "}]}"
+          tdecl n c = "{\"kind\":\"type-decl\",\"name\":\"" <> n <> "\",\"body\":{\"kind\":\"sum\",\"variants\":[{\"constructor\":\"" <> c <> "\",\"payload\":" <> intT <> "}]}}"
+          tparam n = "{\"kind\":\"def-shell\",\"name\":\"f\",\"type_params\":[{\"name\":\"" <> n <> "\"}],\"params\":[" <> intParam "x" <> "],\"body\":" <> var "x" <> "}"
+      mapM_ refusedJ [iface "a.I" "m", iface "I" "a.m", tdecl "a.T" "C", tdecl "T" "a.C", tparam "a.t"]
+    it "ND-4: the JSON-AST parser still reads a qualified call and an undotted twin" $ do
+      let call = "{\"kind\":\"app\",\"fn\":\"cq.cq\",\"args\":[" <> var "x" <> "]}"
+      either (expectationFailure . show) (const (pure ())) (parseJ (shellJ "f" (intParam "x") call))
+      either (expectationFailure . show) (const (pure ())) (parseJ (shellJ "cq-cq" (intParam "x") (var "x")))
 
   -- -----------------------------------------------------------------------
   -- FQ-OUT-SPECIAL-1: the solver reads only a private temp file, and a verdict
@@ -29928,10 +29998,12 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
       expectSolveS er "Unsafe"
     it "T-V20 a sidecar stamped \"8\" (v0.40.0) is discarded" $
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "8")]) `shouldBe` True
-    it "T-V21 checker_soundness_version is \"10\" (DIV-VAR-1 step 5): a sidecar stamped \"9\" (v0.40.1 to v0.43.0) is discarded" $ do
-      checkerSoundnessVersion `shouldBe` "10"
+    it "T-V21 a sidecar stamped \"9\" (v0.40.1 to v0.43.0) is discarded (DIV-VAR-1 step 5)" $
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "9")]) `shouldBe` True
-      sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "10")]) `shouldBe` False
+    it "T-V22 checker_soundness_version is \"11\" (DIV-POST-WD-EVIDENCE-1): a sidecar stamped \"10\" (v0.43.1) is discarded" $ do
+      checkerSoundnessVersion `shouldBe` "11"
+      sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "10")]) `shouldBe` True
+      sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "11")]) `shouldBe` False
 
   -- -----------------------------------------------------------------------
   -- BYTE-IO step 3, S6 (BYTES-READ-1): the sixth Response arm, RBytes. It sits

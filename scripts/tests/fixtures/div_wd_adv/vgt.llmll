@@ -1,0 +1,6 @@
+(module vgt
+  (import vfo)
+  ;; ADV-2: the refute-only prefix is the ground 1 >= 1, which liquid-fixpoint
+  ;; rejects ("RHS without single conjunct"); the whole file must still solve.
+  (def-shell t1 [u: int] -> int (post (> result 0)) (vfo.f 1 7 (- 0 2)))
+  (def t2 [u: int] -> int (pre (>= u 1)) (post (>= result 1)) u))

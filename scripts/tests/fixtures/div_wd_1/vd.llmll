@@ -1,0 +1,4 @@
+(module vd
+  (export f)
+  ;; W2-d: the division comes before (>= y 1) in the pre.
+  (def-shell f [x: int y: int] -> int (pre (and (> (/ x y) 0) (>= y 1))) (post (> result 0)) 1))

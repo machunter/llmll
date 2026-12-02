@@ -1,0 +1,10 @@
+(module pz
+  (import vfo)
+  ;; Adversary R3, mutant S3: a refute-only id that carries the product mark
+  ;; must not refute. m = u * v with u, v >= 1 and u + v >= 10, so m >= 9 and
+  ;; vfo.f's pre (>= (- m 8) 1) holds on every run. The product facts give only
+  ;; m >= max(u, v), so the solver answers UNSAFE on the copy; the id is
+  ;; product-marked and the native recheck does not clear it. z1 falls back,
+  ;; as its twin z1c does (abstraction:nonlinear:*).
+  (def-shell z1 [u: int v: int] -> int (pre (and (>= u 1) (and (>= v 1) (>= (+ u v) 10)))) (post (> result 0)) (let [(m (* u v))] (vfo.f (- m 8) 7 (- 0 2))))
+  (def-shell z1c [u: int v: int] -> int (pre (and (>= u 1) (and (>= v 1) (>= (+ u v) 10)))) (post (> result 0)) (let [(m (* u v))] (vfo.f (- m 8) 7 2))))

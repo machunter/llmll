@@ -1,0 +1,5 @@
+;; DIV-POST-WD-EVIDENCE-1 adversary: a proved callee whose post divides by
+;; (+ result 1). Only its proved wd-post gives a caller result >= 0.
+(module pm
+  (export p)
+  (def p [n: int] -> int (pre (>= n 0)) (post (>= (mod 7 (+ result 1)) 0)) n))

@@ -1,0 +1,7 @@
+(module py
+  (import vfo)
+  ;; Adversary R3, mutant S4: a product-marked refute-only id that the native
+  ;; recheck cleared (a validated counterexample: u = v = 1 gives m - 1 = 0)
+  ;; still refutes, as its twin z2c is refuted.
+  (def-shell z2 [u: int v: int] -> int (pre (and (>= u 1) (>= v 1))) (post (> result 0)) (let [(m (* u v))] (vfo.f (- m 1) 7 (- 0 2))))
+  (def-shell z2c [u: int v: int] -> int (pre (and (>= u 1) (>= v 1))) (post (> result 0)) (let [(m (* u v))] (vfo.f (- m 1) 7 2))))

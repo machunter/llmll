@@ -1,0 +1,8 @@
+;; DIV-WD-REFUTE-LOST-1 W2-b: run-time replay for vg.g. The call
+;; (vf.f 7 (- 0 2)) breaks vf.f's pre conjunct (>= y 1), so the run time
+;; stops with "Precondition violated in f" before the division runs.
+(import vg)
+(import wasi.io (capability stdout :deterministic false))
+(def-main :mode console
+  :init (pair 0 (wasi.io.stdout (int-to-string (vg.g 0))))
+  :step (fn [s: int line: string _r: Response] (pair s (wasi.io.stdout ""))))

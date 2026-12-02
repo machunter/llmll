@@ -1,0 +1,6 @@
+;; A3-C2: a module that imports ab, so ab is in the cache of anything that
+;; imports am (the entry never names ab).
+(module am
+  (import ab)
+  (export g)
+  (def-shell g [x: int] -> int (ab.h x)))

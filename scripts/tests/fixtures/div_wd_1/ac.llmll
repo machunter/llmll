@@ -1,0 +1,15 @@
+;; @expect: parse-error
+;; AST-NAME-DOT-1 (decided 2026-12-01): both parsers refuse a dot in a binder
+;; name, so this file is refused with kind invalid-name before verification.
+;; Pre-existing (0.43.1) twin of A3-C2, finding A3-P1: an imported module's
+;; local def-shell named `cq.cq` with a false post. Its body's post fails, so
+;; the module is refuted and writes no sidecar, but the emitter still seeds
+;; its contract under the bare key "cq.cq", which wins over module cq's
+;; qualified key.
+(module ac
+  (export h)
+  (def-shell cq.cq [x: int y: int] -> int
+    (pre (>= y 1))
+    (post (= 1 0))
+    0)
+  (def-shell h [x: int] -> int x))

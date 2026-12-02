@@ -17,7 +17,7 @@ What a pass here means:
 * The companions (a hyphen alone, a parameter `v` with no binder) still verify,
   and the controls with distinct names are still refuted.
 * `--strict-verified-core` refuses `collide`; its sidecar records `asserted`
-  under the current stamp ("8" then, "10" since DIV-VAR-1 step 5); a stamp
+  under the current stamp ("8" then, "11" since DIV-POST-WD-EVIDENCE-1); a stamp
   "7" sidecar that claims `verified` is discarded; a 0.37.0 proof artifact
   fails closed on replay; a clash in one function keeps the proof of another
   function in the same file.
@@ -61,9 +61,11 @@ def _run(args, cwd):
     return subprocess.CompletedProcess(p.args, p.returncode, out, err)
 
 
-# A dotted parameter parses from source, but llmll-ast.schema.json's name pattern
-# rejects it, so as a tracked file it would fail test_schema_valid_1. It is
-# written here instead.
+# A dotted parameter used to parse from source, though llmll-ast.schema.json's
+# name pattern rejects it, so it was written here instead of as a tracked file.
+# AST-NAME-DOT-1 (decided 2026-12-01): both parsers now refuse a dot in a
+# binder, so the witness no longer reaches the verifier; the cell below pins
+# the parse refusal instead of the name-collision fallback.
 INLINE = {
     "dot.llmll": ";; FQ-NAME-COLLIDE-1: a.b beside a_b. False: (g 1 0).\n"
                  "(def g [a.b: int a_b: int] -> int (pre (>= a.b 1)) (post (>= a_b 1)) 0)\n",
@@ -93,7 +95,6 @@ def _level(side, fn):
 FALSE_PROOFS = [
     ("collide.llmll", "collide"),
     ("ques-dot.llmll", "f"),
-    ("dot.llmll", "g"),
     ("bool-sort.llmll", "f"),
     ("string-len.llmll", "f"),
     ("tag-carrier.llmll", "f"),
@@ -115,6 +116,17 @@ def test_false_proof_falls_back_on_name_collision(tmp_path, name, fn):
     assert _level(_sidecar(tmp_path, name), fn) != "verified"
     codes = [d.get("code") for d in doc.get("diagnostics", [])]
     assert "W-FQ-NAME-COLLIDE" in codes
+
+
+def test_dotted_witness_is_refused_at_parse(tmp_path):
+    """AST-NAME-DOT-1: the a.b witness is refused before verification, with
+    the diagnostic kind invalid-name, and writes no sidecar."""
+    (tmp_path / "dot.llmll").write_text(INLINE["dot.llmll"], encoding="utf-8")
+    p = _run(["--json", "verify", "dot.llmll"], tmp_path)
+    assert p.returncode != 0, p.stdout + p.stderr
+    assert '"kind":"invalid-name"' in p.stdout.replace(" ", ""), p.stdout + p.stderr
+    assert "parameter name 'a.b'" in p.stdout, p.stdout + p.stderr
+    assert _sidecar(tmp_path, "dot.llmll") is None
 
 
 def test_v_capture_is_refuted(tmp_path):
@@ -166,8 +178,9 @@ def test_strict_verified_core_refuses_collide(tmp_path):
 def test_collide_sidecar_is_asserted_under_current_stamp(tmp_path):
     _verify(tmp_path, "collide.llmll")
     side = _sidecar(tmp_path, "collide.llmll")
-    # "8" when written; BYTES-MAKE-ALIAS-1 moved it to "9", DIV-VAR-1 step 5 to "10".
-    assert side["checker_soundness_version"] == "10"
+    # "8" when written; BYTES-MAKE-ALIAS-1 moved it to "9", DIV-VAR-1 step 5 to "10",
+    # DIV-POST-WD-EVIDENCE-1 to "11".
+    assert side["checker_soundness_version"] == "11"
     assert _level(side, "collide") == "asserted"
 
 

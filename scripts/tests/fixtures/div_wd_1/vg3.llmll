@@ -1,0 +1,6 @@
+(module vg3
+  (import vf)
+  ;; W2-c: the call is on a path the pre excludes (u > 5, so u > 0). The
+  ;; refute-only copy -2 >= 1 is vacuous there: g3 is not refuted, and the
+  ;; call stays unchecked.
+  (def g3 [u: int] -> int (pre (> u 5)) (post (> result 0)) (if (> u 0) 1 (vf.f 7 (- 0 2)))))

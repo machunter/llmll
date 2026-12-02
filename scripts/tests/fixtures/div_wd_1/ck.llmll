@@ -1,0 +1,5 @@
+;; DIV-POST-WD-EVIDENCE-1 W1-c: a caller of cq.cq (the plan's fixture).
+(module ck
+  (import cq)
+  (export k)
+  (def k [u: int] -> int (post (> u 0)) (let [(r (cq.cq 5 u))] u)))

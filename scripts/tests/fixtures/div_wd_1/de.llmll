@@ -1,0 +1,5 @@
+(module de
+  (import dd)
+  ;; W2-f (adversary L2): the division is in dd.h's post, not its body; the
+  ;; core-membership error says "Its post holds".
+  (def g [u: int] -> int (pre (>= u 0)) (post (= result 99)) (dd.h 0 u)))
