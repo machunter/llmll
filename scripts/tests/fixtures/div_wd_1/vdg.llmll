@@ -1,0 +1,5 @@
+(module vdg
+  (import vd)
+  ;; W2-d: the first conjunct of vd.f's pre holds the refused division, so
+  ;; the prefix is empty: no refute-only copy, no refutation, g falls back.
+  (def-shell g [u: int] -> int (post (> result 0)) (vd.f 7 (- 0 2))))

@@ -1,0 +1,6 @@
+;; replay: z1 at the product minimum (u = 1, v = 9) passes vfo.f's pre.
+(import pz)
+(import wasi.io (capability stdout :deterministic false))
+(def-main :mode console
+  :init (pair 0 (wasi.io.stdout (int-to-string (+ (pz.z1 1 9) (pz.z1 5 5)))))
+  :step (fn [s: int line: string _r: Response] (pair s (wasi.io.stdout ""))))

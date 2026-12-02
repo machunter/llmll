@@ -1,0 +1,5 @@
+(module vfo
+  (export f)
+  ;; The division is guarded by a disjunct, not by a prefix conjunct, so a
+  ;; call with a ground divisor below 1 can satisfy the pre at run time.
+  (def f [a: int x: int y: int] -> int (pre (and (>= a 1) (or (< y 1) (> (/ x y) 0)))) (post (> result 0)) 1))

@@ -328,6 +328,9 @@ data ProductWhy
     -- monotonicity and congruence facts were not added
   | ProductOverLimit
     -- ^ a limit of "Limits" refused the constraint
+  | ProductGroundDivisor Integer
+    -- ^ DIV-WD-REFUTE-LOST-1: the constraint holds a division by this
+    -- constant divisor, below 1, which the product pass refuses
   deriving (Show, Eq)
 
 -- | MUL-VAR-1: the 'W-BODY-FALLBACK' text of a function whose failing
@@ -352,6 +355,9 @@ mkBodyFallbackProduct fnName construct ptr why =
         ProductOverLimit
           | isDivision -> "This constraint is over the limit for divisions after its equations are applied."
           | otherwise  -> "This constraint is over the limit for products after its equations are applied."
+        ProductGroundDivisor d ->
+          "A division in it has the constant divisor " <> tshow d
+          <> ", below 1; the solver's division differs from the run time's there."
       isDivision = construct `elem` ["abstraction:nonlinear:/", "nonlinear:/", "nonlinear:mod"]
       term | isDivision = "division"
            | otherwise  = "product"
@@ -831,11 +837,14 @@ mkCoreMembershipViolation defName callee =
 -- S-expression when no pointer addresses a statement of another module.
 -- Same 'diagKind' as 'mkCoreMembershipViolation'. DIV-VAR-1 (N1): a division by
 -- a non-constant divisor is named the same way ('nonlinearTermName').
-mkCoreMembershipNonlinear :: Text -> Text -> Expr -> Text -> Diagnostic
-mkCoreMembershipNonlinear defName callee term at =
+--
+-- DIV-WD-REFUTE-LOST-1 (adversary L2): the clause argument (@body@, @pre@ or
+-- @post@) names the clause that holds the term; the text said "body" for all.
+mkCoreMembershipNonlinear :: Text -> Text -> Text -> Expr -> Text -> Diagnostic
+mkCoreMembershipNonlinear defName callee clause term at =
   let (long, short) = nonlinearTermName term
       msg = "def '" <> defName <> "': callee '" <> callee
-            <> "' was verified but is not body-faithful. Its body holds " <> long
+            <> "' was verified but is not body-faithful. Its " <> clause <> " holds " <> long
             <> " at " <> at <> "; verify may fall back on such a " <> short <> "."
             <> " Only verified functions are admissible in strict-core bodies."
   in (mkError Nothing msg)

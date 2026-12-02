@@ -692,7 +692,11 @@ jobs:
       # step 5 lost are refuted again, a stale callee gives no d >= 1, and a
       # replay through a proved callee reruns the native recheck. The three
       # adversary cells pin an asserted callee in a written sidecar, the patch
-      # reVerify path and the bytes-tabulate arm. 7 cells; no skip allowed.
+      # reVerify path and the bytes-tabulate arm. DIV-WD-REFUTE-LOST-1 adds
+      # six: a call that breaks a callee pre conjunct before a refused
+      # division is refuted (and the build stops at the pre at run time), a
+      # vacuous or empty prefix refutes nothing, and the two texts. 13 cells;
+      # no skip allowed.
       - name: Run DIV-POST-WD-EVIDENCE-1 cells (pytest, needs the solver and z3)
         run: |
           set -euo pipefail
@@ -702,8 +706,8 @@ jobs:
           if grep -q SKIPPED "$RUNNER_TEMP/div-wd-1.log"; then
             echo "a DIV-POST-WD-EVIDENCE-1 cell skipped; LLMLL_BIN, fixpoint and z3 must be on PATH here"; exit 1
           fi
-          grep -q ' 7 passed' "$RUNNER_TEMP/div-wd-1.log" \
-            || { echo "DIV-POST-WD-EVIDENCE-1: expected 7 passed cells"; exit 1; }
+          grep -q ' 13 passed' "$RUNNER_TEMP/div-wd-1.log" \
+            || { echo "DIV-POST-WD-EVIDENCE-1: expected 13 passed cells"; exit 1; }
 
       # CALL-RESULT-MARK-1 and ABSTRACTION-LEN-EXACT-1 (byte-io-proposal
       # Amendment Rev 2b): the clause-1 cone of influence and the exact length

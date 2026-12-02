@@ -580,8 +580,8 @@ def test_dv_adversary_f3_ground_negative_divisor_is_not_refuted_by_smt_division(
 
 # The second adversary pass on v0.43.0 (2026-11-29). Each cell pins a twin of
 # F1 to F3 that v0.43.0 handles and that a mutant of the fix brings back; the
-# mutant each one kills is named. vf/vg in the fixture directory are the
-# DIV-WD-REFUTE-LOST-1 repro (not a cell: a lost refutation, not a wrong one).
+# mutant each one kills is named. vf/vg in the fixture directory were the
+# DIV-WD-REFUTE-LOST-1 repro; its cells are in test_div_wd_1.py (W2-a to W2-f).
 ADVERSARY2 = REPO_ROOT / "scripts" / "tests" / "fixtures" / "div_var_1_adversary2"
 
 

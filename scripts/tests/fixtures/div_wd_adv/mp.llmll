@@ -1,0 +1,4 @@
+(module mp
+  ;; ADV-3 (mutant F1): a refused POST constraint (products over the limit)
+  ;; with a linear prefix gets no refute-only copy: k4 falls back.
+  (def-shell k4 [u: int v: int w: int] -> int (post (and (> result 5) (> (* (* (* u v) (* w u)) (* (* v w) (* u (* v w)))) (- 0 1)))) 1))

@@ -1,0 +1,6 @@
+;; replay: u1 0 calls ff with c = 1, so ff's pre holds and u1 returns 1.
+(import cpm)
+(import wasi.io (capability stdout :deterministic false))
+(def-main :mode console
+  :init (pair 0 (wasi.io.stdout (int-to-string (+ (cpm.u1 0) (cpm.u1 (- 0 5))))))
+  :step (fn [s: int line: string _r: Response] (pair s (wasi.io.stdout ""))))

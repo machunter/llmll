@@ -1,0 +1,8 @@
+(module vgs
+  (import vfo)
+  ;; ADV-1 (HIGH): c = (string-code-at "A" 0) = 65 at run time, so vfo.f's pre
+  ;; holds ((>= 65 1), and (< -2 1)). The solver knows only 0 <= c <= 1114111,
+  ;; so the refute-only prefix c >= 1 is UNSAFE at c = 0. The id carries the
+  ;; abstraction mark; s1 must fall back, as its twin s1c does.
+  (def-shell s1 [u: int] -> int (post (> result 0)) (let [(c (string-code-at "A" 0))] (vfo.f c 7 (- 0 2))))
+  (def-shell s1c [u: int] -> int (post (> result 0)) (let [(c (string-code-at "A" 0))] (vfo.f c 7 2))))

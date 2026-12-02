@@ -316,6 +316,21 @@ partitionOf c
 -- (a validated counterexample). A caller with no recheck passes 'Set.empty'.
 applyAbstractionVerdict :: Set FQConstraintId -> EmitResult -> FQVerifyResult -> AbstractionOutcome
 applyAbstractionVerdict cleared er r = case r of
+  -- DIV-WD-REFUTE-LOST-1 (adversary ADV-1): a failing refute-only id that
+  -- carries a mark (abstraction, callee post unassumed, or a product the
+  -- native recheck did not clear) says nothing. Its function is in fallback,
+  -- so the faithful-only candidate rule cannot read the mark, and the
+  -- counterexample may rest on a fact the solver lacks. The id is dropped
+  -- before the rule runs; if no id is left the answer is SAFE, which proves
+  -- nothing for the refute-only function (it stays in fallback).
+  FQUnsafe ids
+    | let silent i = i `Set.member` erRefuteOnlyIds er
+                     && ( Map.member i (erAbstracted er)
+                       || Map.member i (erPostUnassumed er)
+                       || (i `Set.member` erProductMarked er && not (i `Set.member` cleared)) )
+          ids'     = filter (not . silent) ids
+    , length ids' /= length ids ->
+        applyAbstractionVerdict cleared er (if null ids' then FQSafe else FQUnsafe ids')
   FQUnsafe ids ->
     AbstractionOutcome
       { aoResult       = if null reclassList then r
@@ -327,7 +342,11 @@ applyAbstractionVerdict cleared er r = case r of
       , aoWelldefUnproved = [ (rcFn c, constructOf c) | c <- reclassList, rcCause c == FallbackClauseWelldefUnproved ]
       , aoIllDefined   = hardFns PWd
       , aoMeasureBad   = hardFns PMeas
+      -- DIV-WD-REFUTE-LOST-1: a complete failing refute-only call-pre id
+      -- refutes its function, which is in fallback. Only an UNSAFE answer
+      -- reaches here; a SAFE one changes nothing.
       , aoRefuted      = Set.filter (`Set.member` faithful) (hardFns PTruth)
+                           `Set.union` refuteOnlyFns
       , aoWdFailing    = Map.fromListWith worst
                            [ (coFunction o, if isNothing (candidate i) then WdComplete else WdMarkedOnly)
                            | i <- ids, Just o <- [Map.lookup i table], isWdClause (coClause o) ]
@@ -367,6 +386,9 @@ applyAbstractionVerdict cleared er r = case r of
       -- CLAUSE-WELLDEF-1 rule 1: the hard markers come from the complete
       -- (non-candidate) ids only, by partition.
       hardFns p = Set.fromList [ f | i <- ids, isNothing (candidate i), partOf i == p, Just f <- [fnOf i] ]
+      refuteOnlyFns = Set.fromList
+        [ f | i <- ids, i `Set.member` erRefuteOnlyIds er, isNothing (candidate i)
+            , partOf i == PTruth, Just f <- [fnOf i] ]
       worst WdComplete _ = WdComplete
       worst _ WdComplete = WdComplete
       worst _ _          = WdMarkedOnly

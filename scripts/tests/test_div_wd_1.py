@@ -25,11 +25,26 @@ What a pass here means:
   sidecar gives only d /= 0; `patch` re-verifies with the same proved set as
   `verify`; a proved bytes-tabulate generator gives d >= 1.
 
+Step 2 (DIV-WD-REFUTE-LOST-1): a refused call-pre constraint keeps a
+refute-only copy whose goal is the conjunct prefix before its first refused
+conjunct. An UNSAFE answer on it refutes the caller; a SAFE one proves nothing.
+
+* W2-a: vg.g breaks vf.f's pre conjunct (>= y 1) before a division by -2 and
+  is refuted; g2 is unchanged.
+* W2-b: the run time stops g with "Precondition violated in f".
+* W2-c: on a path its pre excludes, g3 is not refuted and the call stays
+  unchecked.
+* W2-d: with the division first in the callee pre, the prefix is empty and
+  nothing is refuted.
+* W2-f: the fallback text names the constant divisor; the core-membership
+  text names the clause (post) that holds the division (adversary L2).
+
 Every test needs a built llmll (LLMLL_BIN), liquid-fixpoint and z3 on PATH.
 """
 
 from __future__ import annotations
 
+import glob
 import json
 import os
 import shlex
@@ -217,3 +232,85 @@ def test_dwa_tabulate_generator_proved_post_gives_d_ge_1(tmp_path: Path) -> None
     assert p.returncode == 0, p.stdout[-3000:]
     assert doc.get("body_faithful") == ["tbl"] and doc.get("solver_verdict") == "safe", p.stdout[-3000:]
     assert "tbl" not in _refuted(doc)
+
+
+# Step 2 (DIV-WD-REFUTE-LOST-1) cells.
+
+def _verify_vf(tmp_path: Path, *names: str) -> None:
+    _copy(tmp_path, "vf.llmll", *names)
+    p = _run(tmp_path, "--json", "verify", "vf.llmll")
+    assert p.returncode == 0, p.stdout[-2000:] + p.stderr[-1000:]
+
+
+def test_dw_w2a_call_breaking_a_pre_prefix_is_refuted(tmp_path: Path) -> None:
+    """W2-a. Before step 2: g in body-fallback, the exit from g2 only. Kills M2-a, M2-b."""
+    _verify_vf(tmp_path, "vg.llmll")
+    p = _run(tmp_path, "--json", "verify", "--trust-report", "vg.llmll")
+    assert p.returncode == 1, p.stdout[-3000:]
+    doc = _last_json(p.stdout)
+    assert {"g", "g2"} <= _refuted(doc), p.stdout[-3000:]
+    assert "g" in (doc.get("body_fallback") or []), p.stdout[-3000:]
+    h = _run(tmp_path, "verify", "vg.llmll")
+    out = h.stdout + h.stderr
+    assert "call-site precondition of 'vf.f' not satisfied in 'g' " in out, out[-3000:]
+    assert "call-site precondition of 'vf.f' not satisfied in 'g2' " in out, out[-3000:]
+    assert "u=-9" in out, out[-3000:]
+    # A refute-only constraint discharges nothing: the call stays unchecked.
+    assert "call-pre unchecked: g -> vf.f" in out, out[-3000:]
+
+
+def test_dw_w2b_run_time_stops_at_the_pre(tmp_path: Path) -> None:
+    """W2-b: the refutation replays; the pre check stops before the division."""
+    _verify_vf(tmp_path, "vg.llmll", "vg_main.llmll")
+    out = tmp_path / "out"
+    b = _run(tmp_path, "build", "vg_main.llmll", "-o", str(out))
+    assert b.returncode == 0, b.stdout[-2000:] + b.stderr[-2000:]
+    exes = glob.glob(str(out / ".stack-work" / "install" / "*" / "*" / "*" / "bin" / "*"))
+    assert len(exes) == 1, exes
+    r = subprocess.run([exes[0]], input="x\n", capture_output=True, text=True, timeout=60)
+    assert r.returncode != 0, r.stdout + r.stderr
+    assert "Precondition violated in f" in r.stderr, r.stderr[-2000:]
+
+
+def test_dw_w2c_vacuous_prefix_is_not_refuted(tmp_path: Path) -> None:
+    """W2-c: SAFE on the refute-only copy proves nothing. Kills M2-e."""
+    _verify_vf(tmp_path, "vg3.llmll")
+    p = _run(tmp_path, "--json", "verify", "--trust-report", "vg3.llmll")
+    doc = _last_json(p.stdout)
+    assert "g3" not in _refuted(doc), p.stdout[-3000:]
+    assert _verdict(doc, "g3") == "fallback", p.stdout[-3000:]
+    assert p.returncode == 0, p.stdout[-3000:]
+    h = _run(tmp_path, "verify", "vg3.llmll")
+    assert "call-pre unchecked: g3 -> vf.f" in h.stdout, h.stdout[-3000:]
+
+
+def test_dw_w2d_division_first_gives_no_refutation(tmp_path: Path) -> None:
+    """W2-d: the prefix is empty, so nothing is refuted. Kills M2-c."""
+    _copy(tmp_path, "vd.llmll", "vdg.llmll")
+    _run(tmp_path, "--json", "verify", "vd.llmll")   # vd.f is ill-defined: exit 1
+    p = _run(tmp_path, "--json", "verify", "--trust-report", "vdg.llmll")
+    doc = _last_json(p.stdout)
+    assert "g" not in _refuted(doc), p.stdout[-3000:]
+    assert _verdict(doc, "g") == "fallback", p.stdout[-3000:]
+    assert doc.get("solver_verdict") == "safe", p.stdout[-3000:]
+
+
+def test_dw_w2f_fallback_text_names_the_constant_divisor(tmp_path: Path) -> None:
+    """W2-f: the W-BODY-FALLBACK line names the divisor, not a limit. Kills M2-g."""
+    _verify_vf(tmp_path, "vg3.llmll")
+    h = _run(tmp_path, "verify", "vg3.llmll")
+    assert ("A division in it has the constant divisor -2, below 1; "
+            "the solver's division differs from the run time's there.") in h.stdout, h.stdout[-3000:]
+    assert "over the limit for divisions" not in h.stdout, h.stdout[-3000:]
+
+
+def test_dw_w2f_core_membership_text_names_the_post(tmp_path: Path) -> None:
+    """W2-f (adversary L2): the division is in dd.h's post, not its body."""
+    _copy(tmp_path, "dd.llmll", "de.llmll")
+    _run(tmp_path, "--json", "verify", "dd.llmll")   # h is ill-defined: exit 1
+    p = _run(tmp_path, "verify", "de.llmll")
+    out = p.stdout + p.stderr
+    assert p.returncode != 0, out[-3000:]
+    assert ("callee 'dd.h' was verified but is not body-faithful. Its post holds "
+            "a division by a non-constant divisor at (/ 1 (- (- 0 1) y))") in out, out[-3000:]
+    assert "Its body holds" not in out, out[-3000:]

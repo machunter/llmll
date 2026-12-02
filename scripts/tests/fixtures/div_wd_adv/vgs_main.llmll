@@ -1,0 +1,6 @@
+;; ADV-1 replay: s1 returns 1 and no pre check stops it.
+(import vgs)
+(import wasi.io (capability stdout :deterministic false))
+(def-main :mode console
+  :init (pair 0 (wasi.io.stdout (int-to-string (vgs.s1 0))))
+  :step (fn [s: int line: string _r: Response] (pair s (wasi.io.stdout ""))))
