@@ -1,0 +1,7 @@
+;; DIV-POST-WD-EVIDENCE-1 adversary (kills M1-c): returns 0, post 99, so k is
+;; refuted. With an asserted qa.f counted as proved, k assumes (0 - u) >= 1
+;; next to its pre u >= 1, the hypotheses are contradictory, and k is verified.
+(module qk
+  (import qa)
+  (export k)
+  (def-shell k [u: int] -> int (pre (>= u 1)) (post (= result 99)) (let [(r (qa.f 0 u))] 0)))

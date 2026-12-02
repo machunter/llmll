@@ -419,7 +419,7 @@ rejectUnknownKeys what allowed o =
 -- | LT-INV (v0.11): parse {"kind":"def",...} into SDef (strict-core).
 parseDefCore :: Object -> Parser Statement
 parseDefCore o = do
-  name     <- o .: "name"
+  name     <- o .: "name" >>= binderNameAs "function"
   refuseTypeParams "def" o
   rejectUnknownKeys ("unexpected-key: def '" ++ T.unpack name ++ "'") defCoreKeys o
   params   <- o .: "params" >>= mapM parseTypedParam
@@ -433,7 +433,7 @@ parseDefCore o = do
 -- | LT-INV (v0.11): parse {"kind":"def-shell",...} into SDefShell (permissive).
 parseDefShellJSON :: Object -> Parser Statement
 parseDefShellJSON o = do
-  name     <- o .: "name"
+  name     <- o .: "name" >>= binderNameAs "function"
   rejectUnknownKeys ("unexpected-key: def-shell '" ++ T.unpack name ++ "'") defShellKeys o
   params   <- o .: "params" >>= mapM parseTypedParam
   (mPre, mPreSrc, preCls)    <- contractSide o "pre" "pre_source" "pre_clauses" "pre"
@@ -456,7 +456,7 @@ parseDefShellJSON o = do
 -- @{"name":"k","constraint":"ord"}@.
 parseTypeParam :: Value -> Parser (Name, Maybe TyConstraint)
 parseTypeParam = withObject "TypeParam" $ \o -> do
-  n  <- o .: "name"
+  n  <- o .: "name" >>= dotFreeNameAs "type parameter"
   mc <- o .:? "constraint"
   case mc of
     Nothing -> pure (n, Nothing)
@@ -476,7 +476,7 @@ parseSpecEntropyField = withText "SpecEntropy" $ \txt -> case parseSpecEntropy t
 
 parseDefInterface :: Object -> Parser Statement
 parseDefInterface o = do
-  name    <- o .: "name"
+  name    <- o .: "name" >>= dotFreeNameAs "interface"
   refuseTypeParams "def-interface" o
   methods <- o .: "methods" >>= mapM parseIfaceMethod
   laws    <- o .:? "laws" .!= [] >>= mapM parseLawProperty
@@ -494,13 +494,13 @@ parseLawProperty = withObject "LawProperty" $ \o -> do
 
 parseIfaceMethod :: Value -> Parser (Name, Type)
 parseIfaceMethod = withObject "IfaceMethod" $ \o -> do
-  name   <- o .: "name"
+  name   <- o .: "name" >>= dotFreeNameAs "interface method"
   fnType <- o .: "fn_type" >>= parseType
   pure (name, fnType)
 
 parseDefInvariant :: Object -> Parser Statement
 parseDefInvariant o = do
-  name  <- o .: "name"
+  name  <- o .: "name" >>= binderNameAs "function"
   param <- o .: "param" >>= parseTypedParam
   body  <- o .: "body"  >>= parseExpr
   -- v0.12.1: def-invariant now has its own node (SDefInvariant), so AstEmit
@@ -509,14 +509,14 @@ parseDefInvariant o = do
 
 parseTypeDecl :: Object -> Parser Statement
 parseTypeDecl o = do
-  name <- o .: "name"
+  name <- o .: "name" >>= dotFreeNameAs "type"
   refuseTypeParams "type" o
   body <- o .: "body" >>= parseTypeBody
   pure $ STypeDef name body
 
 parseLetrec :: Object -> Parser Statement
 parseLetrec o = do
-  name     <- o .: "name"
+  name     <- o .: "name" >>= binderNameAs "function"
   refuseTypeParams "letrec" o
   params   <- o .: "params" >>= mapM parseTypedParam
   (mPre, mPreSrc, preCls)    <- contractSide o "pre" "pre_source" "pre_clauses" "pre"
@@ -531,7 +531,7 @@ parseTypeBody = withObject "TypeBody" $ \o -> do
   kind <- o .: "kind" :: Parser Text
   case kind of
     "where" -> do
-      binding   <- o .: "binding" :: Parser Name
+      binding   <- (o .: "binding" :: Parser Name) >>= binderNameAs "parameter"
       baseType  <- o .: "base_type" >>= parseType
       predicate <- o .: "predicate" >>= parseExpr
       pure $ TDependent binding baseType predicate
@@ -544,7 +544,7 @@ parseTypeBody = withObject "TypeBody" $ \o -> do
 
 parseVariant :: Value -> Parser (Name, Maybe Type)
 parseVariant = withObject "Variant" $ \o -> do
-  ctor    <- o .: "constructor"
+  ctor    <- o .: "constructor" >>= dotFreeNameAs "constructor"
   payload <- o .:? "payload" >>= mapM parseType
   pure (ctor, payload)
 
@@ -734,7 +734,7 @@ parseType = withObject "Type" $ \o -> do
       ret    <- o .: "return_type" >>= parseType
       pure $ TFn params ret
     "where"     -> do
-      binding   <- o .: "binding" :: Parser Name
+      binding   <- (o .: "binding" :: Parser Name) >>= binderNameAs "parameter"
       baseType  <- o .: "base_type" >>= parseType
       predicate <- o .: "predicate" >>= parseExpr
       pure $ TDependent binding baseType predicate
@@ -777,7 +777,7 @@ resolveNamedType n                 = TCustom n
 
 parseTypedParam :: Value -> Parser (Name, Type)
 parseTypedParam = withObject "TypedParam" $ \o -> do
-  name    <- o .: "name" >>= binderName
+  name    <- o .: "name" >>= binderNameAs "parameter"
   untyped <- o .:? "untyped" .!= False
   if untyped
     then pure (name, TCustom "_")
@@ -887,10 +887,26 @@ parseExpr = withObject "Expr" $ \o -> do
 -- the @.llmll@ lexer can never produce, and its name check exempts a repeated
 -- @$@ binder on that ground. A JSON-AST binder spelled @s$tag@ beside @s: Box@
 -- would otherwise be read as the tag of @s@ and prove a false post.
+--
+-- AST-NAME-DOT-1: nor may it hold @.@, as in the S-expression front end
+-- ('LLMLL.Parser.pBinderIdent'); 'binderNameAs' names the binder's role.
 binderName :: Name -> Parser Name
-binderName n
+binderName = binderNameAs "binder"
+
+binderNameAs :: Text -> Name -> Parser Name
+binderNameAs what n
   | "$" `T.isInfixOf` n = fail $ "invalid-name: binder '" ++ T.unpack n
       ++ "' holds '$', which is reserved for names the verifier makes"
+  | "." `T.isInfixOf` n = fail (T.unpack (dottedBinderMessage what n))
+  | otherwise = pure n
+
+-- | AST-NAME-DOT-1: a declared name that is not a value binder (an
+-- interface, an interface method, a type, a constructor, a type parameter)
+-- may not hold @.@ either. Only the dot is refused here; the @$@ rule of
+-- 'binderNameAs' is for value binders the verifier names.
+dotFreeNameAs :: Text -> Name -> Parser Name
+dotFreeNameAs what n
+  | "." `T.isInfixOf` n = fail (T.unpack (dottedBinderMessage what n))
   | otherwise = pure n
 
 parseLet1Binding :: Value -> Parser (Pattern, Maybe Type, Expr)
@@ -1004,7 +1020,7 @@ parseDoStep = withObject "DoStep" $ \o -> do
   case kind of
     "do-step"   -> do
       expr  <- o .: "expr" >>= parseExpr
-      mName <- o .:? "name" :: Parser (Maybe Name)
+      mName <- o .:? "name" >>= mapM binderName
       -- DISCARD-1 (schema 0.10.0): optional, defaulting to False. Absent and
       -- false must stay indistinguishable on the way in, because AstEmit omits
       -- the field when False on the way out.

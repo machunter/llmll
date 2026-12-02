@@ -176,7 +176,7 @@ pDefLogicRemoved = do
 pDefInvariant :: Parser Statement
 pDefInvariant = do
   _ <- try (symbol "(" *> symbol "def-invariant")
-  name  <- pIdent
+  name  <- pBinderIdent "function"
   param <- brackets pTypedParam
   body  <- pExpr
   _ <- symbol ")"
@@ -189,7 +189,7 @@ pDefInvariant = do
 pLetrec :: Parser Statement
 pLetrec = do
   _ <- try (symbol "(" *> symbol "letrec")
-  name    <- pIdent
+  name    <- pBinderIdent "function"
   pTypeParamsRefused "letrec" name
   params  <- brackets (many pDefParam)
   preClauses <- many (try pPreClause)
@@ -210,7 +210,7 @@ pDef :: Parser Statement
 pDef = do
   _ <- try (symbol "(" *>
             lexeme' (string "def" <* notFollowedBy (char '-' <|> alphaNumChar <|> char '_')))
-  name <- pIdent
+  name <- pBinderIdent "function"
   pTypeParamsRefused "def" name
   params <- brackets (many pDefParam)
   -- DEF-RET (v0.13.x): optional return-type annotation after the param brackets,
@@ -232,7 +232,7 @@ pDef = do
 pDefShell :: Parser Statement
 pDefShell = do
   _ <- try (symbol "(" *> symbol "def-shell")
-  name <- pIdent
+  name <- pBinderIdent "function"
   tps <- option [] pTypeParamsClause
   params <- brackets (many pDefParam)
   -- DEF-RET (v0.13.x): optional return-type annotation (see pDef).
@@ -258,14 +258,14 @@ pTypeParamsClause = do
   brackets (many pEntry)
   where
     pEntry = (parens $ do
-                n <- pIdent
+                n <- pBinderIdent "type parameter"
                 c <- pIdent
                 case parseTyConstraint c of
                   Just k  -> pure (n, Just k)
                   Nothing -> fail $ "type parameter '" ++ T.unpack n
                                  ++ "': unknown constraint '" ++ T.unpack c
                                  ++ "' (expected eq, ord or key)")
-             <|> ((\n -> (n, Nothing)) <$> pIdent)
+             <|> ((\n -> (n, Nothing)) <$> pBinderIdent "type parameter")
 
 -- | GENERICS-1: a @:type-params@ clause on any form but @def-shell@ is refused
 -- with @type-params-not-supported@, as 'pDefLogicRemoved' refuses def-logic:
@@ -281,7 +281,7 @@ pTypeParamsRefused form name = do
 -- Bare names are given a wildcard type to unblock parsing; type inference is v0.2.
 pDefParam :: Parser (Name, Type)
 pDefParam = do
-  n <- pIdent
+  n <- pBinderIdent "parameter"
   (do _ <- symbol ":"
       ty <- pType
       pure (n, ty)) <|> pure (n, TCustom "_")
@@ -290,7 +290,7 @@ pDefParam = do
 pDefInterface :: Parser Statement
 pDefInterface = do
   _ <- try (symbol "(" *> symbol "def-interface")
-  name <- pIdent
+  name <- pBinderIdent "interface"
   pTypeParamsRefused "def-interface" name
   fns <- many (try pInterfaceFn)
   laws <- option [] pLawsClause
@@ -315,7 +315,7 @@ pLawForAll = parens $ do
 --   [name (fn [arg-types] -> ret-type)]
 pInterfaceFn :: Parser (Name, Type)
 pInterfaceFn = brackets $ do
-  name <- pIdent
+  name <- pBinderIdent "interface method"
   ty <- pFnType
   pure (name, ty)
 
@@ -331,7 +331,7 @@ pFnType = parens $ do
   where
     -- Try named param first (name: type), fall back to bare type
     pFnParam = try (do
-      _ <- pIdent
+      _ <- pBinderIdent "parameter"
       _ <- symbol ":"
       pType) <|> pType
 
@@ -339,7 +339,7 @@ pFnType = parens $ do
 pTypeDef :: Parser Statement
 pTypeDef = do
   _ <- try (symbol "(" *> symbol "type")
-  name <- pIdent
+  name <- pBinderIdent "type"
   pTypeParamsRefused "type" name
   body <- pTypeBody
   _ <- symbol ")"
@@ -366,7 +366,7 @@ pWhereType = parens $ do
 pSumArm :: Parser (Name, Maybe Type)
 pSumArm = parens $ do
   _ <- symbol "|"
-  ctor <- pIdent
+  ctor <- pBinderIdent "constructor"
   payload <- optional pType
   pure (ctor, payload)
 
@@ -869,7 +869,7 @@ pPattern = choice
       args <- many pPattern
       pure $ PConstructor name args
   , PLiteral <$> pLiteral
-  , PVar <$> pIdent     -- also matches _foo as a single named binder
+  , PVar <$> pBinderIdent "binder"     -- also matches _foo as a single named binder
   ]
 
 -- | Parse (pair a b)
@@ -904,7 +904,7 @@ pDoStep :: Parser DoStep
 pDoStep = try pDoBind <|> (\e -> DoStep Nothing e False) <$> pExpr
   where
     pDoBind = brackets $ do
-      name <- pIdent
+      name <- pBinderIdent "binder"
       _ <- symbol "<-"
       e <- pExpr
       dsc <- option False (True <$ symbol ":discard")
@@ -1213,6 +1213,25 @@ pIdent = lexeme' $ do
     then fail $ "reserved word " ++ T.unpack ident ++ " used as identifier"
     else pure ident
 
+-- | AST-NAME-DOT-1: an identifier in a binder position (a function, a
+-- parameter, a @let@, match or do binder, an interface or interface method,
+-- a type, a constructor, a type parameter) may not hold a dot; see
+-- 'LLMLL.Syntax.dottedBinderMessage'. 'pIdent' reads dots because a
+-- reference may be qualified (@cq.cq@), so the binder check is made here.
+-- The refusal is REGISTERED as a delayed parse error (the FLOAT-LIT-1
+-- mechanism), so an enclosing 'try' or 'many' cannot swallow it into an
+-- unrelated "expecting" message; parsing continues with the name as read.
+pBinderIdent :: Text -> Parser Name
+pBinderIdent what = do
+  o <- getOffset
+  n <- pIdent
+  when ("." `T.isInfixOf` n) $ do
+    end <- getOffset
+    setOffset o
+    registerFancyFailure (Set.singleton (ErrorFail (T.unpack (dottedBinderMessage what n))))
+    setOffset end
+  pure n
+
 pDottedIdent :: Parser Name
 pDottedIdent = lexeme' $ do
   first <- letterChar <|> char '_'
@@ -1237,7 +1256,7 @@ pAgentRef = lexeme' $ do
 -- | Parse a typed parameter: name: type
 pTypedParam :: Parser (Name, Type)
 pTypedParam = do
-  name <- pIdent
+  name <- pBinderIdent "parameter"
   _ <- symbol ":"
   ty <- pType
   pure (name, ty)

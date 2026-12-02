@@ -14,6 +14,7 @@ module LLMLL.ProgramGraph
   , cachedDischargedFns
   , withImportDischarge
   , importUnprovedFns
+  , importProvedFns
   , callerClosure
   ) where
 
@@ -66,6 +67,20 @@ importUnprovedFns cache = Set.unions
       | (f, cs) <- Map.toList (validated cache m)
       , Just er <- [csPost cs]
       , not (positiveTier (erDisplayLevel er)) ]
+  | (p, m) <- Map.toList cache ]
+
+-- | DIV-POST-WD-EVIDENCE-1: contracted functions of the cached modules whose
+-- post is proved (a positive tier), qualified. The mirror of
+-- 'importUnprovedFns', through the same staleness gate, so an edited callee
+-- leaves the set. The emitter assumes @d >= 1@ from a division in the post of
+-- a function in this set ('emitProvedCallees'), and only @d /= 0@ otherwise.
+importProvedFns :: ModuleCache -> Set Name
+importProvedFns cache = Set.unions
+  [ Set.fromList
+      [ prefixOf p <> f
+      | (f, cs) <- Map.toList (validated cache m)
+      , Just er <- [csPost cs]
+      , positiveTier (erDisplayLevel er) ]
   | (p, m) <- Map.toList cache ]
 
 -- HASH-PRE-ASYM: checked against the module's own 'KeyEnv' (its transitive

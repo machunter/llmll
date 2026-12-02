@@ -682,7 +682,7 @@
    "body": "(let ((y (row-of (+ w 1) c h i)) (x (col-of w c h i)) (k (chan-of c i)) (xf (hflip-x w x)) (j (offset w h c y xf k))) (bytes-get buf j))",
    "counted": true,
    "expected": [
-    "fallback"
+    "refuted"
    ],
    "file": "m-hflip-at-07.llmll",
    "first": "geom.llmll",
@@ -1228,8 +1228,7 @@
    "body": "(let ((y (row-of w c h i)) (x (col-of w c h i)) (k (chan-of c i)) (xf (hflip-x w x)) (j (offset w h xf y c k))) (bytes-get buf j))",
    "counted": true,
    "expected": [
-    "solver-resource-limit",
-    "fallback"
+    "refuted"
    ],
    "file": "m-hflip-at-49.llmll",
    "first": "geom.llmll",

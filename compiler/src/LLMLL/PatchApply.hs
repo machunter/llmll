@@ -60,6 +60,7 @@ import LLMLL.Syntax (Statement(..), Contract(..), GrammarMode(..), ModuleCache, 
 import LLMLL.ObligationAssembly (exprToSExpr)
 import LLMLL.FixpointEmit (emitFixpointWithCache, EmitOptions(..), defaultEmitOptions, EmitResult(..), FallbackCause(..), renderFallbackCause, abstractedBuiltins, renderCallSite)
 import LLMLL.FixpointIR (FQFile(..))
+import LLMLL.ProgramGraph (importProvedFns)
 import LLMLL.AbstractionVerdict (AbstractionOutcome(..), aoReportCtx, aoCitedResult, nonlinearConstruct, divisionConstruct)
 import LLMLL.ProductRecheck (recheckVerdict)
 import LLMLL.DiagnosticFQ (solveFQText, resourceStopText, fqResultToReportWD, FQVerifyResult(..), ConstraintOrigin(..), ConstraintTable)
@@ -670,7 +671,9 @@ reVerify fp cache retTypes stmts bodyTargets
   | not (hasContracts stmts) = pure (Right (Right []))  -- no contracts → nothing to prove
   | otherwise = do
       -- Emit .fq constraints with body-faithful VCs (R8: sliced to bodyTargets)
-      let emitOpts = defaultEmitOptions { emitBodyVCs = True, emitBodyVCTargets = bodyTargets }
+      -- DIV-POST-WD-EVIDENCE-1: the same proved-callee set as `verify`.
+      let emitOpts = defaultEmitOptions { emitBodyVCs = True, emitBodyVCTargets = bodyTargets
+                                        , emitProvedCallees = importProvedFns cache }
       emitR <- emitFixpointWithCache emitOpts fp cache retTypes stmts
       let fqText = erFQText emitR
           table  = erConstraintTable emitR

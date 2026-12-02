@@ -217,10 +217,17 @@ data EmitOptions = EmitOptions
       -- (contract-position holes are excluded from checkout, 'HoleAnalysis') and VCs
       -- are assume-guarantee modular ('FixpointEmit' has no cross-function body
       -- coupling), so only the patched function's body-VC differs.
+  , emitProvedCallees :: Set.Set Name
+      -- ^ DIV-POST-WD-EVIDENCE-1: the imported functions (qualified) whose post
+      -- is proved, from the staleness-gated sidecars
+      -- ('LLMLL.ProgramGraph.importProvedFns'). A caller assumes @d >= 1@ from
+      -- a division in the post of a function in this set, and only @d /= 0@
+      -- from any other callee ('assumedPostWD'). Empty by default, which is
+      -- conservative.
   } deriving (Show, Eq)
 
 defaultEmitOptions :: EmitOptions
-defaultEmitOptions = EmitOptions { emitBodyVCs = False, emitBodyVCTargets = Nothing }
+defaultEmitOptions = EmitOptions { emitBodyVCs = False, emitBodyVCTargets = Nothing, emitProvedCallees = Set.empty }
 
 -- | R8: is this function targeted for body-VC emission? @Nothing@ targets = all.
 bodyVCTargeted :: EmitOptions -> Name -> Bool
@@ -971,9 +978,19 @@ buildKeyEnv cache retTypes stmts =
        }
 
 emitFixpointWithCache :: EmitOptions -> FilePath -> ModuleCache -> Map Name Type -> [Statement] -> IO EmitResult
-emitFixpointWithCache opts srcFile cache retTypes stmts = do
+emitFixpointWithCache opts0 srcFile cache retTypes stmts = do
   let ke = buildKeyEnv cache retTypes stmts
       aliases = keAliases ke
+  -- DIV-POST-WD-EVIDENCE-1 (adversary C1): 'emitProvedCallees' holds qualified
+  -- import names as bare text, and an entry statement may carry the same text
+  -- (a local `def-shell cq.cq` beside `(import cq)`). Entry contracts shadow
+  -- imports in the ContractEnv, so such a call resolves to the LOCAL function,
+  -- whose post is not proved. Drop every name the entry module defines, so
+  -- membership holds only for a call that resolves to the cached import. Both
+  -- readers (the user-call arm and the bytes-tabulate arm) see this set.
+  let opts = opts0 { emitProvedCallees =
+                       emitProvedCallees opts0
+                         `Set.difference` Map.keysSet (buildContractEnvWith aliases stmts) }
   -- xmod-ag: the DATATYPE-DECL scan (only) widens to imported statements, so an
   -- assumed imported post mentioning a Pair2/Result constructor has its decl in
   -- the .fq. Per-function VC emission below stays entry-only — imported bodies
@@ -1663,6 +1680,17 @@ emitFnConstraints opts srcFile freshCid freshBid addBind addConst0 addQuals
   -- to the parameter. Only parameters: a let-, match- or lambda-bound
   -- function value stays outside the fragment.
   let cenv = Map.union (fnParamCallees aliases params) (scopedContractEnv cenvAll params mBody)
+  -- DIV-POST-WD-EVIDENCE-1 (adversary C1): a function-typed parameter re-added
+  -- above shadows a proved import of the same name, so it leaves the
+  -- proved-callee set too; a call through it assumes only @d /= 0@.
+  -- Belt-and-braces, unreachable today: a proved import is always qualified
+  -- (@m.f@) and AST-NAME-DOT-1 refuses a dotted parameter name, so no
+  -- parameter can carry a proved callee's name; and 'fnParamCallees'
+  -- contracts carry no post, so 'assumedPostWD' is never reached through one.
+  -- Kept so a later change to either rule cannot make a parameter inherit a
+  -- proved post.
+      provedCallees = emitProvedCallees opts
+                        `Set.difference` Map.keysSet (fnParamCallees aliases params)
 
   -- NIW (v0.12, F-NIW-1): fold refinement-aliased param predicates into this
   -- function's own effective precondition, so the body VC assumes them
@@ -2274,7 +2302,7 @@ emitFnConstraints opts srcFile freshCid freshBid addBind addConst0 addQuals
             let (newSeed, mBodyVC0) =
                   if isJust mMapRetPair
                     then (seed, Nothing)
-                    else bodyToPredFromRS seed sortEnv refEnv scrutTagMap calleeSorts (buildCtorSums aliases localSums, Map.union (pairParamSorts aliases params) (bytesParamSorts arrParams)) cenv sccSet
+                    else bodyToPredFromRS seed sortEnv refEnv scrutTagMap calleeSorts (buildCtorSums aliases localSums, Map.union (pairParamSorts aliases params) (bytesParamSorts arrParams)) provedCallees cenv sccSet
                            (markIntBuiltins (Set.fromList (map fst params) `Set.union` Map.keysSet cenv)
                                             (reifyBytesZeroLen mRet body'))
             writeIORef bodyCounterRef newSeed
@@ -4455,8 +4483,13 @@ exprToPred = fmap fst . exprToPredWD []
 -- caller assumes it, with its non-tautological definedness facts @C ⟹ π@.
 -- Factored out of the user-call arm of 'bodyToPredM' unchanged, so the
 -- bytes-tabulate arm assumes a generator's post exactly as a call does.
-assumedPostWD :: Expr -> Maybe FQPred
-assumedPostWD e = do
+--
+-- DIV-POST-WD-EVIDENCE-1: the 'Bool' says the callee's post is proved
+-- ('emitProvedCallees'). Its own wd-post obligation then proved @d >= 1@
+-- under its pre, which the caller proves at the call, so the obligation's
+-- goal is kept. For any other callee only @d /= 0@ is assumed.
+assumedPostWD :: Bool -> Expr -> Maybe FQPred
+assumedPostWD calleeProved e = do
   (p, obls0) <- exprToPredWD [] e
   let obls = filter (\o -> not (wdGoalInContext (woCtx o) (woGoal o))) obls0
       wdFact o = case woCtx o of
@@ -4470,7 +4503,8 @@ assumedPostWD e = do
     -- @d >= 1@ is not a fact the caller may assume.
     assumedGoal o = case (woOp o, woGoal o) of
       (EApp op [_, _], FQBinPred FQGe d (FQLit 1))
-        | op `Set.member` exactDivBuiltins -> FQBinPred FQNeq d (FQLit 0)
+        | not calleeProved
+        , op `Set.member` exactDivBuiltins -> FQBinPred FQNeq d (FQLit 0)
       _ -> woGoal o
 
 -- | MUL-VAR-1 (design edge case 16): a decreases measure with a product of
@@ -5109,7 +5143,10 @@ type CtorSums = Map Name (Map Name Int, Map Name FQSort, Maybe (Map Name FQSort)
 type MatchCtx = (CtorSums, SortEnv)
 
 -- | The read-only context of the body translator.
-type BodyCtx = (RefEnv, ScrutTags, CalleeSorts, MatchCtx)
+--
+-- DIV-POST-WD-EVIDENCE-1: the fifth component is the set of proved callees
+-- ('emitProvedCallees'), read by 'assumedPostWD'.
+type BodyCtx = (RefEnv, ScrutTags, CalleeSorts, MatchCtx, Set.Set Name)
 
 bodyToPredFrom :: Int -> SortEnv -> ContractEnv -> Set.Set Name -> Expr -> (Int, Maybe BodyVC)
 bodyToPredFrom seed sortEnv cenv sccSet expr =
@@ -5120,11 +5157,12 @@ bodyToPredFrom seed sortEnv cenv sccSet expr =
 -- ScrutTags from two-arm payload sums; existing callers use 'bodyToPredFrom' (both empty).
 bodyToPredFromR :: Int -> SortEnv -> RefEnv -> ScrutTags -> ContractEnv -> Set.Set Name -> Expr -> (Int, Maybe BodyVC)
 bodyToPredFromR seed sortEnv refEnv scrutTags =
-  bodyToPredFromRS seed sortEnv refEnv scrutTags Map.empty (Map.empty, Map.empty)
+  bodyToPredFromRS seed sortEnv refEnv scrutTags Map.empty (Map.empty, Map.empty) Set.empty
 
 -- | CALLEE-DATA-SORT-1: 'bodyToPredFromR' with the callee return-sort map.
-bodyToPredFromRS :: Int -> SortEnv -> RefEnv -> ScrutTags -> CalleeSorts -> MatchCtx -> ContractEnv -> Set.Set Name -> Expr -> (Int, Maybe BodyVC)
-bodyToPredFromRS seed sortEnv refEnv scrutTags calleeSorts matchCtx cenv sccSet expr =
+-- DIV-POST-WD-EVIDENCE-1: and the proved-callee set ('emitProvedCallees').
+bodyToPredFromRS :: Int -> SortEnv -> RefEnv -> ScrutTags -> CalleeSorts -> MatchCtx -> Set.Set Name -> ContractEnv -> Set.Set Name -> Expr -> (Int, Maybe BodyVC)
+bodyToPredFromRS seed sortEnv refEnv scrutTags calleeSorts matchCtx proved cenv sccSet expr =
   -- LEVER-A1: bytes-get/bytes-set join the ANF hoist set so a nested occurrence
   -- (argument/operator position) lifts into a let and threads its CallVC
   -- (pre obligation + exact-pinning post). Hoisting only fires on occurrence —
@@ -5138,7 +5176,7 @@ bodyToPredFromRS seed sortEnv refEnv scrutTags calleeSorts matchCtx cenv sccSet 
                     `Set.union` bitCharCallNames `Set.union` bytesCallNames
       (result, finalCounter) = runStateFrom seed $ do
         expr' <- aNormalizeBody callNames (expandMapLets (Map.keysSet cenv) expr)
-        runReaderT (bodyToPredM Map.empty sortEnv cenv sccSet expr') (refEnv, scrutTags, calleeSorts, matchCtx)
+        runReaderT (bodyToPredM Map.empty sortEnv cenv sccSet expr') (refEnv, scrutTags, calleeSorts, matchCtx, proved)
   in (finalCounter, result)
   where
     -- Run a State Int computation with a given starting value.
@@ -5441,7 +5479,7 @@ bodyToPredM _ _ _ _ (EVar v)
 
 -- Variables: look up renamed name, check sort env
 bodyToPredM env sortEnv _ _ (EVar v) = do
-  (_, _, _, (_, pairSorts)) <- ask
+  (_, _, _, (_, pairSorts), _) <- ask
   let renamed = fromMaybe v (Map.lookup v env)
   case Map.lookup renamed sortEnv of
        Just FQInt  -> return (Just (SimpleVC [] (FQVar renamed)))
@@ -5509,7 +5547,7 @@ bodyToPredM env se cenv _sccSet (EApp fname args)
     case mArgPreds of
       Nothing -> return Nothing  -- argument translation failed
       Just argPreds -> do
-        (_, _, calleeSorts, _) <- ask
+        (_, _, calleeSorts, _, provedCallees) <- ask
         let (params, contract, mRetType) = cenv Map.! fname
             paramNames = map fst params
             -- LEVER-A1: a callee returning bytes[n] whose contract mentions a
@@ -5648,7 +5686,9 @@ bodyToPredM env se cenv _sccSet (EApp fname args)
                 -- in C; it adds nothing, and blur.llmll assumed 135 of them.
                 -- BYTES-TABULATE-1: one definition, shared with the
                 -- bytes-tabulate arm's T3 hypothesis ('assumedPostWD').
-                postWithWD = assumedPostWD
+                -- DIV-POST-WD-EVIDENCE-1: @fname@ is the qualified name, the
+                -- form 'emitProvedCallees' holds.
+                postWithWD = assumedPostWD (fname `Set.member` provedCallees)
             -- Fresh result variable
             resultVar <- freshName ("call_" <> fname)
             -- LEVER-A2.1: a map-returning callee's post roots result$has/
@@ -6100,6 +6140,7 @@ bodyToPredM env se cenv sccSet (EApp "bytes-tabulate" (nE : EVar g : aEs))
   , length gParams == length aEs + 1
   , all (tabulateParamOk . snd) gParams = do
       mN <- bodyToPredM env se cenv sccSet nE
+      (_, _, _, _, provedCallees) <- ask
       let translateArg (EVar v) = return (Just (FQVar (fromMaybe v (Map.lookup v env))))
           translateArg a = do
             mvc <- bodyToPredM env se cenv sccSet a
@@ -6119,7 +6160,7 @@ bodyToPredM env se cenv sccSet (EApp "bytes-tabulate" (nE : EVar g : aEs))
                         Just pe -> case exprToPred pe of
                                      Just p | noData p -> Just (Just (applySubst subst p))
                                      _                 -> Nothing
-              mPostG = case assumedPostWD gPostE of
+              mPostG = case assumedPostWD (g `Set.member` provedCallees) gPostE of
                          Just p | noData p -> Just (applySubst postSubst p)
                          _                 -> Nothing
           case (mPreG, mPostG) of
@@ -6236,7 +6277,7 @@ bodyToPredM env se cenv sccSet (EIf guard thenE elseE) = do
   -- pairSorts, not in se. The guard sees both, so a reflected compare can take
   -- a pair operand. classifyGuardM's EVar rule admits only int, bool and Str,
   -- so no other guard reads the added entries.
-  (_, _, _, (_, pairSorts)) <- ask
+  (_, _, _, (_, pairSorts), _) <- ask
   mGuard <- lift (guardToPredM env (Map.union se pairSorts) guard)
   case mGuard of
     Nothing -> return Nothing
@@ -6407,7 +6448,7 @@ bodyToPredM env se cenv sccSet (EMatch (EVar r) arms)
   | Just (sV, sB, eV, eB) <- classifyResultArms arms
   , Just okSort  <- Map.lookup (r <> "$ok")  se
   , Just errSort <- Map.lookup (r <> "$err") se
-  = do (refEnv, _, _, _) <- ask
+  = do (refEnv, _, _, _, _) <- ask
        -- Result: arm1 = Success = tag 0 (Result posts are not tag-desugared, so arm order suffices).
        buildOpaqueSumBranch env se cenv sccSet r 0
          (Just (sV, okSort,  Map.lookup (r <> "$ok")  refEnv), sB)
@@ -6434,7 +6475,7 @@ bodyToPredM env se cenv sccSet (EMatch (EVar r) arms)
   | Just (ctorArms, mWild) <- classifyNArmAdtArms arms
   , not (null ctorArms)
   , all (\(c, mv, _) -> armOk c mv) ctorArms
-  = do (refEnv, stm, _, _) <- ask
+  = do (refEnv, stm, _, _, _) <- ask
        -- The scrutinee's declaration-order tag map (from ScrutTags) gives each arm's
        -- tag and the constructor count n (for the tag range fact `tag ∈ {0..n-1}`).
        let tagOf c   = fromMaybe 0 (Map.lookup r stm >>= Map.lookup c)
@@ -6466,7 +6507,7 @@ bodyToPredM env se cenv sccSet (EMatch scr arms)
   | isNothing (classifyResultArms arms)
   , Just (ctorArms@((c0, _, _) : _), mWild) <- classifyNArmAdtArms arms
   , Just target <- scrutTarget scr
-  = do (_, stm, _, (csums, pairSorts)) <- ask
+  = do (_, stm, _, (csums, pairSorts), _) <- ask
        case Map.lookup c0 csums of
          Just (tags, pays, fields) | all (\(c, _, _) -> Map.member c tags) ctorArms ->
            case target of
@@ -6499,7 +6540,7 @@ bodyToPredM env se cenv sccSet (EMatch scr arms)
     -- binds as an unconstrained skolem at the datatype's own field sort. A sum
     -- that reaches recursion (fields = Nothing) takes neither path.
     sumArms r se' tags fields ctorArms mWild = do
-      (refEnv, _, _, _) <- ask
+      (refEnv, _, _, _, _) <- ask
       let linked = isDataSort (Map.lookup r se') && Map.notMember r env
           key c  = r <> "$" <> c
           dead v b = not (payloadUsed v b)
@@ -6511,7 +6552,7 @@ bodyToPredM env se cenv sccSet (EMatch scr arms)
             | linked, dead v b, Just s <- fields >>= Map.lookup c = Just (v, s, Nothing)
           payload _ _ _ = Nothing
       if all armOk ctorArms
-        then local (\(a, m, b, d) -> (a, Map.insert r tags m, b, d)) $
+        then local (\(a, m, b, d, pv) -> (a, Map.insert r tags m, b, d, pv)) $
                buildOpaqueSumBranchN env se' cenv sccSet r (Map.size tags)
                  [ (Map.findWithDefault 0 c tags, payload c mv b, b) | (c, mv, b) <- ctorArms ] mWild
         else return Nothing
@@ -6740,7 +6781,7 @@ buildOpaqueSumBranchN env se cenv sccSet scrutVar nCtors arms mWild = do
   -- guarded by the tag, so two arms never assert contradictory values. A
   -- payload arm carries it on its payload binder; a nullary arm on the tag
   -- binder. Without a value binder nothing changes (byte-identical .fq).
-  (_, stm, _, _) <- ask
+  (_, stm, _, _, _) <- ask
   let linked = case Map.lookup scrutVar se of
         Just (FQData _) -> Map.notMember scrutVar env
         _               -> False

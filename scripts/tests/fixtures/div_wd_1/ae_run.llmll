@@ -1,0 +1,5 @@
+;; Run-time replay for ae.k (finding A3-C2): k 1 returns 0, not 99.
+(import ae)
+(check "k 1 is 99"
+  (for-all [n: int]
+    (= (ae.k 1) 99)))

@@ -1,0 +1,8 @@
+;; DIV-POST-WD-EVIDENCE-1 W1-c: ck's caller as a def-shell. A stale cq stops
+;; the def at the strict-core check, before the emitter; the def-shell reaches
+;; the emitter, so it shows the staleness gate of the proved-callee set. Were
+;; a stale cq counted as proved, ks would assume u >= 1 and be verified.
+(module cks
+  (import cq)
+  (export ks)
+  (def-shell ks [u: int] -> int (post (> u 0)) (let [(r (cq.cq 5 u))] u)))

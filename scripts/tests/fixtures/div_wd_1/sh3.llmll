@@ -1,0 +1,16 @@
+;; @expect: parse-error
+;; AST-NAME-DOT-1 (decided 2026-12-01): both parsers refuse a dot in a binder
+;; name, so this file is refused with kind invalid-name before verification.
+;; DIV-POST-WD-EVIDENCE-1 adversary 3 (finding C1): a local def-shell whose
+;; name is the qualified name of a proved import. The local cq.cq is asserted
+;; (its body falls back), and its post divides by (- 0 y), which is below 1
+;; whenever its pre holds. k returns 0, so its post (= result 99) is false on
+;; every run. The proved-callee set is keyed on the bare name "cq.cq", so k
+;; assumed (0 - u) >= 1 next to its pre u >= 1 and was verified.
+(module sh3
+  (import cq)
+  (def-shell cq.cq [x: int y: int] -> int
+    (pre (>= y 1))
+    (post (>= (/ x (- 0 y)) (- 0 1000000000)))
+    (+ (/ x (- 0 2)) 0))
+  (def-shell k [u: int] -> int (pre (>= u 1)) (post (= result 99)) (let [(r (cq.cq 0 u))] 0)))

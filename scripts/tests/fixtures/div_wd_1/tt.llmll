@@ -1,0 +1,6 @@
+;; DIV-POST-WD-EVIDENCE-1 adversary (kills FE3f): T3 (0 <= v <= 255) holds only
+;; with d >= 1 from tb.gb's proved post.
+(module tt
+  (import tb)
+  (export tbl)
+  (def tbl [n: int] -> bytes (pre (>= n 0)) (post (= (bytes-length result) n)) (bytes-tabulate n tb.gb)))

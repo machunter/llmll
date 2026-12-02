@@ -55,6 +55,8 @@ NO_EMIT: dict[str, str] = {}
 
 # Emitted documents the schema rejects because the COMPILER is wrong, each with
 # its open roadmap row and a fragment of the message it must keep failing with.
+# AST-NAME-DOT-1 is decided (2026-12-01): both parsers refuse a dotted binder,
+# so the dotted witnesses (div_wd_1/sh3, ab, ac) declare @expect: parse-error.
 KNOWN_INVALID: dict[str, tuple[str, str]] = {}
 
 # MODE-HTTP-1 defect (iii), the proposal's section 7.2 witness. The emitter used

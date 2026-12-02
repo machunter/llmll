@@ -438,8 +438,14 @@ reservedCallerObligationsKey = "caller_obligations"
 -- ground non-positive divisor or a variable divisor under not, an application
 -- or an ite to the solver raw (F2, F3), so a sidecar it wrote can hold a false
 -- `verified`. No released build wrote one; the raise discards them anyway.
+--
+-- "11" (DIV-POST-WD-EVIDENCE-1, user decision 2026-11-30): a caller assumes
+-- @d >= 1@ from a division in the post of an imported callee whose post is
+-- proved (it assumed only @d /= 0@ under "10"), so a fallback can move to
+-- verified or refuted. No "10" sidecar is false; the raise is a policy
+-- choice, so every verdict is rechecked under the new assumption once.
 checkerSoundnessVersion :: Text
-checkerSoundnessVersion = "10"
+checkerSoundnessVersion = "11"
 
 -- | SAFE-ARG: reserved top-level sidecar key carrying 'checkerSoundnessVersion'.
 reservedCheckerSoundnessKey :: Text

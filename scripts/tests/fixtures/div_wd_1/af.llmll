@@ -1,0 +1,7 @@
+;; A3-P1: k returns 0 against (post (= result 99)). It is verified because the
+;; call cq.cq assumes ac's local post (= 1 0) instead of module cq's post.
+(module af
+  (import ac)
+  (import cq)
+  (export k)
+  (def-shell k [u: int] -> int (pre (>= u 1)) (post (= result 99)) (let [(r (cq.cq 0 u))] 0)))

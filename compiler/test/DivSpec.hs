@@ -9,7 +9,7 @@ import Test.Hspec
 
 import Control.Monad (forM, forM_)
 import Control.Monad.State.Strict (evalState)
-import Data.List (isPrefixOf, isSuffixOf, sort)
+import Data.List (isInfixOf, isPrefixOf, isSuffixOf, sort)
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
 import Data.Text (Text)
@@ -45,7 +45,7 @@ import LLMLL.ProductRecheck
 emitSrc :: Text -> IO EmitResult
 emitSrc src = case parseTopLevel GrammarCoreInversion "<div-var>" src of
   Left err    -> error ("parse failed: " <> show err)
-  Right stmts -> emitFixpointWith (EmitOptions True Nothing) "div-var.llmll" stmts
+  Right stmts -> emitFixpointWith (EmitOptions True Nothing Set.empty) "div-var.llmll" stmts
 
 constraintsOf :: EmitResult -> [FQConstraint]
 constraintsOf = fqConstraints . erFQFile
@@ -264,7 +264,7 @@ divSpec = describe "DIV-VAR-1 step 1b: the emitter, the gates and the recheck" $
       want <- TIO.readFile "test/fixtures/div_var_1/const.fq"
       er <- case parseTopLevel GrammarCoreInversion "const.llmll" src of
         Left e -> error (show e)
-        Right stmts -> emitFixpointWith (EmitOptions True Nothing) "const.llmll" stmts
+        Right stmts -> emitFixpointWith (EmitOptions True Nothing Set.empty) "const.llmll" stmts
       T.unpack (qualifiersToBraces (erFQText er)) `shouldBe` T.unpack want
     it "DV-E-11 no kept constraint holds a raw division, over the div_var_1 and mul_var_1 witnesses" $ do
       let dv = "../scripts/tests/fixtures/div_var_1/"
@@ -527,7 +527,7 @@ divStep2Spec = describe "DIV-VAR-1 step 2: messages, holes and other callers" $ 
       `shouldBe` "'f' was not proved: a product is in the failing constraint, and native z3 found no counterexample (abstraction:nonlinear:*). Its postcondition was assumed."
   it "DV-A-1 adversary F1: a callee post's division gives the caller d /= 0, not d >= 1" $ do
     let post = op "=" [v "result", op "/" [v "x", v "y"]]
-        cs   = maybe [] (\q -> PF.flatConjuncts [q]) (assumedPostWD post)
+        cs   = maybe [] (\q -> PF.flatConjuncts [q]) (assumedPostWD False post)
     cs `shouldSatisfy` (FQBinPred FQNeq (FQVar "y") (FQLit 0) `elem`)
     cs `shouldSatisfy` (FQBinPred FQGe (FQVar "y") (FQLit 1) `notElem`)
   it "DV-A-2 adversary F2/F3: a ground divisor of 0 or less is not a positive literal to hasVarDiv" $ do
@@ -547,9 +547,66 @@ divStep2Spec = describe "DIV-VAR-1 step 2: messages, holes and other callers" $ 
           FQNot r -> sub r
           FQImplies a b -> sub a ++ sub b
           _ -> []
-        atoms = maybe [] sub (assumedPostWD post)
+        atoms = maybe [] sub (assumedPostWD False post)
     atoms `shouldSatisfy` (FQBinPred FQNeq (FQVar "y") (FQLit 0) `elem`)
     atoms `shouldSatisfy` (FQBinPred FQGe (FQVar "y") (FQLit 1) `notElem`)
+  it "DW-1 DIV-POST-WD-EVIDENCE-1: a proved callee's post division gives d >= 1, an unproved one's d /= 0" $ do
+    let post = op "=" [v "result", op "/" [v "x", v "y"]]
+        cs b = maybe [] (\q -> PF.flatConjuncts [q]) (assumedPostWD b post)
+    cs True `shouldSatisfy` (FQBinPred FQGe (FQVar "y") (FQLit 1) `elem`)
+    cs True `shouldSatisfy` (FQBinPred FQNeq (FQVar "y") (FQLit 0) `notElem`)
+    cs False `shouldSatisfy` (FQBinPred FQNeq (FQVar "y") (FQLit 0) `elem`)
+    cs False `shouldSatisfy` (FQBinPred FQGe (FQVar "y") (FQLit 1) `notElem`)
+  forM_ [("call arm", 0 :: Int), ("bytes-tabulate arm", 1)] $ \(armLabel, armIx) ->
+   it ("DW-A3-1 adversary3 C1: a local function with a proved import's name gets no d >= 1 (" <> armLabel <> ")") $ do
+    -- The proved set holds qualified import names as bare text. A local
+    -- definition with the same text shadows the import in the ContractEnv, so
+    -- a set naming it must change nothing. The tabulate twin cannot be reached
+    -- end to end (a generator is a `def`, whose own wd-post would refute), so
+    -- it is checked here at the emitter.
+    --
+    -- AST-NAME-DOT-1 (plan amendment 2026-12-01): both parsers now refuse a
+    -- dotted binder, so the dotted local is built here as an AST. The source
+    -- spells it with the placeholder `cqZcq` / `tbZgb`, and 'dotted' renames
+    -- the definition and its uses. The emitter's subtraction stays as
+    -- belt-and-braces for an AST that reaches it by another road.
+    let emitWith pv stmts = emitFixpointWith (EmitOptions True Nothing pv) "dw-a3.llmll" stmts
+        parseOk src = case parseTopLevel GrammarCoreInversion "<dw-a3>" src of
+          Left err    -> error ("parse failed: " <> show err)
+          Right stmts -> stmts
+        callSrc = T.unlines
+          [ "(def-shell cqZcq [x: int y: int] -> int (pre (>= y 1)) (post (>= (/ x (- 0 y)) (- 0 1000000000))) (+ (/ x (- 0 2)) 0))"
+          , "(def-shell k [u: int] -> int (pre (>= u 1)) (post (= result 99)) (let [(r (cqZcq 0 u))] 0))" ]
+        tabSrc = T.unlines
+          [ "(def tbZgb [i: int] -> int (pre (>= i 0)) (post (and (>= result 0) (>= (mod 7 (- 256 result)) 0))) (mod i 200))"
+          , "(def tbl [n: int] -> bytes (pre (>= n 0)) (post (= (bytes-length result) n)) (bytes-tabulate n tbZgb))" ]
+        (src, placeholder, callee, caller) =
+          [(callSrc, "cqZcq", "cq.cq", "k"), (tabSrc, "tbZgb", "tb.gb", "tbl")] !! armIx
+        rn n = if n == placeholder then callee else n
+        rnE e = case e of
+          EVar n      -> EVar (rn n)
+          EApp f as   -> EApp (rn f) (map rnE as)
+          EOp o as    -> EOp o (map rnE as)
+          ELet bs b   -> ELet [ (p, t, rnE x) | (p, t, x) <- bs ] (rnE b)
+          EIf c t f   -> EIf (rnE c) (rnE t) (rnE f)
+          EMatch x as -> EMatch (rnE x) [ (p, rnE b) | (p, b) <- as ]
+          EPair a b   -> EPair (rnE a) (rnE b)
+          EAwait x    -> EAwait (rnE x)
+          ELambda ps b -> ELambda ps (rnE b)
+          other       -> other
+        dotted st = case st of
+          SDefShell n ps r c b d tps -> SDefShell (rn n) ps r c (rnE b) d tps
+          SDef n ps r c b            -> SDef (rn n) ps r c (rnE b)
+          other                      -> other
+        stmts = map dotted (parseOk src)
+    -- The rename took: the dotted name is defined and used, the placeholder gone.
+    length (filter (== T.unpack callee) (words (filter (`notElem` ("\"(),[]{}" :: String)) (show stmts))))
+      `shouldSatisfy` (>= 2)
+    show stmts `shouldNotSatisfy` isInfixOf (T.unpack placeholder)
+    base  <- emitWith Set.empty stmts
+    named <- emitWith (Set.singleton callee) stmts
+    caller `elem` erBodyFaithfulFns base `shouldBe` True
+    erFQText named `shouldBe` erFQText base
   it "DV-A-4 adversary2 (mutants H11, H12, H14): hasVarDiv sees a variable divisor under not, an application and an ite" $ do
     let dv = FQBinArith FQDiv (FQVar "x") (FQVar "y")
         d4 = FQBinArith FQDiv (FQVar "x") (FQLit 4)

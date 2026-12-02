@@ -1,0 +1,9 @@
+;; A3-C2, transitive: k returns 0 against (post (= result 99)), so k is
+;; refuted. When cq.cq resolves to ab's local cq.cq while the proved set
+;; holds "cq.cq" from module cq, k assumes (0 - u) >= 1 next to its pre
+;; u >= 1, the hypotheses are contradictory, and k is verified.
+(module ae
+  (import am)
+  (import cq)
+  (export k)
+  (def-shell k [u: int] -> int (pre (>= u 1)) (post (= result 99)) (let [(r (cq.cq 0 u))] 0)))

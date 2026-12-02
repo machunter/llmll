@@ -1,0 +1,6 @@
+;; DIV-POST-WD-EVIDENCE-1 W1-c: a callee whose post divides by its parameter.
+;; test_div_wd_1.py verifies it, then removes the pre in place without
+;; verifying it again, so its sidecar is stale.
+(module cq
+  (export cq)
+  (def cq [x: int y: int] -> int (pre (>= y 1)) (post (= result (/ x y))) (/ x y)))

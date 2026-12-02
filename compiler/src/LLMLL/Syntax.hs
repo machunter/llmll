@@ -24,6 +24,7 @@ module LLMLL.Syntax
   , parseTyConstraint
   , bindTypeParams
   , typeParamsNotSupportedMessage
+  , dottedBinderMessage
   , unknownTypeVarMessage
   , bytesLengthInRange
   , bytesLengthRangeMessage
@@ -229,6 +230,21 @@ bytesLengthRangeMessage n =
   "bytes-length-range: bytes[" <> n <> "] declares a length outside"
   <> " 0..9223372036854775807; a bytes length must fit the runtime's Int"
   <> " (int-index-wrap-1-proposal D4)"
+
+-- | AST-NAME-DOT-1 (decided 2026-12-01, DIV-POST-WD-EVIDENCE-1 adversary
+-- round 3): a binder name may not hold a dot. A dot separates a module path
+-- from a name, so a local @def-shell cq.cq@ (or a parameter @a.b@) had the
+-- same text as the qualified reference @cq.cq@ to module @cq@'s function, and
+-- the verifier's contract table could resolve the call to the wrong one (a
+-- false @verified@, A3-P1). Shared by both front ends, so both refuse the same
+-- names with the same text; it begins with the diagnostic kind. @what@ is the
+-- binder's role (@function@, @parameter@, @binder@).
+dottedBinderMessage :: Text -> Name -> Text
+dottedBinderMessage what name =
+  "invalid-name: " <> what <> " name '" <> name <> "' holds '.', which"
+  <> " separates a module path from a name; a dot is legal only in a module"
+  <> " name and in a qualified reference. Rename it (for example '"
+  <> T.replace "." "-" name <> "')"
 
 -- | GENERICS-1: the refusal of a @:type-params@ clause outside @def-shell@.
 -- Shared by both front ends; it begins with the diagnostic kind. @form@ is

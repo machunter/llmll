@@ -1,0 +1,6 @@
+;; A3-C2, direct: as ae, with ab imported by the entry itself.
+(module ad
+  (import ab)
+  (import cq)
+  (export k)
+  (def-shell k [u: int] -> int (pre (>= u 1)) (post (= result 99)) (let [(r (cq.cq 0 u))] 0)))

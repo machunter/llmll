@@ -1,0 +1,16 @@
+;; @expect: parse-error
+;; AST-NAME-DOT-1 (decided 2026-12-01): both parsers refuse a dot in a binder
+;; name, so this file is refused with kind invalid-name before verification.
+;; DIV-POST-WD-EVIDENCE-1 soundness adversary attempt 3, finding A3-C2: an
+;; IMPORTED module that defines a local def-shell named `cq.cq`. Its body falls
+;; back, so cq.cq here is asserted; its post divides by (- 0 y), which is below
+;; 1 whenever its pre holds. The module name sorts before `cq`, so in the
+;; emitter's ContractEnv this module's bare key "cq.cq" wins over module cq's
+;; qualified key "cq.cq" (seedImportedContracts, left-biased Map.unions).
+(module ab
+  (export h)
+  (def-shell cq.cq [x: int y: int] -> int
+    (pre (>= y 1))
+    (post (>= (/ x (- 0 y)) (- 0 1000000000)))
+    (+ (/ x (- 0 2)) 0))
+  (def-shell h [x: int] -> int x))
