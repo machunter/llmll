@@ -47,6 +47,7 @@ from __future__ import annotations
 import glob
 import json
 import os
+import re
 import shlex
 import shutil
 import subprocess
@@ -254,7 +255,10 @@ def test_dw_w2a_call_breaking_a_pre_prefix_is_refuted(tmp_path: Path) -> None:
     out = h.stdout + h.stderr
     assert "call-site precondition of 'vf.f' not satisfied in 'g' " in out, out[-3000:]
     assert "call-site precondition of 'vf.f' not satisfied in 'g2' " in out, out[-3000:]
-    assert "u=-9" in out, out[-3000:]
+    # g2's counterexample: any u < 0 meets g2's pre and breaks vf.f's (>= y 1).
+    # The value depends on the z3 build (-9 locally, -7 on CI), so check its sign.
+    m = re.search(r"VC counterexample: u=(-?\d+)", out)
+    assert m and int(m.group(1)) < 0, out[-3000:]
     # A refute-only constraint discharges nothing: the call stays unchecked.
     assert "call-pre unchecked: g -> vf.f" in out, out[-3000:]
 
