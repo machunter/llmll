@@ -1,0 +1,36 @@
+# Advent of Code 2026 report: reproduction witnesses
+
+Minimal programs that reproduce the items of an external report written while
+agents solved Advent of Code 2026 Days 1 and 2 in LLMLL on v0.43.1. Every file
+was run on a stack build of `562c5c7b` (v0.43.1) with liquid-fixpoint 0.9.6.3.7
+on 2026-12-02. The roadmap rows filed from the report (`docs/compiler-team-roadmap.md`,
+commit `30e7541c`) quote the decisive witness inline; these files are the full set.
+
+No test reads these files yet. They are frozen witnesses: a row's fix should turn
+its witness into a test. Some files fail `check` on purpose (B1, B4, B9, B10, F8).
+
+The filename prefix is the report's item ID.
+
+| Prefix | Row(s) | What the witness shows on v0.43.1 |
+|---|---|---|
+| `verifier/g6*` | `NOPOST-CALLPRE-HEADLINE-1`, `NOPOST-BODY-VC-1` | a no-post shell breaks a callee pre; clean `✅ SAFE`, exit 0 |
+| `verifier/a7*` | `NOPOST-BODY-VC-1` | a non-decreasing measure on a no-post shell; `SAFE, nothing proved`, exit 0 |
+| `verifier/g1*` | `PBT-CALLEE-PRE-1` | `llmll test` passes or skips with a callee pre broken, exit 0 |
+| `verifier/f1*` | `ABSTRACTION-CTRL-DEP-1` | a bug unrelated to `string-code-at` reported assumed; `*_split*` is the refuted workaround |
+| `verifier/f2*`, `verifier/a1*` | `VERIFY-NOVERDICT-HEADLINE-1`, `PAIR-LET-SORT-1` | no headline on refutation or crash; unrelated proofs reported `asserted` |
+| `verifier/a6*` | `ALIAS-TUPLE-RET-1` | a refinement alias in a tuple return; `a6_ctrl`, `a6_bare` are the controls |
+| `verifier/g3*` | `PATH-CAP-TERM-1` | 12 let-bound ifs prove, 13 exceed the 4096-path cap |
+| `verifier/f4*` | `FREEVAR-PARAM-1` | `W-FQ-FREEVAR` from a callee post naming `s`; `*_withs*` is the workaround |
+| `verifier/f6*` | `TRUST-GAP-PRE-1` | drift warning on a SAFE run when the caller has no pre |
+| `frontend/a2*` | `PAIR-NEST-PROJ-1`, `FALLBACK-ATTRIB-2` | nested projection in value, bool and argument position |
+| `frontend/a5*` | `ALIAS-WF-1` | `first`/`second` in an alias predicate translate and verify |
+| `frontend/b1/` | `SAME-FILE-DEF-1`, `CORE-SYNTAX-MSG-1` | same-file `def` call; order-dependent on the sidecar |
+| `frontend/b2*`, `frontend/b3*`, `frontend/b4*` | `POST-CALL-XMOD-1`, `CONTRACT-IF-1`, `AND-NARY-1` | a user function, an `if`, a three-argument `and` in a contract |
+| `frontend/b5*` | `LIST-TAIL-MATCH-1`, `MAP-PUT-LET-1` | list access and map/list construction fall back |
+| `frontend/b7*` | `LEMMA-WEAKNESS-1` | weakness check on a lemma; CDP out of scope for a proved recursive shell |
+| `frontend/b8/` | `VERIFY-DROPS-PBT-1` | tested evidence removed by `verify`; no-slot message per property |
+| `frontend/b9*` | `UNKNOWN-FN-1` | unknown function: warning in `check`, error in `verify` |
+| `frontend/b10*` | `NEWTYPE-MATCH-1` | one-constructor match rejected; pair payload `match-payload-sort` |
+| `frontend/f3*`, `frontend/g2*` | `IF-ARG-1`, `DECREASES-IF-GUARD-1`, `FALLBACK-ATTRIB-2` | `if` as an argument; `string-length` guard blamed as `if` or `string-code-at` |
+| `frontend/f8*`, `frontend/g5*` | `CORE-GATE-LAMBDA-SKIP-1`, `PARSE-NEST-MSG-1` | core gate and no-post shells; paren mismatch in a `post` |
+| `frontend/g4/` | `UPPER-BINDER-1` | an uppercase `let` binder passes `check`, fails `build` |

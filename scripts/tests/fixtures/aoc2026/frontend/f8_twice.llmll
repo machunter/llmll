@@ -1,0 +1,6 @@
+(def-shell rd [s: string i: int acc: int] -> int
+  (pre (and (<= 0 i) (and (<= i (string-length s)) (>= acc 0))))
+  (post (>= result 1))
+  (decreases (- (string-length s) i))
+  (if (>= i (string-length s)) acc (rd s (+ i 1) (+ acc (string-code-at s i)))))
+(def bad [a: int] -> int (post (>= result 0)) (+ a (if (> a 0) 1 0)))

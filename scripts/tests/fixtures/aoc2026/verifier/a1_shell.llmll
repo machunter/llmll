@@ -1,0 +1,7 @@
+(def-shell c1 [t: ((int, int), int)] -> int
+  (post (= result (first (first t))))
+  (let [[p (first t)]] (first p)))
+
+(def ok1 [x: int] -> int
+  (post (= result (+ x 1)))
+  (+ x 1))

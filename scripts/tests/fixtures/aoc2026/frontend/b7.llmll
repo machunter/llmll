@@ -1,0 +1,2 @@
+(def comm [a: int b: int] -> bool (post (= result true)) (= (+ a b) (+ b a)))
+(def nxt [p: int q: int] -> int (pre (< p q)) (post (and (< p result) (<= result q))) q)

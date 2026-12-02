@@ -1,0 +1,9 @@
+(def dist [pos: int target: int] -> int
+  (pre (and (and (<= 0 pos) (<= pos 5)) (and (<= 0 target) (<= target 5))))
+  (post (and (<= 1 result) (<= result 6)))
+  (if (= (mod (- target pos) 6) 0) 6 (mod (- target pos) 6)))
+
+(def-shell run [p: int] -> int
+  (pre (and (<= 0 p) (<= p 5)))
+  (post (and (<= 1 result) (<= result 6)))
+  (dist p 3))

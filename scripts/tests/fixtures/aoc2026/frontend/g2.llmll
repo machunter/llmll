@@ -1,0 +1,16 @@
+(def-shell cc [s: string i: int acc: int] -> int
+  (pre (and (<= 0 i) (and (<= i (string-length s)) (>= acc 0))))
+  (post (>= result acc))
+  (decreases (- (string-length s) i))
+  (if (>= i (string-length s)) acc (cc s (+ i 1) acc)))
+(def-shell cr [s: string i: int acc: int] -> int
+  (pre (and (<= 0 i) (and (<= i (string-length s)) (>= acc 0))))
+  (post (>= result acc))
+  (decreases (- (string-length s) i))
+  (if (>= i (string-length s)) acc (let [[c (string-code-at s i)]] (cr s (+ i 1) (+ acc (if (> c 0) 0 0))))))
+(def-shell cn [s: string n: int i: int acc: int] -> int
+  (pre (and (= n (string-length s)) (and (<= 0 i) (and (<= i n) (>= acc 0)))))
+  (post (>= result acc))
+  (decreases (- n i))
+  (if (>= i n) acc (cn s n (+ i 1) acc)))
+(def g2d [s: string] -> bool (post (= result (> (string-length s) 0))) (if (> (string-length s) 0) true false))

@@ -1,0 +1,15 @@
+(def-shell bm [n: int i: int m: map[int, int]] -> int
+  (pre (and (<= 0 i) (<= i n)))
+  (post (>= result 0))
+  (decreases (- n i))
+  (if (>= i n) 0 (+ 1 (bm n (+ i 1) (map-put m i i)))))
+(def-shell bl [n: int i: int acc: list[int]] -> int
+  (pre (and (<= 0 i) (<= i n)))
+  (post (>= result 0))
+  (decreases (- n i))
+  (if (>= i n) 0 (+ 1 (bl n (+ i 1) (list-prepend i acc)))))
+(def-shell bc [n: int i: int] -> int
+  (pre (and (<= 0 i) (<= i n)))
+  (post (>= result 0))
+  (decreases (- n i))
+  (if (>= i n) 0 (+ 1 (bc n (+ i 1)))))

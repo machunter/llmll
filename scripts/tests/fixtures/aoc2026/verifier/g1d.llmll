@@ -1,0 +1,15 @@
+(def code-at [s: string i: int] -> int
+  (pre (and (<= 0 i) (< i (string-length s))))
+  (string-code-at s i))
+
+;; planted bug: off-by-one, reads one past the end (should be (- i 1) / stop at n)
+(def-shell sum-codes [s: string i: int acc: int] -> int
+  (pre (and (<= 0 i) (<= i (string-length s))))
+  (if (> i (string-length s)) acc
+      (sum-codes s (+ i 1) (+ acc (code-at s i)))))
+
+(check "sum of ab is 195" :subject sum-codes
+  (for-all [n: int] (= (sum-codes "ab" 0 0) 195)))
+
+(check "sum nonneg" :subject sum-codes
+  (for-all [s: string] (>= (sum-codes s 0 0) 0)))

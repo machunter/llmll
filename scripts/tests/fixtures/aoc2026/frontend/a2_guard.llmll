@@ -1,0 +1,1 @@
+(def gi [t: ((int, int), int)] -> bool (post (= result (> (second (first t)) 0))) (if (> (second (first t)) 0) true false))

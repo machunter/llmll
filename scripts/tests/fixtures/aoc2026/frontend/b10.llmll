@@ -1,0 +1,2 @@
+(type Slot (| Slot (int, int)))
+(def lo [s: Slot] -> int (match s ((Slot p) (first p))))

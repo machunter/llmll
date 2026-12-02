@@ -1,0 +1,3 @@
+(type Ord2 (where [p: (int, int)] (<= (first p) (second p))))
+(def mk [a: int b: int] -> Ord2 (pre (<= a b)) (pair a b))
+(def mkbad [a: int b: int] -> Ord2 (pair a b))

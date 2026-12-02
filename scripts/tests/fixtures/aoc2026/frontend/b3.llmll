@@ -1,0 +1,1 @@
+(def mx [a: int b: int] -> int (post (= result (if (> a b) a b))) (if (> a b) a b))

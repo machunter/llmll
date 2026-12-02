@@ -1,0 +1,4 @@
+(def sm [p: (int, int)] -> int (post (= result (+ (first p) (second p)))) (+ (first p) (second p)))
+(def-shell k1 [t: ((int, int), int)] -> int (post (= result (+ (first (first t)) (second (first t))))) (sm (first t)))
+(def-shell k2 [e1: int e2: int] -> int (post (= result (+ e1 e2))) (sm (pair e1 e2)))
+(def-shell k3 [t: ((int, int), int)] -> int (post (>= result 0)) (sm (pair (first (first t)) (second t))))

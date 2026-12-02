@@ -1,0 +1,2 @@
+(def-shell ln [s: string] -> int (let [[L (string-length s)]] (+ L 1)))
+(check "ln" :subject ln (for-all [n: int] (= (ln "ab") 3)))

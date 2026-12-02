@@ -1,0 +1,2 @@
+(import a2_arg)
+(def ga [t: ((int, int), int)] -> int (post (= result (+ (first (first t)) 1))) (inc (first (first t))))

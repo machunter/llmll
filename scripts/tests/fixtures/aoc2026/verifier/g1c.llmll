@@ -1,0 +1,17 @@
+(def dist [pos: int target: int] -> int
+  (pre (and (and (<= 0 pos) (<= pos 5)) (and (<= 0 target) (<= target 5))))
+  (post (and (<= 1 result) (<= result 6)))
+  (if (= (mod (- target pos) 6) 0) 6 (mod (- target pos) 6)))
+
+(check "A: subject pre over for-all var" :subject dist
+  (for-all [p: int] (>= (dist p 3) 1)))
+
+(check "B: always-violating call, wrong value expected" :subject dist
+  (for-all [p: int] (= (dist 9 3) 100)))
+
+(def-shell walk [s: string i: int acc: int] -> int
+  (pre (and (<= 0 i) (<= i (string-length s))))
+  (if (>= i (string-length s)) acc (walk s (+ i 2) (+ acc 1))))
+
+(check "C: recursive walk overshoots pre (bug: step 2)" :subject walk
+  (for-all [n: int] (= (walk "abc" 0 0) 3)))
