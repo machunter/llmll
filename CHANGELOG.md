@@ -4,7 +4,7 @@
 
 <a id="Latest"></a>
 
-## Unreleased (on `main` after v0.43.1)
+## v0.44.0: dotted binder names are refused, a proved callee's division gives `d ≥ 1`, and two lost refutations return (2026-12-02)
 
 **`checker_soundness_version` 10 → 11. No other version stamp changes: `proof_artifact_version`
 (0.4.0), `trust_report_version` (1.12.0), `verify_json_version` (1.3.0),
