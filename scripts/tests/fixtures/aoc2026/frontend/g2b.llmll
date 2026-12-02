@@ -1,0 +1,10 @@
+(def-shell cr [s: string i: int acc: int] -> int
+  (pre (and (<= 0 i) (and (<= i (string-length s)) (>= acc 0))))
+  (post (>= result acc))
+  (decreases (- (string-length s) i))
+  (if (>= i (string-length s)) acc (let [[c (string-code-at s i)]] (cr s (+ i 1) (max acc c)))))
+(def-shell cr2 [s: string n: int i: int acc: int] -> int
+  (pre (and (= n (string-length s)) (and (<= 0 i) (and (<= i n) (>= acc 0)))))
+  (post (>= result acc))
+  (decreases (- n i))
+  (if (>= i n) acc (let [[c (string-code-at s i)]] (cr2 s n (+ i 1) (max acc c)))))

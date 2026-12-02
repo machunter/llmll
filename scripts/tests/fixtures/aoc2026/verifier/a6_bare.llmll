@@ -1,0 +1,11 @@
+(type Pos (where [x: int] (> x 0)))
+
+(def-shell step [p: Pos k: int] -> Pos
+  (pre (>= k 0))
+  (post (>= result 1))
+  (+ p 1))
+
+(def-shell use [p: Pos k: int] -> int
+  (pre (>= k 0))
+  (post (>= result 1))
+  (step p k))

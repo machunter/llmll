@@ -1,0 +1,3 @@
+(def g [a: int] -> int (post (= result (+ a 1))) (+ a 1))
+(def-shell helper [c: int] -> int (if (= c 0) 1 2))
+(def-shell top [c: int] -> int (post (>= result 1)) (helper c))

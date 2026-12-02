@@ -1,0 +1,1 @@
+(def g [t: ((int, int), int)] -> int (post (= result (first (first t)))) (first (first t)))

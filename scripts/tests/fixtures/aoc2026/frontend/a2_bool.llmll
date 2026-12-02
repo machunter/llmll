@@ -1,0 +1,1 @@
+(def gb [t: ((int, int), int)] -> bool (post (= result (> (second (first t)) 0))) (> (second (first t)) 0))

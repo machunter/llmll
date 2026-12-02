@@ -1,0 +1,2 @@
+(type Box (| Box int))
+(def lo [s: Box] -> int (match s ((Box p) p)))

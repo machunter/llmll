@@ -1,0 +1,11 @@
+(def-shell sm [xs: list[int]] -> int
+  (post (>= result 0))
+  (decreases (list-length xs))
+  (match (list-tail xs)
+    ((Success r) (+ 1 (sm r)))
+    ((Error e) 0)))
+(def-shell cnt [xs: list[int] acc: int] -> int
+  (pre (>= acc 0))
+  (post (>= result acc))
+  (decreases (list-length xs))
+  (if (= (list-length xs) 0) acc (cnt (unwrap-or (list-tail xs) xs) (+ acc 1))))

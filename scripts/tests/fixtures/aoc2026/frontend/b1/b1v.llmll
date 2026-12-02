@@ -1,0 +1,1 @@
+(def lt  [a: int b: int] -> bool (post (= result (< a b))) (< a b))

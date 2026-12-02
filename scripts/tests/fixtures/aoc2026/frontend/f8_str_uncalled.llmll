@@ -1,0 +1,1 @@
+(def-shell cl [c: int] -> string (if (= c 0) "r" "o"))

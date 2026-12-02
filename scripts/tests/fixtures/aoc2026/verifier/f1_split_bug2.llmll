@@ -1,0 +1,15 @@
+(def-shell cnt [s: string n: int i: int acc: int] -> int
+  (pre (and (<= 0 i) (and (<= i n) (and (= n (string-length s)) (<= 0 acc)))))
+  (post (and (<= acc result) (<= result (+ acc (- n i)))))
+  (decreases (* 2 (- n i)))
+  (if (>= i n)
+      acc
+      (let [[c (string-code-at s i)]]
+        (cnt-at s n i acc c))))
+
+(def-shell cnt-at [s: string n: int i: int acc: int c: int] -> int
+  (pre (and (< i n) (and (<= 0 i) (and (<= i n) (and (= n (string-length s)) (<= 0 acc))))))
+  (post (and (<= acc result) (<= result (+ acc (- n i)))))
+  (decreases (- (* 2 (- n i)) 1))
+  (let [[e (if (= c 114) 1 0)]]
+    (cnt s n (+ i 1) (- acc 1))))

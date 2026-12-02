@@ -1,0 +1,4 @@
+;; @expect: parse-error (AoC 2026 item F8, PARSE-NEST-MSG-1: a paren mismatch inside a post)
+(def f [a: int] -> int
+  (post (and (>= result a) (<= result (+ a 1)))
+  (+ a 1))

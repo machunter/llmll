@@ -1,0 +1,7 @@
+(def inc [x: int] -> int (post (= result (+ x 1))) (+ x 1))
+(def-shell h1 [t: ((int, int), int)] -> int (post (>= result 0))
+  (let [[e1 (second (first t))]] (inc e1)))
+(def-shell h2 [t: ((int, int), int)] -> int (post (>= result 0))
+  (let [[e1 (first t)]] (inc (first e1))))
+(def-shell h3 [t: ((int, int), int) e1: int] -> int (post (>= result 0))
+  (inc (+ e1 (first (first t)))))

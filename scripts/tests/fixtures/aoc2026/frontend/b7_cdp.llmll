@@ -1,0 +1,6 @@
+(def-shell bc [n: int i: int] -> int
+  (pre (and (<= 0 i) (<= i n)))
+  (post (= result (- n i)))
+  (decreases (- n i))
+  (if (>= i n) 0 (+ 1 (bc n (+ i 1)))))
+(def-shell fb [xs: list[int]] -> int (post (>= result 0)) (list-length (unwrap-or (list-tail xs) xs)))

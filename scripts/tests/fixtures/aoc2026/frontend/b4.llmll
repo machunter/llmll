@@ -1,0 +1,1 @@
+(def r3 [a: int b: int c: int] -> bool (post (= result (and (< a b) (< b c) (< a c)))) (and (< a b) (and (< b c) (< a c))))

@@ -1,0 +1,7 @@
+(def good [x: int] -> int
+  (post (= result (+ x 1)))
+  (+ x 1))
+
+(def bad [x: int] -> int
+  (post (> result x))
+  (- x 1))

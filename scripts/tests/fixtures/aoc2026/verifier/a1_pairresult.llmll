@@ -1,0 +1,7 @@
+(def mk [x: int] -> (int, int)
+  (post (= (first result) x))
+  (pair x 0))
+
+(def-shell c2 [x: int] -> int
+  (post (= result x))
+  (let [[p (mk x)]] (first p)))

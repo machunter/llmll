@@ -1,0 +1,2 @@
+(type Slot (| Slot (int, int)) (| Nil))
+(def lo [s: Slot] -> int (post (>= result 0)) (match s ((Slot p) (max 0 (first p))) ((Nil) 0)))

@@ -1,0 +1,7 @@
+(def f [a: int] -> int (post (<= a result)) (+ a (if (> a 0) 1 0)))
+(def fl [a: int] -> int (post (<= a result)) (let [[d (if (> a 0) 1 0)]] (+ a d)))
+(def-shell r [n: int i: int acc: int] -> int
+  (pre (and (<= 0 i) (and (<= i n) (>= acc 0))))
+  (post (>= result 0))
+  (decreases (- n i))
+  (if (>= i n) acc (r n (+ i 1) (+ acc (if (> i 2) 1 0)))))
