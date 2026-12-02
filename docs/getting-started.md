@@ -2145,6 +2145,9 @@ error: the divisor of '/' in 'row-of' is not proved to be at least 1 (call-pre:/
   `W-BODY-FALLBACK` with `abstraction:nonlinear:/`; the post stays a run-time check.
 - **`rem`, `^` and `**` stay outside**, and so does a `/` or `mod` by a ground divisor `≤ 0`, which
   `check` refuses in a `def`.
+- **Verify an imported module before its callers.** A caller assumes `d ≥ 1` from a division in
+  an imported callee's `post` only when that post is `verified` in the callee module's current
+  sidecar; otherwise it assumes only `d ≠ 0` (`DIV-POST-WD-EVIDENCE-1`, `LLMLL.md` §5.3.4).
 
 ---
 
