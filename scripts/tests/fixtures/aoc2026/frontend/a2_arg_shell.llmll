@@ -1,0 +1,2 @@
+(def inc [x: int] -> int (post (= result (+ x 1))) (+ x 1))
+(def-shell ga [t: ((int, int), int)] -> int (post (= result (+ (first (first t)) 1))) (inc (first (first t))))

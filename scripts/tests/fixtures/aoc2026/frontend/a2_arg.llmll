@@ -1,0 +1,1 @@
+(def inc [x: int] -> int (post (= result (+ x 1))) (+ x 1))

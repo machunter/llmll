@@ -1,0 +1,5 @@
+(def f [s: string i: int k: int] -> int
+  (pre (and (<= 0 i) (< i (string-length s))))
+  (post (> result k))
+  (let [[c (string-code-at s i)]]
+    (if (= c 114) (- k 1) (- k 2))))

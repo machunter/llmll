@@ -1,0 +1,3 @@
+(def l1 [xs: list[int]] -> int (post (>= result 0)) (+ 1 (list-length xs)))
+(def-shell l2 [xs: list[int]] -> int (post (>= result 0)) (match (list-tail xs) ((Success r) (+ 1 (list-length r))) ((Error e) 0)))
+(def-shell l3 [xs: list[int] n: int] -> int (post (>= result 0)) (+ n (unwrap-or (list-head xs) 0)))

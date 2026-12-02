@@ -1,0 +1,1 @@
+(def lt [xs: list[int]] -> int (post (>= result 0)) (+ 1 (list-length (unwrap-or (list-tail xs) xs))))

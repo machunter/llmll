@@ -1,0 +1,2 @@
+(def lt  [a: int b: int] -> bool (post (= result (< a b))) (< a b))
+(def lt3 [a: int b: int c: int] -> bool (post (= result (and (< a b) (and (< b c) (< a c))))) (and (lt a b) (and (lt b c) (lt a c))))

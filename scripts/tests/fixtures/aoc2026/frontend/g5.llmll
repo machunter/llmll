@@ -1,0 +1,4 @@
+(def g [a: int] -> int (post (= result (+ a 1))) (+ a 1))
+(def-shell un1 [c: int] -> int (if (= c 0) 1 2))
+(def-shell un2 [xs: list[int]] -> list[int] (list-map xs (fn [x: int] (+ x 1))))
+(def-shell un3 [c: int] -> string (if (= c 0) "r" "o"))

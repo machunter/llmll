@@ -1,0 +1,7 @@
+(def len2 [s: string] -> int
+  (post (= result (+ (string-length s) 2)))
+  (+ (string-length s) 2))
+
+(def-shell caller [s: string] -> int
+  (post (and (>= result 5) (>= (string-length s) 0)))
+  (len2 s))

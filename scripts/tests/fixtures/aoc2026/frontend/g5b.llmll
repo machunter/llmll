@@ -1,0 +1,3 @@
+(def-shell un0 [c: int] -> int (+ c 1))
+(def-shell lam [xs: list[int]] -> list[int] (list-map xs (fn [x: int] (+ x 1))))
+(def-shell top [xs: list[int]] -> int (post (>= result 0)) (list-length (lam xs)))

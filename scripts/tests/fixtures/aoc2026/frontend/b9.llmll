@@ -1,0 +1,2 @@
+(def-shell j [xs: list[string]] -> string (string-join "," xs))
+(check "j" :subject j (for-all [n: int] (= (j (list-empty)) "")))

@@ -1,0 +1,2 @@
+(def lt  [a: int b: int] -> bool (post (= result (< a b))) (< a b))
+(def-shell nx [b: int] -> int (post (lt b result)) (+ b 1))

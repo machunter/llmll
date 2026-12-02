@@ -1,0 +1,20 @@
+(def dist [pos: int target: int] -> int
+  (pre (and (and (<= 0 pos) (<= pos 5)) (and (<= 0 target) (<= target 5))))
+  (post (and (<= 1 result) (<= result 6)))
+  (if (= (mod (- target pos) 6) 0) 6 (mod (- target pos) 6)))
+
+;; planted bug: passes 7 where 0..5 is required (should be (mod n 6))
+(def-shell next-pos [n: int] -> int
+  (+ n 7))
+
+(def-shell total [n: int] -> int
+  (dist (next-pos n) 3))
+
+(check "total of 0 is 3" :subject total
+  (for-all [n: int] (= (total 0) 3)))
+
+(check "total in range" :subject total
+  (for-all [n: int] (and (>= (total n) 1) (<= (total n) 6))))
+
+(check "sanity" :subject dist
+  (for-all [n: int] (= (dist 0 3) 3)))

@@ -1,0 +1,1 @@
+(def gm [x: int] -> int (post (>= result 0)) (abs x))

@@ -1,0 +1,4 @@
+(def-shell down [n: int] -> int
+  (pre (>= n 0))
+  (decreases n)
+  (if (= n 0) 0 (down (- n 1))))

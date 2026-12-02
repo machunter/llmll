@@ -1,0 +1,2 @@
+(def mp [m: map[int, int] i: int] -> int (post (= result 7)) (map-get-or (map-put m i 7) i 0))
+(def mp2 [m: map[int, int] i: int] -> map[int, int] (map-put m i 7))
