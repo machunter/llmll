@@ -41,6 +41,8 @@ module LLMLL.Contracts
   , modeledBuiltins
   , builtinCtorNames
   , FuncEnv
+  , FuncDef(..)
+  , plainFuncDef
   , buildFuncEnv
   , maxFuel
   , evalOp
@@ -452,8 +454,23 @@ evalContract funcName contract env =
 -- ---------------------------------------------------------------------------
 
 -- | Top-level function environment for static evaluation.
--- Maps function name to (parameter names, body).
-type FuncEnv = Map Name ([Name], Expr)
+-- Maps function name to its parameters, body and contract clauses.
+type FuncEnv = Map Name FuncDef
+
+-- | PBT-CALLEE-PRE-1: a user function as the evaluator sees it. The @pre@ is
+-- evaluated at the user-call unfold in 'PBT' mode; the @post@ is carried for
+-- Part B and not read yet.
+data FuncDef = FuncDef
+  { fdParams :: [Name]
+  , fdBody   :: Expr
+  , fdPre    :: Maybe Expr
+  , fdPost   :: Maybe Expr
+  } deriving (Show, Eq)
+
+-- | A function with no contract (tests and callers that build a 'FuncEnv'
+-- by hand).
+plainFuncDef :: [Name] -> Expr -> FuncDef
+plainFuncDef ps b = FuncDef ps b Nothing Nothing
 
 -- | Maximum unfolding depth — prevents hangs on recursive def-logic.
 --
@@ -471,9 +488,10 @@ maxFuel = 256
 -- Excludes SLetrec (explicitly recursive — would need decreases measure).
 buildFuncEnv :: [Statement] -> FuncEnv
 buildFuncEnv stmts = Map.fromList
-  [ (name, (map fst params, reifyBytesLen mRet body))
+  [ (name, FuncDef (map fst params) (reifyBytesLen mRet body)
+                    (contractPre contract) (contractPost contract))
   | stmt <- stmts
-  , Just (name, params, mRet, _contract, body) <- [normalizeDefStmt stmt]
+  , Just (name, params, mRet, contract, body) <- [normalizeDefStmt stmt]
   ]
   where
     -- Reify the declared bytes[n] length into a whole-body 'bytes-zero' so the
@@ -535,6 +553,51 @@ orStuck = maybe (Left Stuck) Right
 haltToMaybe :: Either Halt a -> Maybe a
 haltToMaybe = either (const Nothing) Just
 
+-- | PBT-CALLEE-PRE-1: a precondition of @callee@ evaluated to false on the
+-- argument values. In 'Legacy' mode this is 'Stuck', as it always was. In
+-- 'PBT' mode the frame decides: written in the property body, the sample is
+-- outside the callee's domain (a discard); inside the body of @g@, the run the
+-- built program would stop is blamed on @g@ (a failure).
+preFail :: EvalMode -> Frame -> Name -> Text -> Either Halt a
+preFail Legacy _          _      _    = Left Stuck
+preFail PBT    PropFrame  callee _    = Left (OutOfDomain callee)
+preFail PBT    (InFn g)   callee args = Left (Blame g callee Pre args)
+
+-- | The argument values of a builtin call, as a failure message shows them.
+renderArgs :: [Expr] -> Text
+renderArgs = T.intercalate ", " . map renderValue
+
+-- | A reduced value as a failure message shows it (the literal forms match
+-- 'LLMLL.PBT.formatExpr').
+renderValue :: Expr -> Text
+renderValue (ELit (LitInt n))    = T.pack (show n)
+renderValue (ELit (LitFloat f))  = T.pack (show f)
+renderValue (ELit (LitString t)) = "\"" <> t <> "\""
+renderValue (ELit (LitBool b))   = if b then "true" else "false"
+renderValue (ELit LitUnit)       = "()"
+renderValue (EVar n)             = n
+renderValue other                = T.pack (show other)
+
+-- | PBT-CALLEE-PRE-1: the frame a lambda was written in travels with the
+-- closure, as the body @(lambda#frame body)@ (property frame) or
+-- @(lambda#frame g body)@ (inside @g@). The tag is not an LLMLL identifier
+-- (the lexer admits no @#@), so no program name can capture it. Only 'PBT'
+-- mode marks a closure, so legacy values keep their shape.
+lambdaFrameTag :: Name
+lambdaFrameTag = "lambda#frame"
+
+-- The name is a string literal, so the closure substitution never rewrites it.
+markLambdaFrame :: Frame -> Expr -> Expr
+markLambdaFrame PropFrame b = EApp lambdaFrameTag [b]
+markLambdaFrame (InFn g)  b = EApp lambdaFrameTag [ELit (LitString g), b]
+
+-- | The frame stored in a closure body, and the body itself; an unmarked
+-- body takes the given frame.
+lambdaFrameOf :: Frame -> Expr -> (Frame, Expr)
+lambdaFrameOf _ (EApp t [ELit (LitString g), b]) | t == lambdaFrameTag = (InFn g, b)
+lambdaFrameOf _ (EApp t [b])                     | t == lambdaFrameTag = (PropFrame, b)
+lambdaFrameOf fr b                                                     = (fr, b)
+
 -- | Evaluate with separate function and value environments.
 -- Fuel counter prevents non-termination on recursive calls. No constructor
 -- set: a user constructor does not reduce (the 'DivergenceCheck' behaviour).
@@ -572,7 +635,10 @@ evalC _ _ _cs _fe _fuel _   (ELit lit)  = Right (ELit lit)
 
 evalC md fr cs fe fuel env (EOp op args) = do
   argVals <- mapM (evalC md fr cs fe fuel env) args
-  orStuck (evalOp op argVals)
+  case (op, argVals) of
+    -- PBT-CALLEE-PRE-1: a zero divisor is the pre of / (evalOp declines it).
+    ("/", [ELit (LitInt _), ELit (LitInt 0)]) -> preFail md fr "/" (renderArgs argVals)
+    _ -> orStuck (evalOp op argVals)
 
 evalC md fr cs fe fuel env (EIf cond thenE elseE) = do
   condVal <- evalC md fr cs fe fuel env cond
@@ -618,10 +684,23 @@ evalC md fr cs fe fuel env (EApp "bytes-tabulate" (nE : EVar g : aEs))
 evalC md fr cs fe fuel env (EApp func args) = do
   argVals <- mapM (evalC md fr cs fe fuel env) args
   case Map.lookup func fe of
-    Just (paramNames, funcBody)
-      | length paramNames == length argVals ->
+    Just (FuncDef paramNames funcBody mPre _)
+      | length paramNames == length argVals -> do
           let paramEnv = Map.fromList (zip paramNames argVals)
-          in evalC md (InFn func) cs fe (fuel - 1) paramEnv funcBody
+          -- PBT-CALLEE-PRE-1: in PBT mode the callee's pre is decided on the
+          -- argument values before the body unfolds. A pre that does not
+          -- reduce to a Bool is Stuck, never assumed; so is one whose own
+          -- evaluation halted (a pre is never blamed for its own partiality).
+          case (md, mPre) of
+            (PBT, Just preE) ->
+              case evalC md fr cs fe (fuel - 1) paramEnv preE of
+                Right (ELit (LitBool True))  -> Right ()
+                Right (ELit (LitBool False)) ->
+                  preFail md fr func
+                    (T.intercalate ", " [ p <> " = " <> renderValue v | (p, v) <- zip paramNames argVals ])
+                _                            -> Left Stuck
+            _ -> Right ()
+          evalC md (InFn func) cs fe (fuel - 1) paramEnv funcBody
       | otherwise -> Left Stuck  -- arity mismatch
     Nothing
       | func `Set.member` cs -> Right (EApp func argVals)
@@ -662,13 +741,20 @@ evalC md fr cs fe fuel env (EPair a b) = do
 -- head is a name, not a term), so it is re-bound by a let at the top of the
 -- body. Applying the closure then finds the head in its environment and
 -- resolves it to the captured binder, not to a program function.
-evalC _ _ _ _ _ env (ELambda ps body) =
-  let m     = foldr (Map.delete . fst) env ps
+evalC md fr0 _ _ _ env (ELambda ps body0) =
+  let (fr, body) = lambdaFrameOf fr0 body0
+      m     = foldr (Map.delete . fst) env ps
       heads = [ h | h <- Set.toList (freeCallHeads body), Just _ <- [Map.lookup h m] ]
       body' = substValues m body
       wrap  = if null heads then body'
               else ELet [ (PVar h, Nothing, m Map.! h) | h <- heads ] body'
-  in Right (ELambda ps wrap)
+      -- PBT-CALLEE-PRE-1: the closure keeps the frame it was written in.
+      -- A closure re-evaluated after substitution keeps its first mark
+      -- (read off by 'lambdaFrameOf' above, then put back).
+      marked = case md of
+        PBT    -> markLambdaFrame fr wrap
+        Legacy -> wrap
+  in Right (ELambda ps marked)
 
 evalC _ _ _ _ _ _ _ = Left Stuck
 
@@ -776,7 +862,9 @@ evalBuiltinApp _ _ _ _ _ "unwrap-or" _                         = Left Stuck
 -- clause here, so c02-shape bodies dereferencing '(unwrap (balance …))'
 -- discarded universally.
 evalBuiltinApp _ _ _ _ _ "unwrap" [EApp "Success" [v]] = Right v
-evalBuiltinApp _ _ _ _ _ "unwrap" [EApp "Error"   [_]] = Left Stuck
+-- PBT-CALLEE-PRE-1: unwrap of an Error is a pre failure (the built program
+-- panics there), decided by frame.
+evalBuiltinApp md fr _ _ _ "unwrap" args@[EApp "Error"   [_]] = preFail md fr "unwrap" (renderArgs args)
 evalBuiltinApp _ _ _ _ _ "unwrap" _                    = Left Stuck
 -- Some / None / is-some: Option-shaped helpers commonly used by agent emissions.
 -- Treat 'some'/'none' as Result-shaped tags (Success payload / Error unit) so
@@ -809,7 +897,12 @@ evalBuiltinApp _ _ _ _ _ "string-empty?" _ = Left Stuck
 evalBuiltinApp _ _ _ _ _ "map-empty" []      = Right (EApp "map-empty" [])
 evalBuiltinApp _ _ _ _ _ "map-put" [m, k, v] = Right (EApp "map-put" [m, k, v])
 evalBuiltinApp _ _ _ _ _ "map-has" [m, k]    = Right (ELit (LitBool (mapChainHas m k)))
-evalBuiltinApp _ _ _ _ _ "map-get" [m, k]    = orStuck (mapChainLookup m k)
+-- PBT-CALLEE-PRE-1: an absent key on a fully known chain is a failed
+-- map-has pre; an unresolved base is Stuck.
+evalBuiltinApp md fr _ _ _ "map-get" args@[m, k] = case mapChainLookup m k of
+  Just v                    -> Right v
+  Nothing | mapChainKnown m -> preFail md fr "map-get" (renderArgs args)
+          | otherwise       -> Left Stuck
 
 -- Bytes operations (test-path static evaluator). 'bytes-zero' is length-tagged
 -- by 'buildFuncEnv'; 'bytes-set' builds an override chain over it. 'bytes-get'
@@ -834,14 +927,25 @@ evalBuiltinApp _ _ _ _ _ "bytes-set" [b, ELit (LitInt i), ELit (LitInt v)]
 evalBuiltinApp _ _ _ _ _ "bytes-set" [b, ELit (LitInt i), ELit (LitInt v)]
   | Just bs <- bytesFlat b, i >= 0, i < toInteger (BS.length bs), v >= 0, v <= 255 =
       Right (bytesValE (RP.bytes_set bs i v))
+-- PBT-CALLEE-PRE-1: every in-range set on a known length matched above, so a
+-- known length here means the index or the byte is outside its pre. An
+-- unknown base stays Stuck.
+evalBuiltinApp md fr _ _ _ "bytes-set" args@[b, ELit (LitInt _), ELit (LitInt _)]
+  | Just _ <- knownBytesLen b = preFail md fr "bytes-set" (renderArgs args)
 evalBuiltinApp _ _ _ _ _ "bytes-set" _                  = Left Stuck
 evalBuiltinApp _ _ _ _ _ "bytes-length" [b]
   | Just bs <- bytesFlat b = Right (ELit (LitInt (toInteger (RP.bytes_length bs))))
 evalBuiltinApp _ _ _ _ _ "bytes-length" [b]             = orStuck (ELit . LitInt <$> bytesChainLen b)
-evalBuiltinApp _ _ _ _ _ "bytes-get" [b, ELit (LitInt i)]
+evalBuiltinApp md fr _ _ _ "bytes-get" args@[b, ELit (LitInt i)]
   | Just bs <- bytesFlat b =
-      if i >= 0 && i < toInteger (BS.length bs) then Right (ELit (LitInt (RP.bytes_get bs i))) else Left Stuck
-evalBuiltinApp _ _ _ _ _ "bytes-get" [b, ELit (LitInt i)] = orStuck (bytesChainGet b i)
+      if i >= 0 && i < toInteger (BS.length bs) then Right (ELit (LitInt (RP.bytes_get bs i)))
+      else preFail md fr "bytes-get" (renderArgs args)
+-- PBT-CALLEE-PRE-1: out of bounds on a known length is a pre failure; an
+-- unknown length is Stuck.
+evalBuiltinApp md fr _ _ _ "bytes-get" args@[b, ELit (LitInt i)] = case bytesChainGet b i of
+  Just v                          -> Right v
+  Nothing | Just _ <- bytesChainLen b -> preFail md fr "bytes-get" (renderArgs args)
+          | otherwise                 -> Left Stuck
 -- BYTES-UNSIZED-1 (step 3, S4): the nine new operations, each answered by its
 -- 'LLMLL.RuntimePure' body (PBT-EVAL-PARITY-1). A partial one (bytes-make,
 -- bytes-slice) decides its pre first and discards on failure, as bytes-get
@@ -852,27 +956,39 @@ evalBuiltinApp _ _ _ _ _ "bytes#" [xs]
   | Just _ <- bytesFlat (EApp bytesValTag [xs]) = Right (EApp bytesValTag [xs])
 evalBuiltinApp _ _ _ _ _ "bytes-make" [ELit (LitInt n), ELit (LitInt v)]
   | n >= 0, n <= rangeCap, v >= 0, v <= 255 = Right (bytesValE (RP.bytes_make n v))
+-- PBT-CALLEE-PRE-1: a negative length or a fill outside 0..255 fails the pre;
+-- a length past 'rangeCap' (a resource cap) falls through to Stuck.
+evalBuiltinApp md fr _ _ _ "bytes-make" args@[ELit (LitInt n), ELit (LitInt v)]
+  | n < 0 || v < 0 || v > 255 = preFail md fr "bytes-make" (renderArgs args)
 -- BYTES-TABULATE-1: each byte is the generator's value at its index, by the
 -- evaluator's own user-call step, then the runtime body builds the value. A
 -- length past 'rangeCap', a reduction that fails or a value outside 0..255
 -- discards the sample (the built program stops there).
-evalBuiltinApp md _  cs fe fuel "bytes-tabulate" (ELit (LitInt n) : EVar g : aVs)
+evalBuiltinApp md fr cs fe fuel "bytes-tabulate" (ELit (LitInt n) : EVar g : aVs)
   | n >= 0, n <= rangeCap
-  , Just (ps, body) <- Map.lookup g fe
+  , Just (FuncDef ps body _ _) <- Map.lookup g fe
   , length ps == length aVs + 1 = do
       vs <- mapM (\i -> evalC md (InFn g) cs fe (fuel - 1) (Map.fromList (zip ps (aVs ++ [ELit (LitInt i)]))) body)
                  [0 .. n - 1]
-      ws <- orStuck (mapM tabByte vs)
+      ws <- mapM tabByte vs
       let m = Map.fromList (zip [0 ..] ws)
       pure (bytesValE (RP.bytes_tabulate n (m Map.!)))
   where
-    tabByte (ELit (LitInt v)) | v >= 0, v <= 255 = Just v
-    tabByte _                                    = Nothing
-evalBuiltinApp _ _ _ _ _ "bytes-slice" [b, ELit (LitInt s), ELit (LitInt e)] = do
+    -- PBT-CALLEE-PRE-1: an int outside 0..255 fails the value pre; a value
+    -- that is not an int is Stuck.
+    tabByte (ELit (LitInt v))
+      | v >= 0, v <= 255 = Right v
+      | otherwise        = preFail md fr "bytes-tabulate"
+                             (renderArgs [ELit (LitInt n), EVar g] <> ": byte " <> T.pack (show v))
+    tabByte _            = Left Stuck
+-- PBT-CALLEE-PRE-1: a negative length fails the pre; past 'rangeCap' is Stuck.
+evalBuiltinApp md fr _ _ _ "bytes-tabulate" args@(ELit (LitInt n) : EVar _ : _)
+  | n < 0 = preFail md fr "bytes-tabulate" (renderArgs args)
+evalBuiltinApp md fr _ _ _ "bytes-slice" args@[b, ELit (LitInt s), ELit (LitInt e)] = do
   bs <- orStuck (bytesFlat b)
   if s >= 0 && s <= e && e <= toInteger (BS.length bs)
     then Right (bytesValE (RP.bytes_slice bs s e))
-    else Left Stuck
+    else preFail md fr "bytes-slice" (renderArgs args)
 evalBuiltinApp _ _ _ _ _ "bytes-concat" [a, b] = orStuck $
   bytesValE <$> (RP.bytes_concat <$> bytesFlat a <*> bytesFlat b)
 evalBuiltinApp _ _ _ _ _ "bytes-concat-many" [xs] = orStuck $
@@ -899,8 +1015,9 @@ evalBuiltinApp _ _ _ _ _ "bytes-to-string" [b] = orStuck $ do
 -- exactly as the Class A shims in 'CodegenHs.emitApp' narrow it, an
 -- 'Either' becomes the Success / Error tags 'matchPattern' reads, and a list
 -- is the cons/nil chain. A non-literal argument does not reduce (Nothing).
-evalBuiltinApp _ _ _ _ _ "mod" [ELit (LitInt a), ELit (LitInt b)]
-  | b /= 0 = Right (ELit (LitInt (a `mod` b)))
+evalBuiltinApp md fr _ _ _ "mod" args@[ELit (LitInt a), ELit (LitInt b)]
+  | b /= 0    = Right (ELit (LitInt (a `mod` b)))
+  | otherwise = preFail md fr "mod" (renderArgs args)
 evalBuiltinApp _ _ _ _ _ "abs" [ELit (LitInt a)] = Right (ELit (LitInt (RP.llmll_abs a)))
 evalBuiltinApp _ _ _ _ _ "min" [ELit (LitInt a), ELit (LitInt b)] = Right (ELit (LitInt (RP.llmll_min a b)))
 evalBuiltinApp _ _ _ _ _ "max" [ELit (LitInt a), ELit (LitInt b)] = Right (ELit (LitInt (RP.llmll_max a b)))
@@ -916,23 +1033,29 @@ evalBuiltinApp _ _ _ _ _ "string-char-at" [s, i] = orStuck $
 -- discards there (Nothing), as 'bytes-get' does ("Precondition-guarded samples",
 -- LLMLL.md §5.1). A large left shift discards too, as 'range' does past
 -- 'rangeCap': the value would be built in the checker's own memory.
-evalBuiltinApp _ _ _ _ _ "string-code-at" [s, ELit (LitInt i)] = do
+evalBuiltinApp md fr _ _ _ "string-code-at" args@[s, ELit (LitInt i)] = do
   sv <- orStuck (strV s)
   case RP.string_char_at sv i of
-    "" -> Left Stuck
+    "" -> preFail md fr "string-code-at" (renderArgs args)
     _  -> Right (ELit (LitInt (RP.string_code_at sv i)))
-evalBuiltinApp _ _ _ _ _ "string-from-code" [ELit (LitInt c)]
+evalBuiltinApp md fr _ _ _ "string-from-code" args@[ELit (LitInt c)]
   | c >= 0, c <= 1114111, c < 55296 || c > 57343 = Right (strE (RP.string_from_code c))
-evalBuiltinApp _ _ _ _ _ "bit-and" [ELit (LitInt a), ELit (LitInt b)]
+  | otherwise = preFail md fr "string-from-code" (renderArgs args)
+evalBuiltinApp md fr _ _ _ "bit-and" args@[ELit (LitInt a), ELit (LitInt b)]
   | a >= 0, b >= 0 = Right (ELit (LitInt (RP.bit_and a b)))
-evalBuiltinApp _ _ _ _ _ "bit-or" [ELit (LitInt a), ELit (LitInt b)]
+  | otherwise      = preFail md fr "bit-and" (renderArgs args)
+evalBuiltinApp md fr _ _ _ "bit-or" args@[ELit (LitInt a), ELit (LitInt b)]
   | a >= 0, b >= 0 = Right (ELit (LitInt (RP.bit_or a b)))
-evalBuiltinApp _ _ _ _ _ "bit-xor" [ELit (LitInt a), ELit (LitInt b)]
+  | otherwise      = preFail md fr "bit-or" (renderArgs args)
+evalBuiltinApp md fr _ _ _ "bit-xor" args@[ELit (LitInt a), ELit (LitInt b)]
   | a >= 0, b >= 0 = Right (ELit (LitInt (RP.bit_xor a b)))
-evalBuiltinApp _ _ _ _ _ "bit-shl" [ELit (LitInt a), ELit (LitInt k)]
+  | otherwise      = preFail md fr "bit-xor" (renderArgs args)
+evalBuiltinApp md fr _ _ _ "bit-shl" args@[ELit (LitInt a), ELit (LitInt k)]
   | a >= 0, k >= 0, k <= rangeCap = Right (ELit (LitInt (RP.bit_shl a k)))
-evalBuiltinApp _ _ _ _ _ "bit-shr" [ELit (LitInt a), ELit (LitInt k)]
+  | a < 0 || k < 0                = preFail md fr "bit-shl" (renderArgs args)
+evalBuiltinApp md fr _ _ _ "bit-shr" args@[ELit (LitInt a), ELit (LitInt k)]
   | a >= 0, k >= 0 = Right (ELit (LitInt (RP.bit_shr a k)))
+  | otherwise      = preFail md fr "bit-shr" (renderArgs args)
 evalBuiltinApp _ _ _ _ _ "string-split" [sep, s] = orStuck $
   strListE <$> (RP.string_split <$> strV sep <*> strV s)
 evalBuiltinApp _ _ _ _ _ "string-trim"    [s] = orStuck $ strE . RP.string_trim    <$> strV s
@@ -1130,6 +1253,13 @@ mapChainToMap _ = Nothing
 -- | Value at key 'k', last-writer-wins (outermost 'map-put' first). Nothing on
 -- an absent key or the 'map-empty' base — the 'map-has' precondition is
 -- violated there, so PBT discards the sample rather than fabricating a value.
+-- | PBT-CALLEE-PRE-1: a chain of 'map-put' over 'map-empty', so an absent key
+-- is known absent.
+mapChainKnown :: Expr -> Bool
+mapChainKnown (EApp "map-empty" [])         = True
+mapChainKnown (EApp "map-put" [inner, _, _]) = mapChainKnown inner
+mapChainKnown _                             = False
+
 mapChainLookup :: Expr -> Expr -> Maybe Expr
 mapChainLookup (EApp "map-put" [inner, k', v]) k
   | k' == k   = Just v
@@ -1144,6 +1274,12 @@ mapChainLookup _ _ = Nothing
 -- | Length carried by a bytes normal form: the tagged 'bytes-zero' base, which
 -- 'bytes-set' preserves. Nothing if the base is untagged (e.g. a bytes param or
 -- an un-reified 'bytes-zero'), so a get on it cannot certify in-bounds.
+-- | PBT-CALLEE-PRE-1: the length of either byte form, when it is known.
+knownBytesLen :: Expr -> Maybe Integer
+knownBytesLen b = case bytesChainLen b of
+  Just n  -> Just n
+  Nothing -> toInteger . BS.length <$> bytesFlat b
+
 bytesChainLen :: Expr -> Maybe Integer
 bytesChainLen (EApp "bytes-zero" [ELit (LitInt n)]) = Just n
 bytesChainLen (EApp "bytes-set" [b, _, _])          = bytesChainLen b
@@ -1328,10 +1464,11 @@ substValues m0 = go m0
 -- | Apply a lambda to argument values via beta reduction. Fuel-decremented
 -- per call so recursive use under higher-order builtins terminates.
 applyLambda :: EvalMode -> Frame -> Set Name -> FuncEnv -> Int -> Expr -> [Expr] -> Either Halt Expr
-applyLambda md fr cs fe fuel (ELambda params body) args
+applyLambda md fr cs fe fuel (ELambda params body0) args
   | length params == length args =
-      let paramEnv = Map.fromList (zip (map fst params) args)
-      in evalC md fr cs fe fuel paramEnv body
+      let paramEnv    = Map.fromList (zip (map fst params) args)
+          (fr', body) = lambdaFrameOf fr body0
+      in evalC md fr' cs fe fuel paramEnv body
   | otherwise = Left Stuck
 applyLambda _ _ _ _ _ _ _ = Left Stuck
 

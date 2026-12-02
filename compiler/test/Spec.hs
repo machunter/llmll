@@ -141,6 +141,7 @@ import LLMLL.ProductRecheck (recheckVerdict)               -- BYTES-TABULATE-1 s
 import LLMLL.DiagnosticFQ (tabulateObligationText)         -- BYTES-TABULATE-1 step 3
 import LLMLL.FixpointEmit (PreObl(..))                     -- BYTES-TABULATE-1 step 3
 import LLMLL.Contracts (clauseGuardedOps)
+import qualified LLMLL.Contracts as PCP  -- PBT-CALLEE-PRE-1
 import qualified Data.Bits as Bits
 import Test.QuickCheck (NonNegative(..))
 import qualified System.IO as SIO
@@ -15253,7 +15254,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
 
       it "a payload constructor and a nullary constructor are values under the constructor set" $ do
         let cs = Set.fromList ["Box", "Red"]
-            fe = Map.fromList [("unbox", (["c"], EMatch (EVar "c")
+            fe = Map.fromList [("unbox", PCP.plainFuncDef ["c"] (EMatch (EVar "c")
                     [ (PConstructor "Red" [], lint 0)
                     , (PConstructor "Box" [PVar "n"], EVar "n") ]))]
         evalExprStaticWithCtors cs fe maxFuel Map.empty (EApp "unbox" [EApp "Box" [lint 7]])
@@ -24494,7 +24495,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
       Map.keys (scopedContractEnv cenv [("p", TInt)] (Just body)) `shouldBe` ["keep"]
 
     it "FS-4 S3: the evaluator never runs a top-level function for a call through a binder" $ do
-      let fe = Map.fromList [("pick", (["x", "y"], EVar "x"))]
+      let fe = Map.fromList [("pick", PCP.plainFuncDef ["x", "y"] (EVar "x"))]
           lam = ELambda [("x", TInt), ("y", TInt)] (EVar "y")
       -- PBT-FN-PARAM-1: the bound closure is applied (it returns y = 2), never
       -- the top-level pick (which would return x = 1).
@@ -25367,18 +25368,105 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
       Set.member (tagged "gen2") live `shouldBe` False
       Set.member (tagged pbtGeneratorTag) live `shouldBe` True
 
-    -- BYTES-UNSIZED-1 (step 3 S4 changed the bytes[n] sample distribution):
-    -- the tag is gen4, so a `tested` record judged under gen3 is not live.
-    it "T-E9 pbtGeneratorTag is gen4, so a gen3 witness is no longer live" $ do
+    -- BYTES-UNSIZED-1 (step 3 S4 changed the bytes[n] sample distribution)
+    -- moved the tag to gen4; PBT-CALLEE-PRE-1 (callee pres decided at each
+    -- call) moved it to gen5, so a `tested` record judged under gen4 is not live.
+    it "T-E9 pbtGeneratorTag is gen5, so a gen4 witness is no longer live" $ do
       let body     = EOp ">=" [EVar "x", ELit (LitInt 0)]
           prop     = Property "p" [("x", TInt)] body []
           hexOf bs = concatMap (\b -> let h = GNNum.showHex b "" in if length h == 1 then '0':h else h) (BSS.unpack bs)
           tagged t = "sha256:" <> T.pack (hexOf (GNSHA.hash (TE.encodeUtf8 (t <> ":" <> canonicalExpr body))))
           live     = liveCheckHashes Map.empty [SCheck prop]
-      pbtGeneratorTag `shouldBe` "gen4"
-      canonicalPropBodyHash body `shouldBe` tagged "gen4"
-      Set.member (tagged "gen3") live `shouldBe` False
-      Set.member (tagged "gen4") live `shouldBe` True
+      pbtGeneratorTag `shouldBe` "gen5"
+      canonicalPropBodyHash body `shouldBe` tagged "gen5"
+      Set.member (tagged "gen4") live `shouldBe` False
+      Set.member (tagged "gen5") live `shouldBe` True
+
+  -- -----------------------------------------------------------------------
+  -- PBT-CALLEE-PRE-1: in PBT mode a callee pre is decided at each user call.
+  -- False in the property frame: the sample is outside the callee's domain
+  -- (a discard). False inside the body of g: blamed on g (a failure). The
+  -- builtin partial operations follow the same rule; legacy mode is unchanged.
+  -- -----------------------------------------------------------------------
+  describe "PBT-CALLEE-PRE-1" $ do
+    let lint  = ELit . LitInt
+        lstr  = ELit . LitString
+        vx    = EVar "x"
+        -- f [x] pre (<= x 5), body (+ x 1); g [x] = (f x); h [x] = (string-code-at "ab" x)
+        preF  = EOp "<=" [vx, lint 5]
+        fe    = Map.fromList
+          [ ("f", PCP.FuncDef ["x"] (EOp "+" [vx, lint 1]) (Just preF) Nothing)
+          , ("g", PCP.plainFuncDef ["x"] (EApp "f" [vx]))
+          , ("h", PCP.plainFuncDef ["x"] (EApp "string-code-at" [lstr "ab", vx]))
+          , ("q", PCP.plainFuncDef ["x"] (EOp "/" [lint 1, vx]))
+          , ("u", PCP.FuncDef ["x"] vx (Just (EApp "nope" [vx])) Nothing)
+          , ("w", PCP.FuncDef ["x"] vx
+                    (Just (EOp "=" [EApp "map-get" [EApp "map-empty" [], vx], lint 0])) Nothing)
+          , ("mapper", PCP.plainFuncDef ["xs", "fn"] (EApp "list-map" [EVar "xs", EVar "fn"]))
+          , ("own", PCP.plainFuncDef ["xs"]
+                      (EApp "list-map" [EVar "xs", ELambda [("y", TInt)] (EOp "/" [lint 1, EVar "y"])]))
+          ]
+        pbt   = PCP.evalExprPBT Set.empty fe maxFuel Map.empty
+        legacy = evalExprStaticWith fe maxFuel Map.empty
+        one0  = EApp "cons" [lint 0, EApp "nil" []]
+
+    it "PCP-1 a callee pre that holds unfolds the body" $
+      pbt (EApp "f" [lint 3]) `shouldBe` Right (lint 4)
+
+    it "PCP-2 a callee pre false in the property frame is outside the domain" $
+      pbt (EApp "f" [lint 7]) `shouldBe` Left (PCP.OutOfDomain "f")
+
+    it "PCP-3 a callee pre false inside g is blamed on g, with the argument values" $
+      pbt (EApp "g" [lint 7]) `shouldBe` Left (PCP.Blame "g" "f" PCP.Pre "x = 7")
+
+    it "PCP-4 a pre that does not reduce is Stuck, never assumed" $
+      pbt (EApp "u" [lint 1]) `shouldBe` Left PCP.Stuck
+
+    it "PCP-5 a halt raised while evaluating a pre itself is Stuck" $
+      pbt (EApp "w" [lint 1]) `shouldBe` Left PCP.Stuck
+
+    it "PCP-6 a builtin pre failure is decided by frame" $ do
+      pbt (EApp "string-code-at" [lstr "ab", lint 2]) `shouldBe` Left (PCP.OutOfDomain "string-code-at")
+      pbt (EApp "h" [lint 2]) `shouldBe` Left (PCP.Blame "h" "string-code-at" PCP.Pre "\"ab\", 2")
+      pbt (EApp "map-get" [EApp "map-empty" [], lint 1]) `shouldBe` Left (PCP.OutOfDomain "map-get")
+      pbt (EApp "unwrap" [EApp "err" [lstr "e"]]) `shouldBe` Left (PCP.OutOfDomain "unwrap")
+      -- an unknown base or length is not a pre failure
+      pbt (EApp "bytes-get" [EApp "bytes-zero" [], lint 0]) `shouldBe` Left PCP.Stuck
+
+    it "PCP-7 / by zero: outside the domain in the property frame, blamed inside q" $ do
+      pbt (EOp "/" [lint 1, lint 0]) `shouldBe` Left (PCP.OutOfDomain "/")
+      pbt (EApp "q" [lint 0]) `shouldBe` Left (PCP.Blame "q" "/" PCP.Pre "1, 0")
+
+    it "PCP-8 a lambda runs in the frame it was written in" $ do
+      -- written in the property body, applied by list-map inside mapper: a discard
+      pbt (EApp "mapper" [one0, ELambda [("y", TInt)] (EOp "/" [lint 1, EVar "y"])])
+        `shouldBe` Left (PCP.OutOfDomain "/")
+      -- written inside own: blamed on own
+      pbt (EApp "own" [one0]) `shouldBe` Left (PCP.Blame "own" "/" PCP.Pre "1, 0")
+
+    it "PCP-9 legacy mode is unchanged: no pre is evaluated and every halt is Nothing" $ do
+      legacy (EApp "f" [lint 7]) `shouldBe` Just (lint 8)
+      legacy (EApp "g" [lint 7]) `shouldBe` Just (lint 8)
+      legacy (EApp "h" [lint 2]) `shouldBe` Nothing
+      legacy (EApp "q" [lint 0]) `shouldBe` Nothing
+      legacy (EApp "u" [lint 1]) `shouldBe` Just (lint 1)
+
+    it "PCP-10 end to end: a blamed property fails and a property-frame pre skips naming the callee" $ do
+      let src = T.unlines
+            [ "(def dist [pos: int] -> int (pre (and (<= 0 pos) (<= pos 5))) (+ pos 1))"
+            , "(def-shell total [n: int] -> int (dist (+ (mod n 6) 7)))"
+            , "(check \"in range\" (for-all [n: int] (>= (total n) 1)))"
+            , "(check \"direct\" (for-all [n: int] (>= (dist (+ (mod n 6) 7)) 1)))" ]
+      case parseStatements GrammarCoreInversion "<t>" src of
+        Left e -> expectationFailure (show e)
+        Right stmts -> do
+          r <- runPropertyTests stmts
+          map pbtStatus (pbtResults r) `shouldBe` [PBTFailed, PBTSkipped]
+          case map pbtCounterexample (pbtResults r) of
+            [Just c1, Just c2] -> do
+              c1 `shouldSatisfy` T.isInfixOf "n = 0 — precondition of dist violated in total: pos = 7"
+              c2 `shouldSatisfy` T.isInfixOf "samples outside the pre of dist"
+            other -> expectationFailure (show other)
 
   -- -----------------------------------------------------------------------
   -- BYTES-SET-PBT-PRE-1 (int-index-wrap-1-proposal edge case 11): the test
