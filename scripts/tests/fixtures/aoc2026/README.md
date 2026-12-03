@@ -10,7 +10,9 @@ They are frozen witnesses: a row's fix should turn its witness into a test.
 `scripts/tests/test_pbt_callee_pre_1.py` (`PBT-CALLEE-PRE-1`) reads the
 `verifier/g1*` files; no test reads the others yet. Some files fail `check` on purpose (B1, B4, B9, B10, F8).
 
-The filename prefix is the report's item ID.
+The filename prefix is the report's item ID. The `verifier/i*` files are from the
+report's Day 3 section (I1 to I10). They were run on `main` `c019d1b4` (v0.44.0 plus
+`PBT-CALLEE-PRE-1`) on 2026-12-03, and the rows filed from them quote the result.
 
 | Prefix | Row(s) | What the witness shows on v0.43.1 |
 |---|---|---|
@@ -35,3 +37,10 @@ The filename prefix is the report's item ID.
 | `frontend/f3*`, `frontend/g2*` | `IF-ARG-1`, `DECREASES-IF-GUARD-1`, `FALLBACK-ATTRIB-2` | `if` as an argument; `string-length` guard blamed as `if` or `string-code-at` |
 | `frontend/f8*`, `frontend/g5*` | `CORE-GATE-LAMBDA-SKIP-1`, `PARSE-NEST-MSG-1` | core gate and no-post shells; paren mismatch in a `post` |
 | `frontend/g4/` | `UPPER-BINDER-1` | an uppercase `let` binder passes `check`, fails `build` |
+| `verifier/i1*` | `DESCENT-SCC-1` | a measured shell calling another measured shell outside its cycle; `i1_descent_wrap` is the workaround |
+| `verifier/i3*` | `MAP-PUT-NEG-1`, `POST-SELF-EQ-1` | `-1` as a `map-put` value crashes the solver (`_pos` is the control); a post true for every input crashes it too |
+| `verifier/i4*` | `MAP-IF-1` | an `if` whose two branches are map variables falls back; one `map-put` branch proves |
+| `verifier/i5*` | `REC-BOOL-LET-1` | a let-bound `map-has` result gives `W-FQ-FREEVAR` in a recursive shell; `_ctrl` is non-recursive and proves |
+| `verifier/i7*`, `verifier/i8*` | `STRING-RESULT-FRAG-1` | `string-concat` and `int-to-string` bodies fall back with a length post |
+| `verifier/i9*` | `PBT-CALLEE-PRE-1` | `and` in `llmll test`: skipped on v0.43.1, passes on `main` after the fix |
+| `verifier/i10*` | `TABULATE-MAP-ARG-1` | `bytes-tabulate` with a map extra argument falls back; the generator's pre is unchecked |

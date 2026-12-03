@@ -1,0 +1,12 @@
+(def-shell inner [n: int] -> int
+  (pre (>= n 0))
+  (post (>= result 0))
+  (decreases n)
+  (if (<= n 0) 0 (inner (- n 1))))
+
+(def-shell outer [m: int] -> int
+  (pre (>= m 0))
+  (post (>= result 0))
+  (decreases m)
+  (let [[x (inner 100)]]
+    (if (<= m 0) x (outer (- m 1)))))

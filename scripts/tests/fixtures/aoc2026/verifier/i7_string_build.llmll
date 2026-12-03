@@ -1,0 +1,11 @@
+(def-shell rep-post [n: int acc: string] -> string
+  (pre (>= n 0))
+  (post (>= (string-length result) 0))
+  (decreases n)
+  (if (<= n 0) acc (rep-post (- n 1) (string-concat acc "#"))))
+(def-shell rep-nopost [n: int acc: string] -> string
+  (pre (>= n 0))
+  (decreases n)
+  (if (<= n 0) acc (rep-nopost (- n 1) (string-concat acc "#"))))
+(def-shell once-nopost [acc: string] -> string
+  (string-concat acc "#"))

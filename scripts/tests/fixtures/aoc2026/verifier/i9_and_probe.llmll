@@ -1,0 +1,18 @@
+(def-shell f [x: int] -> int
+  (pre (>= x 0))
+  (post (>= result 0))
+  x)
+
+(check "E: if guards a builtin partial read (no lambda)" :subject f
+  (for-all [n: int]
+    (let [[s "ab"] [i (+ 5 (mod (abs n) 3))]]
+      (not (if (< i (string-length s)) (= (string-code-at s i) 35) false)))))
+
+(check "F: unguarded user pre violation" :subject f
+  (for-all [n: int]
+    (let [[x (- 0 (+ 1 (mod (abs n) 3)))]]
+      (not (= (f x) 1)))))
+
+(check "G: and with false first, constant out-of-range read" :subject f
+  (for-all [n: int]
+    (not (and false (= (string-code-at "ab" 7) 35)))))

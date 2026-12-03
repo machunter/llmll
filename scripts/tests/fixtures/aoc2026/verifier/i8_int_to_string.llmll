@@ -1,0 +1,4 @@
+(def-shell show [n: int] -> string
+  (pre (>= n 0))
+  (post (>= (string-length result) 1))
+  (int-to-string n))

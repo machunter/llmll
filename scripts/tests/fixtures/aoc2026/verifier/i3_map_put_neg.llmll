@@ -1,0 +1,4 @@
+(def-shell put-neg [m: map[int,int] k: int] -> map[int,int]
+  (pre (>= k 0))
+  (post (map-has result k))
+  (map-put m k -1))

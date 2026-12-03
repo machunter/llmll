@@ -1,0 +1,8 @@
+(def-shell pick [b: bool m: map[int,int] m2: map[int,int] k: int] -> map[int,int]
+  (pre (>= k 0))
+  (post (>= k 0))
+  (if b m m2))
+(def-shell pick-put [b: bool m: map[int,int] k: int] -> map[int,int]
+  (pre (>= k 0))
+  (post (>= k 0))
+  (if b m (map-put m k 1)))

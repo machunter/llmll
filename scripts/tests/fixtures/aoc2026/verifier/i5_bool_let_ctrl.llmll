@@ -1,0 +1,4 @@
+(def-shell c1 [m: map[int,int] i: int acc: int] -> int
+  (pre (>= acc 0))
+  (post (>= result acc))
+  (let [[h (map-has m i)]] (let [[d (if h 1 0)]] (+ acc d))))

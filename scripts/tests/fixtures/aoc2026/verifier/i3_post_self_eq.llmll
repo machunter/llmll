@@ -1,0 +1,3 @@
+(def-shell idt [k: int] -> int
+  (post (>= k k))
+  k)
