@@ -25468,6 +25468,42 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
               c2 `shouldSatisfy` T.isInfixOf "samples outside the pre of dist"
             other -> expectationFailure (show other)
 
+    -- ADV-PCP (soundness adversary, adopted): the unknown-base arms. An env
+    -- value is not re-evaluated, so a bytes / map value of unknown shape
+    -- reaches the builtin arm itself (an argument written as a term would
+    -- stop at the term, which is why PCP-6's unknown-base case never reaches
+    -- the bytes-get arm).
+    it "ADV-PCP-1 bytes-get / bytes-set / map-get on an unknown base are Stuck, in both frames" $ do
+      let envU = Map.fromList [("b", EApp "bytes-zero" []), ("m", EApp "opaque-map" [])]
+          ev e = PCP.evalExprPBT Set.empty fe maxFuel envU e
+      ev (EApp "bytes-get" [EVar "b", lint 0]) `shouldBe` Left PCP.Stuck
+      ev (EApp "bytes-set" [EVar "b", lint 0, lint 1]) `shouldBe` Left PCP.Stuck
+      ev (EApp "map-get" [EVar "m", lint 0]) `shouldBe` Left PCP.Stuck
+      ev (EApp "map-get" [EApp "map-put" [EVar "m", lint 1, lint 2], lint 0]) `shouldBe` Left PCP.Stuck
+
+    -- Soundness adversary F1 and F3: and / or / => short-circuit in PBT mode.
+    it "PCP-11 and / or / => short-circuit, so a guarded-out partial call is never evaluated" $ do
+      let sa  = PCP.plainFuncDef ["i"]
+                  (EOp "and" [ EOp "<" [EVar "i", lint 2]
+                             , EOp "=" [EApp "string-code-at" [lstr "ab", EVar "i"], lint 97] ])
+          fe2 = Map.insert "sa" sa fe
+          p2  = PCP.evalExprPBT Set.empty fe2 maxFuel Map.empty
+          bad = EApp "string-code-at" [lstr "ab", lint 9]
+      p2 (EApp "sa" [lint 5]) `shouldBe` Right (ELit (LitBool False))
+      p2 (EOp "or" [ELit (LitBool True), bad]) `shouldBe` Right (ELit (LitBool True))
+      p2 (EOp "=>" [ELit (LitBool False), bad]) `shouldBe` Right (ELit (LitBool True))
+      p2 (EOp "and" [ELit (LitBool True), bad]) `shouldBe` Left (PCP.OutOfDomain "string-code-at")
+      legacy (EOp "or" [ELit (LitBool True), bad]) `shouldBe` Nothing
+
+    -- Soundness adversary F2: a bytes-tabulate generator call decides the
+    -- generator's pre, in the frame of the tabulate call.
+    it "PCP-12 the bytes-tabulate generator's pre is decided at each call" $ do
+      let gen = PCP.FuncDef ["i"] (EVar "i") (Just (EOp "<" [EVar "i", lint 3])) Nothing
+          mk  = PCP.plainFuncDef [] (EApp "bytes-tabulate" [lint 4, EVar "gen"])
+          fe3 = Map.insert "gen" gen (Map.insert "mk" mk fe)
+          p3  = PCP.evalExprPBT Set.empty fe3 maxFuel Map.empty
+      p3 (EApp "mk" []) `shouldBe` Left (PCP.Blame "mk" "gen" PCP.Pre "i = 3")
+
   -- -----------------------------------------------------------------------
   -- BYTES-SET-PBT-PRE-1 (int-index-wrap-1-proposal edge case 11): the test
   -- evaluator discards a bytes-set sample outside the builtin's precondition,

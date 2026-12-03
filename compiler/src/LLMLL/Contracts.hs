@@ -553,6 +553,22 @@ orStuck = maybe (Left Stuck) Right
 haltToMaybe :: Either Halt a -> Maybe a
 haltToMaybe = either (const Nothing) Just
 
+-- | PBT-CALLEE-PRE-1: in PBT mode a user callee's pre is decided on the
+-- argument values before its body unfolds. A pre that does not reduce to a
+-- Bool is Stuck, never assumed; so is one whose own evaluation halted (a pre
+-- is never blamed for its own partiality). Every user-call unfold goes
+-- through here (the EApp arm and the bytes-tabulate generator).
+checkUserPre :: EvalMode -> Frame -> Set Name -> FuncEnv -> Int -> Name -> [Name] -> [Expr]
+             -> Map Name Expr -> Maybe Expr -> Either Halt ()
+checkUserPre PBT fr cs fe fuel func paramNames argVals paramEnv (Just preE) =
+  case evalC PBT fr cs fe (fuel - 1) paramEnv preE of
+    Right (ELit (LitBool True))  -> Right ()
+    Right (ELit (LitBool False)) ->
+      preFail PBT fr func
+        (T.intercalate ", " [ p <> " = " <> renderValue v | (p, v) <- zip paramNames argVals ])
+    _                            -> Left Stuck
+checkUserPre _ _ _ _ _ _ _ _ _ _ = Right ()
+
 -- | PBT-CALLEE-PRE-1: a precondition of @callee@ evaluated to false on the
 -- argument values. In 'Legacy' mode this is 'Stuck', as it always was. In
 -- 'PBT' mode the frame decides: written in the property body, the sample is
@@ -633,6 +649,21 @@ evalC _ _ cs _fe _fuel env (EVar name) = case Map.lookup name env of
     | otherwise            -> Left Stuck
 evalC _ _ _cs _fe _fuel _   (ELit lit)  = Right (ELit lit)
 
+-- PBT-CALLEE-PRE-1 (adversary F1, F3): in PBT mode and / or / => short-circuit
+-- as the built program and LLMLL.md §13.3 do, so a partial call the left
+-- operand guards out is never evaluated (and never blamed or discarded).
+-- Legacy mode keeps its eager evaluation.
+evalC PBT fr cs fe fuel env (EOp op [l, r])
+  | op `elem` ["and", "or", "=>"] = do
+      lv <- evalC PBT fr cs fe fuel env l
+      case (op, lv) of
+        ("and", ELit (LitBool False)) -> Right (ELit (LitBool False))
+        ("or",  ELit (LitBool True))  -> Right (ELit (LitBool True))
+        ("=>",  ELit (LitBool False)) -> Right (ELit (LitBool True))
+        (_,     ELit (LitBool _))     -> do
+          rv <- evalC PBT fr cs fe fuel env r
+          orStuck (evalOp op [lv, rv])
+        _                             -> Left Stuck
 evalC md fr cs fe fuel env (EOp op args) = do
   argVals <- mapM (evalC md fr cs fe fuel env) args
   case (op, argVals) of
@@ -691,15 +722,7 @@ evalC md fr cs fe fuel env (EApp func args) = do
           -- argument values before the body unfolds. A pre that does not
           -- reduce to a Bool is Stuck, never assumed; so is one whose own
           -- evaluation halted (a pre is never blamed for its own partiality).
-          case (md, mPre) of
-            (PBT, Just preE) ->
-              case evalC md fr cs fe (fuel - 1) paramEnv preE of
-                Right (ELit (LitBool True))  -> Right ()
-                Right (ELit (LitBool False)) ->
-                  preFail md fr func
-                    (T.intercalate ", " [ p <> " = " <> renderValue v | (p, v) <- zip paramNames argVals ])
-                _                            -> Left Stuck
-            _ -> Right ()
+          checkUserPre md fr cs fe fuel func paramNames argVals paramEnv mPre
           evalC md (InFn func) cs fe (fuel - 1) paramEnv funcBody
       | otherwise -> Left Stuck  -- arity mismatch
     Nothing
@@ -966,10 +989,16 @@ evalBuiltinApp md fr _ _ _ "bytes-make" args@[ELit (LitInt n), ELit (LitInt v)]
 -- discards the sample (the built program stops there).
 evalBuiltinApp md fr cs fe fuel "bytes-tabulate" (ELit (LitInt n) : EVar g : aVs)
   | n >= 0, n <= rangeCap
-  , Just (FuncDef ps body _ _) <- Map.lookup g fe
+  , Just (FuncDef ps body gPre _) <- Map.lookup g fe
   , length ps == length aVs + 1 = do
-      vs <- mapM (\i -> evalC md (InFn g) cs fe (fuel - 1) (Map.fromList (zip ps (aVs ++ [ELit (LitInt i)]))) body)
-                 [0 .. n - 1]
+      -- PBT-CALLEE-PRE-1 (adversary F2): each generator call is a user call,
+      -- so the generator's pre is decided first, in the caller's frame.
+      let genAt i = do
+            let argVs = aVs ++ [ELit (LitInt i)]
+                penv  = Map.fromList (zip ps argVs)
+            checkUserPre md fr cs fe fuel g ps argVs penv gPre
+            evalC md (InFn g) cs fe (fuel - 1) penv body
+      vs <- mapM genAt [0 .. n - 1]
       ws <- mapM tabByte vs
       let m = Map.fromList (zip [0 ..] ws)
       pure (bytesValE (RP.bytes_tabulate n (m Map.!)))
