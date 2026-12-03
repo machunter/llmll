@@ -6,8 +6,9 @@ was run on a stack build of `562c5c7b` (v0.43.1) with liquid-fixpoint 0.9.6.3.7
 on 2026-12-02. The roadmap rows filed from the report (`docs/compiler-team-roadmap.md`,
 commit `30e7541c`) quote the decisive witness inline; these files are the full set.
 
-No test reads these files yet. They are frozen witnesses: a row's fix should turn
-its witness into a test. Some files fail `check` on purpose (B1, B4, B9, B10, F8).
+They are frozen witnesses: a row's fix should turn its witness into a test.
+`scripts/tests/test_pbt_callee_pre_1.py` (`PBT-CALLEE-PRE-1`) reads the
+`verifier/g1*` files; no test reads the others yet. Some files fail `check` on purpose (B1, B4, B9, B10, F8).
 
 The filename prefix is the report's item ID.
 
