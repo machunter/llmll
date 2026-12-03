@@ -1,0 +1,34 @@
+;; F1: and / or / => short-circuit in the built program (LLMLL.md §13.3, EVAL-STRICT-1 esLazyOps)
+(def-shell safe-at [b: bytes i: int] -> bool
+  (and (and (>= i 0) (< i (bytes-length b))) (= (bytes-get b i) 0)))
+(check "F1 and guard" :subject safe-at
+  (for-all [n: int] (or (safe-at (bytes-make 3 0) n) (not (safe-at (bytes-make 3 0) n)))))
+(def-shell code-or-zero [s: string i: int] -> bool
+  (or (or (< i 0) (>= i (string-length s))) (> (string-code-at s i) 0)))
+(check "F1 or guard" :subject code-or-zero
+  (for-all [n: int] (code-or-zero "ab" n)))
+(def-shell ok-at [s: string i: int] -> bool
+  (=> (and (>= i 0) (< i (string-length s))) (> (string-code-at s i) 0)))
+(check "F1 implies guard" :subject ok-at
+  (for-all [n: int] (ok-at "ab" n)))
+;; F2: bytes-tabulate calls gen without deciding gen's pre
+(def gen [i: int] -> int
+  (pre (< i 3))
+  (post (>= result 0))
+  (if (< i 0) 0 i))
+(def-shell mk [n: int] -> string
+  (pre (>= n 0))
+  (post (>= (string-length result) 1))
+  (int-to-string (bytes-length (bytes-tabulate n gen))))
+(check "F2 tabulate generator pre" :subject mk
+  (for-all [n: int] (>= (string-length (mk (mod n 5))) 1)))
+;; F3: a pre whose partial conjunct is guarded by and is false, not undefined
+(def-shell f [s: string i: int] -> int
+  (pre (and (and (>= i 0) (< i (string-length s))) (> (string-code-at s i) 0)))
+  (post (>= result 0))
+  i)
+(def-shell g [n: int] -> string
+  (post (>= (string-length result) 1))
+  (int-to-string (f "ab" (mod n 4))))
+(check "F3 guarded pre" :subject g
+  (for-all [n: int] (>= (string-length (g n)) 1)))

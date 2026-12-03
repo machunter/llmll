@@ -624,6 +624,39 @@ jobs:
           grep -q ' 11 passed' "$RUNNER_TEMP/mul-var-1.log" \
             || { echo "MUL-VAR-1: expected 11 passed cells"; exit 1; }
 
+      # PBT-CALLEE-PRE-1: `llmll test` decides a callee pre at each user call.
+      # The aoc2026 G1 witnesses: g1b fails blaming total for dist's pre and
+      # skips the property-frame violation naming dist with no tested witness;
+      # g1d fails blaming sum-codes; the control g1d_ok passes 2/2; exit 1 on
+      # g1b and g1d. 5 of 6 cells fail on the v0.43.1 binary (the control
+      # passes on both). No solver needed. Same skip and count guards.
+      - name: Run PBT-CALLEE-PRE-1 witness cells (pytest)
+        run: |
+          set -euo pipefail
+          SUBJECT="$(cd compiler && stack path --local-install-root)/bin/llmll"
+          LLMLL_BIN="$SUBJECT" python3 -m pytest scripts/tests/test_pbt_callee_pre_1.py -v -rs \
+            | tee "$RUNNER_TEMP/pbt-callee-pre-1.log"
+          if grep -q SKIPPED "$RUNNER_TEMP/pbt-callee-pre-1.log"; then
+            echo "a PBT-CALLEE-PRE-1 cell skipped; LLMLL_BIN must be set here"; exit 1
+          fi
+          grep -q ' 6 passed' "$RUNNER_TEMP/pbt-callee-pre-1.log" \
+            || { echo "PBT-CALLEE-PRE-1: expected 6 passed cells"; exit 1; }
+
+      # PBT-CALLEE-PRE-1 soundness-adversary cells: every builtin pre-false arm
+      # inside a function is blamed, a captured property lambda keeps its frame,
+      # and/or/=> short-circuit (F1), the bytes-tabulate generator's pre is
+      # decided (F2), a guarded pre false is a blame (F3). The three F cells fail
+      # on b048b19a. Same skip and count guards.
+      - name: Run PBT-CALLEE-PRE-1 adversary cells (pytest)
+        run: |
+          set -euo pipefail
+          SUBJECT="$(cd compiler && stack path --local-install-root)/bin/llmll"
+          LLMLL_BIN="$SUBJECT" python3 -m pytest scripts/tests/test_pbt_callee_pre_adv_1.py -v -rs             | tee "$RUNNER_TEMP/pbt-callee-pre-adv-1.log"
+          if grep -q SKIPPED "$RUNNER_TEMP/pbt-callee-pre-adv-1.log"; then
+            echo "a PBT-CALLEE-PRE-1 adversary cell skipped; LLMLL_BIN must be set here"; exit 1
+          fi
+          grep -q ' 25 passed' "$RUNNER_TEMP/pbt-callee-pre-adv-1.log"             || { echo "PBT-CALLEE-PRE-1 adversary: expected 25 passed cells"; exit 1; }
+
       # BYTE-IO step 3 (BYTES-UNSIZED-1, BYTES-READ-1, BYTES-WRITE-1): built
       # programs check each pure bytes operation against a Python reference
       # (B cells, GHC) and the four byte commands on real files, pipes and

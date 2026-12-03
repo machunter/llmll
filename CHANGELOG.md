@@ -4,6 +4,43 @@
 
 <a id="Latest"></a>
 
+## Unreleased (on `main` after v0.44.0)
+
+**One test-channel change (`PBT-CALLEE-PRE-1`). `pbtGeneratorTag` gen4 → gen5: every `tested`
+witness written by an earlier build stops counting once. No solver, sidecar-schema or other
+version stamp changes.**
+
+### `llmll test` decides a callee's `pre` at each call — `PBT-CALLEE-PRE-1`
+
+`29559bda` (refactor), `b048b19a`, `4d6dc9d8`; design
+[`docs/design/pbt-callee-pre-proposal.md`](docs/design/pbt-callee-pre-proposal.md) Rev 0.
+
+- **A pre that fails inside a function body fails the property.** It is blamed on that function,
+  with the sample as counterexample: `n = 0 — precondition of dist violated in total: pos = 7,
+  target = 3`. The built program stops there (§4.4.2). Before, `llmll test` never evaluated a
+  user pre, and a builtin pre failure anywhere was a silent discard: an external Advent of Code
+  2026 report on v0.43.1 (item G1) had a property pass and record `tested` on inputs the built
+  program stops on.
+- **A pre that fails at a call written in the property body discards the sample**, counted per
+  callee: `1000 of 1000 samples outside the pre of dist`. A pre that does not reduce, or halts
+  while it is evaluated, discards and is never assumed true.
+- **Builtins follow the same rule:** `map-get`, `bytes-get`, `bytes-set`, `bytes-make`,
+  `bytes-tabulate`, `bytes-slice`, `string-code-at`, `string-from-code`, `/`, `mod`, the `bit-*`
+  operations and `unwrap` on `Error`. A lambda keeps the frame it was written in.
+- **`and`, `or` and `=>` short-circuit in the test evaluator**, as in the built program, so a
+  guarded-out partial call is not evaluated (soundness-adversary findings F1, F3, on `b048b19a`).
+  The `bytes-tabulate` generator's own pre is decided at each call (F2).
+- **Census of every tracked `check` block (121 properties):** changes only in the `aoc2026` G1
+  witnesses, each as the design states. No blame lands on a call whose call-pre obligation
+  `verify` discharged.
+- **Cost:** `llmll test` over the census takes about 1.8× as long (pre evaluation on every
+  recursive call; measured in alternating runs with another build on the machine).
+- **Not done:** callee posts (Part B of the design), cut for cost → `PBT-CALLEE-POST-1`.
+- **Witnesses:** `scripts/tests/test_pbt_callee_pre_1.py` (6 cells) and
+  `scripts/tests/test_pbt_callee_pre_adv_1.py` (25 cells), each a pinned CI step.
+- **Tests:** hspec 3556 → 3569, pytest 1079 → 1110 passed (10 skipped).
+- Filed: `PBT-CALLEE-POST-1`, `PBT-PRE-NESTED-1`, `PBT-GEN-MAP-1`, `LEGACY-SHORTCIRCUIT-1`
+  (G1); `PBT-BLAME-RENDER-1` (G3).
 ## v0.44.0: dotted binder names are refused, a proved callee's division gives `d ≥ 1`, and two lost refutations return (2026-12-02)
 
 **`checker_soundness_version` 10 → 11. No other version stamp changes: `proof_artifact_version`

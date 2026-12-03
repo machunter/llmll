@@ -53,7 +53,8 @@ import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
 import Data.Set (Set)
 import qualified Data.Set as Set
-import Data.List (foldl')
+import Data.List (foldl', sortOn)
+import Data.Ord (Down(..))
 import qualified Data.ByteString as BS
 import Numeric (showHex)
 
@@ -69,7 +70,7 @@ import Data.IORef (IORef, newIORef, modifyIORef', readIORef)
 import qualified Crypto.Hash.SHA256 as SHA256
 
 import LLMLL.Syntax
-import LLMLL.Contracts (evalExprStaticWithCtors, FuncEnv, buildFuncEnv, maxFuel, modeledBuiltins, builtinCtorNames, bytesValE, bytesFlat)
+import LLMLL.Contracts (evalExprPBT, Halt(..), FuncDef(..), FuncEnv, buildFuncEnv, maxFuel, modeledBuiltins, builtinCtorNames, bytesValE, bytesFlat)
 import Data.Word (Word8)
 import LLMLL.Ffi (FfiEntry(..), ffiEntriesOf, camelName)
 import LLMLL.BuildScope (stripModuleQualifiers, longestModulePrefix)
@@ -346,10 +347,24 @@ runPropertyWith mSeed ctors ffi funcEnv aliasEnv prop = do
       gctx     = GenCtx aliasEnv ctors funcEnv
       (samples, used) = generateSamplesWith gctx seed bindings nSamples
       evalEnv env = evalPropertyBodyWith ctors funcEnv env body
+      evalOut env = evalOutcome ctors funcEnv env body
       withSeed t = t <> " (seed " <> T.pack (show seed) <> ")"
       failRun env = PBTRun desc PBTFailed nSamples
-                      (Just (withSeed (formatBinding (shrinkFailing gctx bindings evalEnv env))))
+                      (Just (withSeed (formatBinding (shrinkFailing gctx bindings ((== Just False) . evalEnv) env))))
                       (Just seed)
+      -- PBT-CALLEE-PRE-1: a sample on which a callee pre fails inside a
+      -- function body is a failure. Shrinking keeps a candidate only when it
+      -- is blamed on the same (caller, callee).
+      sameBlame g f env = case evalOut env of
+        OBlame g' f' _ -> g' == g && f' == f
+        _              -> False
+      blameRun env0 g f =
+        let env' = shrinkFailing gctx bindings (sameBlame g f) env0
+            txt  = case evalOut env' of
+                     OBlame g' f' t -> blameText g' f' t
+                     _              -> blameText g f ""
+        in PBTRun desc PBTFailed nSamples
+             (Just (withSeed (formatBinding env' <> " — " <> txt))) (Just seed)
 
   if length samples < nSamples
     -- PBT-GEN-NEG-1: rejection sampling ran out of attempts. Fail closed: a
@@ -361,8 +376,14 @@ runPropertyWith mSeed ctors ffi funcEnv aliasEnv prop = do
                   <> " attempts (LLMLL.md §5.2 rejection sampling, cap "
                   <> T.pack (show maxRefineAttempts) <> ")"))
            (Just seed)
-    else do
-      let results = map evalEnv samples
+    else
+     -- Each sample is evaluated once: the blame scan and the Bool results
+     -- share 'outs'.
+     let outs = map evalOut samples in
+     case [ (e, g, f) | (e, OBlame g f _) <- zip samples outs ] of
+     ((env0, g, f) : _) -> pure (blameRun env0 g f)
+     [] -> do
+      let results = [ case o of { OBool v -> Just v; _ -> Nothing } | o <- outs ]
       case sequence results of
         -- All evaluations returned concrete booleans
         Just bools ->
@@ -401,9 +422,30 @@ runPropertyWith mSeed ctors ffi funcEnv aliasEnv prop = do
 -- Returns Just True/False for concrete results, Nothing for non-evaluable.
 evalPropertyBodyWith :: Set Name -> FuncEnv -> Map Name Expr -> Expr -> Maybe Bool
 evalPropertyBodyWith ctors funcEnv env body =
-  case evalExprStaticWithCtors ctors funcEnv maxFuel env body of
-    Just (ELit (LitBool b)) -> Just b
-    _                       -> Nothing
+  case evalExprPBT ctors funcEnv maxFuel env body of
+    Right (ELit (LitBool b)) -> Just b
+    _                        -> Nothing
+
+-- | PBT-CALLEE-PRE-1: what the evaluation of one sample says.
+data Outcome
+  = OBool Bool
+  | OBlame Name Name Text   -- ^ caller, callee, the callee's argument values
+  | OOutOfDomain Name       -- ^ a pre of this callee failed in the property frame
+  | OStuck                  -- ^ did not reduce to a Bool
+  deriving (Show, Eq)
+
+evalOutcome :: Set Name -> FuncEnv -> Map Name Expr -> Expr -> Outcome
+evalOutcome ctors funcEnv env body =
+  case evalExprPBT ctors funcEnv maxFuel env body of
+    Right (ELit (LitBool b)) -> OBool b
+    Right _                  -> OStuck
+    Left (Blame g f _ t)     -> OBlame g f t
+    Left (OutOfDomain f)     -> OOutOfDomain f
+    Left Stuck               -> OStuck
+
+-- | The failure text of a blamed sample.
+blameText :: Name -> Name -> Text -> Text
+blameText g f t = "precondition of " <> f <> " violated in " <> g <> ": " <> t
 
 -- ---------------------------------------------------------------------------
 -- Sample Generation (PBT-GEN-NEG-1)
@@ -425,8 +467,12 @@ evalPropertyBodyWith ctors funcEnv env body =
 -- values (before, a string literal on which no property body reduced), and
 -- the unsized @bytes@ is drawn at length 0..32. A `tested` record judged under
 -- gen3 rests on the old distribution, so it no longer counts as live.
+-- "gen5" (PBT-CALLEE-PRE-1): a callee pre is now decided at each user call,
+-- and a pre that fails inside a function body fails the property instead of
+-- discarding the sample. A `tested` record judged under gen4 may rest on
+-- samples the built program stops on, so it no longer counts as live.
 pbtGeneratorTag :: Text
-pbtGeneratorTag = "gen4"
+pbtGeneratorTag = "gen5"
 
 -- | LLMLL.md §5.2: rejection sampling reports a generation failure after
 -- 10,000 attempts. An attempt is one base-type candidate tested against a
@@ -638,8 +684,8 @@ generateValue _ _ _ = pureG (ELit . LitInt <$> genInt)
 -- when the property still evaluates to false on it AND the binding's
 -- refinement (when its type is one) still holds, so the reported
 -- counterexample is a legal input. Other shapes are reported as drawn.
-shrinkFailing :: GenCtx -> [(Name, Type)] -> (Map Name Expr -> Maybe Bool) -> Map Name Expr -> Map Name Expr
-shrinkFailing gctx bindings evalEnv = go (1000 :: Int)
+shrinkFailing :: GenCtx -> [(Name, Type)] -> (Map Name Expr -> Bool) -> Map Name Expr -> Map Name Expr
+shrinkFailing gctx bindings stillFails = go (1000 :: Int)
   where
     go 0 env = env
     go k env = case firstStep env of
@@ -651,7 +697,7 @@ shrinkFailing gctx bindings evalEnv = go (1000 :: Int)
       , cand <- candidates ty (Map.lookup name env)
       , legal ty cand
       , let env' = Map.insert name cand env
-      , evalEnv env' == Just False ]
+      , stillFails env' ]
     candidates _ (Just (ELit (LitInt v))) = map (ELit . LitInt) (QC.shrinkIntegral v)
     -- BYTES-UNSIZED-1: an unsized bytes sample shrinks toward length 0 by
     -- dropping bytes ('QC.shrinkList' with no element shrink). A bytes[n]
@@ -731,12 +777,20 @@ runQC seed preSamples ctors funcEnv body = do
   -- per sample inside QC's IO scope, so an IORef closed over here is
   -- safe and correct.
   bodyDiscardCount <- newIORef (0 :: Int)
+  -- PBT-CALLEE-PRE-1: property-frame pre failures, counted per callee.
+  calleeDiscards <- newIORef (Map.empty :: Map Name Int)
   let prop :: Map Name Expr -> QC.Property
-      prop env = case evalExprStaticWithCtors ctors funcEnv maxFuel env body of
-        Just (ELit (LitBool b)) -> QC.property b
-        _                       -> QC.ioProperty $ do
-                                      modifyIORef' bodyDiscardCount (+1)
-                                      pure (QC.discard :: QC.Property)
+      prop env = case evalOutcome ctors funcEnv env body of
+        OBool b         -> QC.property b
+        -- The direct path reports a blamed batch before QuickCheck runs, so
+        -- this arm is a fail-closed backstop.
+        OBlame g f t    -> counterexample (T.unpack (blameText g f t)) (QC.property False)
+        OOutOfDomain f  -> QC.ioProperty $ do
+                             modifyIORef' calleeDiscards (Map.insertWith (+) f 1)
+                             pure (QC.discard :: QC.Property)
+        OStuck          -> QC.ioProperty $ do
+                             modifyIORef' bodyDiscardCount (+1)
+                             pure (QC.discard :: QC.Property)
 
       -- forAll the pre-built samples by indexing — QuickCheck picks an int
       -- in [0, len-1] and we project to the corresponding env.
@@ -752,18 +806,19 @@ runQC seed preSamples ctors funcEnv body = do
   let args = stdArgs { chatty = False, replay = Just (mkQCGen seed, genSize) }
   result <- (try (quickCheckWithResult args (forAll genIdx prop)) :: IO (Either SomeException Result))
   bodyDiscards <- readIORef bodyDiscardCount
+  callees <- readIORef calleeDiscards
   case result of
     Left ex -> pure $ QCRun (PBTError (T.pack (show ex))) 0 Nothing
-    Right r  -> pure $ resultsToQCRun bodyDiscards r
+    Right r  -> pure $ resultsToQCRun bodyDiscards callees r
 
 -- | Convert a QC 'Result' to a 'QCRun'. The 'bodyDiscards' argument is the
 -- out-of-band count of samples whose body did not reduce to a 'LitBool'
 -- (F-033 discard-classification); used to refine the GaveUp diagnostic.
-resultsToQCRun :: Int -> Result -> QCRun
-resultsToQCRun bodyDiscards r = case r of
+resultsToQCRun :: Int -> Map Name Int -> Result -> QCRun
+resultsToQCRun bodyDiscards callees r = case r of
   Success { numTests = n }                        -> QCRun PBTPassed n Nothing
   Failure { numTests = n, output = out }          -> QCRun PBTFailed n (Just (T.pack out))
-  GaveUp  { numTests = n }                        -> QCRun PBTSkipped n (Just (gaveUpDiag bodyDiscards n))
+  GaveUp  { numTests = n }                        -> QCRun PBTSkipped n (Just (gaveUpDiag bodyDiscards callees n))
   NoExpectedFailure { numTests = n }              -> QCRun PBTFailed n (Just "Property was expected to fail but passed")
   _                                               -> QCRun PBTSkipped 0 (Just "Unknown QuickCheck result")
 
@@ -772,8 +827,13 @@ resultsToQCRun bodyDiscards r = case r of
 -- attempted sample (samples_run = 0, bodyDiscards > 0), the proximate cause
 -- is almost certainly an unmodeled builtin or an unreduced callee body in
 -- the property body — not a hard-to-satisfy precondition.
-gaveUpDiag :: Int -> Int -> Text
-gaveUpDiag bodyDiscards samplesRun
+gaveUpDiag :: Int -> Map Name Int -> Int -> Text
+gaveUpDiag bodyDiscards callees samplesRun
+  -- PBT-CALLEE-PRE-1: every sample discarded and some fell outside a callee's
+  -- pre in the property frame: name the callee that discarded most.
+  | samplesRun == 0, ((f, k) : _) <- sortOn (\(c, m) -> (Down m, c)) (Map.toList callees) =
+      T.pack (show k) <> " of " <> T.pack (show (bodyDiscards + sum (Map.elems callees)))
+      <> " samples outside the pre of " <> f
   | samplesRun == 0 && bodyDiscards > 0 =
       "property body did not reduce on any sample ("
       <> T.pack (show bodyDiscards)
@@ -810,7 +870,7 @@ unreducedReason ctors ffi fe bound0 body0 = go Set.empty [] (Set.fromList bound0
           Just ("calls Tier 1 FFI export " <> n <> " (haskell." <> fePackage fe'
                 <> ", " <> feModule fe' <> "." <> camelName n <> ")" <> viaText via
                 <> "; the test evaluator cannot run Haskell code")
-      | Just (ps, b) <- Map.lookup n fe =
+      | Just (FuncDef ps b _ _) <- Map.lookup n fe =
           if n `Set.member` seen then Nothing
           else go (Set.insert n seen) (via ++ [n]) (Set.fromList ps) b
       | n `Set.member` bound || n `Set.member` ctors

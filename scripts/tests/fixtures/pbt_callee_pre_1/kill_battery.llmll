@@ -1,0 +1,68 @@
+;; PBT-CALLEE-PRE-1 adversary: one property per builtin pre-false arm, each
+;; written inside a function body, so each must fail blamed on that function.
+(def-shell k-mod [n: int] -> int (mod 10 n))
+(check "K mod" :subject k-mod (for-all [n: int] (>= (k-mod (mod n 2)) 0)))
+(def-shell k-bget [i: int] -> int (bytes-get (bytes-make 3 0) i))
+(check "K bytes-get flat" :subject k-bget (for-all [n: int] (>= (k-bget (mod n 5)) 0)))
+(def-shell z3 [u: int] -> bytes[3] (bytes-zero 3))
+(def-shell k-bget-chain [i: int] -> int (bytes-get (bytes-set (z3 0) 0 1) i))
+(check "K bytes-get chain" :subject k-bget-chain (for-all [n: int] (>= (k-bget-chain (mod n 5)) 0)))
+(def-shell k-bset [i: int] -> int (bytes-length (bytes-set (bytes-make 3 0) i 1)))
+(check "K bytes-set index" :subject k-bset (for-all [n: int] (>= (k-bset (mod n 5)) 0)))
+(def-shell k-slice [s: int] -> int (bytes-length (bytes-slice (bytes-make 3 0) s 4)))
+(check "K bytes-slice" :subject k-slice (for-all [n: int] (>= (k-slice (mod n 3)) 0)))
+(def-shell k-make-n [n: int] -> int (bytes-length (bytes-make (- 0 n) 0)))
+(check "K bytes-make length" :subject k-make-n (for-all [n: int] (>= (k-make-n (+ 1 (mod n 3))) 0)))
+(def-shell k-make-v [v: int] -> int (bytes-length (bytes-make 2 (+ 256 v))))
+(check "K bytes-make fill" :subject k-make-v (for-all [n: int] (>= (k-make-v (mod n 3)) 0)))
+(def-shell byte-hi [i: int] -> int (+ i 250))
+(def-shell k-tab-v [n: int] -> int (bytes-length (bytes-tabulate n byte-hi)))
+(check "K bytes-tabulate byte" :subject k-tab-v (for-all [n: int] (>= (k-tab-v (+ 7 (mod n 3))) 0)))
+(def-shell byte-id [i: int] -> int i)
+(def-shell k-tab-n [n: int] -> int (bytes-length (bytes-tabulate (- 0 n) byte-id)))
+(check "K bytes-tabulate length" :subject k-tab-n (for-all [n: int] (>= (k-tab-n (+ 1 (mod n 3))) 0)))
+(def-shell k-from [c: int] -> int (string-length (string-from-code (- 0 c))))
+(check "K string-from-code" :subject k-from (for-all [n: int] (>= (k-from (+ 1 (mod n 3))) 0)))
+(def-shell k-and [a: int] -> int (bit-and (- 0 a) 1))
+(check "K bit-and" :subject k-and (for-all [n: int] (>= (k-and (+ 1 (mod n 3))) 0)))
+(def-shell k-or [a: int] -> int (bit-or (- 0 a) 1))
+(check "K bit-or" :subject k-or (for-all [n: int] (>= (k-or (+ 1 (mod n 3))) 0)))
+(def-shell k-xor [a: int] -> int (bit-xor (- 0 a) 1))
+(check "K bit-xor" :subject k-xor (for-all [n: int] (>= (k-xor (+ 1 (mod n 3))) 0)))
+(def-shell k-shl [a: int] -> int (bit-shl (- 0 a) 1))
+(check "K bit-shl" :subject k-shl (for-all [n: int] (>= (k-shl (+ 1 (mod n 3))) 0)))
+(def-shell k-shr [a: int] -> int (bit-shr (- 0 a) 1))
+(check "K bit-shr" :subject k-shr (for-all [n: int] (>= (k-shr (+ 1 (mod n 3))) 0)))
+(def-shell k-code [i: int] -> int (string-code-at "ab" i))
+(check "K string-code-at" :subject k-code (for-all [n: int] (>= (k-code (mod n 4)) 0)))
+(def-shell mkr [n: int] -> Result[int, string] (if (> n 0) (ok n) (err "neg")))
+(def-shell k-unwrap [n: int] -> int (unwrap (mkr n)))
+(check "K unwrap" :subject k-unwrap (for-all [n: int] (>= (k-unwrap (mod n 3)) 0)))
+(def-shell k-mapget [k: int] -> int (map-get (map-put (map-empty) 1 10) k))
+(check "K map-get" :subject k-mapget (for-all [n: int] (>= (k-mapget (mod n 2)) 0)))
+;; a generator whose own body divides by zero: blamed on the generator even when
+;; bytes-tabulate is written in the property body (the generator is a function body)
+(def-shell gdiv [i: int] -> int (/ 4 (- i 2)))
+(check "K tabulate generator frame" :subject gdiv
+  (for-all [n: int] (>= (bytes-length (bytes-tabulate (+ 3 (mod n 3)) gdiv)) 0)))
+;; a property lambda captured by a lambda written in wrapmap keeps the property frame:
+;; a discard (skip), never a failure blamed on wrapmap
+(def-shell wrapmap [xs: list[int] p: (fn [int] -> int)] -> list[int]
+  (list-map xs (fn [x: int] (p x))))
+(check "K captured property lambda" :subject wrapmap
+  (for-all [n: int] (= (list-length (wrapmap [n] (fn [y: int] (/ 1 (* 0 y))))) 1)))
+;; shrinking keeps the same (caller, callee): every n except 0 blames dist
+(def dist [pos: int] -> int
+  (pre (and (<= 0 pos) (<= pos 5)))
+  (+ pos 1))
+(def code1 [s: string i: int] -> int
+  (pre (< i (string-length s)))
+  i)
+(def-shell two [n: int] -> int
+  (if (= n 0) (code1 "" 0) (dist (+ 7 (abs n)))))
+(check "K shrink same blame" :subject two (for-all [n: int] (>= (two n) 0)))
+;; an absent key over a map-put on a base of unknown shape is not a known pre
+;; failure: Stuck (a discard), never a blame (kills M13b)
+(def-shell mg3 [m: map[int, int]] -> int (map-get (map-put m 5 1) 6))
+(check "K map-get unknown base" :subject mg3
+  (for-all [m: map[int, int]] (>= (mg3 m) 0)))
