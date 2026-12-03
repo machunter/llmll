@@ -389,6 +389,10 @@ emitPred (FQKVar k args)      = "$" <> sanitizeFQId k <> "(" <> T.intercalate ",
 -- It is emitted as the bool term `(if P then true else false)`; other args unchanged.
 emitPred (FQApp f args)       = "(" <> sanitizeFQId f <> " " <> T.unwords (map emitArg args) <> ")"
   where
+    -- MAP-PUT-NEG-1: arguments are separated by spaces, so a bare negative
+    -- literal reads as a subtraction: `(Map_store m k -1)` is `Map_store m k - 1`
+    -- to liquid-fixpoint, and `(pair2 -1 x)` is `pair2 - (1 x)`. Parenthesised.
+    emitArg (FQLit n) | n < 0 = "(" <> T.pack (show n) <> ")"
     emitArg p | propShaped p = "(if " <> emitPredParens p <> " then true else false)"
               | otherwise    = emitPredParens p
     propShaped (FQBinPred {}) = True

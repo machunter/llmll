@@ -1,0 +1,4 @@
+(def sub-neg [x: int] -> int (post (= result (+ x 1))) (- x -1))
+(def mul-neg [x: int] -> int (post (= result (- 0 x))) (* x -1))
+(def if-neg [x: int] -> int (post (=> (> x 0) (= result -1))) (if (> x 0) -1 0))
+(def pair-neg [x: int] -> (int, int) (post (= (first result) -1)) (pair -1 x))

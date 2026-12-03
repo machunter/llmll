@@ -657,6 +657,23 @@ jobs:
           fi
           grep -q ' 25 passed' "$RUNNER_TEMP/pbt-callee-pre-adv-1.log"             || { echo "PBT-CALLEE-PRE-1 adversary: expected 25 passed cells"; exit 1; }
 
+      # AoC 2026 loops-and-pairs batch: verify verdicts on the aoc2026
+      # witnesses. MAP-PUT-NEG-1 (MPN): a negative literal as an application
+      # argument is parenthesised in the .fq; i3_map_put_neg proves, the -2
+      # variant is refuted. On 50cf2f9c the MPN-1, MPN-3 and MPN-4 cells fail
+      # with a solver crash. Needs fixpoint on PATH. Same skip and count guards.
+      - name: Run AoC loops-and-pairs witness cells (pytest, needs the solver)
+        run: |
+          set -euo pipefail
+          SUBJECT="$(cd compiler && stack path --local-install-root)/bin/llmll"
+          LLMLL_BIN="$SUBJECT" python3 -m pytest scripts/tests/test_aoc_loops_pairs.py -v -rs \
+            | tee "$RUNNER_TEMP/aoc-loops-pairs.log"
+          if grep -q SKIPPED "$RUNNER_TEMP/aoc-loops-pairs.log"; then
+            echo "an AoC loops-and-pairs cell skipped; LLMLL_BIN must be set here"; exit 1
+          fi
+          grep -q ' 4 passed' "$RUNNER_TEMP/aoc-loops-pairs.log" \
+            || { echo "AoC loops-and-pairs: expected 4 passed cells"; exit 1; }
+
       # BYTE-IO step 3 (BYTES-UNSIZED-1, BYTES-READ-1, BYTES-WRITE-1): built
       # programs check each pure bytes operation against a Python reference
       # (B cells, GHC) and the four byte commands on real files, pipes and

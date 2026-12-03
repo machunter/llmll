@@ -27451,6 +27451,19 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
       erFQText r `shouldSatisfy` T.isInfixOf "then true else false"
       erFQText r `shouldNotSatisfy` T.isInfixOf "(pair2 (pair2_0 x) ((not"
 
+  describe "MAP-PUT-NEG-1: a negative literal application argument is parenthesised" $ do
+    it "MPN-H1 a negative Map_store value is parenthesised" $ do
+      emitPred (FQApp "Map_store" [FQVar "m", FQVar "k", FQLit (-1)]) `shouldBe` "(Map_store m k (-1))"
+      emitPred (FQApp "Map_store" [FQVar "m", FQVar "k", FQLit (-42)]) `shouldBe` "(Map_store m k (-42))"
+    it "MPN-H2 zero and positive literals are emitted unchanged" $ do
+      emitPred (FQApp "Map_store" [FQVar "m", FQVar "k", FQLit 0]) `shouldBe` "(Map_store m k 0)"
+      emitPred (FQApp "Map_store" [FQVar "m", FQVar "k", FQLit 5]) `shouldBe` "(Map_store m k 5)"
+    it "MPN-H3 a negative literal in a nested application argument is parenthesised" $
+      emitPred (FQApp "pair2" [FQLit (-1), FQApp "pair2" [FQVar "x", FQLit (-2)]])
+        `shouldBe` "(pair2 (-1) (pair2 x (-2)))"
+    it "MPN-H4 a negative literal outside an application is unchanged" $
+      emitPred (FQBinPred FQEq (FQVar "r") (FQLit (-1))) `shouldBe` "(r = -1)"
+
   describe "MINMAX-GUARD-1: min, max and abs in an if guard" $ do
     let parsedM src = case parseStatements GrammarCoreInversion "<mmg>" (T.unlines src) of
           Left err -> error ("MINMAX-GUARD-1 test source failed to parse: " ++ show err)
