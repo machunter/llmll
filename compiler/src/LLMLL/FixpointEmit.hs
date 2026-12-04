@@ -1935,7 +1935,15 @@ emitFnConstraints opts srcFile freshCid freshBid addBind addConst0 addQuals
       hasIntParams = not (null intParams)
   -- Only proceed if there are int params or contracts to verify
   if not hasIntParams && not hasContract
-    then pure ()
+    -- CORE-GATE-LAMBDA-SKIP-1: a function with no int-sorted parameter and no
+    -- contract emits nothing, but it still falls back as no-post (or hole).
+    -- It used to reach neither 'erBodyFaithfulFns' nor 'erBodyFallback', so
+    -- '--strict-verified-core' (which reads the fallback list) passed it
+    -- silently. The cause is this int-parameter test, not lambda use. No
+    -- binder, constraint or diagnostic is added, so the .fq is unchanged. A
+    -- letrec ('mBody' Nothing) is skipped as before.
+    then when (emitBodyVCs opts && bodyVCTargeted opts name) $ forM_ mBody $ \b ->
+           addBodyFallback name (if hasHole b then FallbackHole else FallbackNoPost) []
     else do
 
     -- Emit binders for int params plus any measure-argument carrier params (NIW)

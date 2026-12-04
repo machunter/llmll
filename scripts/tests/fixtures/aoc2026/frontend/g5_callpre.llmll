@@ -1,0 +1,2 @@
+(def need [n: int] -> int (pre (>= n 0)) (post (>= result 0)) n)
+(def-shell bad [s: string] -> int (need (- 0 (+ 1 (string-length s)))))

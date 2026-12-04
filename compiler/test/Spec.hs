@@ -23028,6 +23028,25 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
       er <- emitFC "(def p [n: int] -> int (pre (>= n 0)) n)"
       causeOf "p" er `shouldBe` Just FallbackNoPost
 
+    -- CORE-GATE-LAMBDA-SKIP-1: the early exit for a function with no int
+    -- parameter and no contract records the fallback and emits nothing.
+    it "CG-H1: a contract-less function with no int parameter falls back as no-post and emits no constraint" $ do
+      er <- emitFC "(def-shell slen [s: string] -> int (string-length s))"
+      erBodyFallback er `shouldBe` ["slen"]
+      causeOf "slen" er `shouldBe` Just FallbackNoPost
+      erBodyFaithfulFns er `shouldBe` []
+      fqConstraints (erFQFile er) `shouldBe` []
+
+    it "CG-H2: without body VCs the same function records no fallback, and with them no constraint" $ do
+      let src = "(def-shell slen [s: string] -> int (string-length s))"
+      stmts <- case parseStatements GrammarCoreInversion "test" (T.pack src) of
+                 Left err -> error ("parse failed: " <> show err)
+                 Right ss -> pure ss
+      off <- emitFixpointWith defaultEmitOptions "test.llmll" stmts
+      erBodyFallback off `shouldBe` []
+      on <- emitFC src
+      fqConstraints (erFQFile on) `shouldBe` []
+
     it "a refinement-aliased return with no written post is NOT no-post (DEF-RET folds it in)" $ do
       er <- emitFC (unlines
         [ "(type NonNeg (where [v: int] (>= v 0)))"

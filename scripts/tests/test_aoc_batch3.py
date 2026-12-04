@@ -205,3 +205,37 @@ def test_nc3_no_unchecked_call_keeps_the_check_mark(tmp_path):
     j = _verify(tmp_path, "verifier/g6.llmll", args=["--json"])
     assert j.returncode == 0, _out(j)
     assert json.loads(j.stdout)["all_proved"] is True, j.stdout
+
+
+# --- CORE-GATE-LAMBDA-SKIP-1 -------------------------------------------------
+# The split is the int parameter, not lambda use: a function with no
+# int-sorted parameter and no contract was emitted nowhere, so the strict gate
+# (which reads the fallback list) never saw it.
+
+STRICT_FALLBACK = ("ERROR: --strict-verified-core: {n} function(s) fell back from "
+                   "body-faithful verification: {fns}")
+
+
+def test_cg1_strict_core_fails_a_no_post_function_with_no_int_parameter(tmp_path):
+    # 480a046c: "⚠️ … nothing proved", exit 0 under --strict-verified-core
+    p = _verify(tmp_path, "frontend/g5_str.llmll", vargs=["--strict-verified-core"])
+    assert p.returncode == 1, _out(p)
+    assert "   body-fallback: slen" in p.stdout.splitlines(), _out(p)
+    assert STRICT_FALLBACK.format(n=1, fns="slen (no-post)") in p.stdout, _out(p)
+
+
+def test_cg2_strict_core_names_the_list_only_shell(tmp_path):
+    # 480a046c: "1 function(s) … un0 (no-post)"; lam (list[int] only) was skipped
+    p = _verify(tmp_path, "frontend/g5b.llmll", vargs=["--strict-verified-core"])
+    assert p.returncode == 1, _out(p)
+    assert STRICT_FALLBACK.format(n=2, fns="un0 (no-post), lam (no-post)") in p.stdout, _out(p)
+
+
+def test_cg3_strict_core_fails_a_wrong_call_it_used_to_pass(tmp_path):
+    # 480a046c: bad always calls need with a negative argument, and the gate
+    # printed "✅ g5_callpre.llmll — SAFE (liquid-fixpoint)", exit 0
+    p = _verify(tmp_path, "frontend/g5_callpre.llmll", vargs=["--strict-verified-core"])
+    assert p.returncode == 1, _out(p)
+    assert STRICT_FALLBACK.format(
+        n=1, fns="bad (no-post; call-pre unchecked: need)") in p.stdout, _out(p)
+    assert "SAFE" not in p.stdout, _out(p)
