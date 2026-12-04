@@ -129,3 +129,96 @@ def test_dsc7_mutual_cycle_calling_outside_blames_only_the_cycle_edge(tmp_path):
     assert p.returncode == 1, _out(p)
     assert _descent_errors(p) == ["b"], _out(p)
 
+
+# --- PAIR-LET-SORT-1 ---------------------------------------------------------
+
+def _levels(tmp_path: Path, rel: str) -> tuple[int, dict]:
+    p = _verify(tmp_path, rel, "--json")
+    return p.returncode, json.loads(p.stdout)
+
+
+def test_pls1_let_bound_pair_projection_is_safe(tmp_path):
+    # 50cf2f9c: solver crash "The sort (Pair2 int int) is not numeric", exit 1
+    _assert_clean_safe(_verify(tmp_path, "verifier/a1.llmll"), "a1.llmll")
+    rc, doc = _levels(tmp_path, "verifier/a1.llmll")
+    assert rc == 0 and set(doc["body_faithful"]) >= {"c1", "ok1"}, doc
+
+
+def test_pls2_let_bound_pair_projection_in_a_shell_is_safe(tmp_path):
+    # 50cf2f9c: the same crash
+    _assert_clean_safe(_verify(tmp_path, "verifier/a1_shell.llmll"), "a1_shell.llmll")
+
+
+def test_pls3_three_level_header_is_safe_and_its_bug_refuted(tmp_path):
+    # 50cf2f9c: both crashed ("_bv_r_0" sorted int)
+    _assert_clean_safe(_verify(tmp_path, "verifier/a1_three_level.llmll"), "a1_three_level.llmll")
+    _assert_refuted(_verify(tmp_path, "verifier/a1_three_level_bug.llmll"), "w")
+
+
+def test_pls4_let_binder_holds_the_pair_not_any_pair(tmp_path):
+    # 50cf2f9c: crashed. A post naming the other component is refuted.
+    _assert_refuted(_verify(tmp_path, "verifier/a1_bug.llmll"), "c1")
+
+
+def test_pls5_bool_and_string_components(tmp_path):
+    # 50cf2f9c: fb crashed (bool component let-bound), fs fell back
+    # (Refused by: app:second); the negated post is refuted.
+    _assert_clean_safe(_verify(tmp_path, "verifier/a1_mixed_components.llmll"), "a1_mixed_components.llmll")
+    _assert_refuted(_verify(tmp_path, "verifier/a1_mixed_components_bug.llmll"), "fb")
+
+
+# --- PAIR-NEST-PROJ-1 --------------------------------------------------------
+
+def test_pnp1_nested_projection_value_is_safe(tmp_path):
+    # 50cf2f9c: W-BODY-FALLBACK, Refused by: app:first; partial
+    _assert_clean_safe(_verify(tmp_path, "frontend/a2_value.llmll"), "a2_value.llmll")
+
+
+def test_pnp2_nested_projection_bug_is_refuted(tmp_path):
+    # 50cf2f9c: fell back (assumed), SAFE partial, exit 0
+    _assert_refuted(_verify(tmp_path, "frontend/a2_nest_bug.llmll"), "g")
+
+
+def test_pnp3_bool_valued_nested_projection_is_safe(tmp_path):
+    # 50cf2f9c: Refused by: app:>
+    _assert_clean_safe(_verify(tmp_path, "frontend/a2_bool.llmll"), "a2_bool.llmll")
+
+
+def test_pnp4_nested_projection_as_argument(tmp_path):
+    # 50cf2f9c: a2_arg_plus Refused by: app:+; a2_arg_builtin Refused by:
+    # app:abs; a2_arg_shell Refused by: app:inc.
+    for name in ("a2_arg_plus", "a2_arg_builtin", "a2_arg_shell"):
+        _assert_clean_safe(_verify(tmp_path, f"frontend/{name}.llmll"), f"{name}.llmll")
+
+
+def _refuted_fns(p: subprocess.CompletedProcess) -> list[str]:
+    return sorted(line.split("'")[1] for line in _out(p).splitlines()
+                  if line.startswith("error: body verification of '"))
+
+
+def test_pnp6_false_posts_behind_projections_are_now_refuted(tmp_path):
+    # The a2_e1/a2_e1b probes post (>= result 0) over unconstrained int
+    # components, which is false. 50cf2f9c: a2_e1 crashed the solver (h2) with
+    # h1 and h3 falling back (assumed); a2_e1b's k3 fell back (Refused by:
+    # app:sm), exit 0. Now each is refuted, and a2_e1b's k1 (a true post) stays
+    # proved.
+    p = _verify(tmp_path, "frontend/a2_e1.llmll")
+    assert p.returncode == 1 and "liquid-fixpoint: {" not in _out(p), _out(p)
+    assert _refuted_fns(p) == ["h1", "h2", "h3"], _out(p)
+    p = _verify(tmp_path, "frontend/a2_e1b.llmll")
+    assert p.returncode == 1, _out(p)
+    assert _refuted_fns(p) == ["k3"], _out(p)
+    assert "W-BODY-FALLBACK" not in _out(p), _out(p)
+
+
+def test_pnp5_pair_result_controls_unchanged(tmp_path):
+    # 50cf2f9c: a1_pairresult SAFE, a1_pairresult_bug refuted (unchanged)
+    _assert_clean_safe(_verify(tmp_path, "verifier/a1_pairresult.llmll"), "a1_pairresult.llmll")
+    _assert_refuted(_verify(tmp_path, "verifier/a1_pairresult_bug.llmll"), "c2")
+
+
+def test_pls6_if_valued_let_of_a_projected_call_result(tmp_path):
+    # 50cf2f9c: 'use' fell back (Refused by: let), SAFE partial. The let's
+    # if-arms project a pair-valued call result; leafSort sorts the leaf.
+    _assert_clean_safe(_verify(tmp_path, "verifier/a1_if_leaf.llmll"), "a1_if_leaf.llmll")
+    _assert_refuted(_verify(tmp_path, "verifier/a1_if_leaf_bug.llmll"), "use")

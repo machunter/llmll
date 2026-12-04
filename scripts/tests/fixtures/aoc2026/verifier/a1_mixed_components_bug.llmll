@@ -1,0 +1,3 @@
+(def fb [t: ((int, bool), int)] -> bool
+  (post (= result (not (second (first t)))))
+  (let [[p (first t)]] (second p)))

@@ -27493,6 +27493,33 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
       any (T.isInfixOf "W-DECREASES-UNUSED: 'top'" . diagMessage) (erDiagnostics r) `shouldBe` True
       descentFns r `shouldBe` ["inner"]
 
+  describe "PAIR-LET-SORT-1 / PAIR-NEST-PROJ-1: let-bound and nested pair projections" $ do
+    let parseP s = case parseStatements GrammarCoreInversion "<pnp>" (T.pack s) of
+                     Left e -> error (show e); Right ss -> ss
+        emitP s = emitFixpointWith (defaultEmitOptions { emitBodyVCs = True }) "<pnp>.llmll" (parseP s)
+    it "PNP-H1 a nested projection body is body-faithful and composes the selectors" $ do
+      r <- emitP "(def g [t: ((int, int), int)] -> int (post (= result (first (first t)))) (first (first t)))"
+      erBodyFaithfulFns r `shouldSatisfy` elem "g"
+      erBodyFallback r `shouldBe` []
+      erFQText r `shouldSatisfy` T.isInfixOf "(pair2_0 (pair2_0 t))"
+    it "PNP-H2 a projection of a non-pair component is still refused" $ do
+      r <- emitP "(def g [t: (int, int)] -> int (post (>= result 0)) (first (first t)))"
+      erBodyFaithfulFns r `shouldNotSatisfy` elem "g"
+      erBodyFallback r `shouldBe` ["g"]
+    it "PLS-H1 a let binder bound to a pair-valued projection is sorted Pair2" $ do
+      r <- emitP "(def c1 [t: ((int, int), int)] -> int (post (= result (first (first t)))) (let [[p (first t)]] (first p)))"
+      erBodyFaithfulFns r `shouldSatisfy` elem "c1"
+      erFQText r `shouldSatisfy` T.isInfixOf "_bv_p_0 : { v : (Pair2 int int) | v = (pair2_0 t) }"
+      erFQText r `shouldNotSatisfy` T.isInfixOf "{ v : int | v = (pair2_0 t) }"
+    it "PLS-H2 a let binder bound to a bool component is sorted bool" $ do
+      r <- emitP "(def fb [t: ((int, bool), int)] -> bool (post (= result (second (first t)))) (let [[p (first t)]] (let [[c (second p)]] c)))"
+      erBodyFaithfulFns r `shouldSatisfy` elem "fb"
+      erFQText r `shouldSatisfy` T.isInfixOf "{ v : bool | v = (pair2_1 _bv_p_"
+    it "PLS-H3 a let binder whose RHS is not a projection keeps its old sort" $ do
+      a <- emitP "(def f [x: int] -> int (post (= result (+ x 1))) (let [[y (+ x 1)]] y))"
+      erFQText a `shouldSatisfy` T.isInfixOf "_bv_y_0 : { v : int | v = (x + 1) }"
+      erBodyFaithfulFns a `shouldSatisfy` elem "f"
+
   describe "MINMAX-GUARD-1: min, max and abs in an if guard" $ do
     let parsedM src = case parseStatements GrammarCoreInversion "<mmg>" (T.unlines src) of
           Left err -> error ("MINMAX-GUARD-1 test source failed to parse: " ++ show err)

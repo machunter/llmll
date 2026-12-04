@@ -198,7 +198,7 @@ import LLMLL.DiagnosticFQ (ConstraintOrigin(..), ConstraintTable, isWdClause)
 import LLMLL.AbstractionCone (ConeRec(..), emptyConeRec, coneHits, atomsOf, exactLengthBuiltins, lengthHeads)
 import LLMLL.Diagnostic (Diagnostic(..), mkWarning, mkError, mkBodyFallbackWarning, mkDecreasesUndischarged, mkBodyFallbackProduct, ProductWhy(..))
 import LLMLL.HoleAnalysis (buildCallGraph, tabulateGensScoped)
-import LLMLL.GuardClassifier (classifyGuardM, lookupPredOp, lookupArithOp, constArithTerm, intBuiltinTag, reflectCompare, isReflectedCompare, reflectMinMaxAbs)
+import LLMLL.GuardClassifier (classifyGuardM, lookupPredOp, lookupArithOp, constArithTerm, intBuiltinTag, reflectCompare, isReflectedCompare, reflectMinMaxAbs, projTerm)
 -- RESP-FACT-1: the control-tag fact plan (refinement entries per requesting
 -- def, premise sites, warnings). Pure; the checker already raised every error.
 import LLMLL.RespFact (analyzeRespFacts, respFactPlanOrEmpty, RespFactPlan(..), PremiseSite(..), PremiseCase(..), RespFact(..), FactCategory(..), factCategoryName)
@@ -6375,10 +6375,21 @@ bodyToPredM env se cenv sccSet (ELet [(PVar v, _mType, rhs)] body) = do
   case mRhsVC of
     Nothing -> return Nothing
     Just (SimpleVC [] rhsPred) -> do
+      -- PAIR-LET-SORT-1: a `first`/`second` RHS is sorted at its projected
+      -- component ('projTerm', the guard channel's reading), so a binder whose
+      -- value is itself a pair is `Pair2 …`, not `int`. Every other RHS keeps
+      -- 'predSortOf'.
+      (_, _, _, (_, pairSortsL), _) <- ask
+      let projSort = case rhs of
+            EApp p [_] | p == "first" || p == "second"
+              -> snd <$> projTerm env (Map.union se pairSortsL) rhs
+            EOp p [_] | p == "first" || p == "second"
+              -> snd <$> projTerm env (Map.union se pairSortsL) rhs
+            _ -> Nothing
       -- Alpha-rename the bound variable
       renamed <- freshName v
       let env'  = Map.insert v renamed env
-          sort  = predSortOf rhsPred
+          sort  = fromMaybe (predSortOf rhsPred) projSort
           se'   = Map.insert renamed sort se
           lb    = LetBinding renamed sort rhsPred
       -- Recurse on body with updated env
@@ -6718,10 +6729,20 @@ bodyToPredM env se cenv sccSet (EPair a b) = do
   pb <- tr b
   return $ (\x y -> SimpleVC [] (FQApp "pair2" [x, y])) <$> pa <*> pb
 -- PAIR-RET: a body that *is* a projection (`(first p)` / `(second p)` over a pair var).
-bodyToPredM env _ _ _ (EApp "first"  [EVar v]) =
-  return . Just $ SimpleVC [] (FQApp "pair2_0" [FQVar (fromMaybe v (Map.lookup v env))])
-bodyToPredM env _ _ _ (EApp "second" [EVar v]) =
-  return . Just $ SimpleVC [] (FQApp "pair2_1" [FQVar (fromMaybe v (Map.lookup v env))])
+-- PAIR-NEST-PROJ-1: a `first`/`second` chain over a pair-sorted variable, at any
+-- depth, reflects to the composed selectors. 'projTerm' reads each step's
+-- component off the applied `Pair2 s0 s1`, so a projection of a non-pair is
+-- refused. The one-level form over a variable whose sort is not known here
+-- keeps its PAIR-RET translation unchanged.
+bodyToPredM env se _ _ e@(EApp sel [a])
+  | sel == "first" || sel == "second" = do
+      (_, _, _, (_, pairSorts), _) <- ask
+      return $ case (projTerm env (Map.union se pairSorts) e, a) of
+        (Just (t, _), _) -> Just (SimpleVC [] t)
+        (Nothing, EVar v) ->
+          Just (SimpleVC [] (FQApp (if sel == "first" then "pair2_0" else "pair2_1")
+                                   [FQVar (fromMaybe v (Map.lookup v env))]))
+        _ -> Nothing
 
 bodyToPredM _ _ _ _ _ = return Nothing
 
@@ -8066,6 +8087,9 @@ leafSort se p = case p of
   FQApp f _ | f `elem` ["bytesLen", "listLen", "strLen"] -> Just FQInt
   FQApp "Map_select" [arr, _] -> Just (mapSelValSort se arr)
   FQApp n [] | "strlit_" `T.isPrefixOf` n -> Just FQStr
+  -- PAIR-LET-SORT-1: a selector's sort is its argument's Pair2 component.
+  FQApp "pair2_0" [q] | Just (FQDataApp "Pair2" [s0, _]) <- leafSort se q -> Just s0
+  FQApp "pair2_1" [q] | Just (FQDataApp "Pair2" [_, s1]) <- leafSort se q -> Just s1
   _                 -> Nothing
 
 -- | Infer the FQSort of a predicate result.

@@ -24,6 +24,7 @@ module LLMLL.GuardClassifier
   , isReflectedCompare
     -- * MINMAX-GUARD-1: the min/max/abs terms, shared with the body channel
   , reflectMinMaxAbs
+  , projTerm         -- PAIR-NEST-PROJ-1: the body channel projects as the guard channel does
     -- * GENERIC-COMPARE-PAIR-1: the order shape a compare name encodes
   , OrdShape(..)
   , compareShapeName

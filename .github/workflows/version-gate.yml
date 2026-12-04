@@ -664,8 +664,11 @@ jobs:
       # with a solver crash. DESCENT-SCC-1 (DSC): a measured function owes
       # descent only at calls inside its own SCC; i1_descent proves, and the
       # non-decreasing self-call and mutual edges are still rejected. On
-      # 50cf2f9c DSC-1, DSC-3 and DSC-7 fail. Needs fixpoint on PATH. Same skip
-      # and count guards.
+      # 50cf2f9c DSC-1, DSC-3 and DSC-7 fail. PAIR-LET-SORT-1 (PLS) and
+      # PAIR-NEST-PROJ-1 (PNP): a let bound to a pair projection is sorted at
+      # its Pair2 component and nested first/second translate in bodies; on
+      # 50cf2f9c the let cells crash the solver and the nested cells fall back.
+      # Needs fixpoint on PATH. Same skip and count guards.
       - name: Run AoC loops-and-pairs witness cells (pytest, needs the solver)
         run: |
           set -euo pipefail
@@ -675,8 +678,8 @@ jobs:
           if grep -q SKIPPED "$RUNNER_TEMP/aoc-loops-pairs.log"; then
             echo "an AoC loops-and-pairs cell skipped; LLMLL_BIN must be set here"; exit 1
           fi
-          grep -q ' 11 passed' "$RUNNER_TEMP/aoc-loops-pairs.log" \
-            || { echo "AoC loops-and-pairs: expected 11 passed cells"; exit 1; }
+          grep -q ' 23 passed' "$RUNNER_TEMP/aoc-loops-pairs.log" \
+            || { echo "AoC loops-and-pairs: expected 23 passed cells"; exit 1; }
 
       # BYTE-IO step 3 (BYTES-UNSIZED-1, BYTES-READ-1, BYTES-WRITE-1): built
       # programs check each pure bytes operation against a Python reference
