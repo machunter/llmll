@@ -27564,6 +27564,19 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
       r <- emitR cnt
       length [ () | o <- Map.elems (erConstraintTable r), coClause o == "descent" ] `shouldBe` 2
 
+  describe "PBT-FUEL-MSG-1: the evaluator's nesting limit is its own halt" $ do
+    let lint = ELit . LitInt
+        vn   = EVar "n"
+        cd   = PCP.FuncDef ["n"] (EIf (EOp "<=" [vn, lint 0]) (lint 0)
+                                      (EOp "+" [lint 1, EApp "cd" [EOp "-" [vn, lint 1]]]))
+                               (Just (EOp ">=" [vn, lint 0])) Nothing
+        fe   = Map.fromList [("cd", cd)]
+        run k = PCP.evalExprPBT Set.empty fe maxFuel Map.empty (EApp "cd" [lint k])
+    it "FM-H1 a recursion deeper than maxFuel halts OutOfFuel, not Stuck" $
+      run 300 `shouldBe` Left PCP.OutOfFuel
+    it "FM-H2 a shallow recursion still reduces" $
+      run 50 `shouldBe` Right (lint 50)
+
   describe "PAIR-LET-SORT-1 / PAIR-NEST-PROJ-1: let-bound and nested pair projections" $ do
     let parseP s = case parseStatements GrammarCoreInversion "<pnp>" (T.pack s) of
                      Left e -> error (show e); Right ss -> ss

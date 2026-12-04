@@ -10,8 +10,11 @@ They are frozen witnesses: a row's fix should turn its witness into a test.
 `scripts/tests/test_pbt_callee_pre_1.py` (`PBT-CALLEE-PRE-1`) reads the
 `verifier/g1*` files. `scripts/tests/test_aoc_loops_pairs.py` reads the
 `verifier/i3_*` files (`MAP-PUT-NEG-1`) the `verifier/i1_*` files (`DESCENT-SCC-1`), and the `verifier/a1*` and
-`frontend/a2*` files (`PAIR-LET-SORT-1`, `PAIR-NEST-PROJ-1`). No test reads
-the others yet. Some files fail `check` on purpose (B1, B4, B9, B10, F8).
+`frontend/a2*` files (`PAIR-LET-SORT-1`, `PAIR-NEST-PROJ-1`).
+`scripts/tests/test_aoc_batch2.py` reads the `verifier/pll_*` (`PAIR-LET-LIT-1`),
+`verifier/bpl_*` (`BUILTIN-PRE-LET-1`), `verifier/i5_*` and `verifier/rbl_*`
+(`REC-BOOL-LET-1`) and `verifier/dm_*` (`DECREASES-MSG-1`) files and the
+`pbt/fm_*` files (`PBT-FUEL-MSG-1`). No test reads the others yet. Some files fail `check` on purpose (B1, B4, B9, B10, F8).
 
 The filename prefix is the report's item ID. The `verifier/i*` files are from the
 report's Day 3 section (I1 to I10). They were run on `main` `c019d1b4` (v0.44.0 plus
@@ -47,3 +50,8 @@ report's Day 3 section (I1 to I10). They were run on `main` `c019d1b4` (v0.44.0 
 | `verifier/i7*`, `verifier/i8*` | `STRING-RESULT-FRAG-1` | `string-concat` and `int-to-string` bodies fall back with a length post |
 | `verifier/i9*` | `PBT-CALLEE-PRE-1` | `and` in `llmll test`: skipped on v0.43.1, passes on `main` after the fix |
 | `verifier/i10*` | `TABULATE-MAP-ARG-1` | `bytes-tabulate` with a map extra argument falls back; the generator's pre is unchecked |
+| `verifier/pll_*` | `PAIR-LET-LIT-1` | a let of a pair literal or a pair variable, then projected; crashed the solver on `ec36e98d`; `_bug` twins are refuted |
+| `verifier/bpl_*` | `BUILTIN-PRE-LET-1` | Day 4 I18: a let-bound `bytes-length` and a builtin's call-site pre; `bpl_get*` are controls |
+| `verifier/rbl_*` | `REC-BOOL-LET-1` | a bug twin and a non-decreasing twin of `i5_rec_bool_let` |
+| `verifier/dm_*` | `DECREASES-MSG-1` | Day 4 I13: a measure that can be negative under the pre, and one that does not decrease |
+| `pbt/fm_*` | `PBT-FUEL-MSG-1` | Day 4 I19: a property 300 calls deep (skipped, names the limit) and a 50-deep control |

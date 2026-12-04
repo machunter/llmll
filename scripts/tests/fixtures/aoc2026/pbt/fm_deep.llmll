@@ -1,0 +1,8 @@
+(def-shell count-down [n: int] -> int
+  (pre (>= n 0))
+  (post (>= result 0))
+  (decreases n)
+  (if (<= n 0) 0 (+ 1 (count-down (- n 1)))))
+
+(check "300 nested calls" :subject count-down
+  (for-all [k: int] (= (count-down 300) 300)))

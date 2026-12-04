@@ -432,6 +432,7 @@ data Outcome
   | OBlame Name Name Text   -- ^ caller, callee, the callee's argument values
   | OOutOfDomain Name       -- ^ a pre of this callee failed in the property frame
   | OStuck                  -- ^ did not reduce to a Bool
+  | OOutOfFuel              -- ^ PBT-FUEL-MSG-1: reached the evaluator's nesting limit
   deriving (Show, Eq)
 
 evalOutcome :: Set Name -> FuncEnv -> Map Name Expr -> Expr -> Outcome
@@ -442,6 +443,7 @@ evalOutcome ctors funcEnv env body =
     Left (Blame g f _ t)     -> OBlame g f t
     Left (OutOfDomain f)     -> OOutOfDomain f
     Left Stuck               -> OStuck
+    Left OutOfFuel           -> OOutOfFuel
 
 -- | The failure text of a blamed sample.
 blameText :: Name -> Name -> Text -> Text
@@ -777,6 +779,8 @@ runQC seed preSamples ctors funcEnv body = do
   -- per sample inside QC's IO scope, so an IORef closed over here is
   -- safe and correct.
   bodyDiscardCount <- newIORef (0 :: Int)
+  -- PBT-FUEL-MSG-1: the subset of those that reached the nesting limit.
+  fuelDiscardCount <- newIORef (0 :: Int)
   -- PBT-CALLEE-PRE-1: property-frame pre failures, counted per callee.
   calleeDiscards <- newIORef (Map.empty :: Map Name Int)
   let prop :: Map Name Expr -> QC.Property
@@ -790,6 +794,10 @@ runQC seed preSamples ctors funcEnv body = do
                              pure (QC.discard :: QC.Property)
         OStuck          -> QC.ioProperty $ do
                              modifyIORef' bodyDiscardCount (+1)
+                             pure (QC.discard :: QC.Property)
+        OOutOfFuel      -> QC.ioProperty $ do
+                             modifyIORef' bodyDiscardCount (+1)
+                             modifyIORef' fuelDiscardCount (+1)
                              pure (QC.discard :: QC.Property)
 
       -- forAll the pre-built samples by indexing — QuickCheck picks an int
@@ -806,19 +814,20 @@ runQC seed preSamples ctors funcEnv body = do
   let args = stdArgs { chatty = False, replay = Just (mkQCGen seed, genSize) }
   result <- (try (quickCheckWithResult args (forAll genIdx prop)) :: IO (Either SomeException Result))
   bodyDiscards <- readIORef bodyDiscardCount
+  fuelDiscards <- readIORef fuelDiscardCount
   callees <- readIORef calleeDiscards
   case result of
     Left ex -> pure $ QCRun (PBTError (T.pack (show ex))) 0 Nothing
-    Right r  -> pure $ resultsToQCRun bodyDiscards callees r
+    Right r  -> pure $ resultsToQCRun bodyDiscards fuelDiscards callees r
 
 -- | Convert a QC 'Result' to a 'QCRun'. The 'bodyDiscards' argument is the
 -- out-of-band count of samples whose body did not reduce to a 'LitBool'
 -- (F-033 discard-classification); used to refine the GaveUp diagnostic.
-resultsToQCRun :: Int -> Map Name Int -> Result -> QCRun
-resultsToQCRun bodyDiscards callees r = case r of
+resultsToQCRun :: Int -> Int -> Map Name Int -> Result -> QCRun
+resultsToQCRun bodyDiscards fuelDiscards callees r = case r of
   Success { numTests = n }                        -> QCRun PBTPassed n Nothing
   Failure { numTests = n, output = out }          -> QCRun PBTFailed n (Just (T.pack out))
-  GaveUp  { numTests = n }                        -> QCRun PBTSkipped n (Just (gaveUpDiag bodyDiscards callees n))
+  GaveUp  { numTests = n }                        -> QCRun PBTSkipped n (Just (gaveUpDiag bodyDiscards fuelDiscards callees n))
   NoExpectedFailure { numTests = n }              -> QCRun PBTFailed n (Just "Property was expected to fail but passed")
   _                                               -> QCRun PBTSkipped 0 (Just "Unknown QuickCheck result")
 
@@ -827,8 +836,8 @@ resultsToQCRun bodyDiscards callees r = case r of
 -- attempted sample (samples_run = 0, bodyDiscards > 0), the proximate cause
 -- is almost certainly an unmodeled builtin or an unreduced callee body in
 -- the property body — not a hard-to-satisfy precondition.
-gaveUpDiag :: Int -> Map Name Int -> Int -> Text
-gaveUpDiag bodyDiscards callees samplesRun
+gaveUpDiag :: Int -> Int -> Map Name Int -> Int -> Text
+gaveUpDiag bodyDiscards fuelDiscards callees samplesRun
   -- PBT-CALLEE-PRE-1: every sample discarded and some fell outside a callee's
   -- pre in the property frame: name the callee that discarded most.
   | samplesRun == 0, ((f, k) : _) <- sortOn (\(c, m) -> (Down m, c)) (Map.toList callees) =
@@ -837,7 +846,13 @@ gaveUpDiag bodyDiscards callees samplesRun
   | samplesRun == 0 && bodyDiscards > 0 =
       "property body did not reduce on any sample ("
       <> T.pack (show bodyDiscards)
-      <> " evaluated, 0 returned bool — likely unmodeled builtin or unreduced callee body in property body)"
+      <> " evaluated, 0 returned bool — "
+      <> (if fuelDiscards > 0
+            -- PBT-FUEL-MSG-1: name the limit, so a slow correct property is
+            -- not read as a wrong program or a pre failure.
+            then T.pack (show fuelDiscards) <> " of them reached the evaluator's limit of "
+                 <> T.pack (show maxFuel) <> " nested calls; test on smaller inputs)"
+            else "likely unmodeled builtin or unreduced callee body in property body)")
   | otherwise =
       "QuickCheck gave up — too many precondition failures"
 

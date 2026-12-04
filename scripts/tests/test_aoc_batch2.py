@@ -119,3 +119,36 @@ def test_rbl2_its_measure_is_checked(tmp_path):
 def test_rbl3_non_recursive_control(tmp_path):
     # ec36e98d: SAFE (unchanged)
     _assert_clean_safe(_verify(tmp_path, "verifier/i5_bool_let_ctrl.llmll"), "i5_bool_let_ctrl.llmll")
+
+
+# --- DECREASES-MSG-1 and PBT-FUEL-MSG-1 ---------------------------------------
+
+def test_dm1_nonnegativity_failure_says_so(tmp_path):
+    # ec36e98d: "error: decreases-condition of 'walk' not verified (constraint #0)"
+    p = _verify(tmp_path, "verifier/dm_nonneg.llmll")
+    assert p.returncode == 1, _out(p)
+    assert ("decreases-condition of 'walk' not verified: the measure may be negative "
+            "where the pre holds") in _out(p), _out(p)
+
+
+def test_dm2_descent_failure_says_so(tmp_path):
+    # ec36e98d: "error: descent-condition of 'walk' not verified (constraint #4)"
+    p = _verify(tmp_path, "verifier/dm_descent.llmll")
+    assert p.returncode == 1, _out(p)
+    assert ("descent-condition of 'walk' not verified: the measure does not decrease "
+            "at a recursive call") in _out(p), _out(p)
+
+
+def test_fm1_fuel_limit_is_named_in_the_skip(tmp_path):
+    # ec36e98d: skipped, "likely unmodeled builtin or unreduced callee body"
+    p = _run(tmp_path, "pbt/fm_deep.llmll", "test")
+    out = _out(p)
+    assert "Skipped: 1" in out, out
+    assert "reached the evaluator's limit of 256 nested calls" in out, out
+    assert "likely unmodeled builtin" not in out, out
+
+
+def test_fm2_shallow_control_passes(tmp_path):
+    # ec36e98d: passed (unchanged)
+    p = _run(tmp_path, "pbt/fm_shallow.llmll", "test")
+    assert p.returncode == 0 and "Skipped: 0" in _out(p), _out(p)
