@@ -6385,7 +6385,11 @@ bodyToPredM env se cenv sccSet (ELet [(PVar v, _mType, rhs)] body) = do
               -> snd <$> projTerm env (Map.union se pairSortsL) rhs
             EOp p [_] | p == "first" || p == "second"
               -> snd <$> projTerm env (Map.union se pairSortsL) rhs
-            _ -> Nothing
+            -- PAIR-LET-LIT-1: a pair literal or a pair-sorted variable is
+            -- sorted at its Pair2 sort too ('leafSort' reads both).
+            _ -> case leafSort (Map.union se pairSortsL) rhsPred of
+                   Just s@(FQDataApp "Pair2" _) -> Just s
+                   _                            -> Nothing
       -- Alpha-rename the bound variable
       renamed <- freshName v
       let env'  = Map.insert v renamed env
@@ -8090,6 +8094,8 @@ leafSort se p = case p of
   -- PAIR-LET-SORT-1: a selector's sort is its argument's Pair2 component.
   FQApp "pair2_0" [q] | Just (FQDataApp "Pair2" [s0, _]) <- leafSort se q -> Just s0
   FQApp "pair2_1" [q] | Just (FQDataApp "Pair2" [_, s1]) <- leafSort se q -> Just s1
+  -- PAIR-LET-LIT-1: a pair literal is sorted at both of its components.
+  FQApp "pair2" [a, b] | Just sa <- leafSort se a, Just sb <- leafSort se b -> Just (FQDataApp "Pair2" [sa, sb])
   _                 -> Nothing
 
 -- | Infer the FQSort of a predicate result.

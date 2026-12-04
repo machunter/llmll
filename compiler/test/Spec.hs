@@ -27553,6 +27553,14 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
       r <- emitP "(def fb [t: ((int, bool), int)] -> bool (post (= result (second (first t)))) (let [[p (first t)]] (let [[c (second p)]] c)))"
       erBodyFaithfulFns r `shouldSatisfy` elem "fb"
       erFQText r `shouldSatisfy` T.isInfixOf "{ v : bool | v = (pair2_1 _bv_p_"
+    it "PLL-H1 a let binder bound to a pair literal is sorted Pair2 (PAIR-LET-LIT-1)" $ do
+      r <- emitP "(def g [x: int] -> int (post (= result x)) (let [[p (pair x 1)]] (first p)))"
+      erBodyFaithfulFns r `shouldSatisfy` elem "g"
+      erFQText r `shouldSatisfy` T.isInfixOf "_bv_p_0 : { v : (Pair2 int int) | v = (pair2 x 1) }"
+    it "PLL-H2 a let binder bound to a pair-sorted variable is sorted Pair2 (PAIR-LET-LIT-1)" $ do
+      r <- emitP "(def g [m: (int, bool)] -> bool (post (= result (second m))) (let [[p m]] (second p)))"
+      erBodyFaithfulFns r `shouldSatisfy` elem "g"
+      erFQText r `shouldSatisfy` T.isInfixOf "_bv_p_0 : { v : (Pair2 int bool) | v = m }"
     it "PLS-H3 a let binder whose RHS is not a projection keeps its old sort" $ do
       a <- emitP "(def f [x: int] -> int (post (= result (+ x 1))) (let [[y (+ x 1)]] y))"
       erFQText a `shouldSatisfy` T.isInfixOf "_bv_y_0 : { v : int | v = (x + 1) }"
