@@ -6,9 +6,33 @@
 
 ## Unreleased (on `main` after v0.44.0)
 
-**One test-channel change (`PBT-CALLEE-PRE-1`). `pbtGeneratorTag` gen4 → gen5: every `tested`
-witness written by an earlier build stops counting once. No solver, sidecar-schema or other
-version stamp changes.**
+**Two changes. `PBT-CALLEE-PRE-1` raises `pbtGeneratorTag` gen4 → gen5: every `tested` witness
+written by an earlier build stops counting once. The loops-and-pairs fixes raise
+`checker_soundness_version` 11 → 12, so every sidecar is rechecked once.**
+
+### Loops and pairs from the Advent of Code 2026 report — `MAP-PUT-NEG-1`, `DESCENT-SCC-1`, `PAIR-LET-SORT-1`, `PAIR-NEST-PROJ-1`
+
+`1146d5a3`, `3cd02414`, `98dd5d6d`, `58250ea6`; merge `81296b11`.
+
+- **A negative literal in a solver application argument verifies.** `(map-put m k -1)` was
+  printed `Map_store m_val k - 1` and crashed liquid-fixpoint; arguments are now parenthesised.
+- **Descent is owed only inside the caller's own cycle.** A measured function calling a measured
+  function in another cycle (`outer` → `(inner 100)`) no longer fails `descent-condition`.
+- **A function used as a value is a call-graph edge.** `(apply-fn f n)` inside `g`, with `f`
+  calling `g`, closes a cycle: the direct edge owes descent, and a cycle closed only through
+  values is never discharged (reported "proved only if they terminate"). Before, such a pair
+  could be reported total while `f(1)` diverges (soundness-adversary F1).
+  **`checker_soundness_version` 11 → 12**: a "11" sidecar can record that false total verdict.
+- **A `let` bound to a pair projection is sorted at its component** (`Pair2 …`, `bool`, `int`),
+  so the `The sort (Pair2 int int) is not numeric` crash is gone, for JSON-AST `op` nodes too.
+- **Nested projections are admitted in bodies**, as §5.3.5 states: `(first (second h))` composes
+  the selectors. Census: 982 → 990 body-faithful, no losses (netpbm `hdr-*`, `st-*`, hangman).
+  Posts that were false behind a fallback are now refuted (`a2_e1`, `a2_e1b` probes).
+- **Known gaps:** a `let` of a pair literal or pair variable then projected still crashes the
+  solver (`PAIR-LET-LIT-1`); a nested projection through a refined alias is now refuted where it
+  fell back (`PAIR-REFINE-ENTRY-1`).
+- **Witnesses:** `scripts/tests/test_aoc_loops_pairs.py` (27 cells), a pinned CI step.
+  hspec 3589 examples.
 
 ### `llmll test` decides a callee's `pre` at each call — `PBT-CALLEE-PRE-1`
 
