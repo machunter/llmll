@@ -25879,6 +25879,30 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
         cgHsSource r `shouldSatisfy` (not . T.isInfixOf "_u1")
         fmap (T.isInfixOf "_u1") (cgMainHs r) `shouldBe` Just False
 
+      -- UPPER-BINDER-1: GHC reads an uppercase identifier as a constructor, so
+      -- an uppercase value binder is emitted as v_<name>.
+      let g4Kinds = T.unpack (T.unlines
+            [ "(type Box (| Box int))"
+            , "(def-shell Twice [N: int] -> int (* 2 N))"
+            , "(def-shell bump [xs: list[int]] -> list[int] (list-map xs (fn [X: int] (+ X 1))))"
+            , "(def-shell unbox [b: Box] -> int (match b ((Box V) (+ V 1))))"
+            , "(def-shell ln [s: string] -> int (let [[L (string-length s)]] (+ L (Twice 1))))"
+            , "(check \"twice\" :subject Twice (for-all [K: int] (= (Twice K) (+ K K))))" ])
+
+      it "UB-H1: every uppercase value binder kind maps to v_<name>" $ do
+        let m = rmapOf g4Kinds
+        [ Map.lookup n m | n <- ["L", "N", "X", "V", "K", "Twice"] ]
+          `shouldBe` map Just ["v_L", "v_N", "v_X", "v_V", "v_K", "v_Twice"]
+
+      it "UB-H2: a type and constructor name (Box) is not renamed by the uppercase rule" $
+        Map.member "Box" (rmapOf g4Kinds) `shouldBe` False
+
+      it "UB-H3: a user name v-L beside a binder L gives L the name v_L_u1" $
+        Map.lookup "L" (rmapOf (T.unpack (T.unlines
+          [ "(def-shell f [v-L: int] -> int v-L)"
+          , "(def-shell g [s: string] -> int (let [[L (string-length s)]] L))" ])))
+          `shouldBe` Just "v_L_u1"
+
     describe "R is pinned against the emitted Lib.hs and Main.hs" $ do
       -- One program that turns on the conditional HTTP-GET-1 imports and
       -- preamble, emitted with both harnesses.

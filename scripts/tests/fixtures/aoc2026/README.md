@@ -42,7 +42,7 @@ report's Day 3 section (I1 to I10). They were run on `main` `c019d1b4` (v0.44.0 
 | `frontend/b10*` | `NEWTYPE-MATCH-1` | one-constructor match rejected; pair payload `match-payload-sort` |
 | `frontend/f3*`, `frontend/g2*` | `IF-ARG-1`, `DECREASES-IF-GUARD-1`, `FALLBACK-ATTRIB-2` | `if` as an argument; `string-length` guard blamed as `if` or `string-code-at` |
 | `frontend/f8*`, `frontend/g5*` | `CORE-GATE-LAMBDA-SKIP-1`, `PARSE-NEST-MSG-1` | core gate and no-post shells; paren mismatch in a `post` |
-| `frontend/g4/` | `UPPER-BINDER-1` | an uppercase `let` binder passes `check`, fails `build` |
+| `frontend/g4/` | `UPPER-BINDER-1` | `g4.llmll`: an uppercase `let` binder passed `check` and failed `build` on `480a046c`; `g4_kinds.llmll`: an uppercase parameter, lambda, match, function and check binder. Both build after the fix (`test_aoc_batch3.py` UB1, UB2) |
 | `verifier/i1*` | `DESCENT-SCC-1` | a measured shell calling another measured shell outside its cycle; `i1_descent_wrap` is the workaround. Added 2026-12-03: `_bad_inner`, `_outer_bad`, `_mutual_bad`, `_mutual_ok`, `_mutual_outside` (descent must still fail on a real cycle edge, and only there); `_hof_loop`, `_hof_loop_both`, `_hof_ok` (a function passed as a value closes a cycle) |
 | `verifier/i3*` | `MAP-PUT-NEG-1`, `POST-SELF-EQ-1` | `-1` as a `map-put` value crashes the solver (`_pos` is the control); a post true for every input crashes it too. Added 2026-12-03: `_neg_get` (reads `-1` back), `_neg_bug` (a `-2` post, must be refuted) and `i3_neg_args` (`-1` under `-`, `*`, `if` and `pair`; only `pair` crashed) |
 | `verifier/i4*` | `MAP-IF-1` | an `if` whose two branches are map variables falls back; one `map-put` branch proves |

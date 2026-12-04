@@ -3778,6 +3778,14 @@ emitFfiDecl (fname, ftype) =
 -- The rename is applied to the AST once, at the top of 'generateHaskell'
 -- ('renameStatements'), so every emission site sees the final name and
 -- 'toHsIdent' leaves it fixed: @_u<k>@ carries no @-@, @?@ or @.@.
+--
+-- UPPER-BINDER-1: LLMLL admits an uppercase identifier as a value binder
+-- (LLMLL.md §2.1; kebab-case is a convention only, §2.5), but GHC reads an
+-- identifier that starts with an uppercase letter as a constructor, so
+-- @(let [[L ..]] ..)@ failed GHC with "Not in scope: data constructor 'L'".
+-- An uppercase VALUE binder (a let, parameter, lambda, match, do or check
+-- binder, or a function name) is therefore renamed to @v_<hsname>@. Type,
+-- constructor and interface names keep their uppercase form.
 
 -- | R: every Haskell name a user-bound name must not take. Values, types,
 -- classes and constructors alike, because LLMLL has one namespace for them all
@@ -4017,6 +4025,10 @@ holeExprs h = case h of
 -- result is not reserved, is not the Haskell form of any user name, and is not
 -- already taken by an earlier entry. Names are assigned in ascending order,
 -- so the map is deterministic, and the last condition makes it one-to-one.
+-- UPPER-BINDER-1: a value name (not a type, constructor or interface name)
+-- whose Haskell form starts with an uppercase letter also gets an entry,
+-- because GHC reads it as a constructor. Its candidates are @v_<hsname>@ and
+-- then @v_<hsname>_u<k>@, under the same conditions.
 buildRenameMap :: [Statement] -> Map Name Text
 buildRenameMap stmts = snd (foldl assign (Set.empty, Map.empty) colliding)
   where
@@ -4024,9 +4036,20 @@ buildRenameMap stmts = snd (foldl assign (Set.empty, Map.empty) colliding)
     hsOf      = toHsIdent
     formCount = Map.fromListWith (+) [ (hsOf n, 1 :: Int) | n <- names ]
     userForms = Map.keysSet formCount
+    -- UPPER-BINDER-1: the names that are not values keep their form.
+    nonValue  = Set.fromList $
+         [ n | STypeDef n _ <- stmts ]
+      ++ [ c | STypeDef _ body <- stmts, c <- typeDefCtors body ]
+      ++ [ n | SDefInterface n _ _ <- stmts ]
+    startsUpper t = case T.uncons t of
+      Just (c, _) -> c >= 'A' && c <= 'Z'
+      Nothing     -> False
+    upper     = Set.fromList [ n | n <- names, n `Set.notMember` nonValue
+                                 , startsUpper (hsOf n) ]
     colliding = [ n | n <- names
                     , isReservedHsName (hsOf n)
-                      || Map.findWithDefault 0 (hsOf n) formCount > 1 ]
+                      || Map.findWithDefault 0 (hsOf n) formCount > 1
+                      || n `Set.member` upper ]
     -- The property names this program's checks and laws emit. A renamed
     -- prop_ name keeps its prefix, so it must also avoid these.
     propNames = Set.fromList $
@@ -4035,7 +4058,10 @@ buildRenameMap stmts = snd (foldl assign (Set.empty, Map.empty) colliding)
          | SDefInterface i _ laws <- stmts, k <- [1 .. length laws] ]
     assign (taken, m) n =
       let base  = hsOf n
-          cands = [ base <> "_u" <> T.pack (show k) | k <- [1 :: Int ..] ]
+          cands
+            | n `Set.member` upper =
+                ("v_" <> base) : [ "v_" <> base <> "_u" <> T.pack (show k) | k <- [1 :: Int ..] ]
+            | otherwise = [ base <> "_u" <> T.pack (show k) | k <- [1 :: Int ..] ]
           ok c  = not (c `Set.member` reservedHsNames)
                   && not (c `Set.member` userForms)
                   && not (c `Set.member` taken)
