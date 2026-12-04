@@ -1,0 +1,18 @@
+(def-shell inner [n: int] -> int
+  (pre (>= n 0))
+  (post (>= result 0))
+  (decreases n)
+  (if (<= n 0) 0 (inner (- n 1))))
+
+(def-shell a [n: int] -> int
+  (pre (>= n 0))
+  (post (>= result 0))
+  (decreases n)
+  (let [[x (inner 50)]]
+    (if (<= n 0) x (b (- n 1)))))
+
+(def-shell b [n: int] -> int
+  (pre (>= n 0))
+  (post (>= result 0))
+  (decreases n)
+  (if (<= n 0) 0 (a n)))

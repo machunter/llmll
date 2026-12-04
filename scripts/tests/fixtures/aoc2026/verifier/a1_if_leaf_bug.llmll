@@ -1,0 +1,9 @@
+(def mk [x: int] -> ((int, int), int)
+  (post (= (first (first result)) x))
+  (pair (pair x 0) 1))
+
+(def-shell use [x: int b: bool] -> int
+  (post (= result (+ x 1)))
+  (let [[r (mk x)]]
+    (let [[q (if b (first r) (first r))]]
+      (first q))))

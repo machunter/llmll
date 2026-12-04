@@ -180,7 +180,7 @@ def test_collide_sidecar_is_asserted_under_current_stamp(tmp_path):
     side = _sidecar(tmp_path, "collide.llmll")
     # "8" when written; BYTES-MAKE-ALIAS-1 moved it to "9", DIV-VAR-1 step 5 to "10",
     # DIV-POST-WD-EVIDENCE-1 to "11".
-    assert side["checker_soundness_version"] == "11"
+    assert side["checker_soundness_version"] == "12"
     assert _level(side, "collide") == "asserted"
 
 

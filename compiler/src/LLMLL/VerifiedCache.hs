@@ -444,8 +444,14 @@ reservedCallerObligationsKey = "caller_obligations"
 -- proved (it assumed only @d /= 0@ under "10"), so a fallback can move to
 -- verified or refuted. No "10" sidecar is false; the raise is a policy
 -- choice, so every verdict is rechecked under the new assumption once.
+--
+-- "12" (DESCENT-SCC-1 step 2b, user decision 2026-12-03): a top-level function
+-- used as a value is now a call-graph edge. Under "11" a cycle closed only
+-- through such an edge (g passing f to a higher-order callee, f calling g) was
+-- split into singleton SCCs and discharged as total, and a "11" sidecar can
+-- record that false total verdict, so every one is rechecked.
 checkerSoundnessVersion :: Text
-checkerSoundnessVersion = "11"
+checkerSoundnessVersion = "12"
 
 -- | SAFE-ARG: reserved top-level sidecar key carrying 'checkerSoundnessVersion'.
 reservedCheckerSoundnessKey :: Text

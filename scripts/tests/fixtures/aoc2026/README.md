@@ -8,7 +8,10 @@ commit `30e7541c`) quote the decisive witness inline; these files are the full s
 
 They are frozen witnesses: a row's fix should turn its witness into a test.
 `scripts/tests/test_pbt_callee_pre_1.py` (`PBT-CALLEE-PRE-1`) reads the
-`verifier/g1*` files; no test reads the others yet. Some files fail `check` on purpose (B1, B4, B9, B10, F8).
+`verifier/g1*` files. `scripts/tests/test_aoc_loops_pairs.py` reads the
+`verifier/i3_*` files (`MAP-PUT-NEG-1`) the `verifier/i1_*` files (`DESCENT-SCC-1`), and the `verifier/a1*` and
+`frontend/a2*` files (`PAIR-LET-SORT-1`, `PAIR-NEST-PROJ-1`). No test reads
+the others yet. Some files fail `check` on purpose (B1, B4, B9, B10, F8).
 
 The filename prefix is the report's item ID. The `verifier/i*` files are from the
 report's Day 3 section (I1 to I10). They were run on `main` `c019d1b4` (v0.44.0 plus
@@ -20,12 +23,12 @@ report's Day 3 section (I1 to I10). They were run on `main` `c019d1b4` (v0.44.0 
 | `verifier/a7*` | `NOPOST-BODY-VC-1` | a non-decreasing measure on a no-post shell; `SAFE, nothing proved`, exit 0 |
 | `verifier/g1*` | `PBT-CALLEE-PRE-1` | `llmll test` passes or skips with a callee pre broken, exit 0 |
 | `verifier/f1*` | `ABSTRACTION-CTRL-DEP-1` | a bug unrelated to `string-code-at` reported assumed; `*_split*` is the refuted workaround |
-| `verifier/f2*`, `verifier/a1*` | `VERIFY-NOVERDICT-HEADLINE-1`, `PAIR-LET-SORT-1` | no headline on refutation or crash; unrelated proofs reported `asserted` |
+| `verifier/f2*`, `verifier/a1*` | `VERIFY-NOVERDICT-HEADLINE-1`, `PAIR-LET-SORT-1` | no headline on refutation or crash; unrelated proofs reported `asserted`. Added 2026-12-03: `a1_bug`, `a1_three_level*`, `a1_mixed_components*` (bool and string components), `a1_if_leaf*` (an `if`-valued let over a projected call result), `a1_op.ast.json` (a1 as JSON-AST with `first` as an op node) |
 | `verifier/a6*` | `ALIAS-TUPLE-RET-1` | a refinement alias in a tuple return; `a6_ctrl`, `a6_bare` are the controls |
 | `verifier/g3*` | `PATH-CAP-TERM-1` | 12 let-bound ifs prove, 13 exceed the 4096-path cap |
 | `verifier/f4*` | `FREEVAR-PARAM-1` | `W-FQ-FREEVAR` from a callee post naming `s`; `*_withs*` is the workaround |
 | `verifier/f6*` | `TRUST-GAP-PRE-1` | drift warning on a SAFE run when the caller has no pre |
-| `frontend/a2*` | `PAIR-NEST-PROJ-1`, `FALLBACK-ATTRIB-2` | nested projection in value, bool and argument position |
+| `frontend/a2*` | `PAIR-NEST-PROJ-1`, `FALLBACK-ATTRIB-2` | nested projection in value, bool and argument position. Added 2026-12-03: `a2_nest_bug` (must be refuted). The `a2_e1`/`a2_e1b` probes post `(>= result 0)` over unconstrained ints, which is false: after the fix `h1`-`h3` and `k3` are refuted, not assumed |
 | `frontend/a5*` | `ALIAS-WF-1` | `first`/`second` in an alias predicate translate and verify |
 | `frontend/b1/` | `SAME-FILE-DEF-1`, `CORE-SYNTAX-MSG-1` | same-file `def` call; order-dependent on the sidecar |
 | `frontend/b2*`, `frontend/b3*`, `frontend/b4*` | `POST-CALL-XMOD-1`, `CONTRACT-IF-1`, `AND-NARY-1` | a user function, an `if`, a three-argument `and` in a contract |
@@ -37,8 +40,8 @@ report's Day 3 section (I1 to I10). They were run on `main` `c019d1b4` (v0.44.0 
 | `frontend/f3*`, `frontend/g2*` | `IF-ARG-1`, `DECREASES-IF-GUARD-1`, `FALLBACK-ATTRIB-2` | `if` as an argument; `string-length` guard blamed as `if` or `string-code-at` |
 | `frontend/f8*`, `frontend/g5*` | `CORE-GATE-LAMBDA-SKIP-1`, `PARSE-NEST-MSG-1` | core gate and no-post shells; paren mismatch in a `post` |
 | `frontend/g4/` | `UPPER-BINDER-1` | an uppercase `let` binder passes `check`, fails `build` |
-| `verifier/i1*` | `DESCENT-SCC-1` | a measured shell calling another measured shell outside its cycle; `i1_descent_wrap` is the workaround |
-| `verifier/i3*` | `MAP-PUT-NEG-1`, `POST-SELF-EQ-1` | `-1` as a `map-put` value crashes the solver (`_pos` is the control); a post true for every input crashes it too |
+| `verifier/i1*` | `DESCENT-SCC-1` | a measured shell calling another measured shell outside its cycle; `i1_descent_wrap` is the workaround. Added 2026-12-03: `_bad_inner`, `_outer_bad`, `_mutual_bad`, `_mutual_ok`, `_mutual_outside` (descent must still fail on a real cycle edge, and only there); `_hof_loop`, `_hof_loop_both`, `_hof_ok` (a function passed as a value closes a cycle) |
+| `verifier/i3*` | `MAP-PUT-NEG-1`, `POST-SELF-EQ-1` | `-1` as a `map-put` value crashes the solver (`_pos` is the control); a post true for every input crashes it too. Added 2026-12-03: `_neg_get` (reads `-1` back), `_neg_bug` (a `-2` post, must be refuted) and `i3_neg_args` (`-1` under `-`, `*`, `if` and `pair`; only `pair` crashed) |
 | `verifier/i4*` | `MAP-IF-1` | an `if` whose two branches are map variables falls back; one `map-put` branch proves |
 | `verifier/i5*` | `REC-BOOL-LET-1` | a let-bound `map-has` result gives `W-FQ-FREEVAR` in a recursive shell; `_ctrl` is non-recursive and proves |
 | `verifier/i7*`, `verifier/i8*` | `STRING-RESULT-FRAG-1` | `string-concat` and `int-to-string` bodies fall back with a length post |

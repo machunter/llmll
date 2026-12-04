@@ -1,0 +1,7 @@
+(def fb [t: ((int, bool), int)] -> bool
+  (post (= result (second (first t))))
+  (let [[p (first t)]] (second p)))
+
+(def fs [t: ((string, int), int)] -> int
+  (post (= result (second (first t))))
+  (second (first t)))

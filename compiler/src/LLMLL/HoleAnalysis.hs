@@ -33,6 +33,7 @@ module LLMLL.HoleAnalysis
   , extractCallsScoped -- FN-SHADOW-1: call heads not bound by a parameter or local binder
   , tabulateGenOf      -- BYTES-TABULATE-1: the generator of a bytes-tabulate call
   , tabulateGensScoped -- BYTES-TABULATE-1: the generators a body tabulates over
+  , valueRefsScoped    -- DESCENT-SCC-1 step 2b: names a body uses as values
     -- * v0.10: pointer → function name (shared with ObligationAssembly)
   , enclosingFunc
     -- * v0.11 LT-PPR: non-linear arithmetic predicate (shared with TypeCheck)
@@ -669,23 +670,37 @@ extractCalls (EDo steps)        = concatMap (\(DoStep _ e _) -> extractCalls e) 
 -- BYTES-TABULATE-1: a bytes-tabulate call also yields its generator, unless a
 -- binder in scope shadows the generator's name.
 extractCallsScoped :: [Name] -> Expr -> [Name]
-extractCallsScoped params = map fst . scopedCallEdges params
+extractCallsScoped params body = [ f | (f, k) <- scopedCallEdges params body, k /= EdgeValue ]
 
 -- | BYTES-TABULATE-1: the generators a body passes to bytes-tabulate, scoped
 -- as 'extractCallsScoped' is. Such an edge emits no descent obligation, so
 -- 'ObligationAssembly.descentDischargedFns' never discharges a recursive group
 -- that one of these edges closes.
 tabulateGensScoped :: [Name] -> Expr -> [Name]
-tabulateGensScoped params body = [ g | (g, True) <- scopedCallEdges params body ]
+tabulateGensScoped params body = [ g | (g, EdgeTabGen) <- scopedCallEdges params body ]
 
--- | The scoped call edges of a body, each flagged True when it is a
--- bytes-tabulate generator rather than a call head.
-scopedCallEdges :: [Name] -> Expr -> [(Name, Bool)]
+-- | DESCENT-SCC-1 step 2b: the free names a body uses as VALUES (an 'EVar' not
+-- bound by a parameter or local binder), scoped as 'extractCallsScoped' is.
+-- A top-level function passed as an argument, as in @(apply-fn f n)@, may be
+-- called by the callee, so 'buildCallGraph' keeps it as an edge. Such an edge
+-- emits no descent obligation, so 'ObligationAssembly.descentDischargedFns'
+-- never discharges a recursive group that one of these edges closes.
+valueRefsScoped :: [Name] -> Expr -> [Name]
+valueRefsScoped params body = [ v | (v, EdgeValue) <- scopedCallEdges params body ]
+
+-- | The kind of a scoped edge: a call head, a bytes-tabulate generator, or a
+-- name used as a value.
+data EdgeKind = EdgeCall | EdgeTabGen | EdgeValue
+  deriving (Eq, Show)
+
+-- | The scoped edges of a body, each with its 'EdgeKind'.
+scopedCallEdges :: [Name] -> Expr -> [(Name, EdgeKind)]
 scopedCallEdges params = go (Set.fromList params)
   where
     go bound e = case e of
-      EApp f as      -> [ (f, False) | not (f `Set.member` bound) ]
-                        ++ [ (g, True) | not (f `Set.member` bound)
+      EVar v         -> [ (v, EdgeValue) | not (v `Set.member` bound) ]
+      EApp f as      -> [ (f, EdgeCall) | not (f `Set.member` bound) ]
+                        ++ [ (g, EdgeTabGen) | not (f `Set.member` bound)
                                        , Just g <- [tabulateGenOf f as], not (g `Set.member` bound) ]
                         ++ concatMap (go bound) as
       EOp _ as       -> concatMap (go bound) as
@@ -707,17 +722,26 @@ scopedCallEdges params = go (Set.fromList params)
 
 -- | Build call graph: function name → list of called function names.
 -- FN-SHADOW-1: a call through a parameter or local binder is not an edge.
+-- DESCENT-SCC-1 step 2b: a top-level function of this graph used as a value
+-- (passed to a higher-order callee, stored in a pair) is an edge too, since
+-- whoever receives it may call it. Without it, f calling g and g passing f to
+-- @apply-fn@ split into two singleton SCCs and the cycle was reported total.
 buildCallGraph :: [Statement] -> Map.Map Name [Name]
-buildCallGraph stmts = Map.fromList $ mapMaybe go stmts
+buildCallGraph stmts = Map.fromList [ (n, nub (calls ++ filter (`Set.member` fnNames) vals))
+                                    | (n, calls, vals) <- mapMaybe go stmts ]
   where
-    go (SDefLogic name ps _ _ body)  = Just (name, nub $ extractCallsScoped (map fst ps) body)
-    go (SLetrec name ps _ _ _ body)  = Just (name, nub $ extractCallsScoped (map fst ps) body)
-    -- LT-INV (v0.11)
-    go (SDef      name ps _ _ body)  = Just (name, nub $ extractCallsScoped (map fst ps) body)
-    go (SDefShell name ps _ _ body _ _)  = Just (name, nub $ extractCallsScoped (map fst ps) body)
-    -- v0.12.1
-    go (SDefInvariant name ps _ _ body) = Just (name, nub $ extractCallsScoped (map fst ps) body)
-    go _                            = Nothing
+    fnNames = Set.fromList [ n | Just (n, _, _) <- map go stmts ]
+    edges ps body = (extractCallsScoped (map fst ps) body, valueRefsScoped (map fst ps) body)
+    go st = case st of
+      SDefLogic name ps _ _ body       -> mk name ps body
+      SLetrec name ps _ _ _ body       -> mk name ps body
+      -- LT-INV (v0.11)
+      SDef      name ps _ _ body       -> mk name ps body
+      SDefShell name ps _ _ body _ _   -> mk name ps body
+      -- v0.12.1
+      SDefInvariant name ps _ _ body   -> mk name ps body
+      _                                -> Nothing
+    mk name ps body = let (c, v) = edges ps body in Just (name, c, v)
 
 -- | Build map: function name → list of body holes (only AgentTask/Blocking).
 -- Contract-position holes and ?proof-required holes are excluded.

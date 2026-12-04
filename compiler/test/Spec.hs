@@ -128,12 +128,14 @@ import qualified LLMLL.RuntimePure as RP
 import qualified LLMLL.ProgramGraph as PG
 -- FN-SHADOW-1
 import qualified LLMLL.CallGraph as FSCG
-import LLMLL.HoleAnalysis (extractCallsScoped)
+import LLMLL.HoleAnalysis (extractCallsScoped, valueRefsScoped, buildCallGraph)
 import LLMLL.TrustReport (uncheckedCallPres)
 import qualified LLMLL.TrustReport as BTTR (TrustDependency(..))  -- BYTES-TABULATE-1 step 2
 import LLMLL.FixpointEmit (scopedContractEnv, localBinderNames, sigmaAutoPred)
 import LLMLL.FixpointEmit (addCongruence, congruenceFact, conjoinAll)
 import LLMLL.FixpointEmit (abstractedBuiltins, exactBitBuiltins, BitExact(..), bitExact, bitExactTerm, wdSiteText, wdGoalInContext, bytesCallNames, bytesParamSorts)
+import LLMLL.FixpointEmit (sccMembership)
+import Data.Graph (SCC(..))
 import LLMLL.Checkout (bitCharFuncEntries)
 import LLMLL.AbstractionVerdict (abstractionRepair)
 import LLMLL.AbstractionVerdict (applyTabulateGenVerdict)  -- BYTES-TABULATE-1 step 3
@@ -22626,10 +22628,10 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
       -- FN-SHADOW-1 moved the stamp to "4", LET-CALL-CONT-1 to "5" (LCC-6),
       -- AND-GUARD-PRE-1 to "6", CLAUSE-WELLDEF-1 to "7", FQ-NAME-COLLIDE-1 to
       -- "8" (AGP-9), BYTES-MAKE-ALIAS-1 to "9", DIV-VAR-1 step 5 to "10",
-      -- DIV-POST-WD-EVIDENCE-1 to "11" (pinned by T-V22); FS-13 pins "3"
-      -- as discarded.
-      it "RF-P4 checker_soundness_version is \"11\" (DIV-POST-WD-EVIDENCE-1): a sidecar stamped \"1\" or \"2\" is discarded" $ do
-        checkerSoundnessVersion `shouldBe` "11"
+      -- DIV-POST-WD-EVIDENCE-1 to "11", DESCENT-SCC-1 step 2b to "12" (pinned
+      -- by T-V23); FS-13 pins "3" as discarded.
+      it "RF-P4 checker_soundness_version is \"12\" (DESCENT-SCC-1 step 2b): a sidecar stamped \"1\" or \"2\" is discarded" $ do
+        checkerSoundnessVersion `shouldBe` "12"
         sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "2")]) `shouldBe` True
         sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "1")]) `shouldBe` True
 
@@ -27451,6 +27453,111 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
       erFQText r `shouldSatisfy` T.isInfixOf "then true else false"
       erFQText r `shouldNotSatisfy` T.isInfixOf "(pair2 (pair2_0 x) ((not"
 
+  describe "MAP-PUT-NEG-1: a negative literal application argument is parenthesised" $ do
+    it "MPN-H1 a negative Map_store value is parenthesised" $ do
+      emitPred (FQApp "Map_store" [FQVar "m", FQVar "k", FQLit (-1)]) `shouldBe` "(Map_store m k (-1))"
+      emitPred (FQApp "Map_store" [FQVar "m", FQVar "k", FQLit (-42)]) `shouldBe` "(Map_store m k (-42))"
+    it "MPN-H2 zero and positive literals are emitted unchanged" $ do
+      emitPred (FQApp "Map_store" [FQVar "m", FQVar "k", FQLit 0]) `shouldBe` "(Map_store m k 0)"
+      emitPred (FQApp "Map_store" [FQVar "m", FQVar "k", FQLit 5]) `shouldBe` "(Map_store m k 5)"
+    it "MPN-H3 a negative literal in a nested application argument is parenthesised" $
+      emitPred (FQApp "pair2" [FQLit (-1), FQApp "pair2" [FQVar "x", FQLit (-2)]])
+        `shouldBe` "(pair2 (-1) (pair2 x (-2)))"
+    it "MPN-H4 a negative literal outside an application is unchanged" $
+      emitPred (FQBinPred FQEq (FQVar "r") (FQLit (-1))) `shouldBe` "(r = -1)"
+
+  describe "DESCENT-SCC-1: descent is owed only inside the caller's own SCC" $ do
+    let parseD s = case parseStatements GrammarCoreInversion "<dsc>" (T.pack s) of
+                     Left e -> error (show e); Right ss -> ss
+        emitD s = emitFixpointWith (defaultEmitOptions { emitBodyVCs = True }) "<dsc>.llmll" (parseD s)
+        descentFns r = [ coFunction o | o <- Map.elems (erConstraintTable r), coClause o == "descent" ]
+        inner = "(def-shell inner [n: int] -> int (pre (>= n 0)) (post (>= result 0)) (decreases n) (if (<= n 0) 0 (inner (- n 1))))\n"
+    it "DSC-H1 sccMembership maps each cyclic function to its own SCC only" $ do
+      let m = sccMembership [CyclicSCC ["inner"], CyclicSCC ["outer"], CyclicSCC ["a", "b"], AcyclicSCC "leaf"]
+      Map.lookup "inner" m `shouldBe` Just (Set.fromList ["inner"])
+      Map.lookup "outer" m `shouldBe` Just (Set.fromList ["outer"])
+      Map.lookup "a" m `shouldBe` Just (Set.fromList ["a", "b"])
+      Map.lookup "b" m `shouldBe` Just (Set.fromList ["a", "b"])
+      Map.lookup "leaf" m `shouldBe` Nothing
+    it "DSC-H2 a call to a measured function in another cycle emits no descent constraint" $ do
+      r <- emitD (inner ++ "(def-shell outer [m: int] -> int (pre (>= m 0)) (post (>= result 0)) (decreases m) (let [[x (inner 100)]] (if (<= m 0) x (outer (- m 1)))))")
+      -- one for inner's self-call, one for outer's self-call; none for outer -> inner
+      length (filter (== "inner") (descentFns r)) `shouldBe` 1
+      length (filter (== "outer") (descentFns r)) `shouldBe` 1
+    it "DSC-H3 both edges of a mutual cycle keep their descent constraints" $ do
+      r <- emitD "(def-shell a [n: int] -> int (pre (>= n 0)) (post (>= result 0)) (decreases n) (if (<= n 0) 0 (b (- n 1))))\n(def-shell b [n: int] -> int (pre (>= n 0)) (post (>= result 0)) (decreases n) (if (<= n 0) 0 (a (- n 1))))"
+      length (filter (== "a") (descentFns r)) `shouldBe` 1
+      length (filter (== "b") (descentFns r)) `shouldBe` 1
+    it "DSC-H4 a measured function that is not recursive still warns W-DECREASES-UNUSED" $ do
+      r <- emitD (inner ++ "(def-shell top [m: int] -> int (pre (>= m 0)) (post (>= result 0)) (decreases m) (inner m))")
+      any (T.isInfixOf "W-DECREASES-UNUSED: 'top'" . diagMessage) (erDiagnostics r) `shouldBe` True
+      descentFns r `shouldBe` ["inner"]
+
+  describe "DESCENT-SCC-1 step 2b: a function used as a value is a call-graph edge" $ do
+    let parseV s = case parseStatements GrammarCoreInversion "<dsv>" (T.pack s) of
+                     Left e -> error (show e); Right ss -> ss
+        emitV s = emitFixpointWith (defaultEmitOptions { emitBodyVCs = True }) "<dsv>.llmll" (parseV s)
+        descentFns r = [ coFunction o | o <- Map.elems (erConstraintTable r), coClause o == "descent" ]
+        applyFn = "(def-shell apply-fn [h: (fn [int] -> int) x: int] -> int (pre (>= x 0)) (post (>= result 0)) (let [[r (h x)]] 0))\n"
+        fDirect = "(def-shell f [n: int] -> int (pre (>= n 0)) (post (>= result 0)) (decreases n) (if (<= n 0) 0 (let [[y (g n)]] (f (- n 1)))))\n"
+        fViaApply = "(def-shell f [n: int] -> int (pre (>= n 0)) (post (>= result 0)) (decreases n) (if (<= n 0) 0 (let [[y (apply-fn g n)]] (f (- n 1)))))\n"
+        gViaApply = "(def-shell g [n: int] -> int (pre (>= n 0)) (post (>= result 0)) (decreases n) (if (<= n 0) 0 (let [[z (apply-fn f n)]] (g (- n 1)))))"
+    it "DSV-H1 valueRefsScoped reads a free name used as a value, not a bound one or a call head" $ do
+      valueRefsScoped ["n"] (EApp "apply-fn" [EVar "f", EVar "n"]) `shouldBe` ["f"]
+      valueRefsScoped ["f"] (EApp "apply-fn" [EVar "f"]) `shouldBe` []
+      valueRefsScoped [] (ELambda [("f", TInt)] (EVar "f")) `shouldBe` []
+      valueRefsScoped [] (EApp "g" [ELit (LitInt 1)]) `shouldBe` []
+    it "DSV-H2 extractCallsScoped still lists call heads only (trust-report callee rows unchanged)" $
+      extractCallsScoped ["n"] (EApp "apply-fn" [EVar "f", EVar "n"]) `shouldBe` ["apply-fn"]
+    it "DSV-H3 buildCallGraph keeps a value edge to a top-level function and drops one to a non-function" $ do
+      let cg = buildCallGraph (parseV (applyFn ++ fDirect ++ gViaApply))
+      Map.lookup "g" cg `shouldSatisfy` maybe False (elem "f")
+      Map.lookup "f" cg `shouldSatisfy` maybe False (elem "g")
+      Map.lookup "apply-fn" cg `shouldBe` Just []
+      -- a free name that is no function of this program is no edge
+      Map.lookup "z" (buildCallGraph (parseV "(def-shell z [n: int] -> int (pre (>= n 0)) (post (>= result 0)) (let [[q zz]] n))"))
+        `shouldBe` Just []
+    it "DSV-H4 the direct edge of a cycle closed through a value now owes descent" $ do
+      r <- emitV (applyFn ++ fDirect ++ gViaApply)
+      -- f's self-call, f's call to g (inside the SCC now), g's self-call
+      length (filter (== "f") (descentFns r)) `shouldBe` 2
+      length (filter (== "g") (descentFns r)) `shouldBe` 1
+    it "DSV-H5 an SCC closed through a value edge is never descent-discharged" $ do
+      let ss = parseV (applyFn ++ fViaApply ++ gViaApply)
+      recursiveSCCs ss `shouldSatisfy` any (\c -> Set.fromList c == Set.fromList ["f", "g"])
+      descentDischargedFns ss ["f", "g"] (Set.fromList ["f", "g", "apply-fn"]) True `shouldBe` Set.empty
+    it "DSV-H6 a measured self-recursive function passing an unrelated function still discharges" $ do
+      let ss = parseV ("(def-shell k [n: int] -> int (pre (>= n 0)) (post (>= result 0)) n)\n" ++ applyFn
+                       ++ "(def-shell f [n: int] -> int (pre (>= n 0)) (post (>= result 0)) (decreases n) (if (<= n 0) 0 (let [[y (apply-fn k n)]] (f (- n 1)))))")
+      descentDischargedFns ss ["f"] (Set.fromList ["f", "k", "apply-fn"]) True `shouldBe` Set.fromList ["f"]
+
+  describe "PAIR-LET-SORT-1 / PAIR-NEST-PROJ-1: let-bound and nested pair projections" $ do
+    let parseP s = case parseStatements GrammarCoreInversion "<pnp>" (T.pack s) of
+                     Left e -> error (show e); Right ss -> ss
+        emitP s = emitFixpointWith (defaultEmitOptions { emitBodyVCs = True }) "<pnp>.llmll" (parseP s)
+    it "PNP-H1 a nested projection body is body-faithful and composes the selectors" $ do
+      r <- emitP "(def g [t: ((int, int), int)] -> int (post (= result (first (first t)))) (first (first t)))"
+      erBodyFaithfulFns r `shouldSatisfy` elem "g"
+      erBodyFallback r `shouldBe` []
+      erFQText r `shouldSatisfy` T.isInfixOf "(pair2_0 (pair2_0 t))"
+    it "PNP-H2 a projection of a non-pair component is still refused" $ do
+      r <- emitP "(def g [t: (int, int)] -> int (post (>= result 0)) (first (first t)))"
+      erBodyFaithfulFns r `shouldNotSatisfy` elem "g"
+      erBodyFallback r `shouldBe` ["g"]
+    it "PLS-H1 a let binder bound to a pair-valued projection is sorted Pair2" $ do
+      r <- emitP "(def c1 [t: ((int, int), int)] -> int (post (= result (first (first t)))) (let [[p (first t)]] (first p)))"
+      erBodyFaithfulFns r `shouldSatisfy` elem "c1"
+      erFQText r `shouldSatisfy` T.isInfixOf "_bv_p_0 : { v : (Pair2 int int) | v = (pair2_0 t) }"
+      erFQText r `shouldNotSatisfy` T.isInfixOf "{ v : int | v = (pair2_0 t) }"
+    it "PLS-H2 a let binder bound to a bool component is sorted bool" $ do
+      r <- emitP "(def fb [t: ((int, bool), int)] -> bool (post (= result (second (first t)))) (let [[p (first t)]] (let [[c (second p)]] c)))"
+      erBodyFaithfulFns r `shouldSatisfy` elem "fb"
+      erFQText r `shouldSatisfy` T.isInfixOf "{ v : bool | v = (pair2_1 _bv_p_"
+    it "PLS-H3 a let binder whose RHS is not a projection keeps its old sort" $ do
+      a <- emitP "(def f [x: int] -> int (post (= result (+ x 1))) (let [[y (+ x 1)]] y))"
+      erFQText a `shouldSatisfy` T.isInfixOf "_bv_y_0 : { v : int | v = (x + 1) }"
+      erBodyFaithfulFns a `shouldSatisfy` elem "f"
+
   describe "MINMAX-GUARD-1: min, max and abs in an if guard" $ do
     let parsedM src = case parseStatements GrammarCoreInversion "<mmg>" (T.unlines src) of
           Left err -> error ("MINMAX-GUARD-1 test source failed to parse: " ++ show err)
@@ -27701,7 +27808,8 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
       callPreLhs (erFQText r) `shouldBe` ["  lhs { v : int | true }"]
     -- CLAUSE-WELLDEF-1 moved the stamp past "6" (CW-S1 pins "6" as discarded);
     -- FQ-NAME-COLLIDE-1 moved it past "7", BYTES-MAKE-ALIAS-1 past "8", DIV-VAR-1
-    -- step 5 past "9", DIV-POST-WD-EVIDENCE-1 past "10" (T-V22 pins "11").
+    -- step 5 past "9", DIV-POST-WD-EVIDENCE-1 past "10", DESCENT-SCC-1 step 2b
+    -- past "11" (T-V23 pins "12").
     it "AGP-9 a sidecar stamped \"5\" or \"7\" is discarded" $ do
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "5")]) `shouldBe` True
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "7")]) `shouldBe` True
@@ -28231,7 +28339,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
 
     it "A4 the writer emits the epoch member" $ do
       let js = BLC.unpack (encode liveComposedVersions)
-      js `shouldSatisfy` isInfixOf "\"checker_soundness_version\":\"11\""
+      js `shouldSatisfy` isInfixOf "\"checker_soundness_version\":\"12\""
 
     it "A5 proof_artifact_version is 0.4.0 (BYTES-TABULATE-1)" $
       proofArtifactVersion `shouldBe` "0.4.0"
@@ -30124,10 +30232,12 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "8")]) `shouldBe` True
     it "T-V21 a sidecar stamped \"9\" (v0.40.1 to v0.43.0) is discarded (DIV-VAR-1 step 5)" $
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "9")]) `shouldBe` True
-    it "T-V22 checker_soundness_version is \"11\" (DIV-POST-WD-EVIDENCE-1): a sidecar stamped \"10\" (v0.43.1) is discarded" $ do
-      checkerSoundnessVersion `shouldBe` "11"
+    it "T-V22 a sidecar stamped \"10\" (v0.43.1) is discarded (DIV-POST-WD-EVIDENCE-1)" $
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "10")]) `shouldBe` True
-      sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "11")]) `shouldBe` False
+    it "T-V23 checker_soundness_version is \"12\" (DESCENT-SCC-1 step 2b): a sidecar stamped \"11\" (v0.44.0) is discarded" $ do
+      checkerSoundnessVersion `shouldBe` "12"
+      sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "11")]) `shouldBe` True
+      sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "12")]) `shouldBe` False
 
   -- -----------------------------------------------------------------------
   -- BYTE-IO step 3, S6 (BYTES-READ-1): the sixth Response arm, RBytes. It sits

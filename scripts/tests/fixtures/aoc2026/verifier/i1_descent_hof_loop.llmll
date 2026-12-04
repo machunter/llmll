@@ -1,0 +1,16 @@
+(def-shell apply-fn [h: (fn [int] -> int) x: int] -> int
+  (pre (>= x 0))
+  (post (>= result 0))
+  (let [[r (h x)]] 0))
+
+(def-shell f [n: int] -> int
+  (pre (>= n 0))
+  (post (>= result 0))
+  (decreases n)
+  (if (<= n 0) 0 (let [[y (g n)]] (f (- n 1)))))
+
+(def-shell g [n: int] -> int
+  (pre (>= n 0))
+  (post (>= result 0))
+  (decreases n)
+  (if (<= n 0) 0 (let [[z (apply-fn f n)]] (g (- n 1)))))
