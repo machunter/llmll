@@ -688,7 +688,8 @@ jobs:
       # (RBL) keeps a let over a split map component in scope at a recursive
       # call (ec36e98d: W-FQ-FREEVAR); DECREASES-MSG-1 (DM) and PBT-FUEL-MSG-1
       # (FM) say which termination half failed and name the evaluator's
-      # nesting limit. Needs fixpoint on PATH. Same skip and count guards.
+      # nesting limit; a property some of whose samples reach that limit is
+      # skipped, not passed (ec36e98d passes fm_mixed). Needs fixpoint on PATH. Same skip and count guards.
       - name: Run AoC batch-2 witness cells (pytest, needs the solver)
         run: |
           set -euo pipefail
@@ -698,8 +699,8 @@ jobs:
           if grep -q SKIPPED "$RUNNER_TEMP/aoc-batch2.log"; then
             echo "an AoC batch-2 cell skipped; LLMLL_BIN must be set here"; exit 1
           fi
-          grep -q ' 13 passed' "$RUNNER_TEMP/aoc-batch2.log" \
-            || { echo "AoC batch 2: expected 13 passed cells"; exit 1; }
+          grep -q ' 14 passed' "$RUNNER_TEMP/aoc-batch2.log" \
+            || { echo "AoC batch 2: expected 14 passed cells"; exit 1; }
 
       # BYTE-IO step 3 (BYTES-UNSIZED-1, BYTES-READ-1, BYTES-WRITE-1): built
       # programs check each pure bytes operation against a Python reference

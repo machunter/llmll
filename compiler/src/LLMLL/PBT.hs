@@ -384,6 +384,7 @@ runPropertyWith mSeed ctors ffi funcEnv aliasEnv prop = do
      ((env0, g, f) : _) -> pure (blameRun env0 g f)
      [] -> do
       let results = [ case o of { OBool v -> Just v; _ -> Nothing } | o <- outs ]
+          nFuel   = length [ () | OOutOfFuel <- outs ]
       case sequence results of
         -- All evaluations returned concrete booleans
         Just bools ->
@@ -403,6 +404,18 @@ runPropertyWith mSeed ctors ffi funcEnv aliasEnv prop = do
                 -- batch, shrunk, instead of QuickCheck's text of an index.
                 PBTFailed | (env:_) <- [ e | e <- samples, evalEnv e == Just False ] ->
                   pure (failRun env) { pbtSamplesRun = qcSamples r }
+                -- ADV-2 (PBT-FUEL-PASS-1): a sample that reached the nesting
+                -- limit was discarded, and a false property can pass on the
+                -- rest (the samples large enough to break it are exactly the
+                -- deep ones). Fail closed: a skip that names the limit, no
+                -- `tested` evidence.
+                PBTPassed | nFuel > 0 ->
+                  pure $ PBTRun desc PBTSkipped (qcSamples r)
+                    (Just (T.pack (show nFuel) <> " of " <> T.pack (show nSamples)
+                           <> " samples reached the evaluator's limit of "
+                           <> T.pack (show maxFuel)
+                           <> " nested calls and were not checked; the property is not reported as passed (test on smaller inputs)"))
+                    (Just seed)
                 _ ->
                   -- PBT-EVAL-PARITY-1: a skip names what stopped the reduction.
                   let cx = case (qcStatus r, unreducedReason ctors ffi funcEnv (map fst bindings) body) of

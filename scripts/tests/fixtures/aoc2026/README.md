@@ -54,4 +54,4 @@ report's Day 3 section (I1 to I10). They were run on `main` `c019d1b4` (v0.44.0 
 | `verifier/bpl_*` | `BUILTIN-PRE-LET-1` | Day 4 I18: a let-bound `bytes-length` and a builtin's call-site pre; `bpl_get*` are controls; `bpl_vparam` names a parameter `v` |
 | `verifier/rbl_*` | `REC-BOOL-LET-1` | a bug twin and a non-decreasing twin of `i5_rec_bool_let` |
 | `verifier/dm_*` | `DECREASES-MSG-1` | Day 4 I13: a measure that can be negative under the pre, and one that does not decrease |
-| `pbt/fm_*` | `PBT-FUEL-MSG-1` | Day 4 I19: a property 300 calls deep (skipped, names the limit) and a 50-deep control |
+| `pbt/fm_*` | `PBT-FUEL-MSG-1` | Day 4 I19: a property 300 calls deep (skipped, names the limit), `fm_mixed` (false only on samples that reach the limit; passed on `ec36e98d`, skipped after) and a 50-deep control |

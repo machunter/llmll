@@ -1,0 +1,8 @@
+(def-shell count-down [n: int] -> int
+  (pre (>= n 0))
+  (post (>= result 0))
+  (decreases n)
+  (if (<= n 0) 0 (+ 1 (count-down (- n 1)))))
+
+(check "false whenever it exhausts fuel" :subject count-down
+  (for-all [k: int] (=> (>= k 0) (< (count-down (* k 10)) 300))))

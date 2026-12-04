@@ -158,3 +158,14 @@ def test_fm2_shallow_control_passes(tmp_path):
     # ec36e98d: passed (unchanged)
     p = _run(tmp_path, "pbt/fm_shallow.llmll", "test")
     assert p.returncode == 0 and "Skipped: 0" in _out(p), _out(p)
+
+
+def test_fm3_partial_fuel_exhaustion_is_not_a_pass(tmp_path):
+    # ec36e98d: "Passed: 1" and `tested` evidence for a property that is false
+    # for every k >= 30 (the samples deep enough to break it ran out of fuel).
+    p = _run(tmp_path, "pbt/fm_mixed.llmll", "test")
+    out = _out(p)
+    assert "Passed:  0" in out and "Skipped: 1" in out, out
+    assert "reached the evaluator's limit of 256 nested calls and were not checked" in out, out
+    for side in tmp_path.rglob("*.verified.json"):
+        assert '"tested"' not in side.read_text(), side.read_text()
