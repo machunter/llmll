@@ -7596,7 +7596,10 @@ envMeasureTerms bmap c =
       reached = reach Set.empty start
   in nub [ a | n <- Set.toList reached, b <- Map.findWithDefault [] n byName
              , a <- collectApps (reftPred (bindReft b))
-             , reftVar (bindReft b) `notElem` predVars a ]
+             , reftVar (bindReft b) `notElem` predVars a
+             -- ADV-1: nor a term naming the constraint's own value variables;
+             -- a parameter called `v` would be read as the lhs value there.
+             , all (`notElem` predVars a) [reftVar (conLhs c), reftVar (conRhs c)] ]
 
 injectRangeFactsLabeledWith :: [FQPred] -> Set.Set Text -> FQConstraint -> (FQConstraint, [Text])
 injectRangeFactsLabeledWith extra bytesArrs c =

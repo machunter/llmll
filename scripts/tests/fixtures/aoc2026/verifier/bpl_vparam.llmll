@@ -1,0 +1,4 @@
+(def-shell f [v: string] -> bytes
+  (pre true)
+  (post (>= (bytes-length result) 0))
+  (let [[n (string-length v)]] (let [[k (+ n 1)]] (bytes-make k 0))))

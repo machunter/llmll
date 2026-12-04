@@ -51,7 +51,7 @@ report's Day 3 section (I1 to I10). They were run on `main` `c019d1b4` (v0.44.0 
 | `verifier/i9*` | `PBT-CALLEE-PRE-1` | `and` in `llmll test`: skipped on v0.43.1, passes on `main` after the fix |
 | `verifier/i10*` | `TABULATE-MAP-ARG-1` | `bytes-tabulate` with a map extra argument falls back; the generator's pre is unchecked |
 | `verifier/pll_*` | `PAIR-LET-LIT-1` | a let of a pair literal or a pair variable, then projected; crashed the solver on `ec36e98d`; `_bug` twins are refuted |
-| `verifier/bpl_*` | `BUILTIN-PRE-LET-1` | Day 4 I18: a let-bound `bytes-length` and a builtin's call-site pre; `bpl_get*` are controls |
+| `verifier/bpl_*` | `BUILTIN-PRE-LET-1` | Day 4 I18: a let-bound `bytes-length` and a builtin's call-site pre; `bpl_get*` are controls; `bpl_vparam` names a parameter `v` |
 | `verifier/rbl_*` | `REC-BOOL-LET-1` | a bug twin and a non-decreasing twin of `i5_rec_bool_let` |
 | `verifier/dm_*` | `DECREASES-MSG-1` | Day 4 I13: a measure that can be negative under the pre, and one that does not decrease |
 | `pbt/fm_*` | `PBT-FUEL-MSG-1` | Day 4 I19: a property 300 calls deep (skipped, names the limit) and a 50-deep control |

@@ -95,6 +95,12 @@ def test_bpl3_guarded_read_control(tmp_path):
     _assert_callpre_refuted(_verify(tmp_path, "verifier/bpl_get_bug.llmll"), "bytes-get")
 
 
+
+def test_bpl4_parameter_named_v_is_not_captured(tmp_path):
+    # 566c5962 (step 2 alone): the solver crashed on a sort error, because the
+    # injected strLen v was read as the lhs value variable. ec36e98d: SAFE.
+    _assert_clean_safe(_verify(tmp_path, "verifier/bpl_vparam.llmll"), "bpl_vparam.llmll")
+
 # --- REC-BOOL-LET-1 ----------------------------------------------------------
 
 def _descent_errors(p: subprocess.CompletedProcess) -> list[str]:
