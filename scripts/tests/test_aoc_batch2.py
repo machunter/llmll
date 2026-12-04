@@ -68,3 +68,28 @@ def test_pll2_let_of_a_pair_variable_then_projected(tmp_path):
     # ec36e98d: solver crash, exit 1
     _assert_clean_safe(_verify(tmp_path, "verifier/pll_var.llmll"), "pll_var.llmll")
     _assert_refuted(_verify(tmp_path, "verifier/pll_var_bug.llmll"), "g")
+
+
+# --- BUILTIN-PRE-LET-1 -------------------------------------------------------
+
+def _assert_callpre_refuted(p: subprocess.CompletedProcess, builtin: str) -> None:
+    out = _out(p)
+    assert p.returncode == 1, out
+    assert f"call-site precondition of '{builtin}' not satisfied" in out, out
+
+
+def test_bpl1_let_bound_length_reaches_a_builtin_pre(tmp_path):
+    # ec36e98d: "call-site precondition of 'bytes-make' not satisfied", exit 1
+    _assert_clean_safe(_verify(tmp_path, "verifier/bpl_make.llmll"), "bpl_make.llmll")
+    _assert_callpre_refuted(_verify(tmp_path, "verifier/bpl_make_bug.llmll"), "bytes-make")
+
+
+def test_bpl2_through_a_chain_of_lets(tmp_path):
+    # ec36e98d: refuted the same way; the fact is two binders away
+    _assert_clean_safe(_verify(tmp_path, "verifier/bpl_chain.llmll"), "bpl_chain.llmll")
+
+
+def test_bpl3_guarded_read_control(tmp_path):
+    # ec36e98d: SAFE and refuted (unchanged)
+    _assert_clean_safe(_verify(tmp_path, "verifier/bpl_get.llmll"), "bpl_get.llmll")
+    _assert_callpre_refuted(_verify(tmp_path, "verifier/bpl_get_bug.llmll"), "bytes-get")

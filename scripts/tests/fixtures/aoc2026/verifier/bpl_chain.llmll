@@ -1,0 +1,5 @@
+(def-shell grow [b: bytes] -> bytes
+  (pre true)
+  (post (>= (bytes-length result) 2))
+  (let [[n (bytes-length b)]]
+    (let [[m (+ n 2)]] (bytes-make m 7))))

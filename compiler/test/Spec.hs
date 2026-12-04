@@ -32,7 +32,7 @@ import LLMLL.ObligationAssembly
 import LLMLL.ObligationMining (mineObligations, formatObligations, formatObligationsJson, ObligationSuggestion(..), SuggestionStrength(..), isQfLia, isSigmaAuto, clauseStrength, generateCandidates, CandidateExpr(..))
 import LLMLL.DiagnosticFQ (ConstraintOrigin(..), FQVerifyResult(..), parseFQResult, parseFQResultJSON, parseFQOutcome, fqPathFor, runDirFor, fqResultToReport, fqResultToReportWD, WdReportCtx(..), WdFailKind(..), emptyWdReportCtx, isWdClause, runFQSolver, resourceStopText, resourceStopValue, parseFQNumCstr, decideSolved, solveFQText)
 import LLMLL.SolverGuard (SolverLimits(..), defaultSolverLimits, setSolverLimits, renderLimits, parseLimits, StopKind(..), ResourceStop(..), runSolverGuarded, sumGroupRssKb, QualSyntax(..), decideQualSyntax)
-import LLMLL.FixpointEmit (bodyToPredFrom, BodyVC(..), LetBinding(..), SortEnv, flattenBodyVC, countPathsBounded, EmitResult(..), FallbackCause(..), renderFallbackCause, emitFixpoint, emitFixpointWith, emitFixpointWithCache, EmitOptions(..), defaultEmitOptions, exprToPred, strlitConst, strlitLen, ContractEnv, buildContractEnv, applySubst, isConstructorDependent, collectCallPreObligations, buildAliasMap, isIntLike, bodyHasOverflowArith, augmentContractPost, desugarCtorValues, buildCtorTagMap, pathBranchSides, collectBranchBinders, bodyToPredFromR, cacheAwareContractEnv, renderCallSite, BuiltinAxiom(..), payloadRefinement, payloadArms, admissibleDatatype, sortableComponent, resultReturnUnsafe, typeToSortA, typeToSort, typeSorts, fieldSort, buildCtorSums, sealedAxiomBuiltins, buildSortEnv, contractSigGuardsBlock, contractArrGuardsBlock, contractMentionsArrOp, exprMentionsArrOp, hasHole, refusedConstructs, buildKeyEnv, injectRangeFactsLabeled, pairParamSorts, bodyRefusalLabels, aNormalizeBody, exprToPredWD, WDObl(..), PartialOp(..), partialPre, bytesSetSpec, mapRetChain, MapRetTree(..), MapRetStep(..), selfEqReft, arrayTheorySyms, abstractedBuiltins, exactSealedBuiltins, flattenBodyVCTagged, collectLenDefs)
+import LLMLL.FixpointEmit (bodyToPredFrom, BodyVC(..), LetBinding(..), SortEnv, flattenBodyVC, countPathsBounded, EmitResult(..), FallbackCause(..), renderFallbackCause, emitFixpoint, emitFixpointWith, emitFixpointWithCache, EmitOptions(..), defaultEmitOptions, exprToPred, strlitConst, strlitLen, ContractEnv, buildContractEnv, applySubst, isConstructorDependent, collectCallPreObligations, buildAliasMap, isIntLike, bodyHasOverflowArith, augmentContractPost, desugarCtorValues, buildCtorTagMap, pathBranchSides, collectBranchBinders, bodyToPredFromR, cacheAwareContractEnv, renderCallSite, BuiltinAxiom(..), payloadRefinement, payloadArms, admissibleDatatype, sortableComponent, resultReturnUnsafe, typeToSortA, typeToSort, typeSorts, fieldSort, buildCtorSums, sealedAxiomBuiltins, buildSortEnv, contractSigGuardsBlock, contractArrGuardsBlock, contractMentionsArrOp, exprMentionsArrOp, hasHole, refusedConstructs, buildKeyEnv, injectRangeFactsLabeled, envMeasureTerms, pairParamSorts, bodyRefusalLabels, aNormalizeBody, exprToPredWD, WDObl(..), PartialOp(..), partialPre, bytesSetSpec, mapRetChain, MapRetTree(..), MapRetStep(..), selfEqReft, arrayTheorySyms, abstractedBuiltins, exactSealedBuiltins, flattenBodyVCTagged, collectLenDefs)
 import LLMLL.FixpointIR (FQPred(..), FQBinOp(..), FQSort(..), FQDataDecl(..), emitPred, emitDisclosure, emitFQFile, FQFile(..), FQQualifier(..), emptyFQFile, qualifiersToBraces, FQConstant(..), fqCtorSym, emitSort, FQConstraint(..), FQReft(..), FQBind(..), fqNameCollisions, fqFreeSymbols)
 import LLMLL.Feasibility (feasibilityOf, FeasVerdict(..), renderWitness, fqPredToSMT, minimizeWitness, buildQuery, Query(..), scriptOf, scriptOfOpt)
 import LLMLL.RefineReuse (ReuseSuggestion(..), reuseRetrieval, signatureCompatible, canonicalContractKey, buildSubsumptionFQ)
@@ -27530,6 +27530,26 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
       let ss = parseV ("(def-shell k [n: int] -> int (pre (>= n 0)) (post (>= result 0)) n)\n" ++ applyFn
                        ++ "(def-shell f [n: int] -> int (pre (>= n 0)) (post (>= result 0)) (decreases n) (if (<= n 0) 0 (let [[y (apply-fn k n)]] (f (- n 1)))))")
       descentDischargedFns ss ["f"] (Set.fromList ["f", "k", "apply-fn"]) True `shouldBe` Set.fromList ["f"]
+
+  describe "BUILTIN-PRE-LET-1: a measure term behind a let reaches a builtin call-site pre" $ do
+    let parseB s = case parseStatements GrammarCoreInversion "<bpl>" (T.pack s) of
+                     Left e -> error (show e); Right ss -> ss
+        emitB s = emitFixpointWith (defaultEmitOptions { emitBodyVCs = True }) "<bpl>.llmll" (parseB s)
+        bnd i n p = FQBind i n (FQReft "v" FQInt p)
+        con env rhs = FQConstraint 0 env (FQReft "v" FQInt FQTrue) (FQReft "v" FQInt rhs) ["f"]
+        lenB = FQApp "bytesLen" [FQVar "b"]
+    it "BPL-H1 the call-pre of a let-bound length gets bytesLen(b) >= 0" $ do
+      r <- emitB "(def-shell mk [b: bytes] -> bytes (pre true) (post (>= (bytes-length result) 0)) (let [[n (bytes-length b)]] (bytes-make n 0)))"
+      erFQText r `shouldSatisfy` T.isInfixOf "lhs { v : int | (bytesLen b) >= 0 }\n  rhs { v : int | _bv_n_0 >= 0"
+    it "BPL-H2 envMeasureTerms reads binders the constraint names, transitively" $ do
+      let bm = Map.fromList [ (1, bnd 1 "n" (FQBinPred FQEq (FQVar "v") lenB))
+                            , (2, bnd 2 "m" (FQBinPred FQEq (FQVar "v") (FQBinArith FQAdd (FQVar "n") (FQLit 2)))) ]
+      envMeasureTerms bm (con [1, 2] (FQBinPred FQGe (FQVar "m") (FQLit 0))) `shouldBe` [lenB]
+    it "BPL-H3 envMeasureTerms skips an unread binder and a term over the binder's own value variable" $ do
+      let bm = Map.fromList [ (1, bnd 1 "n" (FQBinPred FQEq (FQVar "v") lenB))
+                            , (2, bnd 2 "q" (FQBinPred FQEq (FQApp "bytesLen" [FQVar "v"]) (FQLit 3))) ]
+      envMeasureTerms bm (con [1, 2] (FQBinPred FQGe (FQVar "x") (FQLit 0))) `shouldBe` []
+      envMeasureTerms bm (con [1, 2] (FQBinPred FQGe (FQVar "q") (FQLit 0))) `shouldBe` []
 
   describe "PAIR-LET-SORT-1 / PAIR-NEST-PROJ-1: let-bound and nested pair projections" $ do
     let parseP s = case parseStatements GrammarCoreInversion "<pnp>" (T.pack s) of

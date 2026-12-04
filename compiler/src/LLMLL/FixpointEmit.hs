@@ -54,6 +54,7 @@ module LLMLL.FixpointEmit
   , exactBitBuiltins              -- BITWISE-1: the names with an exact reflection
   , BitExact(..), bitExact, bitExactTerm  -- BITWISE-1: the exact-form recognizer (unit tests)
   , injectRangeFactsLabeled       -- TRUST-AXIOM family C: facts plus the families they belong to
+  , envMeasureTerms               -- BUILTIN-PRE-LET-1: measure terms of the env binders a constraint reads
   , arrayTheorySyms               -- FQ-FREEVAR-GUARD-1: the solver's interpreted symbols
   , selfEqReft                    -- FQ-NAME-COLLIDE-1: { v : s | v = t } without capture
   , hasHole                       -- FALLBACK-CENSUS-1: shared hole walker (defined in Syntax)
@@ -1060,6 +1061,8 @@ emitFixpointWithCache opts0 srcFile cache retTypes stmts = do
   tableRef  <- newIORef (Map.empty :: ConstraintTable)
   skippedRef<- newIORef ([] :: [Text])
   bindsRef  <- newIORef ([] :: [FQBind])
+  -- BUILTIN-PRE-LET-1: the same binders keyed by id, for 'envMeasureTerms'.
+  bindMapRef <- newIORef (Map.empty :: Map.Map FQBindId FQBind)
   constsRef <- newIORef ([] :: [FQConstraint])
   qualsRef  <- newIORef builtinQualifiers
   dataRef   <- newIORef ([] :: [FQDataDecl])
@@ -1089,7 +1092,9 @@ emitFixpointWithCache opts0 srcFile cache retTypes stmts = do
         modifyIORef' bindRef (+1)
         return n
 
-  let addBind b   = modifyIORef' bindsRef (++ [b])
+  let addBind b   = do
+        modifyIORef' bindsRef (++ [b])
+        modifyIORef' bindMapRef (Map.insert (bindId b) b)
   -- NIW (v0.12): inject ground measure range facts (m t >= 0) per occurring
   -- measure-term at the single point all constraints flow through. No-op when a
   -- constraint contains no FQApp, so measure-free .fq output is byte-identical.
@@ -1109,7 +1114,12 @@ emitFixpointWithCache opts0 srcFile cache retTypes stmts = do
         -- constraint. An untagged or unregistered constraint gets the empty set.
         bam <- readIORef bytesArrsRef
         let bytesArrs = Map.findWithDefault Set.empty (fnTagOf c) bam
-        let (c', labels) = injectRangeFactsLabeled bytesArrs c
+        -- BUILTIN-PRE-LET-1: a measure term that sits in an env binder the
+        -- constraint reads (`n = bytesLen b` behind a goal `n >= 0`) gets its
+        -- ground fact too, exactly as if the goal named it.
+        bmap <- readIORef bindMapRef
+        let extra = envMeasureTerms bmap c
+            (c', labels) = injectRangeFactsLabeledWith extra bytesArrs c
             cFinal = injectStrLitLen (injectStrLitDistinct c')
         unless (null labels) $
           modifyIORef' groundFactsRef (++ [(fnTagOf c, labels)])
@@ -7559,8 +7569,34 @@ injectRangeFacts :: Set.Set Text -> FQConstraint -> FQConstraint
 injectRangeFacts bytesArrs = fst . injectRangeFactsLabeled bytesArrs
 
 injectRangeFactsLabeled :: Set.Set Text -> FQConstraint -> (FQConstraint, [Text])
-injectRangeFactsLabeled bytesArrs c =
-  let apps    = nub (collectApps (reftPred (conLhs c)) ++ collectApps (reftPred (conRhs c)))
+injectRangeFactsLabeled = injectRangeFactsLabeledWith []
+
+-- | BUILTIN-PRE-LET-1: the measure terms in the refinements of the env
+-- binders a constraint reads, closed over the binders those refinements read.
+-- A term that names its binder's own value variable is skipped: it would
+-- name the constraint's value variable instead. The facts these terms get are
+-- the ground instances 'injectRangeFactsLabeled' already assumes (TRUST-AXIOM
+-- family C); a binder the constraint does not read adds none.
+envMeasureTerms :: Map.Map FQBindId FQBind -> FQConstraint -> [FQPred]
+envMeasureTerms bmap c =
+  let envBs  = mapMaybe (`Map.lookup` bmap) (conEnv c)
+      byName = Map.fromListWith (++) [ (bindName b, [b]) | b <- envBs ]
+      start  = predVars (reftPred (conLhs c)) ++ predVars (reftPred (conRhs c))
+      ownVars b = filter (/= reftVar (bindReft b)) (predVars (reftPred (bindReft b)))
+      reach seen [] = seen
+      reach seen (n : ns)
+        | n `Set.member` seen = reach seen ns
+        | otherwise = case Map.lookup n byName of
+            Nothing -> reach seen ns
+            Just bs -> reach (Set.insert n seen) (ns ++ concatMap ownVars bs)
+      reached = reach Set.empty start
+  in nub [ a | n <- Set.toList reached, b <- Map.findWithDefault [] n byName
+             , a <- collectApps (reftPred (bindReft b))
+             , reftVar (bindReft b) `notElem` predVars a ]
+
+injectRangeFactsLabeledWith :: [FQPred] -> Set.Set Text -> FQConstraint -> (FQConstraint, [Text])
+injectRangeFactsLabeledWith extra bytesArrs c =
+  let apps    = nub (collectApps (reftPred (conLhs c)) ++ collectApps (reftPred (conRhs c)) ++ extra)
       -- 'nub': two store chains that share a link give that link one fact.
       -- Byte-inert elsewhere, since distinct terms give distinct facts.
       labeled = nub (concatMap factsFor apps)

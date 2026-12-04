@@ -1,0 +1,4 @@
+(def-shell mk [b: bytes] -> bytes
+  (pre true)
+  (post (>= (bytes-length result) 0))
+  (let [[n (bytes-length b)]] (bytes-make n 0)))
