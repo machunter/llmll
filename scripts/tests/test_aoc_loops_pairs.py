@@ -79,3 +79,53 @@ def test_mpn4_negative_literal_shapes(tmp_path):
     # crashed the solver ("pair2 - (1 x)").
     _assert_clean_safe(_verify(tmp_path, "verifier/i3_neg_args.llmll"), "i3_neg_args.llmll")
 
+
+# --- DESCENT-SCC-1 -----------------------------------------------------------
+
+def _descent_errors(p: subprocess.CompletedProcess) -> list[str]:
+    return sorted({line.split("'")[1] for line in _out(p).splitlines()
+                   if line.startswith("error: descent-condition of '")})
+
+
+def test_dsc1_measured_call_outside_the_cycle_owes_no_descent(tmp_path):
+    # 50cf2f9c: "error: descent-condition of 'outer' not verified", exit 1
+    _assert_clean_safe(_verify(tmp_path, "verifier/i1_descent.llmll"), "i1_descent.llmll")
+
+
+def test_dsc2_unmeasured_wrapper_control_is_safe(tmp_path):
+    # 50cf2f9c: SAFE (unchanged)
+    _assert_clean_safe(_verify(tmp_path, "verifier/i1_descent_wrap.llmll"), "i1_descent_wrap.llmll")
+
+
+def test_dsc3_non_decreasing_inner_is_blamed_alone(tmp_path):
+    # 50cf2f9c: errors for 'inner' and 'outer'; only inner's self-call is wrong
+    p = _verify(tmp_path, "verifier/i1_descent_bad_inner.llmll")
+    assert p.returncode == 1, _out(p)
+    assert _descent_errors(p) == ["inner"], _out(p)
+
+
+def test_dsc4_mutual_non_decreasing_edge_still_fails(tmp_path):
+    # 50cf2f9c: error for 'b' (unchanged)
+    p = _verify(tmp_path, "verifier/i1_descent_mutual_bad.llmll")
+    assert p.returncode == 1, _out(p)
+    assert _descent_errors(p) == ["b"], _out(p)
+
+
+def test_dsc5_mutual_decreasing_pair_is_safe(tmp_path):
+    # 50cf2f9c: SAFE (unchanged)
+    _assert_clean_safe(_verify(tmp_path, "verifier/i1_descent_mutual_ok.llmll"), "i1_descent_mutual_ok.llmll")
+
+
+def test_dsc6_self_call_keeps_its_obligation(tmp_path):
+    # 50cf2f9c: two errors for 'outer' (the inner call and the self-call)
+    p = _verify(tmp_path, "verifier/i1_descent_outer_bad.llmll")
+    assert p.returncode == 1, _out(p)
+    assert _descent_errors(p) == ["outer"], _out(p)
+
+
+def test_dsc7_mutual_cycle_calling_outside_blames_only_the_cycle_edge(tmp_path):
+    # 50cf2f9c: errors for 'a' (its call to inner) and 'b' (a n); only b's is real
+    p = _verify(tmp_path, "verifier/i1_descent_mutual_outside.llmll")
+    assert p.returncode == 1, _out(p)
+    assert _descent_errors(p) == ["b"], _out(p)
+

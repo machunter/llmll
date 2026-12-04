@@ -1,0 +1,11 @@
+(def-shell a [n: int] -> int
+  (pre (>= n 0))
+  (post (>= result 0))
+  (decreases n)
+  (if (<= n 0) 0 (b (- n 1))))
+
+(def-shell b [n: int] -> int
+  (pre (>= n 0))
+  (post (>= result 0))
+  (decreases n)
+  (if (<= n 0) 0 (a (- n 1))))

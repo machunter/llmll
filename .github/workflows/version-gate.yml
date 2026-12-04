@@ -661,7 +661,11 @@ jobs:
       # witnesses. MAP-PUT-NEG-1 (MPN): a negative literal as an application
       # argument is parenthesised in the .fq; i3_map_put_neg proves, the -2
       # variant is refuted. On 50cf2f9c the MPN-1, MPN-3 and MPN-4 cells fail
-      # with a solver crash. Needs fixpoint on PATH. Same skip and count guards.
+      # with a solver crash. DESCENT-SCC-1 (DSC): a measured function owes
+      # descent only at calls inside its own SCC; i1_descent proves, and the
+      # non-decreasing self-call and mutual edges are still rejected. On
+      # 50cf2f9c DSC-1, DSC-3 and DSC-7 fail. Needs fixpoint on PATH. Same skip
+      # and count guards.
       - name: Run AoC loops-and-pairs witness cells (pytest, needs the solver)
         run: |
           set -euo pipefail
@@ -671,8 +675,8 @@ jobs:
           if grep -q SKIPPED "$RUNNER_TEMP/aoc-loops-pairs.log"; then
             echo "an AoC loops-and-pairs cell skipped; LLMLL_BIN must be set here"; exit 1
           fi
-          grep -q ' 4 passed' "$RUNNER_TEMP/aoc-loops-pairs.log" \
-            || { echo "AoC loops-and-pairs: expected 4 passed cells"; exit 1; }
+          grep -q ' 11 passed' "$RUNNER_TEMP/aoc-loops-pairs.log" \
+            || { echo "AoC loops-and-pairs: expected 11 passed cells"; exit 1; }
 
       # BYTE-IO step 3 (BYTES-UNSIZED-1, BYTES-READ-1, BYTES-WRITE-1): built
       # programs check each pure bytes operation against a Python reference

@@ -121,6 +121,7 @@ module LLMLL.FixpointEmit
   , admissibleDatatype           -- COMP-4 (a): acyclic-closure admissibility
   , sortableComponent            -- PAIR-RET-2: pair-component faithful-sortability
   , pairParamSorts               -- PAIR-GUARD-PROJ-1: pair params at their Pair2 sort
+  , sccMembership                -- DESCENT-SCC-1: each cyclic function's own SCC
   , bytesParamSorts              -- BYTES-UNSIZED-1: byte params at the array sort (guards)
   , markIntBuiltins, exprBinders -- MINMAX-GUARD-1: the hole report marks guards as the verifier does
   , resultReturnUnsafe           -- COMP-4-RESULT: non-admissible Result-return firewall
@@ -1041,6 +1042,12 @@ emitFixpointWithCache opts0 srcFile cache retTypes stmts = do
         where
           getRecursive (AcyclicSCC _) = []
           getRecursive (CyclicSCC ns) = ns
+      -- DESCENT-SCC-1: each function's OWN cycle. The descent loop owes an
+      -- obligation only at a call inside the caller's cycle (LLMLL.md §5.3.3,
+      -- Termination row); 'recursiveNames' (every cyclic function of the file)
+      -- also caught a call to a measured function in another cycle.
+      sccOf = sccMembership sccs
+      ownScc n = Map.findWithDefault Set.empty n sccOf
   -- RESP-FACT-1: the control-tag fact plan. The checker has already turned every
   -- failure into a hard error before verify reaches here, so a Left (reachable
   -- only through a checker-less caller such as a unit test) is read as "no plan":
@@ -1179,20 +1186,20 @@ emitFixpointWithCache opts0 srcFile cache retTypes stmts = do
       SDefLogic name params mRet contract body ->
         emitFnConstraints opts srcFile freshCid freshBid addBind addConst
           addQuals addSkip addOrigin addBodyFaithful addBodyFallback addDiag
-          addEmittedPre addEmittedPost addCallPre addOverflowTainted addBuiltinAxioms addCallBinders addGroundFacts addBytesArrs addConeRec bodyCounterRef aliases localSums cenv recursiveNames measureMap respRefs
+          addEmittedPre addEmittedPost addCallPre addOverflowTainted addBuiltinAxioms addCallBinders addGroundFacts addBytesArrs addConeRec bodyCounterRef aliases localSums cenv (ownScc name) measureMap respRefs
           name params (effRet retTypes name mRet) contract (Just body) Nothing idx
 
       SLetrec name params mRet contract dec body ->
         emitFnConstraints opts srcFile freshCid freshBid addBind addConst
           addQuals addSkip addOrigin addBodyFaithful addBodyFallback addDiag
-          addEmittedPre addEmittedPost addCallPre addOverflowTainted addBuiltinAxioms addCallBinders addGroundFacts addBytesArrs addConeRec bodyCounterRef aliases localSums cenv recursiveNames measureMap respRefs
+          addEmittedPre addEmittedPost addCallPre addOverflowTainted addBuiltinAxioms addCallBinders addGroundFacts addBytesArrs addConeRec bodyCounterRef aliases localSums cenv (ownScc name) measureMap respRefs
           name params (effRet retTypes name mRet) contract Nothing (Just dec) idx
 
       -- LT-INV (v0.11): SDef and SDefShell emit constraints identically to SDefLogic.
       SDef name params mRet contract body ->
         emitFnConstraints opts srcFile freshCid freshBid addBind addConst
           addQuals addSkip addOrigin addBodyFaithful addBodyFallback addDiag
-          addEmittedPre addEmittedPost addCallPre addOverflowTainted addBuiltinAxioms addCallBinders addGroundFacts addBytesArrs addConeRec bodyCounterRef aliases localSums cenv recursiveNames measureMap respRefs
+          addEmittedPre addEmittedPost addCallPre addOverflowTainted addBuiltinAxioms addCallBinders addGroundFacts addBytesArrs addConeRec bodyCounterRef aliases localSums cenv (ownScc name) measureMap respRefs
           name params (effRet retTypes name mRet) contract (Just body) Nothing idx
 
       -- REC-DESCENT (v0.14.25): a def-shell's k=1 measure is threaded as 'mDec'
@@ -1217,14 +1224,14 @@ emitFixpointWithCache opts0 srcFile cache retTypes stmts = do
             <> "' declares a decreases measure but is not self-recursive; no descent obligation is emitted."
         emitFnConstraints opts srcFile freshCid freshBid addBind addConst
           addQuals addSkip addOrigin addBodyFaithful addBodyFallback addDiag
-          addEmittedPre addEmittedPost addCallPre addOverflowTainted addBuiltinAxioms addCallBinders addGroundFacts addBytesArrs addConeRec bodyCounterRef aliases localSums cenv recursiveNames measureMap respRefs
+          addEmittedPre addEmittedPost addCallPre addOverflowTainted addBuiltinAxioms addCallBinders addGroundFacts addBytesArrs addConeRec bodyCounterRef aliases localSums cenv (ownScc name) measureMap respRefs
           name params (effRet retTypes name mRet) contract (Just body) Nothing idx
 
       -- v0.12.1: def-invariant emits constraints identically to SDefLogic.
       SDefInvariant name params mRet contract body ->
         emitFnConstraints opts srcFile freshCid freshBid addBind addConst
           addQuals addSkip addOrigin addBodyFaithful addBodyFallback addDiag
-          addEmittedPre addEmittedPost addCallPre addOverflowTainted addBuiltinAxioms addCallBinders addGroundFacts addBytesArrs addConeRec bodyCounterRef aliases localSums cenv recursiveNames measureMap respRefs
+          addEmittedPre addEmittedPost addCallPre addOverflowTainted addBuiltinAxioms addCallBinders addGroundFacts addBytesArrs addConeRec bodyCounterRef aliases localSums cenv (ownScc name) measureMap respRefs
           name params (effRet retTypes name mRet) contract (Just body) Nothing idx
 
       _ -> pure ()
@@ -1667,7 +1674,7 @@ emitFnConstraints
   -> AliasMap              -- v0.8.0: type alias map for isIntLike
   -> Set.Set Name          -- CTOR-FIELD-SORT-1: the sums this file declares ('fieldSort')
   -> ContractEnv           -- v0.9.0: contract environment for compositional VC
-  -> Set.Set Name          -- v0.9.0: recursive SCC set
+  -> Set.Set Name          -- DESCENT-SCC-1: the caller's own SCC (empty when acyclic)
   -> Map Name ([Name], [Expr]) -- REC-DESCENT: name → (params, measure tuple)
   -> Map Name RefEnv       -- RESP-FACT-1: per-def Response arm-binder refinements (§5.3)
   -> Name
@@ -2741,7 +2748,7 @@ emitFnConstraints opts srcFile freshCid freshBid addBind addConst0 addQuals
                         addOrigin cid (ConstraintOrigin name cpTag ptr srcFile mSite)
 
                     -- REC-DESCENT (v0.14.25): strict-descent obligations. For each
-                    -- intra-SCC call f→g where BOTH f and g declare a k=1 measure,
+                    -- intra-cycle call f→g (g in f's OWN SCC, DESCENT-SCC-1) where BOTH f and g declare a k=1 measure,
                     -- emit  pathGuard ∧ preᶠ ∧ ctxPosts ⟹ eᵍ[a/params_g] < eᶠ
                     -- (tag "descent"). Common ℕ order (< floored by the ≥0
                     -- well-foundedness constraint) — sound for different-measure
@@ -4013,6 +4020,13 @@ typeToSortA am t = case t of
 -- | PAIR-GUARD-PROJ-1: each pair parameter whose components are sortable, at
 -- its alias-aware Pair2 sort. The body channel's guards and the hole report's
 -- path conditions read the same map, so a guard over a pair classifies alike.
+-- | DESCENT-SCC-1: map each member of a cyclic SCC to the members of that
+-- SCC. A function in no cycle has no entry. The descent loop reads the
+-- caller's entry, so a call to a function in another cycle owes no descent.
+sccMembership :: [SCC Name] -> Map.Map Name (Set.Set Name)
+sccMembership sccs = Map.fromList
+  [ (n, members) | CyclicSCC ns <- sccs, let members = Set.fromList ns, n <- ns ]
+
 pairParamSorts :: AliasMap -> [(Name, Type)] -> Map.Map Name FQSort
 pairParamSorts aliases params = Map.fromList
   [ (n, typeToSortA aliases t) | (n, t) <- params

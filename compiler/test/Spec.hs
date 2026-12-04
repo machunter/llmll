@@ -134,6 +134,8 @@ import qualified LLMLL.TrustReport as BTTR (TrustDependency(..))  -- BYTES-TABUL
 import LLMLL.FixpointEmit (scopedContractEnv, localBinderNames, sigmaAutoPred)
 import LLMLL.FixpointEmit (addCongruence, congruenceFact, conjoinAll)
 import LLMLL.FixpointEmit (abstractedBuiltins, exactBitBuiltins, BitExact(..), bitExact, bitExactTerm, wdSiteText, wdGoalInContext, bytesCallNames, bytesParamSorts)
+import LLMLL.FixpointEmit (sccMembership)
+import Data.Graph (SCC(..))
 import LLMLL.Checkout (bitCharFuncEntries)
 import LLMLL.AbstractionVerdict (abstractionRepair)
 import LLMLL.AbstractionVerdict (applyTabulateGenVerdict)  -- BYTES-TABULATE-1 step 3
@@ -27463,6 +27465,33 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
         `shouldBe` "(pair2 (-1) (pair2 x (-2)))"
     it "MPN-H4 a negative literal outside an application is unchanged" $
       emitPred (FQBinPred FQEq (FQVar "r") (FQLit (-1))) `shouldBe` "(r = -1)"
+
+  describe "DESCENT-SCC-1: descent is owed only inside the caller's own SCC" $ do
+    let parseD s = case parseStatements GrammarCoreInversion "<dsc>" (T.pack s) of
+                     Left e -> error (show e); Right ss -> ss
+        emitD s = emitFixpointWith (defaultEmitOptions { emitBodyVCs = True }) "<dsc>.llmll" (parseD s)
+        descentFns r = [ coFunction o | o <- Map.elems (erConstraintTable r), coClause o == "descent" ]
+        inner = "(def-shell inner [n: int] -> int (pre (>= n 0)) (post (>= result 0)) (decreases n) (if (<= n 0) 0 (inner (- n 1))))\n"
+    it "DSC-H1 sccMembership maps each cyclic function to its own SCC only" $ do
+      let m = sccMembership [CyclicSCC ["inner"], CyclicSCC ["outer"], CyclicSCC ["a", "b"], AcyclicSCC "leaf"]
+      Map.lookup "inner" m `shouldBe` Just (Set.fromList ["inner"])
+      Map.lookup "outer" m `shouldBe` Just (Set.fromList ["outer"])
+      Map.lookup "a" m `shouldBe` Just (Set.fromList ["a", "b"])
+      Map.lookup "b" m `shouldBe` Just (Set.fromList ["a", "b"])
+      Map.lookup "leaf" m `shouldBe` Nothing
+    it "DSC-H2 a call to a measured function in another cycle emits no descent constraint" $ do
+      r <- emitD (inner ++ "(def-shell outer [m: int] -> int (pre (>= m 0)) (post (>= result 0)) (decreases m) (let [[x (inner 100)]] (if (<= m 0) x (outer (- m 1)))))")
+      -- one for inner's self-call, one for outer's self-call; none for outer -> inner
+      length (filter (== "inner") (descentFns r)) `shouldBe` 1
+      length (filter (== "outer") (descentFns r)) `shouldBe` 1
+    it "DSC-H3 both edges of a mutual cycle keep their descent constraints" $ do
+      r <- emitD "(def-shell a [n: int] -> int (pre (>= n 0)) (post (>= result 0)) (decreases n) (if (<= n 0) 0 (b (- n 1))))\n(def-shell b [n: int] -> int (pre (>= n 0)) (post (>= result 0)) (decreases n) (if (<= n 0) 0 (a (- n 1))))"
+      length (filter (== "a") (descentFns r)) `shouldBe` 1
+      length (filter (== "b") (descentFns r)) `shouldBe` 1
+    it "DSC-H4 a measured function that is not recursive still warns W-DECREASES-UNUSED" $ do
+      r <- emitD (inner ++ "(def-shell top [m: int] -> int (pre (>= m 0)) (post (>= result 0)) (decreases m) (inner m))")
+      any (T.isInfixOf "W-DECREASES-UNUSED: 'top'" . diagMessage) (erDiagnostics r) `shouldBe` True
+      descentFns r `shouldBe` ["inner"]
 
   describe "MINMAX-GUARD-1: min, max and abs in an if guard" $ do
     let parsedM src = case parseStatements GrammarCoreInversion "<mmg>" (T.unlines src) of
