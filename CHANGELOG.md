@@ -4,7 +4,7 @@
 
 <a id="Latest"></a>
 
-## Unreleased (on `main` after v0.44.0)
+## v0.44.1: Advent of Code fixes: loops, pairs, let-bound lengths, termination messages, and `llmll test` checks callee pres (2026-12-04)
 
 **Three changes. `PBT-CALLEE-PRE-1` raises `pbtGeneratorTag` gen4 → gen5: every `tested` witness
 written by an earlier build stops counting once. The loops-and-pairs fixes raise
