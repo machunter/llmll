@@ -1,0 +1,3 @@
+(def g [m: (int, int)] -> int
+  (post (= result (first m)))
+  (let [[p m]] (first p)))

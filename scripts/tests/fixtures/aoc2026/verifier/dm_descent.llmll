@@ -1,0 +1,5 @@
+(def-shell walk [len: int d: int] -> int
+  (pre (and (>= d 0) (<= d len)))
+  (post (>= result 0))
+  (decreases (- len d))
+  (if (>= d len) 0 (walk len d)))

@@ -530,6 +530,7 @@ data Halt
   = Stuck                          -- ^ the term does not reduce (an unmodelled form, a resource cap, a non-literal)
   | OutOfDomain Name               -- ^ a callee's pre is false in the property frame
   | Blame Name Name Clause Text    -- ^ caller, callee, violated clause, sample text
+  | OutOfFuel                      -- ^ PBT-FUEL-MSG-1: 'maxFuel' nested unfoldings were reached
   deriving (Show, Eq)
 
 -- | A clause of a callee's contract.
@@ -566,6 +567,8 @@ checkUserPre PBT fr cs fe fuel func paramNames argVals paramEnv (Just preE) =
     Right (ELit (LitBool False)) ->
       preFail PBT fr func
         (T.intercalate ", " [ p <> " = " <> renderValue v | (p, v) <- zip paramNames argVals ])
+    -- PBT-FUEL-MSG-1: the limit reached inside a pre is still the limit.
+    Left OutOfFuel               -> Left OutOfFuel
     _                            -> Left Stuck
 checkUserPre _ _ _ _ _ _ _ _ _ _ = Right ()
 
@@ -640,7 +643,7 @@ builtinCtorNames = Set.fromList ["RNone", "RText", "RCode", "RErr", "RList", "RB
 
 evalC :: EvalMode -> Frame -> Set Name -> FuncEnv -> Int -> Map Name Expr -> Expr -> Either Halt Expr
 
-evalC _ _ _cs _fe fuel _env _expr | fuel <= 0 = Left Stuck
+evalC _ _ _cs _fe fuel _env _expr | fuel <= 0 = Left OutOfFuel
 
 evalC _ _ cs _fe _fuel env (EVar name) = case Map.lookup name env of
   Just v -> Right v

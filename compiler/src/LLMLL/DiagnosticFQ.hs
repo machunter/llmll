@@ -591,6 +591,12 @@ toDiag fp table wctx cid =
                     <> maybe "" (": " <>) (coSite orig)
                   _                -> coClause orig <> "-condition of '" <> coFunction orig
                                       <> "' not verified"
+                                      -- DECREASES-MSG-1: say which half of the
+                                      -- termination rule failed (§5.3.3).
+                                      <> (case coClause orig of
+                                            "decreases" -> ": the measure may be negative where the pre holds (each component must be >= 0 under the pre)"
+                                            "descent"   -> ": the measure does not decrease at a recursive call"
+                                            _           -> "")
                 <> qualifier
                 <> " (constraint #" <> T.pack (show cid) <> ")"
           marked = cid `Set.member` wrMarkedIds wctx

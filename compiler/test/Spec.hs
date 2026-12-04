@@ -32,7 +32,7 @@ import LLMLL.ObligationAssembly
 import LLMLL.ObligationMining (mineObligations, formatObligations, formatObligationsJson, ObligationSuggestion(..), SuggestionStrength(..), isQfLia, isSigmaAuto, clauseStrength, generateCandidates, CandidateExpr(..))
 import LLMLL.DiagnosticFQ (ConstraintOrigin(..), FQVerifyResult(..), parseFQResult, parseFQResultJSON, parseFQOutcome, fqPathFor, runDirFor, fqResultToReport, fqResultToReportWD, WdReportCtx(..), WdFailKind(..), emptyWdReportCtx, isWdClause, runFQSolver, resourceStopText, resourceStopValue, parseFQNumCstr, decideSolved, solveFQText)
 import LLMLL.SolverGuard (SolverLimits(..), defaultSolverLimits, setSolverLimits, renderLimits, parseLimits, StopKind(..), ResourceStop(..), runSolverGuarded, sumGroupRssKb, QualSyntax(..), decideQualSyntax)
-import LLMLL.FixpointEmit (bodyToPredFrom, BodyVC(..), LetBinding(..), SortEnv, flattenBodyVC, countPathsBounded, EmitResult(..), FallbackCause(..), renderFallbackCause, emitFixpoint, emitFixpointWith, emitFixpointWithCache, EmitOptions(..), defaultEmitOptions, exprToPred, strlitConst, strlitLen, ContractEnv, buildContractEnv, applySubst, isConstructorDependent, collectCallPreObligations, buildAliasMap, isIntLike, bodyHasOverflowArith, augmentContractPost, desugarCtorValues, buildCtorTagMap, pathBranchSides, collectBranchBinders, bodyToPredFromR, cacheAwareContractEnv, renderCallSite, BuiltinAxiom(..), payloadRefinement, payloadArms, admissibleDatatype, sortableComponent, resultReturnUnsafe, typeToSortA, typeToSort, typeSorts, fieldSort, buildCtorSums, sealedAxiomBuiltins, buildSortEnv, contractSigGuardsBlock, contractArrGuardsBlock, contractMentionsArrOp, exprMentionsArrOp, hasHole, refusedConstructs, buildKeyEnv, injectRangeFactsLabeled, pairParamSorts, bodyRefusalLabels, aNormalizeBody, exprToPredWD, WDObl(..), PartialOp(..), partialPre, bytesSetSpec, mapRetChain, MapRetTree(..), MapRetStep(..), selfEqReft, arrayTheorySyms, abstractedBuiltins, exactSealedBuiltins, flattenBodyVCTagged, collectLenDefs)
+import LLMLL.FixpointEmit (bodyToPredFrom, BodyVC(..), LetBinding(..), SortEnv, flattenBodyVC, countPathsBounded, EmitResult(..), FallbackCause(..), renderFallbackCause, emitFixpoint, emitFixpointWith, emitFixpointWithCache, EmitOptions(..), defaultEmitOptions, exprToPred, strlitConst, strlitLen, ContractEnv, buildContractEnv, applySubst, isConstructorDependent, collectCallPreObligations, buildAliasMap, isIntLike, bodyHasOverflowArith, augmentContractPost, desugarCtorValues, buildCtorTagMap, pathBranchSides, collectBranchBinders, bodyToPredFromR, cacheAwareContractEnv, renderCallSite, BuiltinAxiom(..), payloadRefinement, payloadArms, admissibleDatatype, sortableComponent, resultReturnUnsafe, typeToSortA, typeToSort, typeSorts, fieldSort, buildCtorSums, sealedAxiomBuiltins, buildSortEnv, contractSigGuardsBlock, contractArrGuardsBlock, contractMentionsArrOp, exprMentionsArrOp, hasHole, refusedConstructs, buildKeyEnv, injectRangeFactsLabeled, envMeasureTerms, pairParamSorts, bodyRefusalLabels, aNormalizeBody, exprToPredWD, WDObl(..), PartialOp(..), partialPre, bytesSetSpec, mapRetChain, MapRetTree(..), MapRetStep(..), selfEqReft, arrayTheorySyms, abstractedBuiltins, exactSealedBuiltins, flattenBodyVCTagged, collectLenDefs)
 import LLMLL.FixpointIR (FQPred(..), FQBinOp(..), FQSort(..), FQDataDecl(..), emitPred, emitDisclosure, emitFQFile, FQFile(..), FQQualifier(..), emptyFQFile, qualifiersToBraces, FQConstant(..), fqCtorSym, emitSort, FQConstraint(..), FQReft(..), FQBind(..), fqNameCollisions, fqFreeSymbols)
 import LLMLL.Feasibility (feasibilityOf, FeasVerdict(..), renderWitness, fqPredToSMT, minimizeWitness, buildQuery, Query(..), scriptOf, scriptOfOpt)
 import LLMLL.RefineReuse (ReuseSuggestion(..), reuseRetrieval, signatureCompatible, canonicalContractKey, buildSubsumptionFQ)
@@ -27531,6 +27531,52 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
                        ++ "(def-shell f [n: int] -> int (pre (>= n 0)) (post (>= result 0)) (decreases n) (if (<= n 0) 0 (let [[y (apply-fn k n)]] (f (- n 1)))))")
       descentDischargedFns ss ["f"] (Set.fromList ["f", "k", "apply-fn"]) True `shouldBe` Set.fromList ["f"]
 
+  describe "BUILTIN-PRE-LET-1: a measure term behind a let reaches a builtin call-site pre" $ do
+    let parseB s = case parseStatements GrammarCoreInversion "<bpl>" (T.pack s) of
+                     Left e -> error (show e); Right ss -> ss
+        emitB s = emitFixpointWith (defaultEmitOptions { emitBodyVCs = True }) "<bpl>.llmll" (parseB s)
+        bnd i n p = FQBind i n (FQReft "v" FQInt p)
+        con env rhs = FQConstraint 0 env (FQReft "v" FQInt FQTrue) (FQReft "v" FQInt rhs) ["f"]
+        lenB = FQApp "bytesLen" [FQVar "b"]
+    it "BPL-H1 the call-pre of a let-bound length gets bytesLen(b) >= 0" $ do
+      r <- emitB "(def-shell mk [b: bytes] -> bytes (pre true) (post (>= (bytes-length result) 0)) (let [[n (bytes-length b)]] (bytes-make n 0)))"
+      erFQText r `shouldSatisfy` T.isInfixOf "lhs { v : int | (bytesLen b) >= 0 }\n  rhs { v : int | _bv_n_0 >= 0"
+    it "BPL-H2 envMeasureTerms reads binders the constraint names, transitively" $ do
+      let bm = Map.fromList [ (1, bnd 1 "n" (FQBinPred FQEq (FQVar "v") lenB))
+                            , (2, bnd 2 "m" (FQBinPred FQEq (FQVar "v") (FQBinArith FQAdd (FQVar "n") (FQLit 2)))) ]
+      envMeasureTerms bm (con [1, 2] (FQBinPred FQGe (FQVar "m") (FQLit 0))) `shouldBe` [lenB]
+    it "BPL-H3 envMeasureTerms skips an unread binder and a term over the binder's own value variable" $ do
+      let bm = Map.fromList [ (1, bnd 1 "n" (FQBinPred FQEq (FQVar "v") lenB))
+                            , (2, bnd 2 "q" (FQBinPred FQEq (FQApp "bytesLen" [FQVar "v"]) (FQLit 3))) ]
+      envMeasureTerms bm (con [1, 2] (FQBinPred FQGe (FQVar "x") (FQLit 0))) `shouldBe` []
+      envMeasureTerms bm (con [1, 2] (FQBinPred FQGe (FQVar "q") (FQLit 0))) `shouldBe` []
+
+  describe "REC-BOOL-LET-1: a let over a map component is in scope at a recursive call" $ do
+    let parseR s = case parseStatements GrammarCoreInversion "<rbl>" (T.pack s) of
+                     Left e -> error (show e); Right ss -> ss
+        emitR s = emitFixpointWith (defaultEmitOptions { emitBodyVCs = True }) "<rbl>.llmll" (parseR s)
+        cnt = "(def-shell cnt [m: map[int,int] n: int i: int acc: int] -> int (pre (and (<= 0 i) (and (<= i n) (>= acc 0)))) (post (>= result acc)) (decreases (- n i)) (if (>= i n) acc (let [[h (map-has m i)]] (let [[d (if h 1 0)]] (cnt m n (+ i 1) (+ acc d))))))"
+    it "RBL-H1 the body stays faithful and no W-FQ-FREEVAR is raised" $ do
+      r <- emitR cnt
+      erBodyFaithfulFns r `shouldSatisfy` elem "cnt"
+      any (T.isInfixOf "W-FQ-FREEVAR" . diagMessage) (erDiagnostics r) `shouldBe` False
+    it "RBL-H2 the descent constraint declares the let over m_has" $ do
+      r <- emitR cnt
+      length [ () | o <- Map.elems (erConstraintTable r), coClause o == "descent" ] `shouldBe` 2
+
+  describe "PBT-FUEL-MSG-1: the evaluator's nesting limit is its own halt" $ do
+    let lint = ELit . LitInt
+        vn   = EVar "n"
+        cd   = PCP.FuncDef ["n"] (EIf (EOp "<=" [vn, lint 0]) (lint 0)
+                                      (EOp "+" [lint 1, EApp "cd" [EOp "-" [vn, lint 1]]]))
+                               (Just (EOp ">=" [vn, lint 0])) Nothing
+        fe   = Map.fromList [("cd", cd)]
+        run k = PCP.evalExprPBT Set.empty fe maxFuel Map.empty (EApp "cd" [lint k])
+    it "FM-H1 a recursion deeper than maxFuel halts OutOfFuel, not Stuck" $
+      run 300 `shouldBe` Left PCP.OutOfFuel
+    it "FM-H2 a shallow recursion still reduces" $
+      run 50 `shouldBe` Right (lint 50)
+
   describe "PAIR-LET-SORT-1 / PAIR-NEST-PROJ-1: let-bound and nested pair projections" $ do
     let parseP s = case parseStatements GrammarCoreInversion "<pnp>" (T.pack s) of
                      Left e -> error (show e); Right ss -> ss
@@ -27553,6 +27599,14 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
       r <- emitP "(def fb [t: ((int, bool), int)] -> bool (post (= result (second (first t)))) (let [[p (first t)]] (let [[c (second p)]] c)))"
       erBodyFaithfulFns r `shouldSatisfy` elem "fb"
       erFQText r `shouldSatisfy` T.isInfixOf "{ v : bool | v = (pair2_1 _bv_p_"
+    it "PLL-H1 a let binder bound to a pair literal is sorted Pair2 (PAIR-LET-LIT-1)" $ do
+      r <- emitP "(def g [x: int] -> int (post (= result x)) (let [[p (pair x 1)]] (first p)))"
+      erBodyFaithfulFns r `shouldSatisfy` elem "g"
+      erFQText r `shouldSatisfy` T.isInfixOf "_bv_p_0 : { v : (Pair2 int int) | v = (pair2 x 1) }"
+    it "PLL-H2 a let binder bound to a pair-sorted variable is sorted Pair2 (PAIR-LET-LIT-1)" $ do
+      r <- emitP "(def g [m: (int, bool)] -> bool (post (= result (second m))) (let [[p m]] (second p)))"
+      erBodyFaithfulFns r `shouldSatisfy` elem "g"
+      erFQText r `shouldSatisfy` T.isInfixOf "_bv_p_0 : { v : (Pair2 int bool) | v = m }"
     it "PLS-H3 a let binder whose RHS is not a projection keeps its old sort" $ do
       a <- emitP "(def f [x: int] -> int (post (= result (+ x 1))) (let [[y (+ x 1)]] y))"
       erFQText a `shouldSatisfy` T.isInfixOf "_bv_y_0 : { v : int | v = (x + 1) }"

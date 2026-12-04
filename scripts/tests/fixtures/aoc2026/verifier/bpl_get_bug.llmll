@@ -1,0 +1,4 @@
+(def-shell last [b: bytes] -> int
+  (pre true)
+  (post (>= result 0))
+  (let [[n (bytes-length b)]] (if (< 0 n) (bytes-get b n) 0)))
