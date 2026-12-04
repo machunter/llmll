@@ -26,7 +26,7 @@ report's Day 3 section (I1 to I10). They were run on `main` `c019d1b4` (v0.44.0 
 | `verifier/a7*` | `NOPOST-BODY-VC-1` | a non-decreasing measure on a no-post shell; `SAFE, nothing proved`, exit 0 |
 | `verifier/g1*` | `PBT-CALLEE-PRE-1` | `llmll test` passes or skips with a callee pre broken, exit 0 |
 | `verifier/f1*` | `ABSTRACTION-CTRL-DEP-1` | a bug unrelated to `string-code-at` reported assumed; `*_split*` is the refuted workaround |
-| `verifier/f2*`, `verifier/a1*` | `VERIFY-NOVERDICT-HEADLINE-1`, `PAIR-LET-SORT-1` | no headline on refutation or crash; unrelated proofs reported `asserted`. Added 2026-12-03: `a1_bug`, `a1_three_level*`, `a1_mixed_components*` (bool and string components), `a1_if_leaf*` (an `if`-valued let over a projected call result), `a1_op.ast.json` (a1 as JSON-AST with `first` as an op node) |
+| `verifier/f2*`, `verifier/a1*` | `VERIFY-NOVERDICT-HEADLINE-1`, `PAIR-LET-SORT-1` | no headline on refutation or crash; unrelated proofs reported `asserted`. Added 2026-12-03: `a1_bug`, `a1_three_level*`, `a1_mixed_components*` (bool and string components), `a1_if_leaf*` (an `if`-valued let over a projected call result), `a1_op.ast.json` (a1 as JSON-AST with `first` as an op node). `f2.llmll` ends with a `❌ … REFUTED` headline after the fix, and with `SOLVER ERROR` or `NO VERDICT` under a fake solver (`test_aoc_batch3.py` NV1-NV3) |
 | `verifier/a6*` | `ALIAS-TUPLE-RET-1` | a refinement alias in a tuple return; `a6_ctrl`, `a6_bare` are the controls |
 | `verifier/g3*` | `PATH-CAP-TERM-1` | 12 let-bound ifs prove, 13 exceed the 4096-path cap |
 | `verifier/f4*` | `FREEVAR-PARAM-1` | `W-FQ-FREEVAR` from a callee post naming `s`; `*_withs*` is the workaround |

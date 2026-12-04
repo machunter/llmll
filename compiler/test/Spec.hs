@@ -141,6 +141,7 @@ import LLMLL.AbstractionVerdict (abstractionRepair)
 import LLMLL.AbstractionVerdict (applyTabulateGenVerdict)  -- BYTES-TABULATE-1 step 3
 import LLMLL.ProductRecheck (recheckVerdict)               -- BYTES-TABULATE-1 step 3
 import LLMLL.DiagnosticFQ (tabulateObligationText)         -- BYTES-TABULATE-1 step 3
+import LLMLL.DiagnosticFQ (nonSafeHeadline)                -- VERIFY-NOVERDICT-HEADLINE-1
 import LLMLL.FixpointEmit (PreObl(..))                     -- BYTES-TABULATE-1 step 3
 import LLMLL.Contracts (clauseGuardedOps)
 import qualified LLMLL.Contracts as PCP  -- PBT-CALLEE-PRE-1
@@ -7142,6 +7143,33 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
   -- -----------------------------------------------------------------------
   -- v0.3.4 AgentSpec faithfulness tests
   -- -----------------------------------------------------------------------
+  -- VERIFY-NOVERDICT-HEADLINE-1: one headline on every non-SAFE result.
+  describe "VERIFY-NOVERDICT-HEADLINE-1" $ do
+    let fqStop = FQResourceLimit (ResourceStop StopTime defaultSolverLimits 0 1.0)
+    it "NV-H1: FQSafe has no non-SAFE headline" $
+      nonSafeHeadline "f2.llmll" [] FQSafe `shouldBe` Nothing
+    it "NV-H2: FQUnsafe names the refuted functions" $
+      nonSafeHeadline "f2.llmll" ["bad"] (FQUnsafe [1])
+        `shouldBe` Just "\x274C f2.llmll \8212 REFUTED (liquid-fixpoint): bad"
+    it "NV-H3: an FQError ending in 'no verdict' is NO VERDICT (both decideSolved texts)" $ do
+      nonSafeHeadline "f2.llmll" [] (FQError "liquid-fixpoint checked 1 of 2 emitted constraints; no verdict")
+        `shouldBe` Just "\x274C f2.llmll \8212 NO VERDICT (liquid-fixpoint): nothing was proved or refuted"
+      nonSafeHeadline "f2.llmll" [] (FQError "liquid-fixpoint reported no constraint count; no verdict")
+        `shouldBe` Just "\x274C f2.llmll \8212 NO VERDICT (liquid-fixpoint): nothing was proved or refuted"
+      decideSolved 2 ExitSuccess "{\"status\":{\"tag\":\"Safe\",\"contents\":{\"numCstr\":1}}}"
+        `shouldSatisfy` (\r -> nonSafeHeadline "f2.llmll" [] r
+                                == Just "\x274C f2.llmll \8212 NO VERDICT (liquid-fixpoint): nothing was proved or refuted")
+    it "NV-H4: any other FQError is SOLVER ERROR" $
+      nonSafeHeadline "f2.llmll" [] (FQError "Oops")
+        `shouldBe` Just "\x274C f2.llmll \8212 SOLVER ERROR (liquid-fixpoint): nothing was proved or refuted"
+    it "NV-H5: no non-SAFE headline contains the substring SAFE" $ do
+      let rs = [ nonSafeHeadline "f2.llmll" ["bad"] r
+               | r <- [FQSafe, FQUnsafe [1], FQError "Oops", FQError "x; no verdict", fqStop] ]
+      [ t | Just t <- rs, "SAFE" `T.isInfixOf` t ] `shouldBe` []
+      length [ () | Just _ <- rs ] `shouldBe` 4
+      nonSafeHeadline "f2.llmll" [] fqStop
+        `shouldBe` Just "\x274C f2.llmll \8212 NO VERDICT (liquid-fixpoint): stopped at a resource limit; nothing was proved or refuted"
+
   describe "AgentSpec" $ do
     let spec = agentSpec
         specBuiltinNames = map beName (asBuiltins spec)

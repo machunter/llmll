@@ -93,3 +93,80 @@ def test_ub2_every_uppercase_value_binder_kind_builds(tmp_path):
         assert name in lib, (name, lib)
     assert "data Box" in lib, lib
     assert "(Box v_V)" in lib or "Box v_V" in lib, lib
+
+
+# --- VERIFY-NOVERDICT-HEADLINE-1 ---------------------------------------------
+
+DASH = "—"
+
+
+def _verify(tmp_path: Path, rel: str, args=(), env=None) -> subprocess.CompletedProcess:
+    src = FIXTURES / rel
+    shutil.copy(src, tmp_path / src.name)
+    return subprocess.run(_bin() + list(args) + ["verify", src.name],
+                          cwd=tmp_path, capture_output=True, text=True,
+                          env=env, timeout=TIMEOUT_S)
+
+
+def _fake_solver_env(tmp_path: Path, script: str) -> dict:
+    # A fake liquid-fixpoint first on PATH (test_verify_json_schema.py precedent).
+    bindir = tmp_path / "fake-bin"
+    bindir.mkdir()
+    fake = bindir / "liquid-fixpoint"
+    fake.write_text("#!/bin/sh\n" + script + "\n")
+    fake.chmod(0o755)
+    return dict(os.environ, PATH=f"{bindir}{os.pathsep}{os.environ['PATH']}")
+
+
+def _last_line(p: subprocess.CompletedProcess) -> str:
+    return p.stdout.rstrip("\n").splitlines()[-1]
+
+
+def test_nv1_refuted_run_ends_with_a_refuted_headline(tmp_path):
+    # 480a046c: the body-verification error and no headline; exit 1
+    p = _verify(tmp_path, "verifier/f2.llmll")
+    assert p.returncode == 1, _out(p)
+    assert "error: body verification of 'bad' failed" in p.stdout, _out(p)
+    assert _last_line(p) == f"❌ f2.llmll {DASH} REFUTED (liquid-fixpoint): bad", _out(p)
+    assert "SAFE" not in p.stdout, _out(p)
+
+
+def test_nv2_solver_crash_ends_with_a_solver_error_headline(tmp_path):
+    # 480a046c: ERROR: liquid-fixpoint: Oops, ... and no headline; exit 1
+    env = _fake_solver_env(tmp_path, 'echo "Oops, unexpected error: stub crash" >&2; exit 2')
+    p = _verify(tmp_path, "verifier/f2.llmll", env=env)
+    assert p.returncode == 1, _out(p)
+    # the solver's stderr text keeps its trailing newline, so skip blank lines
+    lines = [ln for ln in p.stdout.splitlines() if ln.strip()]
+    assert lines[-2] == "ERROR: liquid-fixpoint: Oops, unexpected error: stub crash", _out(p)
+    assert lines[-1] == (f"❌ f2.llmll {DASH} SOLVER ERROR (liquid-fixpoint): "
+                         "nothing was proved or refuted"), _out(p)
+
+
+def test_nv3_count_mismatch_ends_with_a_no_verdict_headline(tmp_path):
+    # 480a046c: ERROR: ... checked 1 of 2 emitted constraints; no verdict, no headline
+    answer = ('{"nonCutsSolution":[],"solution":[],"status":{"contents":'
+              '{"numBrkt":0,"numChck":0,"numCstr":1,"numIter":0,"numVald":1},'
+              '"tag":"Safe"}}')
+    env = _fake_solver_env(tmp_path, f"echo '{answer}'; exit 0")
+    p = _verify(tmp_path, "verifier/f2.llmll", env=env)
+    assert p.returncode == 1, _out(p)
+    lines = p.stdout.rstrip("\n").splitlines()
+    assert lines[-2] == ("ERROR: liquid-fixpoint: liquid-fixpoint checked 1 of 2 "
+                         "emitted constraints; no verdict"), _out(p)
+    assert lines[-1] == (f"❌ f2.llmll {DASH} NO VERDICT (liquid-fixpoint): "
+                         "nothing was proved or refuted"), _out(p)
+
+
+def test_nv4_resource_stop_ends_with_a_no_verdict_headline(tmp_path):
+    # 480a046c: the STOPPED AT RESOURCE LIMIT banner and no headline; exit 5
+    env = _fake_solver_env(tmp_path, "sleep 60")
+    f = tmp_path / "good.llmll"
+    f.write_text("(def good [x: int] -> int\n  (post (= result (+ x 1)))\n  (+ x 1))\n")
+    p = subprocess.run(_bin() + ["--time-limit", "1", "verify", f.name],
+                       cwd=tmp_path, capture_output=True, text=True, env=env,
+                       timeout=TIMEOUT_S)
+    assert p.returncode == 5, _out(p)
+    assert "STOPPED AT RESOURCE LIMIT -- NOTHING WAS PROVEN" in p.stdout, _out(p)
+    assert _last_line(p) == (f"❌ good.llmll {DASH} NO VERDICT (liquid-fixpoint): "
+                             "stopped at a resource limit; nothing was proved or refuted"), _out(p)

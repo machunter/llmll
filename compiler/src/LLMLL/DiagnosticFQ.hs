@@ -37,6 +37,8 @@ module LLMLL.DiagnosticFQ
     -- * BYTES-TABULATE-1: the T1, T2 and T3 texts
   , tabulateObligationText
   , divisionObligationText
+    -- * VERIFY-NOVERDICT-HEADLINE-1: the headline of a non-SAFE run
+  , nonSafeHeadline
   ) where
 
 import Data.Text (Text)
@@ -213,6 +215,30 @@ decideSolved expected code merged =
                              <> " of " <> T.pack (show expected)
                              <> " emitted constraints; no verdict"
       Nothing -> FQError "liquid-fixpoint reported no constraint count; no verdict"
+
+-- | VERIFY-NOVERDICT-HEADLINE-1: the one text-mode headline of a verify run
+-- that is not 'FQSafe'. A refuted run names the refuted functions; a crash,
+-- a no-verdict count mismatch and a resource stop each say that nothing was
+-- proved or refuted. No result contains the substring @SAFE@, so a consumer
+-- that keys on @SAFE (liquid-fixpoint)@ never accepts one of these runs.
+--
+-- The NO VERDICT case reads the 'FQError' text suffix. 'decideSolved' has two
+-- texts that end in @no verdict@ (@liquid-fixpoint checked N of M emitted
+-- constraints; no verdict@ and @liquid-fixpoint reported no constraint count;
+-- no verdict@); a new no-verdict text must end the same way, or it prints
+-- SOLVER ERROR.
+nonSafeHeadline :: FilePath -> [Text] -> FQVerifyResult -> Maybe Text
+nonSafeHeadline _  _   FQSafe = Nothing
+nonSafeHeadline fp fns (FQUnsafe _) =
+  Just ("\x274C " <> T.pack fp <> " \8212 REFUTED (liquid-fixpoint)"
+          <> (if null fns then "" else ": " <> T.intercalate ", " fns))
+nonSafeHeadline fp _ (FQError e)
+  | "no verdict" `T.isSuffixOf` e =
+      Just ("\x274C " <> T.pack fp <> " \8212 NO VERDICT (liquid-fixpoint): nothing was proved or refuted")
+  | otherwise =
+      Just ("\x274C " <> T.pack fp <> " \8212 SOLVER ERROR (liquid-fixpoint): nothing was proved or refuted")
+nonSafeHeadline fp _ (FQResourceLimit _) =
+  Just ("\x274C " <> T.pack fp <> " \8212 NO VERDICT (liquid-fixpoint): stopped at a resource limit; nothing was proved or refuted")
 
 -- | FQ-OUT-SPECIAL-1: the @numCstr@ the solver reports in its @-q --json@
 -- envelope, from either shape (top-level @tag@, or under @status@ from

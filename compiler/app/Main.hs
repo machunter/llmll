@@ -67,7 +67,7 @@ import LLMLL.Diagnostic
   , mkReuseWarning, decodeSourceUtf8, importNeedsFile)
 -- D4: liquid-fixpoint verification backend
 import LLMLL.FixpointEmit (emitFixpoint, emitFixpointWith, emitFixpointWithCache, EmitResult(..), FallbackCause(..), renderFallbackCause, EmitOptions(..), defaultEmitOptions, buildAliasMap, augmentContractPost, AliasMap, BuiltinAxiom(..))
-import LLMLL.DiagnosticFQ (solveFQText, resourceStopText, resourceStopValue, fqPathFor, runDirFor, fqResultToReportWD, FQVerifyResult(..), ConstraintOrigin(..))
+import LLMLL.DiagnosticFQ (solveFQText, resourceStopText, resourceStopValue, fqPathFor, runDirFor, fqResultToReportWD, FQVerifyResult(..), ConstraintOrigin(..), nonSafeHeadline)
 import LLMLL.SolverGuard (SolverLimits(..), defaultSolverLimits, setSolverLimits, getSolverLimits, renderLimits, parseLimits, installSolverSignalHandlers)
 -- ABSTRACTION-VERDICT-1: every solver consumer that turns UNSAFE into a claim
 import LLMLL.AbstractionVerdict (AbstractionOutcome(..), aoFallbackFns, aoReportCtx, aoCitedResult, postUnassumedConstruct, tabulateGenConstruct)
@@ -1944,6 +1944,10 @@ doVerify json gm fp mFqOut lsOpts trustReportArg weaknessCheckArg obligations sp
 
           -- 6. Report (text mode). TRUST-REPORT-GATE-1: under '--json' the verdict
           -- object was recorded in the envelope above; nothing prints here.
+          -- VERIFY-NOVERDICT-HEADLINE-1: every non-SAFE result ends with one
+          -- headline line (REFUTED, SOLVER ERROR or NO VERDICT), text mode only.
+          let printNonSafeHeadline =
+                mapM_ TIO.putStrLn (nonSafeHeadline fp (Set.toList refutedSet) fqResult)
           unless json $ case fqResult of
               FQSafe ->
                 mapM_ TIO.putStrLn (safeHeadlineLines fp headline)
@@ -1959,16 +1963,21 @@ doVerify json gm fp mFqOut lsOpts trustReportArg weaknessCheckArg obligations sp
                   let trustRpt = buildTrustReport _cache trStmts oblSidecar
                       oblSugs  = mineObligations table (aoCitedResult avOut) trustRpt stmts  -- CALL-RESULT-MARK-1 (H4)
                   TIO.putStr (formatObligations oblSugs)
-              FQError e ->
+                -- VERIFY-NOVERDICT-HEADLINE-1: the arm's last line.
+                printNonSafeHeadline
+              FQError e -> do
                 TIO.putStrLn $ "ERROR: liquid-fixpoint: " <> e
-              FQResourceLimit stop -> mapM_ TIO.putStrLn
-                [ ""
-                , "  ============================================================"
-                , "  !!  STOPPED AT RESOURCE LIMIT -- NOTHING WAS PROVEN"
-                , "  ============================================================"
-                , "  " <> resourceStopText stop
-                , "  ============================================================"
-                ]
+                printNonSafeHeadline
+              FQResourceLimit stop -> do
+                mapM_ TIO.putStrLn
+                  [ ""
+                  , "  ============================================================"
+                  , "  !!  STOPPED AT RESOURCE LIMIT -- NOTHING WAS PROVEN"
+                  , "  ============================================================"
+                  , "  " <> resourceStopText stop
+                  , "  ============================================================"
+                  ]
+                printNonSafeHeadline
           -- TRUST-REPORT-GATE-1 (design §3.3): '--obligations' nests under
           -- 'obligation_suggestions'. The JSON emit used to sit inside the
           -- text-mode branch, so '--json --obligations' printed no suggestions.
