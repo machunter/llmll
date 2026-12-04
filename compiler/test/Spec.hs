@@ -65,7 +65,7 @@ import LLMLL.ProofArtifact
 import LLMLL.VerifyEnvelope (VerifyEnvelope(..), renderEnvelope, envelopeFields, nestedReportKeys, verifyJsonVersion)
 import Data.Either (isLeft, isRight)
 import Data.Aeson (encode, decode)
-import LLMLL.AgentSpec (agentSpec, AgentSpec(..), BuiltinEntry(..), OperatorEntry(..))
+import LLMLL.AgentSpec (agentSpec, agentSpecJSON, AgentSpec(..), BuiltinEntry(..), OperatorEntry(..), builtinPreTable)
 import LLMLL.GuardClassifier (classifyGuardM, lookupPredOp, lookupArithOp, reflectCompare, reflectMinMaxAbs, intBuiltinTag, OrdShape(..), compareShapeName, parseCompareName, isReflectedCompare)
 import Control.Monad.State.Strict (evalState)
 
@@ -7178,6 +7178,35 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
 
     it "includes seq-commands (has preamble implementation)" $ do
       "seq-commands" `elem` specBuiltinNames `shouldBe` True
+
+    -- SPEC-PRE-1: each partial builtin's pre, in the spec.
+    it "SP-H1: the pre table's keys are clauseGuardedOps restricted to spec names" $ do
+      Map.keysSet builtinPreTable `shouldBe`
+        Set.intersection (Set.fromList clauseGuardedOps) (Set.fromList allSpecNames)
+
+    it "SP-H2: the bytes-set pre text" $ do
+      Map.lookup "bytes-set" builtinPreTable `shouldBe`
+        Just "(bytes-set b i v) needs (and (<= 0 i) (< i (bytes-length b)) (<= 0 v) (<= v 255))"
+
+    it "SP-H3: the JSON bytes-set entry has pre, bytes-length has none" $ do
+      case decode (BL.fromStrict (TE.encodeUtf8 agentSpecJSON)) :: Maybe Value of
+        Just (Object top) | Just (Array bs) <- KM.lookup "builtins" top -> do
+          let entry nm = [ o | Object o <- foldr (:) [] bs, KM.lookup "name" o == Just (String nm) ]
+          case (entry "bytes-set", entry "bytes-length") of
+            ([o1], [o2]) -> do
+              KM.lookup "pre" o1 `shouldBe`
+                Just (String "(bytes-set b i v) needs (and (<= 0 i) (< i (bytes-length b)) (<= 0 v) (<= v 255))")
+              KM.lookup "pre" o2 `shouldBe` Nothing
+            other -> expectationFailure ("entries: " ++ show other)
+        _ -> expectationFailure "agentSpecJSON did not decode to an object with builtins"
+
+    it "SP-H4: each pre's predicate parses as an expression (bytes-tabulate is prose)" $ do
+      let bad = [ (nm, show e)
+                | (nm, txt) <- Map.toList builtinPreTable, nm /= "bytes-tabulate"
+                , let (_, rest) = T.breakOn " needs " txt
+                      predT = T.drop (T.length " needs ") rest
+                , Left e <- [parseExpr "<pre>" predT] ]
+      bad `shouldBe` []
 
   -- =========================================================================
   -- v0.3.5: Context-Aware Checkout Tests (Track B)
