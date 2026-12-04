@@ -6,9 +6,42 @@
 
 ## Unreleased (on `main` after v0.44.0)
 
-**Two changes. `PBT-CALLEE-PRE-1` raises `pbtGeneratorTag` gen4 → gen5: every `tested` witness
+**Three changes. `PBT-CALLEE-PRE-1` raises `pbtGeneratorTag` gen4 → gen5: every `tested` witness
 written by an earlier build stops counting once. The loops-and-pairs fixes raise
-`checker_soundness_version` 11 → 12, so every sidecar is rechecked once.**
+`checker_soundness_version` 11 → 12, so every sidecar is rechecked once. The Day 3 and Day 4
+fixes move no stamp; one of them makes `llmll test` skip a property it used to pass.**
+
+### Days 3 and 4 of the Advent of Code 2026 report — `PAIR-LET-LIT-1`, `BUILTIN-PRE-LET-1`, `REC-BOOL-LET-1`, `DECREASES-MSG-1`, `PBT-FUEL-MSG-1`, `PBT-FUEL-PASS-1`
+
+`c5dc8f52`, `566c5962`, `20e4467f`, `674e6ab4`, `3c2bb6e4`, `196ffe41`; merge `480a046c`.
+
+- **A `let` of a pair literal or a pair variable, then projected, verifies.** `(let [[p (pair x 1)]]
+  (first p))` and `(let [[p m]] (first p))` crashed the solver with `is not numeric`; the binder is
+  now sorted `Pair2 …`. A let of a let-bound pair still falls back (fails closed).
+- **A let-bound length reaches a builtin's call-site pre.** `(let [[n (bytes-length b)]]
+  (bytes-make n 0))` was refuted (Day 4 I18). The `bytesLen ≥ 0` and byte-range facts are now
+  also drawn from the let binders a constraint names. The soundness-adversary pass found that this
+  captured a parameter named `v`, crashing the solver (ADV-1); fixed before merge.
+- **A let over `map-has` in a recursive shell verifies** (Day 3 I5). The split map components were
+  missing from the scope that decides which let binders a call-pre or descent constraint declares,
+  so the body was withdrawn with `W-FQ-FREEVAR` and the post assumed. A loop whose index does not
+  move, reported SAFE (partial) with termination assumed before, now fails `descent-condition`.
+- **The two termination messages say what failed** (Day 4 I13): `decreases-condition … : the
+  measure may be negative where the pre holds (each component must be >= 0 under the pre)` and
+  `descent-condition … : the measure does not decrease at a recursive call`.
+- **`llmll test` names its nesting limit** (Day 4 I19): a property whose samples all reach the
+  evaluator's 256 nested calls is skipped with `… reached the evaluator's limit of 256 nested
+  calls; test on smaller inputs`, not "likely unmodeled builtin".
+- **A property is no longer passed on the samples that stayed under that limit**
+  (`PBT-FUEL-PASS-1`, soundness-adversary ADV-2, present on 0.44.0). `(< (count-down (* k 10))
+  300)`, false for every k ≥ 30, passed and recorded `tested`, because the failing samples ran out
+  of fuel and were discarded. A property with any sample at the limit and none failing is now
+  skipped and writes no evidence. A sample stuck for another reason is still discarded
+  (`PBT-NOREDUCE-PASS-1`).
+- **Census:** 0 per-file diffs over 299 files. Every Day 1–4 solution gives the same
+  `--strict-verified-core` exit as on 0.44.0, and all their properties still pass.
+- **Witnesses:** `scripts/tests/test_aoc_batch2.py` (14 cells), a pinned CI step.
+- **Tests:** hspec 3589 → 3598, pytest 1136 → 1151 passed (10 skipped).
 
 ### Loops and pairs from the Advent of Code 2026 report — `MAP-PUT-NEG-1`, `DESCENT-SCC-1`, `PAIR-LET-SORT-1`, `PAIR-NEST-PROJ-1`
 
