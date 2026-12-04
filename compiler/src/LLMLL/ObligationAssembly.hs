@@ -107,7 +107,8 @@ import LLMLL.TrustReport
 import LLMLL.HoleAnalysis
   ( HoleReport(..), HoleEntry(..), HoleStatus(..)
   , holeEntries, analyzeHoles, buildCallGraph, enclosingFunc
-  , tabulateGensScoped )  -- BYTES-TABULATE-1
+  , tabulateGensScoped   -- BYTES-TABULATE-1
+  , valueRefsScoped )    -- DESCENT-SCC-1 step 2b
 import LLMLL.ObligationMining (isQfLia, generateCandidates, CandidateExpr(..))
 import LLMLL.TypeCheck (builtinEnv, runSketch, seedCacheEnv, SketchResult(..), SketchHole(..))
 import LLMLL.Sketch (inferredTypeLabel)
@@ -413,6 +414,10 @@ recursiveSCCs stmts =
 -- cycle f →tab g → f with measures n and n + 1 would discharge to total. So an
 -- SCC in which some member tabulates over a member of the same SCC is never
 -- discharged. It stays termination-assumed, and strict core refuses it.
+--
+-- DESCENT-SCC-1 step 2b: the same holds for a member passed as a value
+-- (@(apply-fn f n)@ inside g, with f calling g): the value edge closes the SCC
+-- and carries no descent constraint, so such an SCC is never discharged.
 descentDischargedFns
   :: [Statement]   -- ^ entry statements (call graph + per-fn measure arity)
   -> [Name]        -- ^ measured fns ('erMeasuredFns': all tuple components translate)
@@ -427,12 +432,20 @@ descentDischargedFns stmts measured bodyFaithful isSafe
           , all (`Set.member` bodyFaithful) scc
           , uniformArity scc
           , not (tabulateClosed scc)
+          , not (valueClosed scc)
           , n <- scc ]
   where
     -- BYTES-TABULATE-1: the scoped generator edges per function, over the
     -- statement forms 'buildCallGraph' keys.
-    tabGens = Map.fromListWith (++)
-      [ (nm, tabulateGensScoped (map fst ps) body)
+    tabGens = edgesBy tabulateGensScoped
+    -- DESCENT-SCC-1 step 2b: a member used as a VALUE by a member of the same
+    -- SCC (passed to a higher-order callee) is an edge 'buildCallGraph' keeps
+    -- and the descent walk never sees, exactly like a tabulate generator.
+    valRefs = edgesBy valueRefsScoped
+    valueClosed scc =
+      any (\m -> any (`elem` scc) (Map.findWithDefault [] m valRefs)) scc
+    edgesBy sel = Map.fromListWith (++)
+      [ (nm, sel (map fst ps) body)
       | st <- stmts
       , Just (nm, ps, body) <- [ case st of
                                    SDefLogic nm' ps' _ _ b       -> Just (nm', ps', b)

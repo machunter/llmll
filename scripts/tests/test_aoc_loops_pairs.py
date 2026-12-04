@@ -130,6 +130,30 @@ def test_dsc7_mutual_cycle_calling_outside_blames_only_the_cycle_edge(tmp_path):
     assert _descent_errors(p) == ["b"], _out(p)
 
 
+def test_dsc8_cycle_closed_through_a_function_value_owes_descent(tmp_path):
+    # g passes f to apply-fn, f calls g with an unchanged n; f(1) never returns.
+    # 50cf2f9c: descent error for 'f', exit 1. Before step 2b this branch said
+    # clean SAFE and total: the value edge g -> f was not in the call graph.
+    p = _verify(tmp_path, "verifier/i1_descent_hof_loop.llmll")
+    assert p.returncode == 1, _out(p)
+    assert _descent_errors(p) == ["f"], _out(p)
+    p = _verify(tmp_path, "verifier/i1_descent_hof_loop.llmll", "--strict-verified-core")
+    assert p.returncode != 0, _out(p)
+
+
+def test_dsc9_cycle_closed_only_through_values_is_termination_assumed(tmp_path):
+    # Both cross edges go through apply-fn. 50cf2f9c: clean SAFE, total (false).
+    p = _verify(tmp_path, "verifier/i1_descent_hof_loop_both.llmll")
+    out = _out(p)
+    assert p.returncode == 0, out
+    assert "2 proved only if they terminate: f, g" in out, out
+
+
+def test_dsc10_passing_an_unrelated_function_keeps_total(tmp_path):
+    # f passes k (not in f's cycle) to apply-fn: no cycle closes. 50cf2f9c: SAFE.
+    _assert_clean_safe(_verify(tmp_path, "verifier/i1_descent_hof_ok.llmll"), "i1_descent_hof_ok.llmll")
+
+
 # --- PAIR-LET-SORT-1 ---------------------------------------------------------
 
 def _levels(tmp_path: Path, rel: str) -> tuple[int, dict]:
@@ -222,3 +246,9 @@ def test_pls6_if_valued_let_of_a_projected_call_result(tmp_path):
     # if-arms project a pair-valued call result; leafSort sorts the leaf.
     _assert_clean_safe(_verify(tmp_path, "verifier/a1_if_leaf.llmll"), "a1_if_leaf.llmll")
     _assert_refuted(_verify(tmp_path, "verifier/a1_if_leaf_bug.llmll"), "use")
+
+
+def test_pls7_json_ast_op_node_projection_is_sorted_too(tmp_path):
+    # a1 written as JSON-AST with `first` as an "op" node (an EOp, not an EApp).
+    # 50cf2f9c: solver crash ("_bv_p_0" sorted int), positive records demoted.
+    _assert_clean_safe(_verify(tmp_path, "verifier/a1_op.ast.json"), "a1_op.ast.json")
