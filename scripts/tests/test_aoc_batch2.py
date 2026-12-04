@@ -93,3 +93,29 @@ def test_bpl3_guarded_read_control(tmp_path):
     # ec36e98d: SAFE and refuted (unchanged)
     _assert_clean_safe(_verify(tmp_path, "verifier/bpl_get.llmll"), "bpl_get.llmll")
     _assert_callpre_refuted(_verify(tmp_path, "verifier/bpl_get_bug.llmll"), "bytes-get")
+
+
+# --- REC-BOOL-LET-1 ----------------------------------------------------------
+
+def _descent_errors(p: subprocess.CompletedProcess) -> list[str]:
+    return sorted({line.split("'")[1] for line in _out(p).splitlines()
+                   if line.startswith("error: descent-condition of '")})
+
+
+def test_rbl1_let_bound_map_has_in_a_recursive_shell(tmp_path):
+    # ec36e98d: W-FQ-FREEVAR naming _bv_h_0, body withdrawn, post assumed
+    _assert_clean_safe(_verify(tmp_path, "verifier/i5_rec_bool_let.llmll"), "i5_rec_bool_let.llmll")
+    _assert_refuted(_verify(tmp_path, "verifier/rbl_bug.llmll"), "cnt")
+
+
+def test_rbl2_its_measure_is_checked(tmp_path):
+    # ec36e98d: the same loop with an unchanged index was SAFE (partial),
+    # termination assumed; now the descent obligation is emitted and fails.
+    p = _verify(tmp_path, "verifier/rbl_nodesc.llmll")
+    assert p.returncode == 1, _out(p)
+    assert _descent_errors(p) == ["cnt"], _out(p)
+
+
+def test_rbl3_non_recursive_control(tmp_path):
+    # ec36e98d: SAFE (unchanged)
+    _assert_clean_safe(_verify(tmp_path, "verifier/i5_bool_let_ctrl.llmll"), "i5_bool_let_ctrl.llmll")

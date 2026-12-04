@@ -27551,6 +27551,19 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
       envMeasureTerms bm (con [1, 2] (FQBinPred FQGe (FQVar "x") (FQLit 0))) `shouldBe` []
       envMeasureTerms bm (con [1, 2] (FQBinPred FQGe (FQVar "q") (FQLit 0))) `shouldBe` []
 
+  describe "REC-BOOL-LET-1: a let over a map component is in scope at a recursive call" $ do
+    let parseR s = case parseStatements GrammarCoreInversion "<rbl>" (T.pack s) of
+                     Left e -> error (show e); Right ss -> ss
+        emitR s = emitFixpointWith (defaultEmitOptions { emitBodyVCs = True }) "<rbl>.llmll" (parseR s)
+        cnt = "(def-shell cnt [m: map[int,int] n: int i: int acc: int] -> int (pre (and (<= 0 i) (and (<= i n) (>= acc 0)))) (post (>= result acc)) (decreases (- n i)) (if (>= i n) acc (let [[h (map-has m i)]] (let [[d (if h 1 0)]] (cnt m n (+ i 1) (+ acc d))))))"
+    it "RBL-H1 the body stays faithful and no W-FQ-FREEVAR is raised" $ do
+      r <- emitR cnt
+      erBodyFaithfulFns r `shouldSatisfy` elem "cnt"
+      any (T.isInfixOf "W-FQ-FREEVAR" . diagMessage) (erDiagnostics r) `shouldBe` False
+    it "RBL-H2 the descent constraint declares the let over m_has" $ do
+      r <- emitR cnt
+      length [ () | o <- Map.elems (erConstraintTable r), coClause o == "descent" ] `shouldBe` 2
+
   describe "PAIR-LET-SORT-1 / PAIR-NEST-PROJ-1: let-bound and nested pair projections" $ do
     let parseP s = case parseStatements GrammarCoreInversion "<pnp>" (T.pack s) of
                      Left e -> error (show e); Right ss -> ss

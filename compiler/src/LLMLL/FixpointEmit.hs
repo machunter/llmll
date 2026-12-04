@@ -2704,7 +2704,10 @@ emitFnConstraints opts srcFile freshCid freshBid addBind addConst0 addQuals
                         -- referencing one is provable. Filtered to the subset whose RHS
                         -- is in scope (params ∪ prior results ∪ earlier lbs).
                         let priorRVars = [ rv | (rv, _, _) <- ctxCalls ]
-                            scope0     = Set.fromList (map bindName paramBinds ++ priorRVars)
+                            -- REC-BOOL-LET-1: every binder the env declares,
+                            -- the split map components and sum values too, so a
+                            -- let over `m$has` (a map-has result) is in scope.
+                            scope0     = Set.fromList (map bindName (paramBinds ++ mapCompBinds ++ sumValBinds) ++ priorRVars)
                             usableLbs  = inScopeLbs scope0 (nub pathLbs)
                         lbCtxBindIds <- mapM (\lb -> do
                           bid <- freshBid
@@ -2792,7 +2795,8 @@ emitFnConstraints opts srcFile freshCid freshBid addBind addConst0 addQuals
                                     let subst       = Map.fromList (zip gParams cArgs)
                                         gMeasSubsts = map (applySubst subst) gMeasPreds
                                         priorRVars  = [ rv | (rv, _, _) <- ctxCalls ]
-                                        scope0      = Set.fromList (map bindName paramBinds ++ priorRVars)
+                                        -- REC-BOOL-LET-1: as at the call-pre site.
+                                        scope0      = Set.fromList (map bindName (paramBinds ++ mapCompBinds ++ sumValBinds) ++ priorRVars)
                                         usableLbs   = inScopeLbs scope0 (nub pathLbs)
                                     -- LEVER-A2.1: expand map-returning prior-call
                                     -- results into their split components (mirrors
