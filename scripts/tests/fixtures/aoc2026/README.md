@@ -22,7 +22,7 @@ report's Day 3 section (I1 to I10). They were run on `main` `c019d1b4` (v0.44.0 
 
 | Prefix | Row(s) | What the witness shows on v0.43.1 |
 |---|---|---|
-| `verifier/g6*` | `NOPOST-CALLPRE-HEADLINE-1`, `NOPOST-BODY-VC-1` | a no-post shell breaks a callee pre; clean `✅ SAFE`, exit 0 |
+| `verifier/g6*` | `NOPOST-CALLPRE-HEADLINE-1`, `NOPOST-BODY-VC-1` | a no-post shell breaks a callee pre; clean `✅ SAFE`, exit 0. After the fix the headline is `⚠️` and names `nopost-bad -> dist`, and the strict-core error names the callee (`test_aoc_batch3.py` NC1, NC2) |
 | `verifier/a7*` | `NOPOST-BODY-VC-1` | a non-decreasing measure on a no-post shell; `SAFE, nothing proved`, exit 0 |
 | `verifier/g1*` | `PBT-CALLEE-PRE-1` | `llmll test` passes or skips with a callee pre broken, exit 0 |
 | `verifier/f1*` | `ABSTRACTION-CTRL-DEP-1` | a bug unrelated to `string-code-at` reported assumed; `*_split*` is the refuted workaround |

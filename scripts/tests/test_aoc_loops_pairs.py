@@ -151,7 +151,15 @@ def test_dsc9_cycle_closed_only_through_values_is_termination_assumed(tmp_path):
 
 def test_dsc10_passing_an_unrelated_function_keeps_total(tmp_path):
     # f passes k (not in f's cycle) to apply-fn: no cycle closes. 50cf2f9c: SAFE.
-    _assert_clean_safe(_verify(tmp_path, "verifier/i1_descent_hof_ok.llmll"), "i1_descent_hof_ok.llmll")
+    # NOPOST-CALLPRE-HEADLINE-1: f passes the pre-carrying k as a value, so the
+    # call-pre is unchecked and the headline is the warning, not the check mark.
+    p = _verify(tmp_path, "verifier/i1_descent_hof_ok.llmll")
+    out = _out(p)
+    assert p.returncode == 0, out
+    assert ("⚠️  i1_descent_hof_ok.llmll — SAFE (liquid-fixpoint), 3 of 3 contracted "
+            "functions proved; 1 call-pre unchecked: f -> k") in out, out
+    assert "W-BODY-FALLBACK" not in out, out
+    assert "liquid-fixpoint: {" not in out, out  # no solver crash dump
 
 
 # --- PAIR-LET-SORT-1 ---------------------------------------------------------

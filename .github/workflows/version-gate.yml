@@ -714,8 +714,8 @@ jobs:
           if grep -q SKIPPED "$RUNNER_TEMP/aoc-batch3.log"; then
             echo "an AoC batch-3 cell skipped; LLMLL_BIN must be set here"; exit 1
           fi
-          grep -q ' 7 passed' "$RUNNER_TEMP/aoc-batch3.log" \
-            || { echo "AoC batch 3: expected 7 passed cells"; exit 1; }
+          grep -q ' 10 passed' "$RUNNER_TEMP/aoc-batch3.log" \
+            || { echo "AoC batch 3: expected 10 passed cells"; exit 1; }
 
       # BYTE-IO step 3 (BYTES-UNSIZED-1, BYTES-READ-1, BYTES-WRITE-1): built
       # programs check each pure bytes operation against a Python reference

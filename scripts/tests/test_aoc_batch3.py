@@ -100,10 +100,11 @@ def test_ub2_every_uppercase_value_binder_kind_builds(tmp_path):
 DASH = "—"
 
 
-def _verify(tmp_path: Path, rel: str, args=(), env=None) -> subprocess.CompletedProcess:
+def _verify(tmp_path: Path, rel: str, args=(), env=None, vargs=()) -> subprocess.CompletedProcess:
+    # args: global options (before the command); vargs: verify options
     src = FIXTURES / rel
     shutil.copy(src, tmp_path / src.name)
-    return subprocess.run(_bin() + list(args) + ["verify", src.name],
+    return subprocess.run(_bin() + list(args) + ["verify"] + list(vargs) + [src.name],
                           cwd=tmp_path, capture_output=True, text=True,
                           env=env, timeout=TIMEOUT_S)
 
@@ -170,3 +171,37 @@ def test_nv4_resource_stop_ends_with_a_no_verdict_headline(tmp_path):
     assert "STOPPED AT RESOURCE LIMIT -- NOTHING WAS PROVEN" in p.stdout, _out(p)
     assert _last_line(p) == (f"❌ good.llmll {DASH} NO VERDICT (liquid-fixpoint): "
                              "stopped at a resource limit; nothing was proved or refuted"), _out(p)
+
+
+# --- NOPOST-CALLPRE-HEADLINE-1 -----------------------------------------------
+
+def test_nc1_unchecked_call_pre_is_not_a_check_mark(tmp_path):
+    # 480a046c: "✅ g6.llmll — SAFE (liquid-fixpoint)" although nopost-bad
+    # calls dist with p + 100, outside dist's pre; exit 0
+    p = _verify(tmp_path, "verifier/g6.llmll")
+    assert p.returncode == 0, _out(p)
+    assert (f"⚠️  g6.llmll {DASH} SAFE (liquid-fixpoint), 1 of 1 contracted "
+            "functions proved; 1 call-pre unchecked: nopost-bad -> dist") in p.stdout, _out(p)
+    assert ("   (an unchecked call is not checked against the callee's pre: the caller "
+            "has no body VC, or the call is in a lambda or passes the function as a "
+            "value)") in p.stdout, _out(p)
+    assert "✅" not in p.stdout, _out(p)
+
+
+def test_nc2_strict_core_error_names_the_unchecked_callee(tmp_path):
+    # 480a046c: "... fell back from body-faithful verification: nopost-bad (no-post)"
+    p = _verify(tmp_path, "verifier/g6.llmll", vargs=["--strict-verified-core"])
+    assert p.returncode == 1, _out(p)
+    assert ("ERROR: --strict-verified-core: 1 function(s) fell back from body-faithful "
+            "verification: nopost-bad (no-post; call-pre unchecked: dist)") in p.stdout, _out(p)
+
+
+def test_nc3_no_unchecked_call_keeps_the_check_mark(tmp_path):
+    # unchanged: a1.llmll has no unchecked call, so the check mark stays, and
+    # the JSON all_proved key of g6 keeps its meaning (CALLPRE-HEADLINE-JSON-1)
+    p = _verify(tmp_path, "verifier/a1.llmll")
+    assert p.returncode == 0, _out(p)
+    assert f"✅ a1.llmll {DASH} SAFE (liquid-fixpoint)" in p.stdout, _out(p)
+    j = _verify(tmp_path, "verifier/g6.llmll", args=["--json"])
+    assert j.returncode == 0, _out(j)
+    assert json.loads(j.stdout)["all_proved"] is True, j.stdout
