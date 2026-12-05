@@ -16,6 +16,8 @@ module LLMLL.AgentSpec
   , AgentSpec(..)
   , BuiltinEntry(..)
   , OperatorEntry(..)
+    -- * SPEC-PRE-1
+  , builtinPreTable
   ) where
 
 import qualified Data.Map.Strict as Map
@@ -43,6 +45,7 @@ data BuiltinEntry = BuiltinEntry
   { beName     :: Name
   , beParams   :: [(Name, Text)]   -- ^ param name + type label
   , beReturns  :: Text             -- ^ return type label
+  , bePre      :: Maybe Text       -- ^ SPEC-PRE-1: the call's pre, if partial
   } deriving (Show, Eq)
 
 -- | An operator entry.
@@ -50,6 +53,7 @@ data OperatorEntry = OperatorEntry
   { aoOp      :: Name
   , aoParams  :: [Text]           -- ^ type labels for each operand
   , aoReturns :: Text             -- ^ return type label
+  , aoPre     :: Maybe Text       -- ^ SPEC-PRE-1: the call's pre, if partial
   } deriving (Show, Eq)
 
 -- ---------------------------------------------------------------------------
@@ -64,6 +68,33 @@ operatorNames = Set.fromList
   , "=", "!=", "<", ">", "<=", ">="    -- comparison
   , "and", "or", "not", "=>", "<=>"     -- logic (IMPL-SUGAR: implication/biconditional)
   ]
+
+-- ---------------------------------------------------------------------------
+-- SPEC-PRE-1: the preconditions of the partial builtins
+-- ---------------------------------------------------------------------------
+
+-- | The pre of each partial builtin the spec lists, in the
+-- 'LLMLL.FixpointEmit.wdSiteText' form @<call> needs <pred>@ (LLMLL.md §13.12,
+-- the string-code and bit pres, and @/@ and @mod@). The key set is
+-- 'LLMLL.Contracts.clauseGuardedOps' restricted to the names 'agentSpec'
+-- prints (@%@ is not in 'builtinEnv'); Spec.hs pins that equality, so a
+-- partial builtin added later needs a row here.
+builtinPreTable :: Map.Map Name Text
+builtinPreTable = Map.fromList $
+  [ ("map-get",   "(map-get m k) needs (map-has m k)")
+  , ("bytes-get", "(bytes-get b i) needs (and (<= 0 i) (< i (bytes-length b)))")
+  , ("bytes-set", "(bytes-set b i v) needs (and (<= 0 i) (< i (bytes-length b)) (<= 0 v) (<= v 255))")
+  , ("bytes-make", "(bytes-make n v) needs (and (>= n 0) (<= 0 v) (<= v 255))")
+  , ("bytes-slice", "(bytes-slice b s e) needs (and (<= 0 s) (<= s e) (<= e (bytes-length b)))")
+  , ("bytes-tabulate", "(bytes-tabulate n gen a1 ... ak) needs (>= n 0), the generator's pre at each index below n, and each generated value in 0..255 (T1, T2, T3 of LLMLL.md 13.12)")
+  , ("string-code-at", "(string-code-at s i) needs (and (<= 0 i) (< i (string-length s)))")
+  , ("string-from-code", "(string-from-code c) needs (and (<= 0 c) (<= c 1114111) (or (< c 55296) (> c 57343)))")
+  , ("unwrap", "(unwrap r) needs (is-ok r)")
+  , ("/",   "(/ a d) needs (>= d 1)")
+  , ("mod", "(mod a d) needs (>= d 1)")
+  ]
+  ++ [ (op, "(" <> op <> " a b) needs (and (>= a 0) (>= b 0))") | op <- ["bit-and", "bit-or", "bit-xor"] ]
+  ++ [ (op, "(" <> op <> " a k) needs (and (>= a 0) (>= k 0))") | op <- ["bit-shl", "bit-shr"] ]
 
 -- ---------------------------------------------------------------------------
 -- Exclusion
@@ -82,7 +113,7 @@ isExcluded n = "wasi." `T.isPrefixOf` n
 -- Deterministic: all output is sorted alphabetically.
 agentSpec :: AgentSpec
 agentSpec = AgentSpec
-  { asVersion   = "0.3.4"
+  { asVersion   = "0.3.5"
   , asBuiltins  = sort' beName  builtinEntries
   , asOperators = sort' aoOp    operatorEntries
   }
@@ -104,20 +135,23 @@ agentSpec = AgentSpec
                     , ("gen", "def with post: (T1, …, Tk, int) → int")
                     , ("a1 … ak", "T1 … Tk") ]
       , beReturns = "bytes"
+      , bePre     = Map.lookup "bytes-tabulate" builtinPreTable
       }
     mkFn name (TFn params ret) = BuiltinEntry
       { beName    = name
       , beParams  = zipWith (\i t -> (paramName i t, renderType t)) [0 :: Int ..] params
       , beReturns = renderType ret
+      , bePre     = Map.lookup name builtinPreTable
       }
-    mkFn name ty = BuiltinEntry name [] (renderType ty)
+    mkFn name ty = BuiltinEntry name [] (renderType ty) (Map.lookup name builtinPreTable)
 
     mkOp name (TFn params ret) = OperatorEntry
       { aoOp      = name
       , aoParams  = map renderType params
       , aoReturns = renderType ret
+      , aoPre     = Map.lookup name builtinPreTable
       }
-    mkOp name ty = OperatorEntry name [] (renderType ty)
+    mkOp name ty = OperatorEntry name [] (renderType ty) (Map.lookup name builtinPreTable)
 
     sort' f = sortBy' (\a b -> compare (f a) (f b))
 
@@ -202,7 +236,8 @@ emitBuiltinJSON :: BuiltinEntry -> Text
 emitBuiltinJSON e =
   "    {\"name\": " <> jsonStr (beName e)
   <> ", \"params\": [" <> T.intercalate ", " (map fmtParam (beParams e)) <> "]"
-  <> ", \"returns\": " <> jsonStr (beReturns e) <> "}"
+  <> ", \"returns\": " <> jsonStr (beReturns e)
+  <> maybe "" (\p -> ", \"pre\": " <> jsonStr p) (bePre e) <> "}"
   where
     fmtParam (n, t) = "[" <> jsonStr n <> ", " <> jsonStr t <> "]"
 
@@ -210,7 +245,8 @@ emitOpJSON :: OperatorEntry -> Text
 emitOpJSON e =
   "    {\"op\": " <> jsonStr (aoOp e)
   <> ", \"params\": [" <> T.intercalate ", " (map jsonStr (aoParams e)) <> "]"
-  <> ", \"returns\": " <> jsonStr (aoReturns e) <> "}"
+  <> ", \"returns\": " <> jsonStr (aoReturns e)
+  <> maybe "" (\p -> ", \"pre\": " <> jsonStr p) (aoPre e) <> "}"
 
 jsonStr :: Text -> Text
 jsonStr t = "\"" <> T.concatMap escape t <> "\""
@@ -267,11 +303,15 @@ emitBuiltinText e =
   let name = beName e
       sig  = T.intercalate " → " (map snd (beParams e) ++ [beReturns e])
       pad  = T.replicate (max 1 (22 - T.length name)) " "
-  in name <> pad <> ": " <> sig
+  in name <> pad <> ": " <> sig <> preLine (bePre e)
 
 emitOpText :: OperatorEntry -> Text
 emitOpText e =
   let name = aoOp e
       sig  = T.intercalate " → " (aoParams e ++ [aoReturns e])
       pad  = T.replicate (max 1 (22 - T.length name)) " "
-  in name <> pad <> ": " <> sig
+  in name <> pad <> ": " <> sig <> preLine (aoPre e)
+
+-- | SPEC-PRE-1: a partial builtin's pre, on a second line under its signature.
+preLine :: Maybe Text -> Text
+preLine = maybe "" (\p -> "\n" <> T.replicate 24 " " <> "pre: " <> p)

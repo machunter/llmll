@@ -22,11 +22,11 @@ report's Day 3 section (I1 to I10). They were run on `main` `c019d1b4` (v0.44.0 
 
 | Prefix | Row(s) | What the witness shows on v0.43.1 |
 |---|---|---|
-| `verifier/g6*` | `NOPOST-CALLPRE-HEADLINE-1`, `NOPOST-BODY-VC-1` | a no-post shell breaks a callee pre; clean `✅ SAFE`, exit 0 |
+| `verifier/g6*` | `NOPOST-CALLPRE-HEADLINE-1`, `NOPOST-BODY-VC-1` | a no-post shell breaks a callee pre; clean `✅ SAFE`, exit 0. After the fix the headline is `⚠️` and names `nopost-bad -> dist`, and the strict-core error names the callee (`test_aoc_batch3.py` NC1, NC2) |
 | `verifier/a7*` | `NOPOST-BODY-VC-1` | a non-decreasing measure on a no-post shell; `SAFE, nothing proved`, exit 0 |
 | `verifier/g1*` | `PBT-CALLEE-PRE-1` | `llmll test` passes or skips with a callee pre broken, exit 0 |
 | `verifier/f1*` | `ABSTRACTION-CTRL-DEP-1` | a bug unrelated to `string-code-at` reported assumed; `*_split*` is the refuted workaround |
-| `verifier/f2*`, `verifier/a1*` | `VERIFY-NOVERDICT-HEADLINE-1`, `PAIR-LET-SORT-1` | no headline on refutation or crash; unrelated proofs reported `asserted`. Added 2026-12-03: `a1_bug`, `a1_three_level*`, `a1_mixed_components*` (bool and string components), `a1_if_leaf*` (an `if`-valued let over a projected call result), `a1_op.ast.json` (a1 as JSON-AST with `first` as an op node) |
+| `verifier/f2*`, `verifier/a1*` | `VERIFY-NOVERDICT-HEADLINE-1`, `PAIR-LET-SORT-1` | no headline on refutation or crash; unrelated proofs reported `asserted`. Added 2026-12-03: `a1_bug`, `a1_three_level*`, `a1_mixed_components*` (bool and string components), `a1_if_leaf*` (an `if`-valued let over a projected call result), `a1_op.ast.json` (a1 as JSON-AST with `first` as an op node). `f2.llmll` ends with a `❌ … REFUTED` headline after the fix, and with `SOLVER ERROR` or `NO VERDICT` under a fake solver (`test_aoc_batch3.py` NV1-NV3) |
 | `verifier/a6*` | `ALIAS-TUPLE-RET-1` | a refinement alias in a tuple return; `a6_ctrl`, `a6_bare` are the controls |
 | `verifier/g3*` | `PATH-CAP-TERM-1` | 12 let-bound ifs prove, 13 exceed the 4096-path cap |
 | `verifier/f4*` | `FREEVAR-PARAM-1` | `W-FQ-FREEVAR` from a callee post naming `s`; `*_withs*` is the workaround |
@@ -41,8 +41,8 @@ report's Day 3 section (I1 to I10). They were run on `main` `c019d1b4` (v0.44.0 
 | `frontend/b9*` | `UNKNOWN-FN-1` | unknown function: warning in `check`, error in `verify` |
 | `frontend/b10*` | `NEWTYPE-MATCH-1` | one-constructor match rejected; pair payload `match-payload-sort` |
 | `frontend/f3*`, `frontend/g2*` | `IF-ARG-1`, `DECREASES-IF-GUARD-1`, `FALLBACK-ATTRIB-2` | `if` as an argument; `string-length` guard blamed as `if` or `string-code-at` |
-| `frontend/f8*`, `frontend/g5*` | `CORE-GATE-LAMBDA-SKIP-1`, `PARSE-NEST-MSG-1` | core gate and no-post shells; paren mismatch in a `post` |
-| `frontend/g4/` | `UPPER-BINDER-1` | an uppercase `let` binder passes `check`, fails `build` |
+| `frontend/f8*`, `frontend/g5*` | `CORE-GATE-LAMBDA-SKIP-1`, `PARSE-NEST-MSG-1` | core gate and no-post shells; paren mismatch in a `post`. The split is the int parameter, not lambda use: a function with no int-sorted parameter and no contract was skipped by the gate. `g5_str.llmll` (a string-only no-post shell) and `g5_callpre.llmll` (a string-only shell that breaks a callee pre) pass `--strict-verified-core` on `480a046c` and fail it after the fix, as does `g5b.llmll`'s `lam` (`test_aoc_batch3.py` CG1-CG3) |
+| `frontend/g4/` | `UPPER-BINDER-1` | `g4.llmll`: an uppercase `let` binder passed `check` and failed `build` on `480a046c`; `g4_kinds.llmll`: an uppercase parameter, lambda, match, function and check binder. Both build after the fix (`test_aoc_batch3.py` UB1, UB2) |
 | `verifier/i1*` | `DESCENT-SCC-1` | a measured shell calling another measured shell outside its cycle; `i1_descent_wrap` is the workaround. Added 2026-12-03: `_bad_inner`, `_outer_bad`, `_mutual_bad`, `_mutual_ok`, `_mutual_outside` (descent must still fail on a real cycle edge, and only there); `_hof_loop`, `_hof_loop_both`, `_hof_ok` (a function passed as a value closes a cycle) |
 | `verifier/i3*` | `MAP-PUT-NEG-1`, `POST-SELF-EQ-1` | `-1` as a `map-put` value crashes the solver (`_pos` is the control); a post true for every input crashes it too. Added 2026-12-03: `_neg_get` (reads `-1` back), `_neg_bug` (a `-2` post, must be refuted) and `i3_neg_args` (`-1` under `-`, `*`, `if` and `pair`; only `pair` crashed) |
 | `verifier/i4*` | `MAP-IF-1` | an `if` whose two branches are map variables falls back; one `map-put` branch proves |

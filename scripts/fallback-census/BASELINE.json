@@ -132,5 +132,12 @@
     "tools/version-gate/adjudicate.llmll",
     "tools/version-gate/versiongate.llmll"
   ],
-  "waivers": {}
+  "waivers": {
+    "examples/life_json/main.ast.json": "CORE-GATE-LAMBDA-SKIP-1: holds a no-post function with no int parameter that the gate used to skip; it now fails as (no-post)",
+    "examples/life_sexp/main.llmll": "CORE-GATE-LAMBDA-SKIP-1: holds a no-post function with no int parameter that the gate used to skip; it now fails as (no-post)",
+    "examples/replay-demo/replay-demo.llmll": "CORE-GATE-LAMBDA-SKIP-1: holds a no-post function with no int parameter that the gate used to skip; it now fails as (no-post)",
+    "examples/y4m/tools/probe.llmll": "CORE-GATE-LAMBDA-SKIP-1: holds a no-post function with no int parameter that the gate used to skip; it now fails as (no-post)",
+    "scripts/build-smoke/regex_lower.llmll": "CORE-GATE-LAMBDA-SKIP-1: holds a no-post function with no int parameter that the gate used to skip; it now fails as (no-post)",
+    "tools/version-gate/versiongate.llmll": "CORE-GATE-LAMBDA-SKIP-1: holds a no-post function with no int parameter that the gate used to skip; it now fails as (no-post)"
+  }
 }

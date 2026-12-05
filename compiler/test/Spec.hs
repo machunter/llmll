@@ -65,7 +65,7 @@ import LLMLL.ProofArtifact
 import LLMLL.VerifyEnvelope (VerifyEnvelope(..), renderEnvelope, envelopeFields, nestedReportKeys, verifyJsonVersion)
 import Data.Either (isLeft, isRight)
 import Data.Aeson (encode, decode)
-import LLMLL.AgentSpec (agentSpec, AgentSpec(..), BuiltinEntry(..), OperatorEntry(..))
+import LLMLL.AgentSpec (agentSpec, agentSpecJSON, AgentSpec(..), BuiltinEntry(..), OperatorEntry(..), builtinPreTable)
 import LLMLL.GuardClassifier (classifyGuardM, lookupPredOp, lookupArithOp, reflectCompare, reflectMinMaxAbs, intBuiltinTag, OrdShape(..), compareShapeName, parseCompareName, isReflectedCompare)
 import Control.Monad.State.Strict (evalState)
 
@@ -141,6 +141,7 @@ import LLMLL.AbstractionVerdict (abstractionRepair)
 import LLMLL.AbstractionVerdict (applyTabulateGenVerdict)  -- BYTES-TABULATE-1 step 3
 import LLMLL.ProductRecheck (recheckVerdict)               -- BYTES-TABULATE-1 step 3
 import LLMLL.DiagnosticFQ (tabulateObligationText)         -- BYTES-TABULATE-1 step 3
+import LLMLL.DiagnosticFQ (nonSafeHeadline)                -- VERIFY-NOVERDICT-HEADLINE-1
 import LLMLL.FixpointEmit (PreObl(..))                     -- BYTES-TABULATE-1 step 3
 import LLMLL.Contracts (clauseGuardedOps)
 import qualified LLMLL.Contracts as PCP  -- PBT-CALLEE-PRE-1
@@ -7142,6 +7143,33 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
   -- -----------------------------------------------------------------------
   -- v0.3.4 AgentSpec faithfulness tests
   -- -----------------------------------------------------------------------
+  -- VERIFY-NOVERDICT-HEADLINE-1: one headline on every non-SAFE result.
+  describe "VERIFY-NOVERDICT-HEADLINE-1" $ do
+    let fqStop = FQResourceLimit (ResourceStop StopTime defaultSolverLimits 0 1.0)
+    it "NV-H1: FQSafe has no non-SAFE headline" $
+      nonSafeHeadline "f2.llmll" [] FQSafe `shouldBe` Nothing
+    it "NV-H2: FQUnsafe names the refuted functions" $
+      nonSafeHeadline "f2.llmll" ["bad"] (FQUnsafe [1])
+        `shouldBe` Just "\x274C f2.llmll \8212 REFUTED (liquid-fixpoint): bad"
+    it "NV-H3: an FQError ending in 'no verdict' is NO VERDICT (both decideSolved texts)" $ do
+      nonSafeHeadline "f2.llmll" [] (FQError "liquid-fixpoint checked 1 of 2 emitted constraints; no verdict")
+        `shouldBe` Just "\x274C f2.llmll \8212 NO VERDICT (liquid-fixpoint): nothing was proved or refuted"
+      nonSafeHeadline "f2.llmll" [] (FQError "liquid-fixpoint reported no constraint count; no verdict")
+        `shouldBe` Just "\x274C f2.llmll \8212 NO VERDICT (liquid-fixpoint): nothing was proved or refuted"
+      decideSolved 2 ExitSuccess "{\"status\":{\"tag\":\"Safe\",\"contents\":{\"numCstr\":1}}}"
+        `shouldSatisfy` (\r -> nonSafeHeadline "f2.llmll" [] r
+                                == Just "\x274C f2.llmll \8212 NO VERDICT (liquid-fixpoint): nothing was proved or refuted")
+    it "NV-H4: any other FQError is SOLVER ERROR" $
+      nonSafeHeadline "f2.llmll" [] (FQError "Oops")
+        `shouldBe` Just "\x274C f2.llmll \8212 SOLVER ERROR (liquid-fixpoint): nothing was proved or refuted"
+    it "NV-H5: no non-SAFE headline contains the substring SAFE" $ do
+      let rs = [ nonSafeHeadline "f2.llmll" ["bad"] r
+               | r <- [FQSafe, FQUnsafe [1], FQError "Oops", FQError "x; no verdict", fqStop] ]
+      [ t | Just t <- rs, "SAFE" `T.isInfixOf` t ] `shouldBe` []
+      length [ () | Just _ <- rs ] `shouldBe` 4
+      nonSafeHeadline "f2.llmll" [] fqStop
+        `shouldBe` Just "\x274C f2.llmll \8212 NO VERDICT (liquid-fixpoint): stopped at a resource limit; nothing was proved or refuted"
+
   describe "AgentSpec" $ do
     let spec = agentSpec
         specBuiltinNames = map beName (asBuiltins spec)
@@ -7178,6 +7206,35 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
 
     it "includes seq-commands (has preamble implementation)" $ do
       "seq-commands" `elem` specBuiltinNames `shouldBe` True
+
+    -- SPEC-PRE-1: each partial builtin's pre, in the spec.
+    it "SP-H1: the pre table's keys are clauseGuardedOps restricted to spec names" $ do
+      Map.keysSet builtinPreTable `shouldBe`
+        Set.intersection (Set.fromList clauseGuardedOps) (Set.fromList allSpecNames)
+
+    it "SP-H2: the bytes-set pre text" $ do
+      Map.lookup "bytes-set" builtinPreTable `shouldBe`
+        Just "(bytes-set b i v) needs (and (<= 0 i) (< i (bytes-length b)) (<= 0 v) (<= v 255))"
+
+    it "SP-H3: the JSON bytes-set entry has pre, bytes-length has none" $ do
+      case decode (BL.fromStrict (TE.encodeUtf8 agentSpecJSON)) :: Maybe Value of
+        Just (Object top) | Just (Array bs) <- KM.lookup "builtins" top -> do
+          let entry nm = [ o | Object o <- foldr (:) [] bs, KM.lookup "name" o == Just (String nm) ]
+          case (entry "bytes-set", entry "bytes-length") of
+            ([o1], [o2]) -> do
+              KM.lookup "pre" o1 `shouldBe`
+                Just (String "(bytes-set b i v) needs (and (<= 0 i) (< i (bytes-length b)) (<= 0 v) (<= v 255))")
+              KM.lookup "pre" o2 `shouldBe` Nothing
+            other -> expectationFailure ("entries: " ++ show other)
+        _ -> expectationFailure "agentSpecJSON did not decode to an object with builtins"
+
+    it "SP-H4: each pre's predicate parses as an expression (bytes-tabulate is prose)" $ do
+      let bad = [ (nm, show e)
+                | (nm, txt) <- Map.toList builtinPreTable, nm /= "bytes-tabulate"
+                , let (_, rest) = T.breakOn " needs " txt
+                      predT = T.drop (T.length " needs ") rest
+                , Left e <- [parseExpr "<pre>" predT] ]
+      bad `shouldBe` []
 
   -- =========================================================================
   -- v0.3.5: Context-Aware Checkout Tests (Track B)
@@ -22971,6 +23028,25 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
       er <- emitFC "(def p [n: int] -> int (pre (>= n 0)) n)"
       causeOf "p" er `shouldBe` Just FallbackNoPost
 
+    -- CORE-GATE-LAMBDA-SKIP-1: the early exit for a function with no int
+    -- parameter and no contract records the fallback and emits nothing.
+    it "CG-H1: a contract-less function with no int parameter falls back as no-post and emits no constraint" $ do
+      er <- emitFC "(def-shell slen [s: string] -> int (string-length s))"
+      erBodyFallback er `shouldBe` ["slen"]
+      causeOf "slen" er `shouldBe` Just FallbackNoPost
+      erBodyFaithfulFns er `shouldBe` []
+      fqConstraints (erFQFile er) `shouldBe` []
+
+    it "CG-H2: without body VCs the same function records no fallback, and with them no constraint" $ do
+      let src = "(def-shell slen [s: string] -> int (string-length s))"
+      stmts <- case parseStatements GrammarCoreInversion "test" (T.pack src) of
+                 Left err -> error ("parse failed: " <> show err)
+                 Right ss -> pure ss
+      off <- emitFixpointWith defaultEmitOptions "test.llmll" stmts
+      erBodyFallback off `shouldBe` []
+      on <- emitFC src
+      fqConstraints (erFQFile on) `shouldBe` []
+
     it "a refinement-aliased return with no written post is NOT no-post (DEF-RET folds it in)" $ do
       er <- emitFC (unlines
         [ "(type NonNeg (where [v: int] (>= v 0)))"
@@ -25849,6 +25925,30 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
         cgHsSource r `shouldSatisfy` T.isInfixOf "data Color\n  = Red\n  | Blue Integer\n  deriving (Eq, Show)\n"
         cgHsSource r `shouldSatisfy` (not . T.isInfixOf "_u1")
         fmap (T.isInfixOf "_u1") (cgMainHs r) `shouldBe` Just False
+
+      -- UPPER-BINDER-1: GHC reads an uppercase identifier as a constructor, so
+      -- an uppercase value binder is emitted as v_<name>.
+      let g4Kinds = T.unpack (T.unlines
+            [ "(type Box (| Box int))"
+            , "(def-shell Twice [N: int] -> int (* 2 N))"
+            , "(def-shell bump [xs: list[int]] -> list[int] (list-map xs (fn [X: int] (+ X 1))))"
+            , "(def-shell unbox [b: Box] -> int (match b ((Box V) (+ V 1))))"
+            , "(def-shell ln [s: string] -> int (let [[L (string-length s)]] (+ L (Twice 1))))"
+            , "(check \"twice\" :subject Twice (for-all [K: int] (= (Twice K) (+ K K))))" ])
+
+      it "UB-H1: every uppercase value binder kind maps to v_<name>" $ do
+        let m = rmapOf g4Kinds
+        [ Map.lookup n m | n <- ["L", "N", "X", "V", "K", "Twice"] ]
+          `shouldBe` map Just ["v_L", "v_N", "v_X", "v_V", "v_K", "v_Twice"]
+
+      it "UB-H2: a type and constructor name (Box) is not renamed by the uppercase rule" $
+        Map.member "Box" (rmapOf g4Kinds) `shouldBe` False
+
+      it "UB-H3: a user name v-L beside a binder L gives L the name v_L_u1" $
+        Map.lookup "L" (rmapOf (T.unpack (T.unlines
+          [ "(def-shell f [v-L: int] -> int v-L)"
+          , "(def-shell g [s: string] -> int (let [[L (string-length s)]] L))" ])))
+          `shouldBe` Just "v_L_u1"
 
     describe "R is pinned against the emitted Lib.hs and Main.hs" $ do
       -- One program that turns on the conditional HTTP-GET-1 imports and

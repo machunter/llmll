@@ -1,0 +1,1 @@
+(def-shell slen [s: string] -> int (string-length s))

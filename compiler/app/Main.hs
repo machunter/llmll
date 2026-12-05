@@ -67,7 +67,7 @@ import LLMLL.Diagnostic
   , mkReuseWarning, decodeSourceUtf8, importNeedsFile)
 -- D4: liquid-fixpoint verification backend
 import LLMLL.FixpointEmit (emitFixpoint, emitFixpointWith, emitFixpointWithCache, EmitResult(..), FallbackCause(..), renderFallbackCause, EmitOptions(..), defaultEmitOptions, buildAliasMap, augmentContractPost, AliasMap, BuiltinAxiom(..))
-import LLMLL.DiagnosticFQ (solveFQText, resourceStopText, resourceStopValue, fqPathFor, runDirFor, fqResultToReportWD, FQVerifyResult(..), ConstraintOrigin(..))
+import LLMLL.DiagnosticFQ (solveFQText, resourceStopText, resourceStopValue, fqPathFor, runDirFor, fqResultToReportWD, FQVerifyResult(..), ConstraintOrigin(..), nonSafeHeadline)
 import LLMLL.SolverGuard (SolverLimits(..), defaultSolverLimits, setSolverLimits, getSolverLimits, renderLimits, parseLimits, installSolverSignalHandlers)
 -- ABSTRACTION-VERDICT-1: every solver consumer that turns UNSAFE into a claim
 import LLMLL.AbstractionVerdict (AbstractionOutcome(..), aoFallbackFns, aoReportCtx, aoCitedResult, postUnassumedConstruct, tabulateGenConstruct)
@@ -1547,11 +1547,19 @@ doVerify json gm fp mFqOut lsOpts trustReportArg weaknessCheckArg obligations sp
             -- assumption. The fallback check above sees this run's entry emit
             -- only, so before this an imported fallback passed the gate.
             importDeps = importAssumedOf _cache stmts (erBodyFaithfulFns emitR0)
+            -- NOPOST-CALLPRE-HEADLINE-1: a no-post fallback names the callees
+            -- whose pre it calls unchecked.
+            uncheckedS = uncheckedCallPres _cache stmts (erBodyFaithfulFns emitR0)
+            renderCause n c
+              | c == FallbackNoPost
+              , cs@(_:_) <- [ callee | (f, callee) <- uncheckedS, f == n ]
+              = renderFallbackCause c <> "; call-pre unchecked: " <> T.intercalate ", " cs
+              | otherwise = renderFallbackCause c
             errs :: [(T.Text, [T.Text], T.Text)]
             errs = [ ("fallback", fallbacks
                     , T.pack (show (length fallbacks))
                       <> " function(s) fell back from body-faithful verification: "
-                      <> T.intercalate ", " [ n <> " (" <> renderFallbackCause c <> ")" | (n, c) <- causes ])
+                      <> T.intercalate ", " [ n <> " (" <> renderCause n c <> ")" | (n, c) <- causes ])
                    | not (null fallbacks)
                    ]
                 ++ [ ("overflow_tainted", tainted
@@ -1808,6 +1816,10 @@ doVerify json gm fp mFqOut lsOpts trustReportArg weaknessCheckArg obligations sp
                                         stmts (erBodyFaithfulFns emitR)
                                         termClosure
                                         (Map.fromList (importAssumedOf _cache stmts (erBodyFaithfulFns emitR)))
+              -- NOPOST-CALLPRE-HEADLINE-1: the calls whose callee pre nothing
+              -- checked. Post-solver 'emitR', so a function the abstraction
+              -- rule moved out of body-faithful counts as unchecked.
+              uncheckedH = uncheckedCallPres _cache stmts (erBodyFaithfulFns emitR)
           -- TRUST-REPORT-GATE-1 (design §3.3): the verdict is known, so record it
           -- now. Every exit below prints it in the one envelope. The keys are the
           -- pre-v0.30.0 verdict object's, in the same order: the report's, then
@@ -1944,9 +1956,13 @@ doVerify json gm fp mFqOut lsOpts trustReportArg weaknessCheckArg obligations sp
 
           -- 6. Report (text mode). TRUST-REPORT-GATE-1: under '--json' the verdict
           -- object was recorded in the envelope above; nothing prints here.
+          -- VERIFY-NOVERDICT-HEADLINE-1: every non-SAFE result ends with one
+          -- headline line (REFUTED, SOLVER ERROR or NO VERDICT), text mode only.
+          let printNonSafeHeadline =
+                mapM_ TIO.putStrLn (nonSafeHeadline fp (Set.toList refutedSet) fqResult)
           unless json $ case fqResult of
               FQSafe ->
-                mapM_ TIO.putStrLn (safeHeadlineLines fp headline)
+                mapM_ TIO.putStrLn (safeHeadlineLines fp headline uncheckedH)
               FQUnsafe kept -> do
                 mapM_ (TIO.putStrLn . formatDiagnostic) (reportDiagnostics report)
                 -- MUL-VAR-1 ("Messages", Refuted): a refutation the native
@@ -1959,16 +1975,21 @@ doVerify json gm fp mFqOut lsOpts trustReportArg weaknessCheckArg obligations sp
                   let trustRpt = buildTrustReport _cache trStmts oblSidecar
                       oblSugs  = mineObligations table (aoCitedResult avOut) trustRpt stmts  -- CALL-RESULT-MARK-1 (H4)
                   TIO.putStr (formatObligations oblSugs)
-              FQError e ->
+                -- VERIFY-NOVERDICT-HEADLINE-1: the arm's last line.
+                printNonSafeHeadline
+              FQError e -> do
                 TIO.putStrLn $ "ERROR: liquid-fixpoint: " <> e
-              FQResourceLimit stop -> mapM_ TIO.putStrLn
-                [ ""
-                , "  ============================================================"
-                , "  !!  STOPPED AT RESOURCE LIMIT -- NOTHING WAS PROVEN"
-                , "  ============================================================"
-                , "  " <> resourceStopText stop
-                , "  ============================================================"
-                ]
+                printNonSafeHeadline
+              FQResourceLimit stop -> do
+                mapM_ TIO.putStrLn
+                  [ ""
+                  , "  ============================================================"
+                  , "  !!  STOPPED AT RESOURCE LIMIT -- NOTHING WAS PROVEN"
+                  , "  ============================================================"
+                  , "  " <> resourceStopText stop
+                  , "  ============================================================"
+                  ]
+                printNonSafeHeadline
           -- TRUST-REPORT-GATE-1 (design §3.3): '--obligations' nests under
           -- 'obligation_suggestions'. The JSON emit used to sit inside the
           -- text-mode branch, so '--json --obligations' printed no suggestions.
@@ -3397,13 +3418,28 @@ headlineAllProved h = not (null (hcContracted h)) && null (hcAssumed h)
 -- | The text-mode headline on 'FQSafe'. The all-proved line is byte-identical
 -- to the pre-VERIFY-HEADLINE-1 line, and every line keeps the literal
 -- 'SAFE (liquid-fixpoint)' that consumers key on.
-safeHeadlineLines :: FilePath -> HeadlineCounts -> [T.Text]
-safeHeadlineLines fp h
-  | headlineAllProved h = [ "\x2705 " <> verdict ]
+--
+-- NOPOST-CALLPRE-HEADLINE-1: 'unchecked' is the 'uncheckedCallPres' list. A
+-- call whose callee pre nothing checked is not a proof, so the check mark
+-- needs it empty; the warning names each call. The JSON 'all_proved' key
+-- ('headlineAllProved') is unchanged (CALLPRE-HEADLINE-JSON-1).
+safeHeadlineLines :: FilePath -> HeadlineCounts -> [(Name, Name)] -> [T.Text]
+safeHeadlineLines fp h unchecked
+  | headlineAllProved h && null unchecked = [ "\x2705 " <> verdict ]
   | null (hcContracted h) =
-      [ warn <> verdict <> ", nothing proved: no function carries a postcondition" ]
-  | otherwise = (warn <> verdict <> ", " <> T.intercalate "; " clauses) : hints
+      (warn <> verdict <> ", nothing proved: no function carries a postcondition"
+        <> T.concat [ "; " <> c | c <- uncheckedClause ])
+      : uncheckedHint
+  | otherwise = (warn <> verdict <> ", " <> T.intercalate "; " (clauses ++ uncheckedClause))
+                  : (hints ++ uncheckedHint)
   where
+    uncheckedClause =
+      [ tshow (length unchecked) <> " call-pre unchecked: "
+          <> T.intercalate ", " [ f <> " -> " <> c | (f, c) <- unchecked ]
+      | not (null unchecked) ]
+    uncheckedHint =
+      [ "   (an unchecked call is not checked against the callee's pre: the caller has no body VC, or the call is in a lambda or passes the function as a value)"
+      | not (null unchecked) ]
     counts = tshow (length (hcProved h)) <> " of "
                <> tshow (length (hcContracted h)) <> " contracted functions proved"
     -- The v0.26.1 'partial:' text stays byte-identical when something is assumed.

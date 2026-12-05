@@ -76,7 +76,11 @@ def test_cc_equal_calls_agree(tmp_path, src, fns):
     assert p.returncode == 0, p.stdout
     assert doc["solver_verdict"] == "safe"
     assert "abstraction_fallback" not in doc
-    assert doc["body_fallback"] == []
+    # CORE-GATE-LAMBDA-SKIP-1: wwrap's g (string parameter, no contract) now
+    # falls back as no-post instead of being skipped by the emitter.
+    nopost = ["g"] if src.name == "wwrap.llmll" else []
+    assert doc["body_fallback"] == nopost
+    assert doc.get("body_fallback_causes", {}) == {n: "no-post" for n in nopost}
     assert sorted(doc["body_faithful"]) == sorted(fns)
 
 
