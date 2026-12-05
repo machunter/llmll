@@ -4,7 +4,7 @@
 
 <a id="Latest"></a>
 
-## Unreleased (on `main` after v0.44.1)
+## v0.44.2: Advent of Code fixes: the strict gate counts every no-post function, verify headlines for every result, `llmll spec` pres, uppercase binders (2026-12-04)
 
 **No stamp moves. `--strict-verified-core` now fails programs it used to pass: a function with no
 `int` parameter and no contract was never emitted, so the gate never saw it. In the reporter's
