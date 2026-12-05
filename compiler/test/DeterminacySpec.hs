@@ -3,7 +3,7 @@
 -- that it never enters the main file, that the product pass runs on it, and
 -- the fail-closed reading of the solver's answer ('exactPostsOf'). The solver
 -- half, through @llmll verify --trust-report --determinacy@, is
--- @scripts/tests/test_image_lib_1.py@, over the same fixture.
+-- @scripts/tests/test_determinacy_1.py@, over the same fixture.
 module DeterminacySpec (determinacySpec) where
 
 import Test.Hspec
@@ -29,7 +29,7 @@ import LLMLL.TrustReport (markExactPosts, markRefuted, buildTrustReport, TrustRe
 -- ---------------------------------------------------------------------------
 
 fixturePath :: FilePath
-fixturePath = "../scripts/tests/fixtures/image_lib_1/det.llmll"
+fixturePath = "../scripts/tests/fixtures/determinacy_1/det.llmll"
 
 emitWith :: Bool -> Text -> IO EmitResult
 emitWith det src = case parseTopLevel GrammarCoreInversion "det.llmll" src of

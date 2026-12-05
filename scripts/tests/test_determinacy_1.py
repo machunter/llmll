@@ -1,14 +1,15 @@
-"""IMAGE-LIB-1: the image library and its coverage machinery, end to end.
+"""IMAGE-LIB-1 step 1: `verify --determinacy` and `post_exact`.
 
-Design: docs/design/image-library-proposal.md (Rev 4b), Parts A and D.
+Design: docs/design/image-library-proposal.md (Rev 4b), Part D. The image
+library itself lives in its own repository, llmll-raster.
 
-Step 1 (the D cells): `llmll verify --trust-report --determinacy` adds a
+The D cells: `llmll verify --trust-report --determinacy` adds a
 per-entry `post_exact` key. A post is exact when the compiler proves its
 determinacy VC, `pre(x) and post(x, r1) and post(x, r2) => r1 = r2`, solved in
 a separate .fq after the main run. What a pass here means:
 
 * D1 to D5 are the step-1 witnesses over
-  scripts/tests/fixtures/image_lib_1/det.llmll (and the BYTES-TABULATE-1
+  scripts/tests/fixtures/determinacy_1/det.llmll (and the BYTES-TABULATE-1
   fixture for a bytes return): edge case 13, the `or` post of Part D, the
   division pair, a bool return, the pre-needed `pn`, a bytes return and a
   fallback.
@@ -38,7 +39,7 @@ from pathlib import Path
 import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-FIXTURES = REPO_ROOT / "scripts" / "tests" / "fixtures" / "image_lib_1"
+FIXTURES = REPO_ROOT / "scripts" / "tests" / "fixtures" / "determinacy_1"
 BT_FIXTURES = REPO_ROOT / "scripts" / "tests" / "fixtures" / "bytes_tabulate_1"
 TIMEOUT_S = 300
 
