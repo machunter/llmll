@@ -947,7 +947,7 @@ moduleSpec = describe "Module System" $ do
               -- FQ-RESULT-SORT-1: empty tau_ret map keeps this xmod-ag harness on the
               -- pre-change sort derivation (every fixture here declares its returns),
               -- so the assertions below are unaffected by the result-sort fix.
-              emitFixpointWithCache (EmitOptions True Nothing Set.empty)
+              emitFixpointWithCache (EmitOptions True Nothing Set.empty False)
                 (srcRoot ++ "/" ++ T.unpack entry ++ ".llmll") cache Map.empty
                 (meStatements env)
 
@@ -978,7 +978,7 @@ moduleSpec = describe "Module System" $ do
       case result of
         Left diags -> expectationFailure $ "load failed: " ++ show (map diagMessage diags)
         Right (_cache, _ord, env) -> do
-          er <- emitFixpointWith (EmitOptions True Nothing Set.empty) (srcRoot ++ "/use_double.llmll") (meStatements env)
+          er <- emitFixpointWith (EmitOptions True Nothing Set.empty False) (srcRoot ++ "/use_double.llmll") (meStatements env)
           erBodyFallback er `shouldContain` ["use-double"]
           ("use-double" `elem` erBodyFaithfulFns er) `shouldBe` False
 
@@ -1052,7 +1052,7 @@ moduleSpec = describe "Module System" $ do
       case result of
         Left diags -> error $ "load failed: " ++ show (map diagMessage diags)
         Right (cache, _ord, env) -> do
-          er <- emitFixpointWithCache (EmitOptions True Nothing Set.empty)
+          er <- emitFixpointWithCache (EmitOptions True Nothing Set.empty False)
                   (fxRoot ++ "/consumer.llmll") cache Map.empty (meStatements env)
           let fq = erFQText er
           fq `shouldSatisfy`    T.isInfixOf "_bv_call_is_big_0 : { v : bool"
@@ -1436,7 +1436,7 @@ moduleSpec = describe "Module System" $ do
           -- it asserts rides on 'meRetTypes'; 'result' needs this map.
           (_rpt, retTypes) =
             typeCheckWithCacheRet GrammarCoreInversion cache builtinEnv stmts
-      er <- emitFixpointWithCache (EmitOptions True Nothing Set.empty)
+      er <- emitFixpointWithCache (EmitOptions True Nothing Set.empty False)
               (fxRoot ++ "/consumer.llmll") cache retTypes stmts
       let fq = erFQText er
       fq `shouldSatisfy`    T.isInfixOf "result : { v : bool | true }"
@@ -1511,7 +1511,7 @@ moduleSpec = describe "Module System" $ do
               let stmts = meStatements env
                   (_rpt, retTypes) =
                     typeCheckWithCacheRet GrammarCoreInversion cache builtinEnv stmts
-              emitFixpointWithCache (EmitOptions True Nothing Set.empty)
+              emitFixpointWithCache (EmitOptions True Nothing Set.empty False)
                 (mrpRoot ++ "/" ++ T.unpack entry ++ ".llmll") cache retTypes stmts
 
     it "MRP-1: the witness emits no constraint naming an unbound result component" $ do
@@ -1575,7 +1575,7 @@ moduleSpec = describe "Module System" $ do
               let stmts = meStatements env
                   (_rpt, retTypes) =
                     typeCheckWithCacheRet GrammarCoreInversion cache builtinEnv stmts
-              emitFixpointWithCache (EmitOptions True Nothing Set.empty)
+              emitFixpointWithCache (EmitOptions True Nothing Set.empty False)
                 (ffgRoot ++ "/" ++ T.unpack entry ++ ".llmll") cache retTypes stmts
         -- Hand-built files for the unit cells. A test that only ran the two
         -- witnesses would pass for a check that fires on their exact shape and
@@ -1792,7 +1792,7 @@ moduleSpec = describe "Module System" $ do
                 let stmts = meStatements env
                     (_rpt, retTypes) =
                       typeCheckWithCacheRet GrammarCoreInversion cache builtinEnv stmts
-                emitFixpointWithCache (EmitOptions True Nothing Set.empty)
+                emitFixpointWithCache (EmitOptions True Nothing Set.empty False)
                   (acrRoot ++ "/" ++ T.unpack entry ++ ".llmll") cache retTypes stmts
           -- The `Node` field sorts of the emitted `Tree` declaration.
           -- `ddCtors` keys on the SOURCE constructor name; the `ctor_` prefix

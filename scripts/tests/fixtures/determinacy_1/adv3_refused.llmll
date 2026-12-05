@@ -1,0 +1,10 @@
+;; IMAGE-LIB-1 step 1, adversary attempt 3: a determinacy VC that the product
+;; pass refuses while the main VC does not. The main body-post constraint of
+;; `many` has 22 division pairs (result/wi and x/wi); its determinacy VC has 33
+;; (r1/wi, r2/wi and x/wi), over the limit of 32 (ProductNF.divPairLimit), so
+;; buildDeterminacyFile drops it. `many` verifies, and its post is not exact
+;; (x = 0: results 0 and 1 both satisfy it), so it must report false.
+(module adv3_refused
+  (export many ok1)
+  (def many [x: int w1: int w2: int w3: int w4: int w5: int w6: int w7: int w8: int w9: int w10: int w11: int] -> int (pre (and (>= w1 2) (and (>= w2 2) (and (>= w3 2) (and (>= w4 2) (and (>= w5 2) (and (>= w6 2) (and (>= w7 2) (and (>= w8 2) (and (>= w9 2) (and (>= w10 2) (>= w11 2)))))))))))) (post (and (= (/ result w1) (/ x w1)) (and (= (/ result w2) (/ x w2)) (and (= (/ result w3) (/ x w3)) (and (= (/ result w4) (/ x w4)) (and (= (/ result w5) (/ x w5)) (and (= (/ result w6) (/ x w6)) (and (= (/ result w7) (/ x w7)) (and (= (/ result w8) (/ x w8)) (and (= (/ result w9) (/ x w9)) (and (= (/ result w10) (/ x w10)) (= (/ result w11) (/ x w11))))))))))))) x)
+  (def ok1 [x: int] -> int (post (= result x)) x))

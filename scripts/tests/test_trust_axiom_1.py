@@ -61,7 +61,8 @@ VERIFY_TIMEOUT_S = 300
 # TRUST-REPORT-GATE-1 moved it to 1.10.0 deliberately (discarded_records).
 # CLAUSE-WELLDEF-1 moved it to 1.11.0 deliberately (ill_defined_fns).
 # BYTES-TABULATE-1 moved it to 1.12.0 deliberately (generator dependencies).
-TRUST_REPORT_VERSION = "1.12.0"
+# IMAGE-LIB-1 moved it to 1.13.0 deliberately (the per-entry post_exact key).
+TRUST_REPORT_VERSION = "1.13.0"
 
 # A bytes-free and map-free program. It must disclose nothing, which is what
 # proves the activation gate is inherited rather than mirrored.

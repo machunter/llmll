@@ -44,6 +44,10 @@ module LLMLL.FixpointEmit
   , defaultEmitOptions
     -- * Result
   , EmitResult(..)
+  , DetPending(..)                -- IMAGE-LIB-1: one recorded determinacy VC
+  , buildDeterminacyFile          -- IMAGE-LIB-1: the determinacy .fq, apart from the main file
+  , determinacyResultNames        -- IMAGE-LIB-1: its two result binders
+  , exactPostsOf                  -- IMAGE-LIB-1: the fail-closed reading of its solver answer
   , FallbackCause(..)
   , renderFallbackCause
   , BuiltinAxiom(..)              -- TRUST-AXIOM: one sealed-builtin axiom a function's evidence rests on
@@ -195,7 +199,7 @@ import LLMLL.FixpointIR
 import qualified LLMLL.ProductNF as PNF
 import qualified LLMLL.ProductFacts as PF
 import LLMLL.ProductFacts (hasProduct, hasVarDiv)
-import LLMLL.DiagnosticFQ (ConstraintOrigin(..), ConstraintTable, isWdClause)
+import LLMLL.DiagnosticFQ (ConstraintOrigin(..), ConstraintTable, isWdClause, FQVerifyResult(..))
 import LLMLL.AbstractionCone (ConeRec(..), emptyConeRec, coneHits, atomsOf, exactLengthBuiltins, lengthHeads)
 import LLMLL.Diagnostic (Diagnostic(..), mkWarning, mkError, mkBodyFallbackWarning, mkDecreasesUndischarged, mkBodyFallbackProduct, ProductWhy(..))
 import LLMLL.HoleAnalysis (buildCallGraph, tabulateGensScoped)
@@ -228,10 +232,15 @@ data EmitOptions = EmitOptions
       -- a division in the post of a function in this set, and only @d /= 0@
       -- from any other callee ('assumedPostWD'). Empty by default, which is
       -- conservative.
+  , emitDeterminacy :: Bool
+      -- ^ IMAGE-LIB-1 (image-library-proposal Rev 4b, Part D): also build the
+      -- determinacy VC of each body-faithful function, @pre ∧ post(r1) ∧
+      -- post(r2) ⟹ r1 = r2@, into 'erDeterminacy'. It never enters
+      -- 'erFQFile': the main .fq is the same with the flag on or off.
   } deriving (Show, Eq)
 
 defaultEmitOptions :: EmitOptions
-defaultEmitOptions = EmitOptions { emitBodyVCs = False, emitBodyVCTargets = Nothing, emitProvedCallees = Set.empty }
+defaultEmitOptions = EmitOptions { emitBodyVCs = False, emitBodyVCTargets = Nothing, emitProvedCallees = Set.empty, emitDeterminacy = False }
 
 -- | R8: is this function targeted for body-VC emission? @Nothing@ targets = all.
 bodyVCTargeted :: EmitOptions -> Name -> Bool
@@ -439,6 +448,14 @@ data EmitResult = EmitResult
     -- conjunct prefix before its first refused conjunct. Its function is in
     -- the fallback set. An UNSAFE answer on one refutes the function
     -- ('LLMLL.AbstractionVerdict'); a SAFE answer proves nothing.
+  , erDeterminacy        :: Maybe (FQFile, Map FQConstraintId Name)
+    -- ^ IMAGE-LIB-1: under 'emitDeterminacy', a separate .fq holding one
+    -- determinacy constraint per body-faithful function whose return sorts as
+    -- int or bool, each mapped to its function. Built from the same
+    -- translated pre and post as the body-post constraint, with two fresh
+    -- result binders, and passed through 'productPass' on its own. A
+    -- function with no constraint here has no exact post. 'Nothing' when the
+    -- flag is off. Read by 'exactPostsOf' after the solver ran.
   } deriving (Show)
 
 -- ---------------------------------------------------------------------------
@@ -1081,6 +1098,7 @@ emitFixpointWithCache opts0 srcFile cache retTypes stmts = do
   bytesArrsRef <- newIORef (Map.empty :: Map Text (Set.Set Text))  -- ARR-RANGE-NAME: per-fn bytes evidence set
   callBindersRef <- newIORef (Map.empty :: Map Text (Map Name CallBinder))  -- ABSTRACTION-VERDICT-1, CALLEE-POST-UNASSUMED-1: per-fn binder → call
   coneRecsRef <- newIORef (Map.empty :: Map FQConstraintId ConeRec)  -- CALL-RESULT-MARK-1: per-constraint cone records
+  detRef <- newIORef ([] :: [DetPending])  -- IMAGE-LIB-1: determinacy VCs, assembled apart from the main file
 
   let freshCid = do
         n <- readIORef ctrRef
@@ -1164,6 +1182,10 @@ emitFixpointWithCache opts0 srcFile cache retTypes stmts = do
   -- records, by position, what it put there. Written BEFORE 'addConst', which
   -- adds the injected atoms to the same entry.
   let addConeRec cid r = modifyIORef' coneRecsRef (Map.insert cid r)
+  -- IMAGE-LIB-1: a determinacy VC is recorded here and built at assembly,
+  -- with binder and constraint ids of its own file. It never calls
+  -- 'freshBid', 'freshCid' or 'addConst', so the main file is unchanged.
+  let addDet d = when (emitDeterminacy opts) $ modifyIORef' detRef (++ [d])
 
   -- PAIR-RET: emit the polymorphic product datatype `data Pair2 2 = [ | pair2 {...} ]`
   -- exactly once, only when the module actually uses pairs — so a pair-free module's
@@ -1196,20 +1218,20 @@ emitFixpointWithCache opts0 srcFile cache retTypes stmts = do
       SDefLogic name params mRet contract body ->
         emitFnConstraints opts srcFile freshCid freshBid addBind addConst
           addQuals addSkip addOrigin addBodyFaithful addBodyFallback addDiag
-          addEmittedPre addEmittedPost addCallPre addOverflowTainted addBuiltinAxioms addCallBinders addGroundFacts addBytesArrs addConeRec bodyCounterRef aliases localSums cenv (ownScc name) measureMap respRefs
+          addEmittedPre addEmittedPost addCallPre addOverflowTainted addBuiltinAxioms addCallBinders addGroundFacts addBytesArrs addConeRec addDet bodyCounterRef aliases localSums cenv (ownScc name) measureMap respRefs
           name params (effRet retTypes name mRet) contract (Just body) Nothing idx
 
       SLetrec name params mRet contract dec body ->
         emitFnConstraints opts srcFile freshCid freshBid addBind addConst
           addQuals addSkip addOrigin addBodyFaithful addBodyFallback addDiag
-          addEmittedPre addEmittedPost addCallPre addOverflowTainted addBuiltinAxioms addCallBinders addGroundFacts addBytesArrs addConeRec bodyCounterRef aliases localSums cenv (ownScc name) measureMap respRefs
+          addEmittedPre addEmittedPost addCallPre addOverflowTainted addBuiltinAxioms addCallBinders addGroundFacts addBytesArrs addConeRec addDet bodyCounterRef aliases localSums cenv (ownScc name) measureMap respRefs
           name params (effRet retTypes name mRet) contract Nothing (Just dec) idx
 
       -- LT-INV (v0.11): SDef and SDefShell emit constraints identically to SDefLogic.
       SDef name params mRet contract body ->
         emitFnConstraints opts srcFile freshCid freshBid addBind addConst
           addQuals addSkip addOrigin addBodyFaithful addBodyFallback addDiag
-          addEmittedPre addEmittedPost addCallPre addOverflowTainted addBuiltinAxioms addCallBinders addGroundFacts addBytesArrs addConeRec bodyCounterRef aliases localSums cenv (ownScc name) measureMap respRefs
+          addEmittedPre addEmittedPost addCallPre addOverflowTainted addBuiltinAxioms addCallBinders addGroundFacts addBytesArrs addConeRec addDet bodyCounterRef aliases localSums cenv (ownScc name) measureMap respRefs
           name params (effRet retTypes name mRet) contract (Just body) Nothing idx
 
       -- REC-DESCENT (v0.14.25): a def-shell's k=1 measure is threaded as 'mDec'
@@ -1234,14 +1256,14 @@ emitFixpointWithCache opts0 srcFile cache retTypes stmts = do
             <> "' declares a decreases measure but is not self-recursive; no descent obligation is emitted."
         emitFnConstraints opts srcFile freshCid freshBid addBind addConst
           addQuals addSkip addOrigin addBodyFaithful addBodyFallback addDiag
-          addEmittedPre addEmittedPost addCallPre addOverflowTainted addBuiltinAxioms addCallBinders addGroundFacts addBytesArrs addConeRec bodyCounterRef aliases localSums cenv (ownScc name) measureMap respRefs
+          addEmittedPre addEmittedPost addCallPre addOverflowTainted addBuiltinAxioms addCallBinders addGroundFacts addBytesArrs addConeRec addDet bodyCounterRef aliases localSums cenv (ownScc name) measureMap respRefs
           name params (effRet retTypes name mRet) contract (Just body) Nothing idx
 
       -- v0.12.1: def-invariant emits constraints identically to SDefLogic.
       SDefInvariant name params mRet contract body ->
         emitFnConstraints opts srcFile freshCid freshBid addBind addConst
           addQuals addSkip addOrigin addBodyFaithful addBodyFallback addDiag
-          addEmittedPre addEmittedPost addCallPre addOverflowTainted addBuiltinAxioms addCallBinders addGroundFacts addBytesArrs addConeRec bodyCounterRef aliases localSums cenv (ownScc name) measureMap respRefs
+          addEmittedPre addEmittedPost addCallPre addOverflowTainted addBuiltinAxioms addCallBinders addGroundFacts addBytesArrs addConeRec addDet bodyCounterRef aliases localSums cenv (ownScc name) measureMap respRefs
           name params (effRet retTypes name mRet) contract (Just body) Nothing idx
 
       _ -> pure ()
@@ -1302,6 +1324,7 @@ emitFixpointWithCache opts0 srcFile cache retTypes stmts = do
   callBinders <- readIORef callBindersRef      -- ABSTRACTION-VERDICT-1
   coneRecs    <- readIORef coneRecsRef         -- CALL-RESULT-MARK-1
   groundFacts0 <- readIORef groundFactsRef     -- TRUST-AXIOM family C
+  dets      <- readIORef detRef                -- IMAGE-LIB-1
   nextBid   <- readIORef bindRef
   -- MUL-VAR-1: the product pass, over the whole file, before the FREEVAR and
   -- name-collision guards below, so both see the monomial binders. A
@@ -1609,7 +1632,102 @@ emitFixpointWithCache opts0 srcFile cache retTypes stmts = do
     , erTabulateGens       = tabulateGensOf cache stmts
     , erDivDefs            = divDefsOf consts0
     , erRefuteOnlyIds      = refuteOnly
+      -- IMAGE-LIB-1: a function the guards above routed is not body-faithful,
+      -- so its determinacy VC is dropped with it.
+    , erDeterminacy        =
+        if emitDeterminacy opts
+          then Just (buildDeterminacyFile fqFile0 binds0 nextBid (Set.fromList bfaithful') dets)
+          else Nothing
     }
+
+-- | IMAGE-LIB-1: one determinacy VC recorded at the body-post site.
+data DetPending = DetPending
+  { dpName :: Name          -- ^ the function
+  , dpEnv  :: [FQBindId]    -- ^ the parameter environment of its body-post constraints
+  , dpSort :: FQSort        -- ^ the result sort (int or bool)
+  , dpPre  :: Maybe FQPred  -- ^ the translated pre, as in the body-post lhs
+  , dpPost :: FQPred        -- ^ the translated post, as in the body-post rhs
+  , dpStmt :: Int           -- ^ statement index
+  } deriving (Show)
+
+-- | IMAGE-LIB-1: the two result binders of a determinacy VC. The @$@ keeps
+-- them out of the source name space; 'fqNameCollisions' is still run on the
+-- file, so a parameter that prints as the same symbol drops the VC.
+determinacyResultNames :: (Text, Text)
+determinacyResultNames = ("result$det1", "result$det2")
+
+-- | IMAGE-LIB-1 (Part D, "Exact posts"): the determinacy file,
+--
+-- > pre(x) ∧ post(x, r1) ∧ post(x, r2) ⟹ r1 = r2
+--
+-- one constraint per body-faithful function, with ids of its own (0, 1, …)
+-- and two fresh result binders numbered after the main file's binders. The
+-- environment is the parameter environment of the function's body-post
+-- constraints, so the binder facts are the same; the main file's binders it
+-- names are copied in. Then 'productPass' runs on these constraints alone,
+-- as it ran on the main ones, so a product or a division in the post prints
+-- as the same @mul##k@ or @div##k@ at both result binders. A constraint the
+-- pass refuses, or one that names a symbol it does not declare or that
+-- collides with another, is dropped: its function's post is not exact.
+buildDeterminacyFile :: FQFile -> [FQBind] -> FQBindId -> Set.Set Name -> [DetPending]
+                     -> (FQFile, Map FQConstraintId Name)
+buildDeterminacyFile mainFile mainBinds next0 faithful dets =
+  let kept = [ d | d <- dets, dpName d `Set.member` faithful ]
+      (n1, n2) = determinacyResultNames
+      one (k, d) =
+        let b1 = next0 + 2 * k
+            b2 = b1 + 1
+            at r = applySubst (Map.singleton "result" (FQVar r)) (dpPost d)
+            lhs = conjoinAll (maybeToList (dpPre d) ++ [at n1, at n2])
+            rhs = FQBinPred FQEq (FQVar n1) (FQVar n2)
+        in ( [ FQBind b1 n1 (FQReft "v" (dpSort d) FQTrue)
+             , FQBind b2 n2 (FQReft "v" (dpSort d) FQTrue) ]
+           -- The bound variable is @result@, as in the body-post constraint:
+           -- the language reserves it, so it shadows no parameter (a
+           -- parameter may be named @v@).
+           , FQConstraint k (dpEnv d ++ [b1, b2])
+               (FQReft "result" (dpSort d) lhs) (FQReft "result" (dpSort d) rhs)
+               [dpName d, "determinacy"] )
+      built     = map one (zip [0 ..] kept)
+      resBinds  = concatMap fst built
+      cons0     = map snd built
+      owners0   = Map.fromList [ (conId c, dpName d) | (c, d) <- zip cons0 kept ]
+      usedIds   = Set.fromList (concatMap conEnv cons0)
+      envBinds  = [ b | b <- mainBinds, bindId b `Set.member` usedIds ]
+      allBinds0 = envBinds ++ resBinds
+      next1     = next0 + length resBinds
+      pp        = productPass Set.empty (Map.keysSet owners0)
+                    (Map.fromList [ (bindId b, b) | b <- allBinds0 ]) next1 cons0
+      refused   = Set.fromList [ conId c | (c, _) <- ppRefused pp ]
+      cons1     = [ c | c <- ppConstraints pp, not (conId c `Set.member` refused) ]
+      file0     = FQFile (fqConstants mainFile) (fqDataDecls mainFile) []
+                         (allBinds0 ++ ppBinds pp) cons1
+      bad       = Set.fromList (map fst (fqFreeSymbols arrayTheorySyms file0)
+                                ++ map fst (fqNameCollisions file0))
+      file      = file0 { fqConstraints = [ c | c <- cons1, not (conId c `Set.member` bad) ] }
+      -- A constraint whose goal the normal form proved is gone from the
+      -- file and stays in the map: its VC holds. A refused or dropped one
+      -- leaves both.
+      owners    = Map.withoutKeys owners0 (refused `Set.union` bad)
+  in (file, owners)
+
+-- | IMAGE-LIB-1: the exact-post answer for each candidate function, read
+-- fail-closed from the determinacy run. A function is exact only when it has
+-- a determinacy VC and the run checked every constraint and did not report
+-- that one: 'FQSafe', or 'FQUnsafe' with a non-empty list of ids that all
+-- belong to the file. No run ('Nothing'), an error, a resource limit, an
+-- empty or foreign id list, or no VC give 'False'.
+exactPostsOf :: [Name] -> Map FQConstraintId Name -> Maybe FQVerifyResult -> Map Name Bool
+exactPostsOf candidates owners mResult =
+  Map.fromList [ (n, n `Set.member` exact) | n <- candidates ]
+  where
+    exact = case mResult of
+      Just FQSafe -> Set.fromList (Map.elems owners)
+      Just (FQUnsafe ids@(_ : _))
+        | all (`Map.member` owners) ids ->
+            Set.fromList (Map.elems owners)
+              `Set.difference` Set.fromList [ n | (cid, n) <- Map.toList owners, cid `elem` ids ]
+      _ -> Set.empty
 
 -- | DIV-VAR-1 ('erDivDefs'): the divisor of each definedness constraint of a
 -- division. Only 'partialPre' @PDivVar@ gives a goal of the form @d >= 1@ under
@@ -1680,6 +1798,7 @@ emitFnConstraints
   -> (Text -> [Text] -> IO ())          -- TRUST-AXIOM family C: record the ground-fact families
   -> (Text -> Set.Set Text -> IO ())   -- ARR-RANGE-NAME: record the bytes-typed array names
   -> (FQConstraintId -> ConeRec -> IO ())  -- CALL-RESULT-MARK-1: record a constraint's cone data
+  -> (DetPending -> IO ())                 -- IMAGE-LIB-1: record a determinacy VC (built at assembly)
   -> IORef Int             -- body-VC alpha-renaming counter
   -> AliasMap              -- v0.8.0: type alias map for isIntLike
   -> Set.Set Name          -- CTOR-FIELD-SORT-1: the sums this file declares ('fieldSort')
@@ -1697,7 +1816,7 @@ emitFnConstraints
   -> IO ()
 emitFnConstraints opts srcFile freshCid freshBid addBind addConst0 addQuals
     addSkip addOrigin addBodyFaithful addBodyFallback addDiag
-    addEmittedPre addEmittedPost addCallPre addOverflowTainted addBuiltinAxioms addCallBinders addGroundFacts addBytesArrs addConeRec bodyCounterRef aliases localSums cenvAll sccSet measureMap respRefs
+    addEmittedPre addEmittedPost addCallPre addOverflowTainted addBuiltinAxioms addCallBinders addGroundFacts addBytesArrs addConeRec addDet bodyCounterRef aliases localSums cenvAll sccSet measureMap respRefs
     name params mRet contract0 mBody mDec stmtIdx = do
 
   -- FN-SHADOW-1 (fn-param-uf-1-proposal R1): a parameter or local binder
@@ -2576,6 +2695,20 @@ emitFnConstraints opts srcFile freshCid freshBid addBind addConst0 addQuals
                     -- back keeps the post on the assumption channel at tier
                     -- `asserted`, which is what the adjacent shapes already do.
                     let unboundMapResult = not mapRetMode && mentionsResultComponents postPred
+                    -- IMAGE-LIB-1 (Part D, "Exact posts"): the determinacy VC,
+                    -- once per function, from the same 'mPre' and 'postPred'
+                    -- as the per-path constraints below and the same parameter
+                    -- environment. It holds no body. Only an int or bool
+                    -- result: a bytes, map, pair or sum result has no
+                    -- constraint, so its post is not exact (fail-closed). A
+                    -- closed-true post emits no body-post constraint and is
+                    -- not exact either.
+                    unless (mapRetMode || unboundMapResult
+                            || retSort `notElem` [FQInt, FQBool]
+                            || evalClosedFQ postPred == Just True) $
+                      addDet DetPending
+                        { dpName = name, dpEnv = envIds, dpSort = retSort
+                        , dpPre = mPre, dpPost = postPred, dpStmt = stmtIdx }
                     unless unboundMapResult $ forM_ (zip provs taggedPaths) $ \(prov, ((guard, lbs, resultPred), guardAtoms, postAtoms)) -> do
                       -- Emit binders for each let-binding in this path
                       lbBindIds <- mapM (\lb -> do

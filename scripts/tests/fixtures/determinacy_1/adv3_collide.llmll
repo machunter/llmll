@@ -1,0 +1,9 @@
+;; IMAGE-LIB-1 step 1, adversary attempt 3: parameters that print as the
+;; determinacy result binders (`result-det1` and `result_det2` both print as
+;; result_det1 / result_det2). The determinacy VC of each is dropped
+;; (fqNameCollisions), so each post is not exact. c1 and c2 are inexact in fact.
+(module adv3_collide
+  (export c1 c2 c3)
+  (def c1 [result-det1: int] -> int (post (>= result result-det1)) result-det1)
+  (def c2 [result_det2: int] -> int (post (>= result result_det2)) result_det2)
+  (def c3 [x: int] -> int (post (= result x)) x))

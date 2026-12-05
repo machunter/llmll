@@ -1,0 +1,13 @@
+(module adv_core
+  (export hflip-x hflip-range is-pos)
+  (def hflip-x [w: int x: int] -> int
+    (pre (and (>= w 1) (and (>= x 0) (< x w))))
+    (post (= result (- (- w 1) x)))
+    (- (- w 1) x))
+  (def hflip-range [w: int x: int] -> int
+    (pre (and (>= w 1) (and (>= x 0) (< x w))))
+    (post (and (>= result 0) (< result w)))
+    (- (- w 1) x))
+  (def is-pos [x: int] -> bool
+    (post (= result (> x 0)))
+    (> x 0)))

@@ -46,7 +46,7 @@ import LLMLL.ProductRecheck
 emitSrc :: Text -> IO EmitResult
 emitSrc src = case parseTopLevel GrammarCoreInversion "<div-var>" src of
   Left err    -> error ("parse failed: " <> show err)
-  Right stmts -> emitFixpointWith (EmitOptions True Nothing Set.empty) "div-var.llmll" stmts
+  Right stmts -> emitFixpointWith (EmitOptions True Nothing Set.empty False) "div-var.llmll" stmts
 
 constraintsOf :: EmitResult -> [FQConstraint]
 constraintsOf = fqConstraints . erFQFile
@@ -265,7 +265,7 @@ divSpec = describe "DIV-VAR-1 step 1b: the emitter, the gates and the recheck" $
       want <- TIO.readFile "test/fixtures/div_var_1/const.fq"
       er <- case parseTopLevel GrammarCoreInversion "const.llmll" src of
         Left e -> error (show e)
-        Right stmts -> emitFixpointWith (EmitOptions True Nothing Set.empty) "const.llmll" stmts
+        Right stmts -> emitFixpointWith (EmitOptions True Nothing Set.empty False) "const.llmll" stmts
       T.unpack (qualifiersToBraces (erFQText er)) `shouldBe` T.unpack want
     it "DV-E-11 no kept constraint holds a raw division, over the div_var_1 and mul_var_1 witnesses" $ do
       let dv = "../scripts/tests/fixtures/div_var_1/"
@@ -571,7 +571,7 @@ divStep2Spec = describe "DIV-VAR-1 step 2: messages, holes and other callers" $ 
     -- spells it with the placeholder `cqZcq` / `tbZgb`, and 'dotted' renames
     -- the definition and its uses. The emitter's subtraction stays as
     -- belt-and-braces for an AST that reaches it by another road.
-    let emitWith pv stmts = emitFixpointWith (EmitOptions True Nothing pv) "dw-a3.llmll" stmts
+    let emitWith pv stmts = emitFixpointWith (EmitOptions True Nothing pv False) "dw-a3.llmll" stmts
         parseOk src = case parseTopLevel GrammarCoreInversion "<dw-a3>" src of
           Left err    -> error ("parse failed: " <> show err)
           Right stmts -> stmts
