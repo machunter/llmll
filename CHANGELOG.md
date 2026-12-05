@@ -4,6 +4,50 @@
 
 <a id="Latest"></a>
 
+## Unreleased (on `main` after v0.44.2)
+
+**One new flag, `verify --determinacy` (`IMAGE-LIB-1`). `trust_report_version` 1.12.0 → 1.13.0,
+on every trust report, with or without the flag. `proof_artifact_version` (0.4.0),
+`checker_soundness_version` (12), `verify_json_version` (1.3.0), `codegen_semantics_version`
+(`int-unbounded-1`), `pbtGeneratorTag` (gen5) and the JSON-AST schema are unchanged. Without the
+flag no verdict, exit code, sidecar or `.fq` changes.**
+
+- **The image library this was built for is its own repository**, [llmll-raster](https://github.com/machunter/llmll-raster):
+  a PNM library whose point, geometry and per-pixel functions verify with exact posts (22 of 58
+  functions covered; 156 of 167 sampled mutants refuted). Its gaps in the compiler are filed:
+  `BLUR-PRODUCT-LIMIT-1`, `TABULATE-RESULT-LEN-1` (a one-byte-short `bytes-tabulate` under a
+  length post falls back with `abstraction:app:bytes-tabulate` instead of being refuted;
+  fail-safe) and `IMAGE-SOLVER-MEM-1`.
+- **Witnesses:** `scripts/tests/test_determinacy_1.py` and `compiler/test/DeterminacySpec.hs`.
+- **Tests:** hspec 3612 → 3623, pytest 1168 → 1187 passed, 4 xfailed (10 skipped).
+
+### Added: `verify --determinacy` — `IMAGE-LIB-1`
+
+`e7f8a4d8`, `8a8a541e`; merge `e7fffcc3`. Implemented as settled in
+[`docs/design/image-library-proposal.md`](docs/design/image-library-proposal.md) Rev 4b, Part D,
+"Exact posts".
+
+- **What it checks.** For each function of the verified module that is body-faithful, not refuted
+  and `verified` at its effective level, the determinacy VC `pre ∧ post[r1] ∧ post[r2] ⟹ r1 = r2`,
+  with the same product and division facts as the body VC. It is solved in a second `.fq`, apart
+  from the main one, and only when the main run answered over every constraint.
+- **What it reports.** Each such entry gets `post_exact` (`true` iff the VC is proved; `false`
+  otherwise, and for a result that is not `int` or `bool`), and the text report ends with
+  `determinacy: 4 of 6 verified posts exact`. An entry below `verified` has no key. Nothing checks
+  that the `pre` is satisfiable, so an unsatisfiable `pre` gives `true`.
+- **What it does not change.** `post_exact` feeds no tier, exit code, sidecar or proof artifact, and
+  is never persisted. It works with `--strict-verified-core` and `--strict-verify`.
+- **It needs a trust report.** `verify --determinacy` alone prints `ERROR: --determinacy needs
+  --trust-report` and exits 2, before any work.
+- **Schema:** `docs/llmll-trust-report.schema.json`, `post_exact` on entries, const 1.13.0. Spec:
+  `LLMLL.md` §4.4.4 (`post_exact`, and the exit-law table).
+
+### Roadmap and design
+
+- Closed `IMAGE-LIB-1` (G7). Filed `BLUR-PRODUCT-LIMIT-1`, `TABULATE-RESULT-LEN-1` and
+  `IMAGE-SOLVER-MEM-1` (G1, MEASURE).
+- `docs/design/INDEX.md`: the image-library proposal is implemented in all four Parts.
+
 ## v0.44.2: Advent of Code fixes: the strict gate counts every no-post function, verify headlines for every result, `llmll spec` pres, uppercase binders (2026-12-04)
 
 **No stamp moves. `--strict-verified-core` now fails programs it used to pass: a function with no
