@@ -105,6 +105,12 @@ The five posts read in order, but each one stands on its own.
    An arithmetic model of the TLS record layer's control flow and bounds: who wrote what, and
    exactly where the guarantee stops.
 
+## Also
+
+- **[A verified image library in LLMLL](blog/a-verified-image-library.md)** (5 December 2026).
+  An agent-written PNM image library whose point, geometry and per-pixel functions verify
+  with exact contracts, and how its contracts were themselves tested with mutants.
+
 ## Try to break it
 
 Two kinds of report are useful, and they show different things:

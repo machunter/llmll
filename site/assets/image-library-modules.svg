@@ -1,0 +1,57 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 400" role="img" aria-label="Exact contracts live at the bottom; upper levels are proved in shape only" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13">
+  <defs>
+    <marker id="layers-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#8c959f"/></marker>
+  </defs>
+  <rect width="760" height="400" fill="#ffffff"/>
+  <text x="24" y="32" font-size="15" font-weight="600" fill="#1f2328">Exact contracts live at the bottom; upper levels are proved in shape only</text>
+  <text x="24" y="54" font-size="11.5" fill="#57606a">Each level calls only the levels below it, so modules verify from level 0 up.</text>
+  <!-- key -->
+  <rect x="24" y="76" width="14" height="14" rx="3" fill="#0969da" fill-opacity="0.12" stroke="#0969da" stroke-width="2"/>
+  <text x="46" y="87" font-size="11.5" fill="#1f2328">exact post (covered)</text>
+  <rect x="200" y="76" width="14" height="14" rx="3" fill="none" stroke="#8c959f" stroke-width="1.25"/>
+  <text x="222" y="87" font-size="11.5" fill="#1f2328">length or range only</text>
+  <rect x="380" y="76" width="14" height="14" rx="3" fill="none" stroke="#cf222e" stroke-width="2" stroke-dasharray="4 3"/>
+  <text x="402" y="87" font-size="11.5" fill="#1f2328">assumed, not proved</text>
+  <rect x="560" y="76" width="14" height="14" rx="3" fill="#eef0f2" stroke="#8c959f" stroke-width="1.25"/>
+  <text x="582" y="87" font-size="11.5" fill="#1f2328">shell, nothing proved</text>
+  <!-- levels -->
+  <text x="24" y="140" fill="#57606a">shell</text>
+  <text x="24" y="212" fill="#57606a">level 2</text>
+  <text x="24" y="284" fill="#57606a">level 1</text>
+  <text x="24" y="356" fill="#57606a">level 0</text>
+  <path d="M118 116V372" fill="none" stroke="#8c959f" stroke-width="1.25" marker-end="url(#layers-arrow)"/>
+  <!-- shell -->
+  <rect x="343" y="112" width="200" height="48" rx="8" fill="#eef0f2" stroke="#8c959f" stroke-width="1.25"/>
+  <text x="443" y="133" text-anchor="middle" font-weight="600" fill="#1f2328">main</text>
+  <text x="443" y="150" text-anchor="middle" font-size="11" fill="#57606a">the image command line</text>
+  <!-- level 2 -->
+  <rect x="150" y="184" width="280" height="48" rx="8" fill="none" stroke="#8c959f" stroke-width="1.25"/>
+  <text x="290" y="205" text-anchor="middle" font-weight="600" fill="#1f2328">ops</text>
+  <text x="290" y="222" text-anchor="middle" font-size="11" fill="#57606a">7 whole-image operations: length only</text>
+  <rect x="456" y="184" width="280" height="48" rx="8" fill="none" stroke="#8c959f" stroke-width="1.25"/>
+  <text x="596" y="205" text-anchor="middle" font-weight="600" fill="#1f2328">pnm</text>
+  <text x="596" y="222" text-anchor="middle" font-size="11" fill="#57606a">PNM codec: length or error code</text>
+  <!-- level 1 -->
+  <g font-size="12.5" font-weight="600" fill="#1f2328" text-anchor="middle">
+    <rect x="150" y="256" width="92" height="48" rx="8" fill="#0969da" fill-opacity="0.12" stroke="#0969da" stroke-width="2"/>
+    <text x="196" y="284">at-px</text>
+    <rect x="249" y="256" width="92" height="48" rx="8" fill="#0969da" fill-opacity="0.12" stroke="#0969da" stroke-width="2"/>
+    <text x="295" y="284">at-flip</text>
+    <rect x="348" y="256" width="92" height="48" rx="8" fill="#0969da" fill-opacity="0.12" stroke="#0969da" stroke-width="2"/>
+    <text x="394" y="284">at-crop</text>
+    <rect x="447" y="256" width="92" height="48" rx="8" fill="#0969da" fill-opacity="0.12" stroke="#0969da" stroke-width="2"/>
+    <text x="493" y="284">at-resize</text>
+    <rect x="546" y="256" width="92" height="48" rx="8" fill="none" stroke="#cf222e" stroke-width="2" stroke-dasharray="5 4"/>
+    <text x="592" y="284">at-blur</text>
+    <rect x="645" y="256" width="92" height="48" rx="8" fill="none" stroke="#8c959f" stroke-width="1.25"/>
+    <text x="691" y="277">pnmhdr</text>
+  </g>
+  <text x="691" y="294" text-anchor="middle" font-size="10.5" fill="#57606a">3 of 6 exact</text>
+  <!-- level 0 -->
+  <rect x="150" y="328" width="280" height="48" rx="8" fill="#0969da" fill-opacity="0.12" stroke="#0969da" stroke-width="2"/>
+  <text x="290" y="349" text-anchor="middle" font-weight="600" fill="#1f2328">px</text>
+  <text x="290" y="366" text-anchor="middle" font-size="11" fill="#57606a">point kernels: invert, threshold, gray</text>
+  <rect x="456" y="328" width="280" height="48" rx="8" fill="#0969da" fill-opacity="0.12" stroke="#0969da" stroke-width="2"/>
+  <text x="596" y="349" text-anchor="middle" font-weight="600" fill="#1f2328">geom</text>
+  <text x="596" y="366" text-anchor="middle" font-size="11" fill="#57606a">index arithmetic: offset, row, flip, scale</text>
+</svg>
