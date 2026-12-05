@@ -4,6 +4,50 @@
 
 <a id="Latest"></a>
 
+## Unreleased (on `main` after v0.44.1)
+
+**No stamp moves. `--strict-verified-core` now fails programs it used to pass: a function with no
+`int` parameter and no contract was never emitted, so the gate never saw it. In the reporter's
+Advent of Code solutions, 10 of 12 go from exit 0 to exit 1, all on `(no-post)` functions such as
+`part1`, `part2`, `step`, `done?` and `report`. Exits without the flag do not change. Give such a
+function a `post`, or keep it out of the strict core.**
+
+### Gate, headline and spec fixes from the Advent of Code 2026 report — `SPEC-PRE-1`, `UPPER-BINDER-1`, `VERIFY-NOVERDICT-HEADLINE-1`, `NOPOST-CALLPRE-HEADLINE-1`, `CORE-GATE-LAMBDA-SKIP-1`
+
+`79238839`, `07213f6f`, `33695fc2`, `a722d46a`, `99b3caa4`, `1ad19583`; merge `417d976c`.
+
+- **`--strict-verified-core` fails every function with no `post`** (`CORE-GATE-LAMBDA-SKIP-1`).
+  The cause was the `int`-parameter test in the emitter, not lambda use: a function with neither
+  an `int` parameter nor a contract reached neither the body-faithful nor the fallback list. It now
+  falls back as `no-post` (`unfilled-hole` if its body holds a hole). `.fq` output and solver
+  verdicts do not change. A `letrec` is still skipped (`STRICT-LETREC-1`).
+- **`✅` needs every call-pre checked** (`NOPOST-CALLPRE-HEADLINE-1`). Otherwise the headline is
+  `⚠️ … SAFE (liquid-fixpoint), 2 of 2 contracted functions proved; 1 call-pre unchecked: bad ->
+  need`, with a hint line, and the strict-core error names the callee: `bad (no-post; call-pre
+  unchecked: need)`. The JSON `all_proved` key is unchanged (`CALLPRE-HEADLINE-JSON-1`).
+- **Every text-mode run that is not SAFE ends with a headline** (`VERIFY-NOVERDICT-HEADLINE-1`):
+  `❌ f.llmll — REFUTED (liquid-fixpoint): <fns>`, `… SOLVER ERROR (liquid-fixpoint): nothing was
+  proved or refuted`, `… NO VERDICT (liquid-fixpoint): nothing was proved or refuted`, and `… NO
+  VERDICT (liquid-fixpoint): stopped at a resource limit; …`. None contains `SAFE`. JSON is
+  unchanged. A proved sibling of a refuted function is still reported `asserted`
+  (`VERIFY-REFUTED-SIBLING-1`).
+- **`llmll spec` prints the pre of 16 partial builtins** (`SPEC-PRE-1`), as a `pre:` line under the
+  signature and a `"pre"` key in `--json`, in the call-site message's form: `(bytes-set b i v)
+  needs (and (<= 0 i) (< i (bytes-length b)) (<= 0 v) (<= v 255))`. Agent-spec version 0.3.4 →
+  0.3.5. Four printed pres differ from the run-time check (`SPEC-PRE-RUNTIME-1`).
+- **An uppercase value binder builds** (`UPPER-BINDER-1`). `(let [[L (string-length s)]] …)`
+  failed GHC with `Not in scope: data constructor 'L'`. A let, parameter, lambda, match, do or
+  check binder, or a function name, that starts uppercase is emitted as `v_<name>`
+  (`v_<name>_u<k>` on a collision); type, constructor and interface names keep their form.
+- **Soundness adversary:** four mutation killers and four strict-xfail reproductions of open gate
+  holes, filed as `STRICT-LETREC-1` (critical), `XMOD-STRICT-CALLPRE-1`, `MAIN-CALLPRE-1` and
+  `SELFCALL-HEADLINE-1`. All but the last are present on 0.44.1.
+- **Census:** 6 waivers in `scripts/fallback-census/BASELINE.json`; strict-pass 124 → 117 files,
+  ratio unchanged at 0.9287.
+- **Witnesses:** `scripts/tests/test_aoc_batch3.py` (13 cells) and
+  `scripts/tests/test_aoc_batch3_adversary.py` (4 passed, 4 xfailed), each a pinned CI step.
+- **Tests:** hspec 3598 → 3612, pytest 1151 → 1168 passed, 4 xfailed (10 skipped).
+
 ## v0.44.1: Advent of Code fixes: loops, pairs, let-bound lengths, termination messages, and `llmll test` checks callee pres (2026-12-04)
 
 **Three changes. `PBT-CALLEE-PRE-1` raises `pbtGeneratorTag` gen4 → gen5: every `tested` witness
