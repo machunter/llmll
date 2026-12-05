@@ -4,7 +4,7 @@
 
 <a id="Latest"></a>
 
-## Unreleased (on `main` after v0.44.2)
+## v0.45.0: `verify --determinacy` reports whether a verified post fixes its result (2026-12-05)
 
 **One new flag, `verify --determinacy` (`IMAGE-LIB-1`). `trust_report_version` 1.12.0 → 1.13.0,
 on every trust report, with or without the flag. `proof_artifact_version` (0.4.0),
