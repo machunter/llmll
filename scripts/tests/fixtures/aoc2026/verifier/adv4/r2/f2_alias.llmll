@@ -1,0 +1,4 @@
+(type Bad (where [v: int] (and (> v 5) (< v 3))))
+(type S (| Good int) (| Never Bad) (| Z))
+(def-shell h2 [x: int] -> int (pre (>= x 0)) (post (>= result 0)) x)
+(def-shell f [s: S] -> int (post (>= result 0)) (let [[t s]] (match t ((Good a) (h2 a)) ((Never b) 0) ((Z) 0))))

@@ -1,0 +1,2 @@
+(type Bt (| Ap int) (| Mu int) (| Oc))
+(def-shell f [s: Bt] -> int (post (>= result 0)) (match s ((Ap a) (let [[s (Mu (- 0 1))]] (match s ((Ap b) 0) ((Mu c) c) ((Oc) 0)))) ((Mu a) 0) ((Oc) 0)))

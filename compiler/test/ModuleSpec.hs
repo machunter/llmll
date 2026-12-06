@@ -759,6 +759,39 @@ moduleSpec = describe "Module System" $ do
                    , prop "local wins" (EOp "=" [EApp "f" [ELit (LitInt 5)], ELit (LitInt 0)]) ]
       statusOf (assembleTestStatements local (mkCache [libEnv])) >>= (`shouldBe` [PBTPassed])
 
+    -- PBT-XMOD-CTOR-1: the type declarations of the cached modules are
+    -- forwarded, so an imported constructor reduces in the evaluator.
+    let clibSrc = T.unlines
+          [ "(type B (| A int) (| O))"
+          , "(def-shell mk [n: int] -> B (if (>= n 0) (A n) O))"
+          , "(def-shell sc [n: int] -> int (match (mk n) ((A a) a) ((O) 0)))" ]
+        clibStmts = either (error . show) id (parseTopLevel GrammarCoreInversion "clib.llmll" clibSrc)
+        clibCache = mkCache [mkEnv ["clib"] clibStmts]
+        pxLocal = [ SImport (Import "clib" Nothing Nothing)
+                  , prop "sc" (EOp "=" [EApp "clib.sc" [ELit (LitInt 3)], ELit (LitInt 3)]) ]
+        bodyB = TSumType [("A", Just TInt), ("O", Nothing)]
+
+    it "PX-H1: a property over an imported function that builds an imported constructor is evaluated" $ do
+      [ b | STypeDef "B" b <- clibStmts ] `shouldBe` [bodyB]
+      statusOf (assembleTestStatements pxLocal clibCache) >>= (`shouldBe` [PBTPassed])
+
+    it "PX-H2: the forwarded type is declared once and precedes the first property" $ do
+      let merged = assembleTestStatements pxLocal clibCache
+          isB st = case st of { STypeDef "B" _ -> True; _ -> False }
+          isCheck st = case st of { SCheck _ -> True; _ -> False }
+          firstIx f = lookup True (zip (map f merged) [0 :: Int ..])
+      length (filter isB merged) `shouldBe` 1
+      ((<) <$> firstIx isB <*> firstIx isCheck) `shouldBe` Just True
+
+    it "PX-H3: a local type declaration of the same name wins; no import leaves the list unchanged" $ do
+      let localB  = STypeDef "B" TInt
+          merged  = assembleTestStatements (localB : pxLocal) clibCache
+          -- the map 'PBT.buildTypeAliasEnv' builds (Map.fromList, right-biased)
+          aliasOf = Map.fromList [ (n, b) | STypeDef n b <- merged ]
+      Map.lookup "B" aliasOf `shouldBe` Just TInt
+      let plain = [prop "p" (EOp "=" [ELit (LitInt 1), ELit (LitInt 1)])]
+      assembleTestStatements plain Map.empty `shouldBe` plain
+
     it "SV-1: importNeedsFile refuses a user-module import by name" $
       fmap diagKind (importNeedsFile "POST /typecheck" [importLib]) `shouldBe` Just (Just "import-needs-file")
 

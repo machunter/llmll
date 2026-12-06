@@ -1,0 +1,4 @@
+(export hscore)
+(type Coin (| Heads int) (| Tails))
+(def-shell flip [n: int] -> Coin (if (>= n 0) (Heads n) Tails))
+(def-shell hscore [n: int] -> int (match (flip n) ((Heads a) a) ((Tails) 0)))

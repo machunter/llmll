@@ -734,6 +734,72 @@ jobs:
           grep -q ' 4 passed, 4 xfailed' "$RUNNER_TEMP/aoc-batch3-adv.log" \
             || { echo "AoC batch 3 adversary: expected 4 passed, 4 xfailed"; exit 1; }
 
+      # AoC 2026 batch 4: POST-SELF-EQ-1 (PS), PBT-XMOD-CTOR-1 (PX),
+      # ARM-CALL-FREEVAR-1 (AC). Needs fixpoint and stack on PATH. Same skip
+      # and count guards as batch 3.
+      - name: Run AoC batch-4 witness cells (pytest, needs the solver and the toolchain)
+        run: |
+          set -euo pipefail
+          SUBJECT="$(cd compiler && stack path --local-install-root)/bin/llmll"
+          LLMLL_BIN="$SUBJECT" python3 -m pytest scripts/tests/test_aoc_batch4.py -v -rs \
+            | tee "$RUNNER_TEMP/aoc-batch4.log"
+          if grep -q SKIPPED "$RUNNER_TEMP/aoc-batch4.log"; then
+            echo "an AoC batch-4 cell skipped; LLMLL_BIN and stack must be set here"; exit 1
+          fi
+          grep -q ' 14 passed' "$RUNNER_TEMP/aoc-batch4.log" \
+            || { echo "AoC batch 4: expected 14 passed cells"; exit 1; }
+
+      # AoC 2026 batch 4, soundness adversary: ADV-F1 (SCRUT-SHADOW-TAG-1, a
+      # match on a let-shadowed scrutinee reused the outer tag) and ADV-F2
+      # (PAYLOAD-REFINE-GUARD-1, an unguarded payload refinement), plus the
+      # attacks that found nothing. One cell builds a program with GHC.
+      - name: Run AoC batch-4 adversary cells (pytest, needs the solver and the toolchain)
+        run: |
+          set -euo pipefail
+          SUBJECT="$(cd compiler && stack path --local-install-root)/bin/llmll"
+          LLMLL_BIN="$SUBJECT" python3 -m pytest scripts/tests/test_aoc_batch4_adversary.py -v -rs \
+            | tee "$RUNNER_TEMP/aoc-batch4-adv.log"
+          if grep -q SKIPPED "$RUNNER_TEMP/aoc-batch4-adv.log"; then
+            echo "an AoC batch-4 adversary cell skipped; LLMLL_BIN and stack must be set here"; exit 1
+          fi
+          grep -q ' 41 passed' "$RUNNER_TEMP/aoc-batch4-adv.log" \
+            || { echo "AoC batch 4 adversary: expected 41 passed cells"; exit 1; }
+
+      # AoC 2026 batch 4, soundness adversary round 2: ADV2-G1
+      # (SCRUT-UNSEEDED-TAG-1, a match on a let value, call result or alias
+      # defaulted every tag to 0, so a wildcard arm was vacuous), the
+      # PAYLOAD-REFINE-GUARD-1 probes that kill two surviving mutants, and the
+      # checker_soundness_version 12 sidecar cell.
+      - name: Run AoC batch-4 adversary round-2 cells (pytest, needs the solver)
+        run: |
+          set -euo pipefail
+          SUBJECT="$(cd compiler && stack path --local-install-root)/bin/llmll"
+          LLMLL_BIN="$SUBJECT" python3 -m pytest scripts/tests/test_aoc_batch4_adversary_r2.py -v -rs \
+            | tee "$RUNNER_TEMP/aoc-batch4-adv-r2.log"
+          if grep -q SKIPPED "$RUNNER_TEMP/aoc-batch4-adv-r2.log"; then
+            echo "an AoC batch-4 adversary round-2 cell skipped; LLMLL_BIN must be set here"; exit 1
+          fi
+          grep -q ' 18 passed' "$RUNNER_TEMP/aoc-batch4-adv-r2.log" \
+            || { echo "AoC batch 4 adversary round 2: expected 18 passed cells"; exit 1; }
+
+      # AoC batch 4, soundness-adversary round 3 on SCRUT-UNSEEDED-TAG-1:
+      # correct refutations and fallbacks for unseeded match scrutinees, plus
+      # strict xfails for the two open findings (BV-NAME-RESERVE-1: a parameter
+      # named like an internal let binder; SCRUT-UNLINKED-REFUTE-1: a wildcard arm
+      # on an unlinked tag is refuted). A fix that makes an xfail pass must
+      # convert it and move this pin.
+      - name: Run AoC batch-4 adversary round-3 cells (pytest, needs the solver)
+        run: |
+          set -euo pipefail
+          SUBJECT="$(cd compiler && stack path --local-install-root)/bin/llmll"
+          LLMLL_BIN="$SUBJECT" python3 -m pytest scripts/tests/test_aoc_batch4_adversary_r3.py -v -rs \
+            | tee "$RUNNER_TEMP/aoc-batch4-adv-r3.log"
+          if grep -q SKIPPED "$RUNNER_TEMP/aoc-batch4-adv-r3.log"; then
+            echo "an AoC batch-4 adversary round-3 cell skipped; LLMLL_BIN must be set here"; exit 1
+          fi
+          grep -q ' 7 passed, 6 xfailed' "$RUNNER_TEMP/aoc-batch4-adv-r3.log" \
+            || { echo "AoC batch 4 adversary round 3: expected 7 passed, 6 xfailed"; exit 1; }
+
       # BYTE-IO step 3 (BYTES-UNSIZED-1, BYTES-READ-1, BYTES-WRITE-1): built
       # programs check each pure bytes operation against a Python reference
       # (B cells, GHC) and the four byte commands on real files, pipes and

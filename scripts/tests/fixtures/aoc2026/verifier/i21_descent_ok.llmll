@@ -1,0 +1,6 @@
+(type Button (| Append int) (| Mul int) (| Oct) (| Bksp))
+(def-shell walk [bt: Button n: int] -> int
+  (pre (>= n 0))
+  (post (>= result 0))
+  (decreases n)
+  (match bt ((Append a) (if (<= n 0) 0 (walk bt (- n 1)))) ((Mul a) (if (<= n 0) 0 (walk bt (- n 1)))) ((Oct) 0) ((Bksp) 0)))

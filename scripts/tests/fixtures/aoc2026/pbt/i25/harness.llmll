@@ -1,0 +1,6 @@
+(import core)
+(import hidden)
+(check "score via import" (for-all [n: int] (= (core.score 3) 3)))
+(check "nullary via import" (for-all [n: int] (= (core.score (- 0 1)) 0)))
+(check "ctor direct" (for-all [n: int] (match (core.Append 4) ((Append a) (= a 4)) ((Oct) false))))
+(check "unexported type" (for-all [n: int] (= (hidden.hscore 5) 5)))

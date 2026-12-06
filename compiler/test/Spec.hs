@@ -32,7 +32,7 @@ import LLMLL.ObligationAssembly
 import LLMLL.ObligationMining (mineObligations, formatObligations, formatObligationsJson, ObligationSuggestion(..), SuggestionStrength(..), isQfLia, isSigmaAuto, clauseStrength, generateCandidates, CandidateExpr(..))
 import LLMLL.DiagnosticFQ (ConstraintOrigin(..), FQVerifyResult(..), parseFQResult, parseFQResultJSON, parseFQOutcome, fqPathFor, runDirFor, fqResultToReport, fqResultToReportWD, WdReportCtx(..), WdFailKind(..), emptyWdReportCtx, isWdClause, runFQSolver, resourceStopText, resourceStopValue, parseFQNumCstr, decideSolved, solveFQText)
 import LLMLL.SolverGuard (SolverLimits(..), defaultSolverLimits, setSolverLimits, renderLimits, parseLimits, StopKind(..), ResourceStop(..), runSolverGuarded, sumGroupRssKb, QualSyntax(..), decideQualSyntax)
-import LLMLL.FixpointEmit (bodyToPredFrom, BodyVC(..), LetBinding(..), SortEnv, flattenBodyVC, countPathsBounded, EmitResult(..), FallbackCause(..), renderFallbackCause, emitFixpoint, emitFixpointWith, emitFixpointWithCache, EmitOptions(..), defaultEmitOptions, exprToPred, strlitConst, strlitLen, ContractEnv, buildContractEnv, applySubst, isConstructorDependent, collectCallPreObligations, buildAliasMap, isIntLike, bodyHasOverflowArith, augmentContractPost, desugarCtorValues, buildCtorTagMap, pathBranchSides, collectBranchBinders, bodyToPredFromR, cacheAwareContractEnv, renderCallSite, BuiltinAxiom(..), payloadRefinement, payloadArms, admissibleDatatype, sortableComponent, resultReturnUnsafe, typeToSortA, typeToSort, typeSorts, fieldSort, buildCtorSums, sealedAxiomBuiltins, buildSortEnv, contractSigGuardsBlock, contractArrGuardsBlock, contractMentionsArrOp, exprMentionsArrOp, hasHole, refusedConstructs, buildKeyEnv, injectRangeFactsLabeled, envMeasureTerms, pairParamSorts, bodyRefusalLabels, aNormalizeBody, exprToPredWD, WDObl(..), PartialOp(..), partialPre, bytesSetSpec, mapRetChain, MapRetTree(..), MapRetStep(..), selfEqReft, arrayTheorySyms, abstractedBuiltins, exactSealedBuiltins, flattenBodyVCTagged, collectLenDefs)
+import LLMLL.FixpointEmit (bodyToPredFrom, BodyVC(..), LetBinding(..), SortEnv, flattenBodyVC, countPathsBounded, EmitResult(..), FallbackCause(..), renderFallbackCause, emitFixpoint, emitFixpointWith, emitFixpointWithCache, EmitOptions(..), defaultEmitOptions, exprToPred, strlitConst, strlitLen, ContractEnv, buildContractEnv, applySubst, isConstructorDependent, collectCallPreObligations, buildAliasMap, isIntLike, bodyHasOverflowArith, augmentContractPost, desugarCtorValues, buildCtorTagMap, pathBranchSides, collectBranchBinders, bodyToPredFromR, cacheAwareContractEnv, renderCallSite, BuiltinAxiom(..), payloadRefinement, payloadArms, admissibleDatatype, sortableComponent, resultReturnUnsafe, typeToSortA, typeToSort, typeSorts, fieldSort, buildCtorSums, sealedAxiomBuiltins, buildSortEnv, contractSigGuardsBlock, contractArrGuardsBlock, contractMentionsArrOp, exprMentionsArrOp, hasHole, refusedConstructs, buildKeyEnv, injectRangeFactsLabeled, envMeasureTerms, pairParamSorts, bodyRefusalLabels, aNormalizeBody, evalClosedFQ, exprToPredWD, WDObl(..), PartialOp(..), partialPre, bytesSetSpec, mapRetChain, MapRetTree(..), MapRetStep(..), selfEqReft, arrayTheorySyms, abstractedBuiltins, exactSealedBuiltins, flattenBodyVCTagged, collectLenDefs)
 import LLMLL.FixpointIR (FQPred(..), FQBinOp(..), FQSort(..), FQDataDecl(..), emitPred, emitDisclosure, emitFQFile, FQFile(..), FQQualifier(..), emptyFQFile, qualifiersToBraces, FQConstant(..), fqCtorSym, emitSort, FQConstraint(..), FQReft(..), FQBind(..), fqNameCollisions, fqFreeSymbols)
 import LLMLL.Feasibility (feasibilityOf, FeasVerdict(..), renderWitness, fqPredToSMT, minimizeWitness, buildQuery, Query(..), scriptOf, scriptOfOpt)
 import LLMLL.RefineReuse (ReuseSuggestion(..), reuseRetrieval, signatureCompatible, canonicalContractKey, buildSubsumptionFQ)
@@ -10087,6 +10087,91 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
           Nothing  -> pendingWith "solver not installed"
           Just out -> out `shouldSatisfy` T.isInfixOf "\"tag\":\"Unsafe\""
 
+      -- POST-SELF-EQ-1: a comparison of a term with itself is decided in the
+      -- emitter (liquid-fixpoint simplifies it to `true` and rejects the RHS).
+      it "PSE-H1 POST-SELF-EQ-1 evalClosedFQ decides a reflexive comparison by its operator" $ do
+        let k = FQVar "k"; x = FQVar "x"; j = FQVar "j"
+            k1 = FQBinArith FQAdd k (FQLit 1)
+            sl = FQApp "strLen" [FQVar "s"]
+        map evalClosedFQ
+          [ FQBinPred FQEq k k, FQBinPred FQGe x x, FQBinPred FQLe x x
+          , FQBinPred FQEq k1 k1, FQBinPred FQEq sl sl ]
+          `shouldBe` replicate 5 (Just True)
+        map evalClosedFQ [FQBinPred FQGt k k, FQBinPred FQLt k k, FQBinPred FQNeq k k]
+          `shouldBe` replicate 3 (Just False)
+        evalClosedFQ (FQBinPred FQEq k j) `shouldBe` Nothing
+        evalClosedFQ (FQAnd [FQBinPred FQEq k k, FQBinPred FQGe x (FQLit 0)]) `shouldBe` Nothing
+        evalClosedFQ (FQNot (FQBinPred FQGt k k)) `shouldBe` Just True
+        evalClosedFQ (FQBinPred FQGe (FQLit 1) (FQLit 0)) `shouldBe` Just True
+
+      it "PSE-H2 POST-SELF-EQ-1 a reflexive post on a map-returning shell emits no body-post constraint" $ do
+        er <- emitA2 "(type Nat (where [v: int] (>= v 0))) (def-shell put-int [m: map[int,int] k: int x: Nat] -> map[int,int] (post (= k k)) (map-put m k x))"
+        erBodyFaithfulFns er `shouldSatisfy` elem "put-int"
+        [ c | c <- fqConstraints (erFQFile er), "body-post" `elem` conTag c ] `shouldBe` []
+
+      it "PSE-H3 POST-SELF-EQ-1 (post (= k k)) is SAFE, not a solver crash" $ do
+        er <- emitA2 "(def-shell s-eq [k: int] -> int (post (= k k)) k)"
+        erBodyFaithfulFns er `shouldSatisfy` elem "s-eq"
+        m <- solveFq er
+        case m of
+          Nothing  -> pendingWith "solver not installed"
+          Just out -> out `shouldSatisfy` T.isInfixOf "\"tag\":\"Safe\""
+
+      it "PSE-H4 POST-SELF-EQ-1 a reflexive callee refinement is decided; an open conjunction beside one is kept" $ do
+        er <- emitA2 $ unlines
+          [ "(type Same (where [v: int] (= v v)))"
+          , "(def-shell f [x: Same] -> int (post (>= result 0)) 0)"
+          , "(def-shell g [y: int] -> int (post (>= result 0)) (f y))"
+          , "(def-shell need [x: int] -> int (pre (and (>= x x) (>= x 0))) (post (>= result 0)) x)"
+          , "(def-shell ok-call [y: int] -> int (post (>= result 0)) (if (>= y 0) (need y) 0))"
+          , "(def-shell bad-call [y: int] -> int (post (>= result 0)) (need y))" ]
+        let tagged t = [ c | c <- fqConstraints (erFQFile er), t `elem` conTag c ]
+            y = FQVar "y"
+        tagged "call-pre:f" `shouldBe` []
+        map (head . conTag) (tagged "call-pre:need") `shouldBe` ["ok-call", "bad-call"]
+        map (reftPred . conRhs) (tagged "call-pre:need")
+          `shouldBe` replicate 2 (FQAnd [FQBinPred FQGe y y, FQBinPred FQGe y (FQLit 0)])
+
+      -- ARM-CALL-FREEVAR-1: the call-pre and descent constraints declare the
+      -- match-arm binders (tag and payload) their path guard names.
+      let acButton = "(type Button (| Append int) (| Mul int) (| Oct) (| Bksp)) "
+          acH2 = "(def-shell h2 [x: int] -> int (pre (>= x 0)) (post (>= result 0)) x) "
+          acFile er = erFQFile er
+          acTagged er t = [ c | c <- fqConstraints (acFile er), t `elem` conTag c ]
+          acBindsIn er c = [ b | b <- fqBinds (acFile er), bindId b `elem` conEnv c ]
+          acFreevar er = [ d | d <- erDiagnostics er, "W-FQ-FREEVAR" `T.isInfixOf` T.pack (show d) ]
+      it "AC-H1 ARM-CALL-FREEVAR-1 a call in a payload-sum arm declares the tag binder in its call-pre env" $ do
+        er <- emitA2 (acButton ++ acH2 ++ "(def-shell bad [bt: Button] -> int (post (>= result 0)) (match bt ((Append a) (h2 a)) ((Mul a) 0) ((Oct) 0) ((Bksp) 0)))")
+        let cps = acTagged er "call-pre:h2"
+        length cps `shouldBe` 1
+        map bindName (concatMap (acBindsIn er) cps) `shouldSatisfy` elem "bt$tag"
+        erBodyFaithfulFns er `shouldSatisfy` elem "bad"
+        acFreevar er `shouldBe` []
+
+      it "AC-H2 ARM-CALL-FREEVAR-1 a recursive call in a payload-sum arm declares the tag binder in its descent env" $ do
+        er <- emitA2 (acButton ++ "(def-shell walk [bt: Button n: int] -> int (pre (>= n 0)) (post (>= result 0)) (decreases n) (match bt ((Append a) (if (<= n 0) 0 (walk bt (- n 1)))) ((Mul a) (if (<= n 0) 0 (walk bt (- n 1)))) ((Oct) 0) ((Bksp) 0)))")
+        let ds = acTagged er "descent"
+        ds `shouldNotBe` []
+        forM_ ds $ \c -> map bindName (acBindsIn er c) `shouldSatisfy` elem "bt$tag"
+        erBodyFaithfulFns er `shouldSatisfy` elem "walk"
+        acFreevar er `shouldBe` []
+
+      -- PAYLOAD-REFINE-GUARD-1: the refinement is guarded by the arm's tag
+      -- (`Pos` is tag 0), so it holds only on its own arm.
+      it "AC-H3 ARM-CALL-FREEVAR-1 the payload binder carries its declared refinement, guarded by its arm's tag, into the call-pre env" $ do
+        er <- emitA2 ("(type Nat (where [v: int] (>= v 0))) (type Sg (| Pos Nat) (| Neg int)) " ++ acH2
+                      ++ "(def-shell pk [s: Sg] -> int (post (>= result 0)) (match s ((Pos n) (h2 n)) ((Neg m) 0)))")
+        let cps = acTagged er "call-pre:h2"
+        length cps `shouldBe` 1
+        let payload = [ b | b <- concatMap (acBindsIn er) cps, "_bv_n_" `T.isPrefixOf` bindName b ]
+        length payload `shouldBe` 1
+        forM_ payload $ \b ->
+          reftPred (bindReft b) `shouldBe`
+            FQOr [ FQNot (FQBinPred FQEq (FQVar "s$tag") (FQLit 0))
+                 , FQBinPred FQGe (FQVar (bindName b)) (FQLit 0) ]
+        erBodyFaithfulFns er `shouldSatisfy` elem "pk"
+        acFreevar er `shouldBe` []
+
       -- MATCH-POST-1 / SUM-VALUE-1 for Result: `Success`/`Error` patterns name
       -- the declared `ok`/`err` constructors, `is-ok` reflects as the Success
       -- test, a Result param gets a value binder, and the Result datatype is
@@ -12384,7 +12469,11 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
                      [ (PConstructor "Ok" [PVar "n"], EVar "n")
                      , (PConstructor "Bad" [PVar "m"], ELit (LitInt 0)) ]
             se = Map.fromList [("o$Ok", FQInt), ("o$Bad", FQInt)] :: SortEnv
-            (_, result) = bodyToPredFrom 0 se Map.empty Set.empty body
+            -- SCRUT-UNSEEDED-TAG-1: the driver seeds a matched sum parameter's
+            -- declaration-order tags (ScrutTags); with none the tags are not
+            -- defaulted to 0 and the match is not translated.
+            stm = Map.fromList [("o", Map.fromList [("Ok", 0), ("Bad", 1)])]
+            (_, result) = bodyToPredFromR 0 se Map.empty stm Map.empty Set.empty body
         case result of
           -- MATCH-WIDEN STRETCH: int-tag equality guard; tag binder FQInt then payloads.
           Just (BranchVC g binders _ _) -> do
@@ -12457,7 +12546,11 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
                      [ (PConstructor "Ok" [PVar "n"], EVar "n")
                      , (PConstructor "Bad" [PVar "m"], ELit (LitInt 0)) ]
             se = Map.fromList [("o$Ok", FQInt), ("o$Bad", FQInt)] :: SortEnv
-            (_, result) = bodyToPredFrom 0 se Map.empty Set.empty body
+            -- SCRUT-UNSEEDED-TAG-1: the driver seeds a matched sum parameter's
+            -- declaration-order tags (ScrutTags); with none the tags are not
+            -- defaulted to 0 and the match is not translated.
+            stm = Map.fromList [("o", Map.fromList [("Ok", 0), ("Bad", 1)])]
+            (_, result) = bodyToPredFromR 0 se Map.empty stm Map.empty Set.empty body
         case result of
           Just (BranchVC g binders t e) -> do
             g `shouldBe` FQBinPred FQEq (FQVar "o$tag") (FQLit 0)
@@ -22575,11 +22668,13 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
           `shouldSatisfy` elem "'a-step' is declared in amain and is not exported"
 
     describe "the emitter: arm-binder refinement, ctor lowering, closed folds, premises" $ do
+      -- PAYLOAD-REFINE-GUARD-1: the refinement is guarded by the arm's tag
+      -- (RCode is tag 2), so it holds only on its own arm.
       it "RF-M1 the witness's RCode arm binder carries v >= 100 and ran-step is body-faithful" $ do
         src <- fixture "witness"
         er <- emitSrc src
         erBodyFaithfulFns er `shouldSatisfy` elem "ran-step"
-        erFQText er `shouldSatisfy` T.isInfixOf "_bv_n_0 : { v : int | _bv_n_0 >= 100 }"
+        erFQText er `shouldSatisfy` T.isInfixOf "_bv_n_0 : { v : int | (not (x_tag = 2)) || _bv_n_0 >= 100 }"
       it "RF-M2 a Response match with no request keeps the FQTrue skolem (no >= 100 anywhere)" $ do
         let src = T.unlines [ "(def-shell classify [x: Response] -> int (post (>= result 0)) (match x ((RCode n) n) (_ 0)))" ]
         er <- emitSrc src
@@ -22688,10 +22783,11 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
       -- FN-SHADOW-1 moved the stamp to "4", LET-CALL-CONT-1 to "5" (LCC-6),
       -- AND-GUARD-PRE-1 to "6", CLAUSE-WELLDEF-1 to "7", FQ-NAME-COLLIDE-1 to
       -- "8" (AGP-9), BYTES-MAKE-ALIAS-1 to "9", DIV-VAR-1 step 5 to "10",
-      -- DIV-POST-WD-EVIDENCE-1 to "11", DESCENT-SCC-1 step 2b to "12" (pinned
-      -- by T-V23); FS-13 pins "3" as discarded.
-      it "RF-P4 checker_soundness_version is \"12\" (DESCENT-SCC-1 step 2b): a sidecar stamped \"1\" or \"2\" is discarded" $ do
-        checkerSoundnessVersion `shouldBe` "12"
+      -- DIV-POST-WD-EVIDENCE-1 to "11", DESCENT-SCC-1 step 2b to "12",
+      -- SCRUT-SHADOW-TAG-1 / PAYLOAD-REFINE-GUARD-1 to "13" (pinned by T-V24);
+      -- FS-13 pins "3" as discarded.
+      it "RF-P4 checker_soundness_version is \"13\" (SCRUT-SHADOW-TAG-1, PAYLOAD-REFINE-GUARD-1): a sidecar stamped \"1\" or \"2\" is discarded" $ do
+        checkerSoundnessVersion `shouldBe` "13"
         sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "2")]) `shouldBe` True
         sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "1")]) `shouldBe` True
 
@@ -27966,7 +28062,8 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
     -- CLAUSE-WELLDEF-1 moved the stamp past "6" (CW-S1 pins "6" as discarded);
     -- FQ-NAME-COLLIDE-1 moved it past "7", BYTES-MAKE-ALIAS-1 past "8", DIV-VAR-1
     -- step 5 past "9", DIV-POST-WD-EVIDENCE-1 past "10", DESCENT-SCC-1 step 2b
-    -- past "11" (T-V23 pins "12").
+    -- past "11", SCRUT-SHADOW-TAG-1 / PAYLOAD-REFINE-GUARD-1 past "12" (T-V24
+    -- pins "13").
     it "AGP-9 a sidecar stamped \"5\" or \"7\" is discarded" $ do
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "5")]) `shouldBe` True
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "7")]) `shouldBe` True
@@ -28496,7 +28593,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
 
     it "A4 the writer emits the epoch member" $ do
       let js = BLC.unpack (encode liveComposedVersions)
-      js `shouldSatisfy` isInfixOf "\"checker_soundness_version\":\"12\""
+      js `shouldSatisfy` isInfixOf "\"checker_soundness_version\":\"13\""
 
     it "A5 proof_artifact_version is 0.4.0 (BYTES-TABULATE-1)" $
       proofArtifactVersion `shouldBe` "0.4.0"
@@ -30391,10 +30488,12 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "9")]) `shouldBe` True
     it "T-V22 a sidecar stamped \"10\" (v0.43.1) is discarded (DIV-POST-WD-EVIDENCE-1)" $
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "10")]) `shouldBe` True
-    it "T-V23 checker_soundness_version is \"12\" (DESCENT-SCC-1 step 2b): a sidecar stamped \"11\" (v0.44.0) is discarded" $ do
-      checkerSoundnessVersion `shouldBe` "12"
+    it "T-V23 a sidecar stamped \"11\" (v0.44.0) is discarded (DESCENT-SCC-1 step 2b)" $
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "11")]) `shouldBe` True
-      sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "12")]) `shouldBe` False
+    it "T-V24 checker_soundness_version is \"13\" (SCRUT-SHADOW-TAG-1, PAYLOAD-REFINE-GUARD-1): a sidecar stamped \"12\" (v0.44.1 to v0.45.0) is discarded" $ do
+      checkerSoundnessVersion `shouldBe` "13"
+      sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "12")]) `shouldBe` True
+      sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "13")]) `shouldBe` False
 
   -- -----------------------------------------------------------------------
   -- BYTE-IO step 3, S6 (BYTES-READ-1): the sixth Response arm, RBytes. It sits

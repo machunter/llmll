@@ -1,0 +1,3 @@
+(type Bt (| Ap int) (| Mu int) (| Oc))
+(def-shell h2 [x: int] -> int (pre (>= x 0)) (post (>= result 0)) x)
+(def-shell f [s: Bt t: Bt] -> int (post (>= result 0)) (match s ((Ap a) (let [[s t]] (match s ((Ap b) 0) ((Mu c) (h2 c)) ((Oc) 0)))) ((Mu a) 0) ((Oc) 0)))

@@ -1,0 +1,4 @@
+(type Nat (where [v: int] (>= v 0)))
+(def-shell put-int [m: map[int,int] k: int x: Nat] -> map[int,int]
+  (post (= k k))
+  (map-put m k x))

@@ -1,0 +1,295 @@
+{
+  "llmll_version": "0.44.2",
+  "schemaVersion": "0.16.0",
+  "statements": [
+    {
+      "body": {
+        "base_type": {
+          "kind": "primitive",
+          "name": "int"
+        },
+        "binding": "v",
+        "kind": "where",
+        "predicate": {
+          "args": [
+            {
+              "kind": "var",
+              "name": "v"
+            },
+            {
+              "kind": "lit-int",
+              "value": 0
+            }
+          ],
+          "kind": "op",
+          "op": ">="
+        }
+      },
+      "kind": "type-decl",
+      "name": "Nat"
+    },
+    {
+      "body": {
+        "kind": "sum",
+        "variants": [
+          {
+            "constructor": "Pos",
+            "payload": {
+              "kind": "named",
+              "name": "Nat"
+            }
+          },
+          {
+            "constructor": "Neg",
+            "payload": {
+              "kind": "primitive",
+              "name": "int"
+            }
+          }
+        ]
+      },
+      "kind": "type-decl",
+      "name": "Sg"
+    },
+    {
+      "body": {
+        "kind": "sum",
+        "variants": [
+          {
+            "constructor": "Ap",
+            "payload": {
+              "kind": "primitive",
+              "name": "int"
+            }
+          },
+          {
+            "constructor": "Mu",
+            "payload": {
+              "kind": "primitive",
+              "name": "int"
+            }
+          },
+          {
+            "constructor": "Oc"
+          }
+        ]
+      },
+      "kind": "type-decl",
+      "name": "Bt"
+    },
+    {
+      "body": {
+        "kind": "var",
+        "name": "x"
+      },
+      "kind": "def-shell",
+      "name": "h2",
+      "params": [
+        {
+          "name": "x",
+          "param_type": {
+            "kind": "primitive",
+            "name": "int"
+          }
+        }
+      ],
+      "post": {
+        "args": [
+          {
+            "kind": "var",
+            "name": "result"
+          },
+          {
+            "kind": "lit-int",
+            "value": 0
+          }
+        ],
+        "kind": "op",
+        "op": ">="
+      },
+      "pre": {
+        "args": [
+          {
+            "kind": "var",
+            "name": "x"
+          },
+          {
+            "kind": "lit-int",
+            "value": 0
+          }
+        ],
+        "kind": "op",
+        "op": ">="
+      },
+      "return_type": {
+        "kind": "primitive",
+        "name": "int"
+      }
+    },
+    {
+      "body": {
+        "arms": [
+          {
+            "body": {
+              "bindings": [
+                {
+                  "expr": {
+                    "args": [
+                      {
+                        "args": [
+                          {
+                            "kind": "lit-int",
+                            "value": 0
+                          },
+                          {
+                            "kind": "lit-int",
+                            "value": 1
+                          }
+                        ],
+                        "kind": "op",
+                        "op": "-"
+                      }
+                    ],
+                    "fn": "Mu",
+                    "kind": "app"
+                  },
+                  "name": "s"
+                }
+              ],
+              "body": {
+                "arms": [
+                  {
+                    "body": {
+                      "kind": "lit-int",
+                      "value": 0
+                    },
+                    "pattern": {
+                      "constructor": "Ap",
+                      "kind": "constructor",
+                      "sub_patterns": [
+                        {
+                          "kind": "bind",
+                          "name": "b"
+                        }
+                      ]
+                    }
+                  },
+                  {
+                    "body": {
+                      "args": [
+                        {
+                          "kind": "var",
+                          "name": "c"
+                        }
+                      ],
+                      "fn": "h2",
+                      "kind": "app"
+                    },
+                    "pattern": {
+                      "constructor": "Mu",
+                      "kind": "constructor",
+                      "sub_patterns": [
+                        {
+                          "kind": "bind",
+                          "name": "c"
+                        }
+                      ]
+                    }
+                  },
+                  {
+                    "body": {
+                      "kind": "lit-int",
+                      "value": 0
+                    },
+                    "pattern": {
+                      "constructor": "Oc",
+                      "kind": "constructor",
+                      "sub_patterns": []
+                    }
+                  }
+                ],
+                "kind": "match",
+                "scrutinee": {
+                  "kind": "var",
+                  "name": "s"
+                }
+              },
+              "kind": "let"
+            },
+            "pattern": {
+              "constructor": "Ap",
+              "kind": "constructor",
+              "sub_patterns": [
+                {
+                  "kind": "bind",
+                  "name": "a"
+                }
+              ]
+            }
+          },
+          {
+            "body": {
+              "kind": "lit-int",
+              "value": 0
+            },
+            "pattern": {
+              "constructor": "Mu",
+              "kind": "constructor",
+              "sub_patterns": [
+                {
+                  "kind": "bind",
+                  "name": "a"
+                }
+              ]
+            }
+          },
+          {
+            "body": {
+              "kind": "lit-int",
+              "value": 0
+            },
+            "pattern": {
+              "constructor": "Oc",
+              "kind": "constructor",
+              "sub_patterns": []
+            }
+          }
+        ],
+        "kind": "match",
+        "scrutinee": {
+          "kind": "var",
+          "name": "s"
+        }
+      },
+      "kind": "def-shell",
+      "name": "f",
+      "params": [
+        {
+          "name": "s",
+          "param_type": {
+            "kind": "named",
+            "name": "Bt"
+          }
+        }
+      ],
+      "post": {
+        "args": [
+          {
+            "kind": "var",
+            "name": "result"
+          },
+          {
+            "kind": "lit-int",
+            "value": 0
+          }
+        ],
+        "kind": "op",
+        "op": ">="
+      },
+      "return_type": {
+        "kind": "primitive",
+        "name": "int"
+      }
+    }
+  ]
+}

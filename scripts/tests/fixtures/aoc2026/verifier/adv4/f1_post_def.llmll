@@ -1,0 +1,5 @@
+(type Nat (where [v: int] (>= v 0)))
+(type Sg (| Pos Nat) (| Neg int))
+(type Bt (| Ap int) (| Mu int) (| Oc))
+(def-shell h2 [x: int] -> int (pre (>= x 0)) (post (>= result 0)) x)
+(def f [s: Bt] -> int (post (>= result 0)) (match s ((Ap a) (let [[s (Mu (- 0 1))]] (match s ((Ap b) 0) ((Mu c) c) ((Oc) 0)))) ((Mu a) 0) ((Oc) 0)))

@@ -1,0 +1,15 @@
+(type Button (| Append int) (| Mul int) (| Oct) (| Bksp))
+(type Value (where [v: int] (>= v 0)))
+(def-shell h [v: Value a: int] -> Value
+  (post (>= result 0))
+  (if (>= a 0) (+ v a) v))
+(def-shell ap1 [bt: Button v: Value] -> Value
+  (post (>= result 0))
+  (match bt ((Append a) (h v a)) ((Mul a) (h v a)) ((Oct) v) ((Bksp) (/ v 10))))
+(def ap2 [bt: Button v: Value] -> Value
+  (post (>= result 0))
+  (match bt ((Append a) (if (>= a 0) (+ v a) v)) ((Mul a) v) ((Oct) v) ((Bksp) (/ v 10))))
+(def-shell ap3 [bt: Button v: int] -> int
+  (pre (>= v 0))
+  (post (>= result 0))
+  (match bt ((Append a) (h v a)) ((Mul a) (h v a)) ((Oct) v) ((Bksp) (/ v 10))))

@@ -167,7 +167,7 @@ def test_proof_artifact_carries_epoch_and_ill_defined(tmp_path):
     # DIV-POST-WD-EVIDENCE-1 to "11";
     # BYTES-TABULATE-1 moved the artifact alone, to 0.4.0.
     assert art["proof_artifact_version"] == "0.4.0"
-    assert art["composed_versions"]["checker_soundness_version"] == "12"
+    assert art["composed_versions"]["checker_soundness_version"] == "13"
     mk = next(f for f in art["functions"] if f["name"] == "mk")
     assert mk["ill_defined"] is True
     assert mk["evidence_level"] != "verified"

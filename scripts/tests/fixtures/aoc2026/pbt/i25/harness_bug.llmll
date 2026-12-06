@@ -1,0 +1,2 @@
+(import core)
+(check "wrong score" (for-all [n: int] (= (core.score 3) 4)))

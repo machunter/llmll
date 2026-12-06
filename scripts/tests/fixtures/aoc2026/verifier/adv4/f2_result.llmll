@@ -1,0 +1,2 @@
+(type Bad (where [v: int] (and (> v 5) (< v 3))))
+(def-shell f [r: Result[int, Bad]] -> int (post (>= result 0)) (match r ((Success a) a) ((Error e) 0)))

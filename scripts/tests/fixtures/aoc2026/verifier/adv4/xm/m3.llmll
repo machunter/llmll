@@ -1,0 +1,3 @@
+(import lib)
+(def-shell mkmu [k: int] -> Bt (post true) (lib.Mu k))
+(def-shell sh [s: Bt] -> int (post (>= result 0)) (match s ((Ap a) (let [[s (mkmu (- 0 1))]] (match s ((Ap b) 0) ((Mu c) (lib.h2 c)) ((Oc) 0)))) ((Mu a) 0) ((Oc) 0)))

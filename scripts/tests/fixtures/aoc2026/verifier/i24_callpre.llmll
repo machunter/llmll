@@ -1,0 +1,6 @@
+(type Same (where [v: int] (= v v)))
+(def-shell f [x: Same] -> int (post (>= result 0)) 0)
+(def-shell g [y: int] -> int (post (>= result 0)) (f y))
+(def-shell need [x: int] -> int (pre (and (>= x x) (>= x 0))) (post (>= result 0)) x)
+(def-shell ok-call [y: int] -> int (post (>= result 0)) (if (>= y 0) (need y) 0))
+(def-shell bad-call [y: int] -> int (post (>= result 0)) (need y))

@@ -450,8 +450,15 @@ reservedCallerObligationsKey = "caller_obligations"
 -- through such an edge (g passing f to a higher-order callee, f calling g) was
 -- split into singleton SCCs and discharged as total, and a "11" sidecar can
 -- record that false total verdict, so every one is rechecked.
+--
+-- "13" (SCRUT-SHADOW-TAG-1, PAYLOAD-REFINE-GUARD-1, user decision 2026-12-05,
+-- AoC batch 4 adversary F1 and F2): a match on a let-shadowed scrutinee reused
+-- the outer binding's tag, and a payload refinement was assumed on every arm,
+-- so an empty payload type on one constructor made every hypothesis set false.
+-- Either made a body post vacuous, and v0.44.1 to v0.45.0 sidecars ("12") can
+-- record that false `verified`, so every one is rechecked.
 checkerSoundnessVersion :: Text
-checkerSoundnessVersion = "12"
+checkerSoundnessVersion = "13"
 
 -- | SAFE-ARG: reserved top-level sidecar key carrying 'checkerSoundnessVersion'.
 reservedCheckerSoundnessKey :: Text

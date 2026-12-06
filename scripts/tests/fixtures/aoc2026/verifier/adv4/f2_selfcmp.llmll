@@ -1,0 +1,4 @@
+(type Bad (where [v: int] (> v v)))
+(type S (| Good int) (| Never Bad))
+(def-shell h2 [x: int] -> int (pre (>= x 0)) (post (>= result 0)) x)
+(def-shell f [s: S] -> int (post (>= result 0)) (match s ((Good a) (h2 a)) ((Never b) 0)))

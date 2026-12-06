@@ -1,0 +1,2 @@
+(type Bt (| Ap int) (| Mu int) (| Oc))
+(def-shell f [n: int] -> int (post (>= result 0)) (let [[y (Mu 1)]] (match y ((Oc) 0) (_ (let [[y (Oc)]] (match y ((Oc) (- 0 1)) (_ 0)))))))
