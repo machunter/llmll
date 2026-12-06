@@ -4,6 +4,83 @@
 
 <a id="Latest"></a>
 
+## Unreleased (on `main` after v0.45.0)
+
+**`checker_soundness_version` 12 → 13: every sidecar written by v0.44.1 to v0.45.0 is rechecked
+once. Three false `verified` results are fixed, two of them present in v0.44.2 and v0.45.0. A call
+inside a `match` arm on a payload sum is now checked, so a program that exited 0 with the function
+assumed can now be refuted (exit 1). `verify_json_version` (1.3.0), `trust_report_version` (1.13.0),
+`proof_artifact_version` (0.4.0), `codegen_semantics_version` (`int-unbounded-1`),
+`pbtGeneratorTag` (gen5) and the JSON-AST schema are unchanged.**
+
+### Day 5 of the Advent of Code 2026 report — `POST-SELF-EQ-1`, `PBT-XMOD-CTOR-1`, `ARM-CALL-FREEVAR-1`
+
+`15f47873`, `43a23cae`, `5d372d72`; merge `664d7609`.
+
+- **A comparison of a term with itself is decided before the solver** (`POST-SELF-EQ-1`, Day 5
+  I24). `(post (= k k))`, `(>= x x)`, `(= (string-length s) (string-length s))` and a reflexive
+  refinement at a call stopped liquid-fixpoint with `RHS without single conjunct`, so no function
+  in the file got a verdict. `evalClosedFQ` now decides `=`, `>=`, `<=` true and `!=`, `>`, `<`
+  false on two structurally equal operands. `(post (> k k))` is still refuted, and a reflexive post
+  over `(/ k d)` is still `ill-defined` without `(pre (>= d 1))`: definedness is a separate goal.
+- **`llmll test` runs a property that builds an imported constructor** (`PBT-XMOD-CTOR-1`, Day 5
+  I25). The evaluator now receives the type declarations of every imported module, exported or
+  not, ahead of the forwarded definitions; a local declaration of the same name wins. A property
+  skipped with `calls Append via score -> mk, which the test evaluator does not model` now passes
+  or fails. `examples/netpbm-swarm/codec.llmll` goes from 1 passed, 3 skipped to 4 passed, the
+  `decode(encode img) = img` round trip included. `llmll test` still does not run the duplicate-name
+  check of `check` (`TEST-BUILD-SCOPE-1`).
+- **A call inside a `match` arm on a payload sum is checked** (`ARM-CALL-FREEVAR-1`, Day 5 I21).
+  The call-pre and descent constraints did not declare the arm's tag and payload binders, so the
+  function was withdrawn with `W-FQ-FREEVAR … naming bt_tag` and its post assumed, exit 0, wrong
+  programs included. Both now declare them. `(match bt ((Append a) (h2 a)) …)` with `h2` needing
+  `(>= x 0)` is refuted, the guarded form verifies, and a non-decreasing recursive call in an arm
+  fails `descent-condition`. **This can turn exit 0 into a true refutation, exit 1.**
+
+### Soundness-adversary fixes — `SCRUT-SHADOW-TAG-1`, `PAYLOAD-REFINE-GUARD-1`, `SCRUT-UNSEEDED-TAG-1`
+
+`eacbbdbc`, `b2868ddf`, `84e6af58`; merge `664d7609`. Each was a false `verified`.
+
+- **A match on a parameter that a `let` shadows no longer reuses the parameter's tag**
+  (`SCRUT-SHADOW-TAG-1`, ADV-F1; the body-post form is present in v0.44.2 and v0.45.0). Inside an
+  outer arm on `s`, an inner `(match s …)` over a `let`-rebound `s` guarded its live arm with
+  `s$tag = k1 ∧ s$tag = k2`, which is false, so the arm's constraints were vacuous. A rebound name
+  now resolves through the environment; the function is refuted or falls back.
+- **A payload refinement is assumed only on its own arm** (`PAYLOAD-REFINE-GUARD-1`, ADV-F2). Every
+  arm's payload binder was declared in every constraint of the function with its refinement
+  unguarded, so an empty payload type on one constructor (`(and (> v 5) (< v 3))`) made every
+  obligation vacuous. The fact is now `tag ≠ k ∨ p`, in the n-ary and the `Result` builders.
+  **`checker_soundness_version` 12 → 13**: a "12" sidecar can record such a false `verified`.
+- **A match with a wildcard arm on a let-bound value, a call result or an alias takes its tags from
+  the type declaration** (`SCRUT-UNSEEDED-TAG-1`, ADV2-G1; present in v0.45.0). Such a scrutinee
+  had no seeded tag, so every constructor tag defaulted to 0, the range fact pinned `r$tag = 0`, and
+  the wildcard arm was vacuous; `ARM-CALL-FREEVAR-1` would have extended this to call-pres and
+  descent. Tags and the constructor count now come from the declaration, all-nullary enums
+  included, keyed on the environment-resolved binder, so two nested `let [[y …]]` get two tag
+  variables. A match whose arms do not resolve to one sum falls back.
+- **Open, filed from round 3:** a parameter spelled like an internal let binder (`_bv_y_0`) shares
+  that binder's tag and can still verify falsely, pre-existing in v0.44.2
+  (`BV-NAME-RESERVE-1`, critical). A match on a let-bound constructor is now refuted on a wildcard
+  arm no run reaches (`SCRUT-UNLINKED-REFUTE-1`, a false refutation; v0.45.0 verified it only
+  through the vacuity above). Both are strict xfails.
+
+### Notes
+
+- **Corpus:** no exit change over 1136 corpus files, and none on the 18 Advent of Code solutions.
+  **Census:** unchanged, 299 files, ratio 0.929.
+- **Witnesses:** `scripts/tests/test_aoc_batch4.py` (14 cells),
+  `test_aoc_batch4_adversary.py` (41), `test_aoc_batch4_adversary_r2.py` (18) and
+  `test_aoc_batch4_adversary_r3.py` (7 passed, 6 xfailed), each a pinned CI step.
+- **Tests:** hspec 3623 → 3634, pytest 1187 → 1267 passed, 4 → 10 xfailed (10 skipped).
+
+### Roadmap
+
+- Closed `POST-SELF-EQ-1` (G3) and `PBT-XMOD-CTOR-1` (G1). Filed already closed:
+  `ARM-CALL-FREEVAR-1`, `SCRUT-SHADOW-TAG-1`, `PAYLOAD-REFINE-GUARD-1`, `SCRUT-UNSEEDED-TAG-1`.
+- Filed `BV-NAME-RESERVE-1`, `SCRUT-UNLINKED-REFUTE-1` and `CALLEE-POST-CTOR-EQ-1` (G1);
+  `TEST-FUEL-1`, `QUAL-CTOR-PAT-1` and `TEST-BUILD-SCOPE-1` (G3). Evidence notes on
+  `MAP-PUT-LET-1`, `MAP-IF-1`, `PBT-SUBJECT-1` and the parking-lot row `FLOAT-OPS-1`.
+
 ## v0.45.0: `verify --determinacy` reports whether a verified post fixes its result (2026-12-05)
 
 **One new flag, `verify --determinacy` (`IMAGE-LIB-1`). `trust_report_version` 1.12.0 → 1.13.0,
