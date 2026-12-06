@@ -1,0 +1,4 @@
+(type Nat (where [v: int] (>= v 0)))
+(type Bt (| Ap int) (| Mu int) (| Oc))
+(type Sg (| Pos Nat) (| Neg int))
+(def-shell h2 [x: int] -> int (pre (>= x 0)) (post (>= result 0)) x)

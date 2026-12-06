@@ -1,0 +1,3 @@
+(type Cl (| A) (| B) (| C))
+(def-shell h2 [x: int] -> int (pre (>= x 0)) (post (>= result 0)) x)
+(def-shell f [n: int] -> int (post (>= result 0)) (let [[y (A)]] (match y ((A) (let [[y (B)]] (match y ((A) 0) ((B) (h2 (- 0 1))) ((C) 0)))) ((B) 0) ((C) 0))))

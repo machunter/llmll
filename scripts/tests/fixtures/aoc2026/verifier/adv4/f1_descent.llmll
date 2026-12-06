@@ -1,0 +1,3 @@
+(type Bt (| Ap int) (| Mu int) (| Oc))
+(def-shell walk [s: Bt n: int] -> int (pre (>= n 0)) (post (>= result 0)) (decreases n)
+  (match s ((Ap a) (let [[s (Mu 0)]] (match s ((Ap b) 0) ((Mu c) (walk (Ap c) n)) ((Oc) 0)))) ((Mu a) 0) ((Oc) 0)))

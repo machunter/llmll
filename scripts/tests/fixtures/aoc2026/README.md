@@ -16,7 +16,8 @@ They are frozen witnesses: a row's fix should turn its witness into a test.
 (`REC-BOOL-LET-1`) and `verifier/dm_*` (`DECREASES-MSG-1`) files and the
 `pbt/fm_*` files (`PBT-FUEL-MSG-1`). `scripts/tests/test_aoc_batch4.py` reads the
 `verifier/i24_*` files (`POST-SELF-EQ-1`) the `pbt/i25/` files (`PBT-XMOD-CTOR-1`) and the `verifier/i21_*` files
-(`ARM-CALL-FREEVAR-1`). No test reads the others yet. Some files fail `check` on purpose (B1, B4, B9, B10, F8).
+(`ARM-CALL-FREEVAR-1`). `scripts/tests/test_aoc_batch4_adversary.py` reads the
+`verifier/adv4/` files (`SCRUT-SHADOW-TAG-1`, `PAYLOAD-REFINE-GUARD-1`). No test reads the others yet. Some files fail `check` on purpose (B1, B4, B9, B10, F8).
 
 The filename prefix is the report's item ID. The `verifier/i*` files are from the
 report's Day 3 section (I1 to I10). They were run on `main` `c019d1b4` (v0.44.0 plus
@@ -60,3 +61,4 @@ report's Day 3 section (I1 to I10). They were run on `main` `c019d1b4` (v0.44.0 
 | `verifier/i24*` | `POST-SELF-EQ-1` | Day 5 I24: a post or callee pre that compares a term with itself (`(= k k)`, `(>= x x)`, a reflexive refinement) stopped the solver with `RHS without single conjunct` on `62cc7400`. After the fix the reflexive goals are decided, `bad-gt`, `bad-mix` and `bad-call` are refuted and `nd` stays ill-defined (`test_aoc_batch4.py` PS1-PS4) |
 | `pbt/i25/` | `PBT-XMOD-CTOR-1` | Day 5 I25: `llmll test` skipped a property that reaches an imported constructor (`calls Append via score -> mk, which the test evaluator does not model`), exit 0, on `62cc7400`. After the fix `harness.llmll` passes 4 of 4 (one through an unexported type), `harness_bug.llmll` fails with a counterexample, and the built `core_main.llmll` prints `3 0` (`test_aoc_batch4.py` PX1-PX4) |
 | `verifier/i21*` | `ARM-CALL-FREEVAR-1` | Day 5 I21: a call inside a `match` arm on a payload sum withdrew the body VC (`W-FQ-FREEVAR … naming bt_tag`) and assumed the post, exit 0, on `62cc7400`, wrong programs included. After the fix `i21_t2` verifies (and passes `--strict-verified-core`), and `bad`, `twoarm`, `badpost`, the `walk` descent and `pk-bad` are refuted (`test_aoc_batch4.py` AC1-AC6) |
+| `verifier/adv4/` | `SCRUT-SHADOW-TAG-1`, `PAYLOAD-REFINE-GUARD-1` | AoC batch 4 soundness adversary, ADV-F1 and ADV-F2: false `verified` results on the batch-4 branch, the body-post forms (`f1_post*`, `f2_post`, `f2_result`) on v0.44.2 and v0.45.0 as well. F1: a `match` on a parameter a `let` shadows reused the parameter's tag, so the live inner arm was vacuous (`f1_*`, `xm/m3`; `f1_letlet` shadows a let name and was always refuted); after the fix each is refuted or falls back. F2: an empty payload type on one constructor made every constraint vacuous (`f2_*`); after the fix each is refuted (`test_aoc_batch4_adversary.py`) |

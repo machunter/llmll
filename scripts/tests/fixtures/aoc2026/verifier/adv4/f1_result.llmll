@@ -1,0 +1,2 @@
+(def-shell h2 [x: int] -> int (pre (>= x 0)) (post (>= result 0)) x)
+(def-shell f [r: Result[int, string]] -> int (post (>= result 0)) (match r ((Success x) (let [[r (err "e")]] (match r ((Success y) 0) ((Error e) (h2 (- 0 1)))))) ((Error e) 0)))
