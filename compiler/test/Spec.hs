@@ -12469,7 +12469,11 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
                      [ (PConstructor "Ok" [PVar "n"], EVar "n")
                      , (PConstructor "Bad" [PVar "m"], ELit (LitInt 0)) ]
             se = Map.fromList [("o$Ok", FQInt), ("o$Bad", FQInt)] :: SortEnv
-            (_, result) = bodyToPredFrom 0 se Map.empty Set.empty body
+            -- SCRUT-UNSEEDED-TAG-1: the driver seeds a matched sum parameter's
+            -- declaration-order tags (ScrutTags); with none the tags are not
+            -- defaulted to 0 and the match is not translated.
+            stm = Map.fromList [("o", Map.fromList [("Ok", 0), ("Bad", 1)])]
+            (_, result) = bodyToPredFromR 0 se Map.empty stm Map.empty Set.empty body
         case result of
           -- MATCH-WIDEN STRETCH: int-tag equality guard; tag binder FQInt then payloads.
           Just (BranchVC g binders _ _) -> do
@@ -12542,7 +12546,11 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
                      [ (PConstructor "Ok" [PVar "n"], EVar "n")
                      , (PConstructor "Bad" [PVar "m"], ELit (LitInt 0)) ]
             se = Map.fromList [("o$Ok", FQInt), ("o$Bad", FQInt)] :: SortEnv
-            (_, result) = bodyToPredFrom 0 se Map.empty Set.empty body
+            -- SCRUT-UNSEEDED-TAG-1: the driver seeds a matched sum parameter's
+            -- declaration-order tags (ScrutTags); with none the tags are not
+            -- defaulted to 0 and the match is not translated.
+            stm = Map.fromList [("o", Map.fromList [("Ok", 0), ("Bad", 1)])]
+            (_, result) = bodyToPredFromR 0 se Map.empty stm Map.empty Set.empty body
         case result of
           Just (BranchVC g binders t e) -> do
             g `shouldBe` FQBinPred FQEq (FQVar "o$tag") (FQLit 0)

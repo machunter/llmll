@@ -1881,7 +1881,7 @@ emitFnConstraints opts srcFile freshCid freshBid addBind addConst0 addQuals
       -- form → the FLOOR guard falls back to contract-only (no free-var crash).
       matchedVs   = maybe Set.empty matchedScrutVars mBody
       scrutTagMap = Map.fromList
-        [ (v, Map.fromList (zip (map fst ctors) [0 ..]))
+        [ (v, declOrderTags ctors)
         | (v, t) <- params
         , v `Set.member` matchedVs
         , TSumType ctors <- [resolveAliasTy aliases t]
@@ -2472,7 +2472,7 @@ emitFnConstraints opts srcFile freshCid freshBid addBind addConst0 addQuals
             let (newSeed, mBodyVC0) =
                   if isJust mMapRetPair
                     then (seed, Nothing)
-                    else bodyToPredFromRS seed sortEnv refEnv scrutTagMap calleeSorts (buildCtorSums aliases localSums, Map.union (pairParamSorts aliases params) (bytesParamSorts arrParams)) provedCallees cenv sccSet
+                    else bodyToPredFromRS seed sortEnv refEnv scrutTagMap calleeSorts (buildCtorSums aliases localSums, Map.union (pairParamSorts aliases params) (bytesParamSorts arrParams), buildDeclTags aliases) provedCallees cenv sccSet
                            (markIntBuiltins (Set.fromList (map fst params) `Set.union` Map.keysSet cenv)
                                             (reifyBytesZeroLen mRet body'))
             writeIORef bodyCounterRef newSeed
@@ -5340,7 +5340,29 @@ type CtorSums = Map Name (Map Name Int, Map Name FQSort, Maybe (Map Name FQSort)
 -- DECLARES ('pairParams'). A declared pair can carry contract facts, so a
 -- projection of it is bound to its term. The pair sorts are kept out of the
 -- body SortEnv so no existing VC changes.
-type MatchCtx = (CtorSums, SortEnv)
+--
+-- SCRUT-UNSEEDED-TAG-1: the third component is 'DeclTags', the declaration-order
+-- tags of every sum, for a match on a scrutinee with no ScrutTags entry.
+type MatchCtx = (CtorSums, SortEnv, DeclTags)
+
+-- | SCRUT-UNSEEDED-TAG-1: constructor → the declaration-order tag map of its
+-- sum, for EVERY sum type with at least two constructors (all-nullary enums
+-- included), as 'buildDeclTags' builds it from the AliasMap. Unlike 'CtorSums'
+-- (payload sums only, which other code relies on), it carries only the tags.
+-- A constructor declared by two distinct sums is left out.
+type DeclTags = Map Name (Map Name Int)
+
+-- | The declaration-order tags of a sum's constructor list: the map ScrutTags
+-- gives a sum parameter ('scrutTagMap') and 'buildDeclTags' gives every sum.
+declOrderTags :: [(Name, a)] -> Map Name Int
+declOrderTags ctors = Map.fromList (zip (map fst ctors) [0 ..])
+
+-- | SCRUT-UNSEEDED-TAG-1: the 'DeclTags' table.
+buildDeclTags :: AliasMap -> DeclTags
+buildDeclTags am =
+  let sums    = nub [ ctors | TSumType ctors <- Map.elems am, length ctors >= 2 ]
+      grouped = Map.fromListWith (++) [ (c, [declOrderTags ctors]) | ctors <- sums, (c, _) <- ctors ]
+  in Map.fromList [ (c, tags) | (c, [tags]) <- Map.toList grouped ]
 
 -- | The read-only context of the body translator.
 --
@@ -5357,7 +5379,7 @@ bodyToPredFrom seed sortEnv cenv sccSet expr =
 -- ScrutTags from two-arm payload sums; existing callers use 'bodyToPredFrom' (both empty).
 bodyToPredFromR :: Int -> SortEnv -> RefEnv -> ScrutTags -> ContractEnv -> Set.Set Name -> Expr -> (Int, Maybe BodyVC)
 bodyToPredFromR seed sortEnv refEnv scrutTags =
-  bodyToPredFromRS seed sortEnv refEnv scrutTags Map.empty (Map.empty, Map.empty) Set.empty
+  bodyToPredFromRS seed sortEnv refEnv scrutTags Map.empty (Map.empty, Map.empty, Map.empty) Set.empty
 
 -- | CALLEE-DATA-SORT-1: 'bodyToPredFromR' with the callee return-sort map.
 -- DIV-POST-WD-EVIDENCE-1: and the proved-callee set ('emitProvedCallees').
@@ -5679,7 +5701,7 @@ bodyToPredM _ _ _ _ (EVar v)
 
 -- Variables: look up renamed name, check sort env
 bodyToPredM env sortEnv _ _ (EVar v) = do
-  (_, _, _, (_, pairSorts), _) <- ask
+  (_, _, _, (_, pairSorts, _), _) <- ask
   let renamed = fromMaybe v (Map.lookup v env)
   case Map.lookup renamed sortEnv of
        Just FQInt  -> return (Just (SimpleVC [] (FQVar renamed)))
@@ -6477,7 +6499,7 @@ bodyToPredM env se cenv sccSet (EIf guard thenE elseE) = do
   -- pairSorts, not in se. The guard sees both, so a reflected compare can take
   -- a pair operand. classifyGuardM's EVar rule admits only int, bool and Str,
   -- so no other guard reads the added entries.
-  (_, _, _, (_, pairSorts), _) <- ask
+  (_, _, _, (_, pairSorts, _), _) <- ask
   mGuard <- lift (guardToPredM env (Map.union se pairSorts) guard)
   case mGuard of
     Nothing -> return Nothing
@@ -6540,7 +6562,7 @@ bodyToPredM env se cenv sccSet (ELet [(PVar v, _mType, rhs)] body) = do
       -- component ('projTerm', the guard channel's reading), so a binder whose
       -- value is itself a pair is `Pair2 …`, not `int`. Every other RHS keeps
       -- 'predSortOf'.
-      (_, _, _, (_, pairSortsL), _) <- ask
+      (_, _, _, (_, pairSortsL, _), _) <- ask
       let projSort = case rhs of
             EApp p [_] | p == "first" || p == "second"
               -> snd <$> projTerm env (Map.union se pairSortsL) rhs
@@ -6667,9 +6689,14 @@ bodyToPredM env se cenv sccSet (ELet [] body) = bodyToPredM env se cenv sccSet b
 -- the parameter's tag, so the inner live arm's guard was false and its VCs
 -- vacuous. Such a name falls through to the MATCH-SCRUT-BIND clause, which
 -- resolves it through the env. A name in the env with no seeded keys (a compiler
--- ANF temp `_bv_anf_N` bound to a call result, a fresh let name) keeps the old
--- encoding: its tag `<v>$tag` is a free skolem linked to nothing, which is sound
--- (each arm is reachable for some tag) and only imprecise ('shadowedParam').
+-- ANF temp `_bv_anf_N` bound to a call result, a fresh let name) is not a
+-- shadowed parameter ('shadowedParam') and keeps the n-ary clause below, which
+-- keys it on its env-resolved binder and takes its tags from the declaration
+-- (SCRUT-UNSEEDED-TAG-1): its tag is a skolem linked to nothing, constrained
+-- only by the range fact. That is sound only with the declaration's range and
+-- arm tags and a skolem of its own; with every tag defaulted to 0 a wildcard
+-- arm's guard was false, and with the raw name two nested lets shared one tag,
+-- so in both cases an arm's VCs were vacuous.
 bodyToPredM env se cenv sccSet (EMatch (EVar r) arms)
   | not (shadowedParam env se r)
   , Just (sV, sB, eV, eB) <- classifyResultArms arms
@@ -6705,19 +6732,41 @@ bodyToPredM env se cenv sccSet (EMatch (EVar r) arms)
   , Just (ctorArms, mWild) <- classifyNArmAdtArms arms
   , not (null ctorArms)
   , all (\(c, mv, _) -> armOk c mv) ctorArms
-  = do (refEnv, stm, _, _, _) <- ask
-       -- The scrutinee's declaration-order tag map (from ScrutTags) gives each arm's
-       -- tag and the constructor count n (for the tag range fact `tag ∈ {0..n-1}`).
-       let tagOf c   = fromMaybe 0 (Map.lookup r stm >>= Map.lookup c)
-           nCtors    = maybe (length ctorArms) Map.size (Map.lookup r stm)
-           armTuples = [ (tagOf c, armPayload refEnv c mv, b) | (c, mv, b) <- ctorArms ]
-       buildOpaqueSumBranchN env se cenv sccSet r nCtors armTuples mWild
+  = do (refEnv, stm, _, (_, _, declTags), _) <- ask
+       -- The scrutinee's declaration-order tag map gives each arm's tag and the
+       -- constructor count n (for the tag range fact `tag ∈ {0..n-1}`).
+       -- SCRUT-UNSEEDED-TAG-1: a seeded parameter takes it from ScrutTags. A
+       -- scrutinee with no ScrutTags entry (a let value, a call result or its ANF
+       -- temp, an L1 alias) takes it from the type declaration ('DeclTags',
+       -- every sum, all-nullary enums included): the first arm constructor's
+       -- sum, which must declare every arm constructor. The old defaults (every
+       -- tag 0, n = the number of constructor arms) pinned `tag = 0` under a
+       -- wildcard, so the wildcard arm's guard was false and its VCs vacuous. A
+       -- tag is never defaulted: when no map covers every arm constructor (an
+       -- unknown, ambiguous or qualified constructor, constructors of two sums),
+       -- the match is not translated here and falls back.
+       let ctors    = [ c | (c, _, _) <- ctorArms ]
+           fromDecl = case ctors of
+             c0 : _ -> Map.lookup c0 declTags
+             []     -> Nothing
+       case Map.lookup r' stm <|> fromDecl of
+         Just tags | all (`Map.member` tags) ctors ->
+           let armTuples = [ (tags Map.! c, armPayload refEnv c mv, b) | (c, mv, b) <- ctorArms ]
+           in buildOpaqueSumBranchN env se cenv sccSet r' (Map.size tags) armTuples mWild
+         _ -> return Nothing
   where
-    armOk _ Nothing  = True                          -- nullary arm: always fine
-    armOk c (Just _) = Map.member (r <> "$" <> c) se  -- payload arm: must be seeded
+    -- SCRUT-UNSEEDED-TAG-1: a rebound name (a let value, an ANF temp, an L1
+    -- alias) is keyed on its env-resolved binder, as MATCH-SCRUT-BIND does: the
+    -- scrutinee, its `$tag` skolem, its payload keys and any value link. Keyed
+    -- on the raw source name, two nested `let [[y …]]` shared one `y$tag`, so
+    -- the inner arm's guard contradicted the outer path and its VCs were
+    -- vacuous. A parameter is not in the env and keeps its own name.
+    r' = fromMaybe r (Map.lookup r env)
+    armOk _ Nothing  = True                           -- nullary arm: always fine
+    armOk c (Just _) = Map.member (r' <> "$" <> c) se  -- payload arm: must be seeded
     armPayload _      _ Nothing  = Nothing
     armPayload refEnv c (Just v) =
-      (\s -> (v, s, Map.lookup (r <> "$" <> c) refEnv)) <$> Map.lookup (r <> "$" <> c) se
+      (\s -> (v, s, Map.lookup (r' <> "$" <> c) refEnv)) <$> Map.lookup (r' <> "$" <> c) se
 
 -- MATCH-SCRUT-BIND / MATCH-DEAD-PAYLOAD: a user-sum match the clause above does
 -- not take. (a) A variable scrutinee whose keys are not under its source name
@@ -6737,7 +6786,7 @@ bodyToPredM env se cenv sccSet (EMatch scr arms)
   | isNothing (classifyResultArms arms)
   , Just (ctorArms@((c0, _, _) : _), mWild) <- classifyNArmAdtArms arms
   , Just target <- scrutTarget scr
-  = do (_, stm, _, (csums, pairSorts), _) <- ask
+  = do (_, stm, _, (csums, pairSorts, _), _) <- ask
        case Map.lookup c0 csums of
          Just (tags, pays, fields) | all (\(c, _, _) -> Map.member c tags) ctorArms ->
            case target of
@@ -6916,7 +6965,7 @@ bodyToPredM env se cenv sccSet (EPair a b) = do
 -- keeps its PAIR-RET translation unchanged.
 bodyToPredM env se _ _ e@(EApp sel [a])
   | sel == "first" || sel == "second" = do
-      (_, _, _, (_, pairSorts), _) <- ask
+      (_, _, _, (_, pairSorts, _), _) <- ask
       return $ case (projTerm env (Map.union se pairSorts) e, a) of
         (Just (t, _), _) -> Just (SimpleVC [] t)
         (Nothing, EVar v) ->
