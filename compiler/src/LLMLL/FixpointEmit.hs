@@ -6976,16 +6976,21 @@ buildOpaqueSumBranch env se cenv sccSet scrutVar tag1 (mp1, b1) (mp2, b2) = do
       linked = case Map.lookup scrutVar se of
         Just (FQDataApp "Result" _) -> Map.notMember scrutVar env && tag1 == 0
         _                           -> False
+      -- PAYLOAD-REFINE-GUARD-1: as in 'buildOpaqueSumBranchN', a payload's
+      -- declared refinement holds only on its own arm, `tag /= k ∨ p`.
+      guardRef k bs = [ (r, s, if p == FQTrue then p
+                                 else FQOr [ FQNot (FQBinPred FQEq (FQVar tagVar) (FQLit (toInteger k))), p ])
+                      | (r, s, p) <- bs ]
       link k ctor bs = [ (r, s, if not linked then p else
                            let l = FQOr [ FQNot (FQBinPred FQEq (FQVar tagVar) (FQLit k))
                                         , FQBinPred FQEq (FQVar scrutVar) (FQApp ctor [FQVar r]) ]
                            in if p == FQTrue then l else FQAnd [p, l])
                        | (r, s, p) <- bs ]
   (env1, se1, binders1a) <- bindArm mp1
-  let binders1 = link 0 "ok" binders1a
+  let binders1 = link 0 "ok" (guardRef tag1 binders1a)
   mvc1 <- bodyToPredM env1 se1 cenv sccSet b1
   (env2, se2, binders2a) <- bindArm mp2
-  let binders2 = link 1 "err" binders2a
+  let binders2 = link 1 "err" (guardRef (1 - tag1) binders2a)
   mvc2 <- bodyToPredM env2 se2 cenv sccSet b2
   return $ case (mvc1, mvc2) of
     (Just vc1, Just vc2) ->
@@ -6996,7 +7001,8 @@ buildOpaqueSumBranch env se cenv sccSet scrutVar tag1 (mp1, b1) (mp2, b2) = do
   where
     -- COMP-4 (b): declare a payload at its DECLARED refinement (sound because the
     -- intro-side obligation makes every caller prove it); Nothing → FQTrue skolem
-    -- (d-elim). A nullary arm binds nothing and declares no skolem.
+    -- (d-elim). A nullary arm binds nothing and declares no skolem. The caller
+    -- guards the refinement by the arm's tag ('guardRef', PAYLOAD-REFINE-GUARD-1).
     bindArm Nothing = return (env, se, [])
     bindArm (Just (v, s, mref)) = do
       r <- freshName v
@@ -7048,9 +7054,17 @@ buildOpaqueSumBranchN env se cenv sccSet scrutVar nCtors arms mWild = do
       tagFact = if null nullaryLinks then rangeF else FQAnd (rangeF : nullaryLinks)
   -- Bind then translate each arm in source order (preserves the freshName counter
   -- order, so n=2 output is byte-identical to the binary builder).
+  -- PAYLOAD-REFINE-GUARD-1: every arm's payload binder is declared in every
+  -- constraint env of the function ('collectBranchBinders'), so its declared
+  -- refinement is guarded by the arm's tag, `tag /= k ∨ p`, as the SUM-VALUE-1
+  -- link is. Unguarded, an empty payload type on one constructor (`(and (> v 5)
+  -- (< v 3))`, `(> v v)`) made every env false and every constraint vacuous. On
+  -- its own arm the path guard gives `tag = k`, so the refinement is still usable.
   armVCs <- forM arms $ \(tag, mp, b) -> do
     (env', se', binders0) <- bindArm mp
-    let binders = [ (r, s, maybe p (\l -> if p == FQTrue then l else FQAnd [p, l])
+    let guardRef p = if p == FQTrue then p else FQOr [ FQNot (tagEq tag), p ]
+        binders = [ (r, s, maybe (guardRef p)
+                                 (\l -> if p == FQTrue then l else FQAnd [guardRef p, l])
                                  (armLink tag [FQVar r]))
                   | (r, s, p) <- binders0 ]
     mvc <- bodyToPredM env' se' cenv sccSet b

@@ -10156,7 +10156,9 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
         erBodyFaithfulFns er `shouldSatisfy` elem "walk"
         acFreevar er `shouldBe` []
 
-      it "AC-H3 ARM-CALL-FREEVAR-1 the payload binder carries its declared refinement into the call-pre env" $ do
+      -- PAYLOAD-REFINE-GUARD-1: the refinement is guarded by the arm's tag
+      -- (`Pos` is tag 0), so it holds only on its own arm.
+      it "AC-H3 ARM-CALL-FREEVAR-1 the payload binder carries its declared refinement, guarded by its arm's tag, into the call-pre env" $ do
         er <- emitA2 ("(type Nat (where [v: int] (>= v 0))) (type Sg (| Pos Nat) (| Neg int)) " ++ acH2
                       ++ "(def-shell pk [s: Sg] -> int (post (>= result 0)) (match s ((Pos n) (h2 n)) ((Neg m) 0)))")
         let cps = acTagged er "call-pre:h2"
@@ -10164,7 +10166,9 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
         let payload = [ b | b <- concatMap (acBindsIn er) cps, "_bv_n_" `T.isPrefixOf` bindName b ]
         length payload `shouldBe` 1
         forM_ payload $ \b ->
-          reftPred (bindReft b) `shouldBe` FQBinPred FQGe (FQVar (bindName b)) (FQLit 0)
+          reftPred (bindReft b) `shouldBe`
+            FQOr [ FQNot (FQBinPred FQEq (FQVar "s$tag") (FQLit 0))
+                 , FQBinPred FQGe (FQVar (bindName b)) (FQLit 0) ]
         erBodyFaithfulFns er `shouldSatisfy` elem "pk"
         acFreevar er `shouldBe` []
 
@@ -22656,11 +22660,13 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
           `shouldSatisfy` elem "'a-step' is declared in amain and is not exported"
 
     describe "the emitter: arm-binder refinement, ctor lowering, closed folds, premises" $ do
+      -- PAYLOAD-REFINE-GUARD-1: the refinement is guarded by the arm's tag
+      -- (RCode is tag 2), so it holds only on its own arm.
       it "RF-M1 the witness's RCode arm binder carries v >= 100 and ran-step is body-faithful" $ do
         src <- fixture "witness"
         er <- emitSrc src
         erBodyFaithfulFns er `shouldSatisfy` elem "ran-step"
-        erFQText er `shouldSatisfy` T.isInfixOf "_bv_n_0 : { v : int | _bv_n_0 >= 100 }"
+        erFQText er `shouldSatisfy` T.isInfixOf "_bv_n_0 : { v : int | (not (x_tag = 2)) || _bv_n_0 >= 100 }"
       it "RF-M2 a Response match with no request keeps the FQTrue skolem (no >= 100 anywhere)" $ do
         let src = T.unlines [ "(def-shell classify [x: Response] -> int (post (>= result 0)) (match x ((RCode n) n) (_ 0)))" ]
         er <- emitSrc src
@@ -22769,10 +22775,11 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
       -- FN-SHADOW-1 moved the stamp to "4", LET-CALL-CONT-1 to "5" (LCC-6),
       -- AND-GUARD-PRE-1 to "6", CLAUSE-WELLDEF-1 to "7", FQ-NAME-COLLIDE-1 to
       -- "8" (AGP-9), BYTES-MAKE-ALIAS-1 to "9", DIV-VAR-1 step 5 to "10",
-      -- DIV-POST-WD-EVIDENCE-1 to "11", DESCENT-SCC-1 step 2b to "12" (pinned
-      -- by T-V23); FS-13 pins "3" as discarded.
-      it "RF-P4 checker_soundness_version is \"12\" (DESCENT-SCC-1 step 2b): a sidecar stamped \"1\" or \"2\" is discarded" $ do
-        checkerSoundnessVersion `shouldBe` "12"
+      -- DIV-POST-WD-EVIDENCE-1 to "11", DESCENT-SCC-1 step 2b to "12",
+      -- SCRUT-SHADOW-TAG-1 / PAYLOAD-REFINE-GUARD-1 to "13" (pinned by T-V24);
+      -- FS-13 pins "3" as discarded.
+      it "RF-P4 checker_soundness_version is \"13\" (SCRUT-SHADOW-TAG-1, PAYLOAD-REFINE-GUARD-1): a sidecar stamped \"1\" or \"2\" is discarded" $ do
+        checkerSoundnessVersion `shouldBe` "13"
         sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "2")]) `shouldBe` True
         sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "1")]) `shouldBe` True
 
@@ -28047,7 +28054,8 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
     -- CLAUSE-WELLDEF-1 moved the stamp past "6" (CW-S1 pins "6" as discarded);
     -- FQ-NAME-COLLIDE-1 moved it past "7", BYTES-MAKE-ALIAS-1 past "8", DIV-VAR-1
     -- step 5 past "9", DIV-POST-WD-EVIDENCE-1 past "10", DESCENT-SCC-1 step 2b
-    -- past "11" (T-V23 pins "12").
+    -- past "11", SCRUT-SHADOW-TAG-1 / PAYLOAD-REFINE-GUARD-1 past "12" (T-V24
+    -- pins "13").
     it "AGP-9 a sidecar stamped \"5\" or \"7\" is discarded" $ do
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "5")]) `shouldBe` True
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "7")]) `shouldBe` True
@@ -28577,7 +28585,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
 
     it "A4 the writer emits the epoch member" $ do
       let js = BLC.unpack (encode liveComposedVersions)
-      js `shouldSatisfy` isInfixOf "\"checker_soundness_version\":\"12\""
+      js `shouldSatisfy` isInfixOf "\"checker_soundness_version\":\"13\""
 
     it "A5 proof_artifact_version is 0.4.0 (BYTES-TABULATE-1)" $
       proofArtifactVersion `shouldBe` "0.4.0"
@@ -30472,10 +30480,12 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "9")]) `shouldBe` True
     it "T-V22 a sidecar stamped \"10\" (v0.43.1) is discarded (DIV-POST-WD-EVIDENCE-1)" $
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "10")]) `shouldBe` True
-    it "T-V23 checker_soundness_version is \"12\" (DESCENT-SCC-1 step 2b): a sidecar stamped \"11\" (v0.44.0) is discarded" $ do
-      checkerSoundnessVersion `shouldBe` "12"
+    it "T-V23 a sidecar stamped \"11\" (v0.44.0) is discarded (DESCENT-SCC-1 step 2b)" $
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "11")]) `shouldBe` True
-      sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "12")]) `shouldBe` False
+    it "T-V24 checker_soundness_version is \"13\" (SCRUT-SHADOW-TAG-1, PAYLOAD-REFINE-GUARD-1): a sidecar stamped \"12\" (v0.44.1 to v0.45.0) is discarded" $ do
+      checkerSoundnessVersion `shouldBe` "13"
+      sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "12")]) `shouldBe` True
+      sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "13")]) `shouldBe` False
 
   -- -----------------------------------------------------------------------
   -- BYTE-IO step 3, S6 (BYTES-READ-1): the sixth Response arm, RBytes. It sits
