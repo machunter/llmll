@@ -765,6 +765,23 @@ jobs:
           grep -q ' 41 passed' "$RUNNER_TEMP/aoc-batch4-adv.log" \
             || { echo "AoC batch 4 adversary: expected 41 passed cells"; exit 1; }
 
+      # AoC 2026 batch 4, soundness adversary round 2: ADV2-G1
+      # (SCRUT-UNSEEDED-TAG-1, a match on a let value, call result or alias
+      # defaulted every tag to 0, so a wildcard arm was vacuous), the
+      # PAYLOAD-REFINE-GUARD-1 probes that kill two surviving mutants, and the
+      # checker_soundness_version 12 sidecar cell.
+      - name: Run AoC batch-4 adversary round-2 cells (pytest, needs the solver)
+        run: |
+          set -euo pipefail
+          SUBJECT="$(cd compiler && stack path --local-install-root)/bin/llmll"
+          LLMLL_BIN="$SUBJECT" python3 -m pytest scripts/tests/test_aoc_batch4_adversary_r2.py -v -rs \
+            | tee "$RUNNER_TEMP/aoc-batch4-adv-r2.log"
+          if grep -q SKIPPED "$RUNNER_TEMP/aoc-batch4-adv-r2.log"; then
+            echo "an AoC batch-4 adversary round-2 cell skipped; LLMLL_BIN must be set here"; exit 1
+          fi
+          grep -q ' 18 passed' "$RUNNER_TEMP/aoc-batch4-adv-r2.log" \
+            || { echo "AoC batch 4 adversary round 2: expected 18 passed cells"; exit 1; }
+
       # BYTE-IO step 3 (BYTES-UNSIZED-1, BYTES-READ-1, BYTES-WRITE-1): built
       # programs check each pure bytes operation against a Python reference
       # (B cells, GHC) and the four byte commands on real files, pipes and

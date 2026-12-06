@@ -1,0 +1,3 @@
+(type Bad (where [v: int] (and (> v 5) (< v 3))))
+(type S (| Good int) (| Never Bad))
+(def-shell f [s: S n: int] -> int (pre (>= n 0)) (post (>= result 0)) (decreases n) (match s ((Good a) (if (<= n 0) 0 (f s n))) ((Never b) 0)))
