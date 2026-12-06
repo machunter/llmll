@@ -1,0 +1,4 @@
+(type Button (| Append int) (| Oct))
+(def-shell mk [n: int] -> Button (if (>= n 0) (Append n) Oct))
+(def-shell score [n: int] -> int (match (mk n) ((Append a) a) ((Oct) 0)))
+(check "score local" (for-all [n: int] (= (score 3) 3)))

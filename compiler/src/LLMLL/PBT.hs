@@ -185,6 +185,17 @@ data PBTResult = PBTResult
 --   * 'BuildScope.stripModuleQualifiers' rewrites @M.f@ to @f@ for every
 --     cached module path. R1 ('checkBuildScope') makes each top-level name
 --     unique in the closure, so the rewrite cannot capture a declaration.
+--
+-- PBT-XMOD-CTOR-1: the type declarations of every cached module, exported or
+-- not, are forwarded ahead of the forwarded definitions, so a property can
+-- reach an imported constructor (a forwarded or helper body can build a
+-- constructor of an unexported type). The declarations are inert: they give
+-- the evaluator constructor names and the generator type bodies. R1
+-- ('BuildScope.checkBuildScope') makes their names unique in any program that
+-- checks. @llmll test@ does not run R1, so a closure that @check@ rejects for
+-- a duplicate constructor still evaluates, by constructor name. Local
+-- statements stay last, so a local declaration of the same name wins in
+-- 'buildTypeAliasEnv'.
 assembleTestStatements :: [Statement] -> ModuleCache -> [Statement]
 assembleTestStatements localStmts cache =
   let openSpecs   = [(openPath o, openNames o) | o@SOpen{} <- localStmts]
@@ -208,7 +219,8 @@ assembleTestStatements localStmts cache =
       helpers     = helperClosure universe
                       (localNames `Set.union` Set.fromList (concatMap (maybe [] pure . testDefName) visible))
                       visible
-  in visible ++ helpers ++ strip localStmts
+      typeDecls   = [ s | menv <- Map.elems cache, s@STypeDef{} <- strip (meStatements menv) ]
+  in typeDecls ++ visible ++ helpers ++ strip localStmts
   where
     forwardedDefs (path, mNames) =
       case Map.lookup path cache of

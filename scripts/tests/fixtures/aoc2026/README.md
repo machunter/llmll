@@ -15,7 +15,7 @@ They are frozen witnesses: a row's fix should turn its witness into a test.
 `verifier/bpl_*` (`BUILTIN-PRE-LET-1`), `verifier/i5_*` and `verifier/rbl_*`
 (`REC-BOOL-LET-1`) and `verifier/dm_*` (`DECREASES-MSG-1`) files and the
 `pbt/fm_*` files (`PBT-FUEL-MSG-1`). `scripts/tests/test_aoc_batch4.py` reads the
-`verifier/i24_*` files (`POST-SELF-EQ-1`). No test reads the others yet. Some files fail `check` on purpose (B1, B4, B9, B10, F8).
+`verifier/i24_*` files (`POST-SELF-EQ-1`) and the `pbt/i25/` files (`PBT-XMOD-CTOR-1`). No test reads the others yet. Some files fail `check` on purpose (B1, B4, B9, B10, F8).
 
 The filename prefix is the report's item ID. The `verifier/i*` files are from the
 report's Day 3 section (I1 to I10). They were run on `main` `c019d1b4` (v0.44.0 plus
@@ -57,3 +57,4 @@ report's Day 3 section (I1 to I10). They were run on `main` `c019d1b4` (v0.44.0 
 | `verifier/dm_*` | `DECREASES-MSG-1` | Day 4 I13: a measure that can be negative under the pre, and one that does not decrease |
 | `pbt/fm_*` | `PBT-FUEL-MSG-1` | Day 4 I19: a property 300 calls deep (skipped, names the limit), `fm_mixed` (false only on samples that reach the limit; passed on `ec36e98d`, skipped after) and a 50-deep control |
 | `verifier/i24*` | `POST-SELF-EQ-1` | Day 5 I24: a post or callee pre that compares a term with itself (`(= k k)`, `(>= x x)`, a reflexive refinement) stopped the solver with `RHS without single conjunct` on `62cc7400`. After the fix the reflexive goals are decided, `bad-gt`, `bad-mix` and `bad-call` are refuted and `nd` stays ill-defined (`test_aoc_batch4.py` PS1-PS4) |
+| `pbt/i25/` | `PBT-XMOD-CTOR-1` | Day 5 I25: `llmll test` skipped a property that reaches an imported constructor (`calls Append via score -> mk, which the test evaluator does not model`), exit 0, on `62cc7400`. After the fix `harness.llmll` passes 4 of 4 (one through an unexported type), `harness_bug.llmll` fails with a counterexample, and the built `core_main.llmll` prints `3 0` (`test_aoc_batch4.py` PX1-PX4) |
