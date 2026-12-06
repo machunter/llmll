@@ -4,7 +4,7 @@
 
 <a id="Latest"></a>
 
-## Unreleased (on `main` after v0.45.0)
+## v0.45.1: Advent of Code Day 5 fixes and three false-`verified` fixes; `checker_soundness_version` 13 (2026-12-06)
 
 **`checker_soundness_version` 12 → 13: every sidecar written by v0.44.1 to v0.45.0 is rechecked
 once. Three false `verified` results are fixed, two of them present in v0.44.2 and v0.45.0. A call
