@@ -734,6 +734,21 @@ jobs:
           grep -q ' 4 passed, 4 xfailed' "$RUNNER_TEMP/aoc-batch3-adv.log" \
             || { echo "AoC batch 3 adversary: expected 4 passed, 4 xfailed"; exit 1; }
 
+      # AoC 2026 batch 4: POST-SELF-EQ-1 (PS), PBT-XMOD-CTOR-1 (PX),
+      # ARM-CALL-FREEVAR-1 (AC). Needs fixpoint and stack on PATH. Same skip
+      # and count guards as batch 3.
+      - name: Run AoC batch-4 witness cells (pytest, needs the solver and the toolchain)
+        run: |
+          set -euo pipefail
+          SUBJECT="$(cd compiler && stack path --local-install-root)/bin/llmll"
+          LLMLL_BIN="$SUBJECT" python3 -m pytest scripts/tests/test_aoc_batch4.py -v -rs \
+            | tee "$RUNNER_TEMP/aoc-batch4.log"
+          if grep -q SKIPPED "$RUNNER_TEMP/aoc-batch4.log"; then
+            echo "an AoC batch-4 cell skipped; LLMLL_BIN and stack must be set here"; exit 1
+          fi
+          grep -q ' 4 passed' "$RUNNER_TEMP/aoc-batch4.log" \
+            || { echo "AoC batch 4: expected 4 passed cells"; exit 1; }
+
       # BYTE-IO step 3 (BYTES-UNSIZED-1, BYTES-READ-1, BYTES-WRITE-1): built
       # programs check each pure bytes operation against a Python reference
       # (B cells, GHC) and the four byte commands on real files, pipes and

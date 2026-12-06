@@ -1,0 +1,2 @@
+(def-shell nd [k: int d: int] -> int (post (= (/ k d) (/ k d))) k)
+(def-shell pd [k: int d: int] -> int (pre (>= d 1)) (post (= (/ k d) (/ k d))) k)

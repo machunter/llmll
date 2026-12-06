@@ -76,6 +76,7 @@ module LLMLL.FixpointEmit
   , aNormalizeBody                -- AND-GUARD-PRE-1: unit tests read the lowering
   , classifyResultArms            -- SHELL-FALLBACK-SILENT-1: re-export, defined in Syntax
   , classifyNArmAdtArms           -- SHELL-FALLBACK-SILENT-1: re-export, defined in Syntax
+  , evalClosedFQ                  -- POST-SELF-EQ-1: the closed and reflexive goal decider (unit tests)
     -- * Alias map (v0.8.0)
   , AliasMap
   , buildAliasMap
@@ -2774,6 +2775,7 @@ emitFnConstraints opts srcFile freshCid freshBid addBind addConst0 addQuals
                       -- liquid-fixpoint's sanitizer rejects a `true` RHS ("RHS
                       -- without single conjunct"). The call-pre obligations above
                       -- are still emitted. Same rule as RESP-FACT-1's call-pre case.
+                      -- POST-SELF-EQ-1: a reflexive post, `(= k k)`, is decided too.
                       unless (evalClosedFQ postPred == Just True) $ do
                         addConst c
                         let ptr = "/statements/" <> T.pack (show stmtIdx) <> "/body"
@@ -2819,6 +2821,7 @@ emitFnConstraints opts srcFile freshCid freshBid addBind addConst0 addQuals
                        -- pre): KEPT, as `false`, so the refutation stands. Open: as
                        -- before. Only a closed predicate changes; the corpus has none
                        -- that reaches a verdict today (the closed-true case crashed).
+                       -- POST-SELF-EQ-1: a reflexive pre, `(>= y y)`, is decided too.
                        let mClosed = evalClosedFQ prePred0
                            prePred = if mClosed == Just False then FQFalse else prePred0
                        in unless (mClosed == Just True) $ do
@@ -7484,6 +7487,12 @@ conjoinAll = foldr conjoin FQTrue
 -- | RESP-FACT-1: decide a CLOSED predicate (no variable, k-var or application
 -- leaf) over int literals. @Nothing@ for an open predicate. Used to fold a
 -- closed call-pre RHS (true → not emitted; false → emitted as @false@).
+--
+-- POST-SELF-EQ-1: a comparison of two structurally equal terms is decided too
+-- (@=@, @>=@, @<=@ true; @!=@, @>@, @<@ false), open or not, because every
+-- .fq term is a total function of its symbols. liquid-fixpoint simplifies the
+-- same goal to @true@ and rejects it ("RHS without single conjunct"). The
+-- definedness of the terms is not decided here; 'emitWd' checks it.
 evalClosedFQ :: FQPred -> Maybe Bool
 evalClosedFQ p = case p of
   FQTrue          -> Just True
@@ -7491,6 +7500,9 @@ evalClosedFQ p = case p of
   FQAnd ps        -> and <$> mapM evalClosedFQ ps
   FQOr ps         -> or  <$> mapM evalClosedFQ ps
   FQNot q         -> not <$> evalClosedFQ q
+  FQBinPred op a b
+    | a == b, op `elem` [FQEq, FQGe, FQLe] -> Just True
+    | a == b, op `elem` [FQNeq, FQGt, FQLt] -> Just False
   FQBinPred op a b -> do
     x <- closedInt a
     y <- closedInt b

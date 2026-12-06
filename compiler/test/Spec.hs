@@ -32,7 +32,7 @@ import LLMLL.ObligationAssembly
 import LLMLL.ObligationMining (mineObligations, formatObligations, formatObligationsJson, ObligationSuggestion(..), SuggestionStrength(..), isQfLia, isSigmaAuto, clauseStrength, generateCandidates, CandidateExpr(..))
 import LLMLL.DiagnosticFQ (ConstraintOrigin(..), FQVerifyResult(..), parseFQResult, parseFQResultJSON, parseFQOutcome, fqPathFor, runDirFor, fqResultToReport, fqResultToReportWD, WdReportCtx(..), WdFailKind(..), emptyWdReportCtx, isWdClause, runFQSolver, resourceStopText, resourceStopValue, parseFQNumCstr, decideSolved, solveFQText)
 import LLMLL.SolverGuard (SolverLimits(..), defaultSolverLimits, setSolverLimits, renderLimits, parseLimits, StopKind(..), ResourceStop(..), runSolverGuarded, sumGroupRssKb, QualSyntax(..), decideQualSyntax)
-import LLMLL.FixpointEmit (bodyToPredFrom, BodyVC(..), LetBinding(..), SortEnv, flattenBodyVC, countPathsBounded, EmitResult(..), FallbackCause(..), renderFallbackCause, emitFixpoint, emitFixpointWith, emitFixpointWithCache, EmitOptions(..), defaultEmitOptions, exprToPred, strlitConst, strlitLen, ContractEnv, buildContractEnv, applySubst, isConstructorDependent, collectCallPreObligations, buildAliasMap, isIntLike, bodyHasOverflowArith, augmentContractPost, desugarCtorValues, buildCtorTagMap, pathBranchSides, collectBranchBinders, bodyToPredFromR, cacheAwareContractEnv, renderCallSite, BuiltinAxiom(..), payloadRefinement, payloadArms, admissibleDatatype, sortableComponent, resultReturnUnsafe, typeToSortA, typeToSort, typeSorts, fieldSort, buildCtorSums, sealedAxiomBuiltins, buildSortEnv, contractSigGuardsBlock, contractArrGuardsBlock, contractMentionsArrOp, exprMentionsArrOp, hasHole, refusedConstructs, buildKeyEnv, injectRangeFactsLabeled, envMeasureTerms, pairParamSorts, bodyRefusalLabels, aNormalizeBody, exprToPredWD, WDObl(..), PartialOp(..), partialPre, bytesSetSpec, mapRetChain, MapRetTree(..), MapRetStep(..), selfEqReft, arrayTheorySyms, abstractedBuiltins, exactSealedBuiltins, flattenBodyVCTagged, collectLenDefs)
+import LLMLL.FixpointEmit (bodyToPredFrom, BodyVC(..), LetBinding(..), SortEnv, flattenBodyVC, countPathsBounded, EmitResult(..), FallbackCause(..), renderFallbackCause, emitFixpoint, emitFixpointWith, emitFixpointWithCache, EmitOptions(..), defaultEmitOptions, exprToPred, strlitConst, strlitLen, ContractEnv, buildContractEnv, applySubst, isConstructorDependent, collectCallPreObligations, buildAliasMap, isIntLike, bodyHasOverflowArith, augmentContractPost, desugarCtorValues, buildCtorTagMap, pathBranchSides, collectBranchBinders, bodyToPredFromR, cacheAwareContractEnv, renderCallSite, BuiltinAxiom(..), payloadRefinement, payloadArms, admissibleDatatype, sortableComponent, resultReturnUnsafe, typeToSortA, typeToSort, typeSorts, fieldSort, buildCtorSums, sealedAxiomBuiltins, buildSortEnv, contractSigGuardsBlock, contractArrGuardsBlock, contractMentionsArrOp, exprMentionsArrOp, hasHole, refusedConstructs, buildKeyEnv, injectRangeFactsLabeled, envMeasureTerms, pairParamSorts, bodyRefusalLabels, aNormalizeBody, evalClosedFQ, exprToPredWD, WDObl(..), PartialOp(..), partialPre, bytesSetSpec, mapRetChain, MapRetTree(..), MapRetStep(..), selfEqReft, arrayTheorySyms, abstractedBuiltins, exactSealedBuiltins, flattenBodyVCTagged, collectLenDefs)
 import LLMLL.FixpointIR (FQPred(..), FQBinOp(..), FQSort(..), FQDataDecl(..), emitPred, emitDisclosure, emitFQFile, FQFile(..), FQQualifier(..), emptyFQFile, qualifiersToBraces, FQConstant(..), fqCtorSym, emitSort, FQConstraint(..), FQReft(..), FQBind(..), fqNameCollisions, fqFreeSymbols)
 import LLMLL.Feasibility (feasibilityOf, FeasVerdict(..), renderWitness, fqPredToSMT, minimizeWitness, buildQuery, Query(..), scriptOf, scriptOfOpt)
 import LLMLL.RefineReuse (ReuseSuggestion(..), reuseRetrieval, signatureCompatible, canonicalContractKey, buildSubsumptionFQ)
@@ -10086,6 +10086,51 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
         case mC of
           Nothing  -> pendingWith "solver not installed"
           Just out -> out `shouldSatisfy` T.isInfixOf "\"tag\":\"Unsafe\""
+
+      -- POST-SELF-EQ-1: a comparison of a term with itself is decided in the
+      -- emitter (liquid-fixpoint simplifies it to `true` and rejects the RHS).
+      it "PSE-H1 POST-SELF-EQ-1 evalClosedFQ decides a reflexive comparison by its operator" $ do
+        let k = FQVar "k"; x = FQVar "x"; j = FQVar "j"
+            k1 = FQBinArith FQAdd k (FQLit 1)
+            sl = FQApp "strLen" [FQVar "s"]
+        map evalClosedFQ
+          [ FQBinPred FQEq k k, FQBinPred FQGe x x, FQBinPred FQLe x x
+          , FQBinPred FQEq k1 k1, FQBinPred FQEq sl sl ]
+          `shouldBe` replicate 5 (Just True)
+        map evalClosedFQ [FQBinPred FQGt k k, FQBinPred FQLt k k, FQBinPred FQNeq k k]
+          `shouldBe` replicate 3 (Just False)
+        evalClosedFQ (FQBinPred FQEq k j) `shouldBe` Nothing
+        evalClosedFQ (FQAnd [FQBinPred FQEq k k, FQBinPred FQGe x (FQLit 0)]) `shouldBe` Nothing
+        evalClosedFQ (FQNot (FQBinPred FQGt k k)) `shouldBe` Just True
+        evalClosedFQ (FQBinPred FQGe (FQLit 1) (FQLit 0)) `shouldBe` Just True
+
+      it "PSE-H2 POST-SELF-EQ-1 a reflexive post on a map-returning shell emits no body-post constraint" $ do
+        er <- emitA2 "(type Nat (where [v: int] (>= v 0))) (def-shell put-int [m: map[int,int] k: int x: Nat] -> map[int,int] (post (= k k)) (map-put m k x))"
+        erBodyFaithfulFns er `shouldSatisfy` elem "put-int"
+        [ c | c <- fqConstraints (erFQFile er), "body-post" `elem` conTag c ] `shouldBe` []
+
+      it "PSE-H3 POST-SELF-EQ-1 (post (= k k)) is SAFE, not a solver crash" $ do
+        er <- emitA2 "(def-shell s-eq [k: int] -> int (post (= k k)) k)"
+        erBodyFaithfulFns er `shouldSatisfy` elem "s-eq"
+        m <- solveFq er
+        case m of
+          Nothing  -> pendingWith "solver not installed"
+          Just out -> out `shouldSatisfy` T.isInfixOf "\"tag\":\"Safe\""
+
+      it "PSE-H4 POST-SELF-EQ-1 a reflexive callee refinement is decided; an open conjunction beside one is kept" $ do
+        er <- emitA2 $ unlines
+          [ "(type Same (where [v: int] (= v v)))"
+          , "(def-shell f [x: Same] -> int (post (>= result 0)) 0)"
+          , "(def-shell g [y: int] -> int (post (>= result 0)) (f y))"
+          , "(def-shell need [x: int] -> int (pre (and (>= x x) (>= x 0))) (post (>= result 0)) x)"
+          , "(def-shell ok-call [y: int] -> int (post (>= result 0)) (if (>= y 0) (need y) 0))"
+          , "(def-shell bad-call [y: int] -> int (post (>= result 0)) (need y))" ]
+        let tagged t = [ c | c <- fqConstraints (erFQFile er), t `elem` conTag c ]
+            y = FQVar "y"
+        tagged "call-pre:f" `shouldBe` []
+        map (head . conTag) (tagged "call-pre:need") `shouldBe` ["ok-call", "bad-call"]
+        map (reftPred . conRhs) (tagged "call-pre:need")
+          `shouldBe` replicate 2 (FQAnd [FQBinPred FQGe y y, FQBinPred FQGe y (FQLit 0)])
 
       -- MATCH-POST-1 / SUM-VALUE-1 for Result: `Success`/`Error` patterns name
       -- the declared `ok`/`err` constructors, `is-ok` reflects as the Success

@@ -14,7 +14,8 @@ They are frozen witnesses: a row's fix should turn its witness into a test.
 `scripts/tests/test_aoc_batch2.py` reads the `verifier/pll_*` (`PAIR-LET-LIT-1`),
 `verifier/bpl_*` (`BUILTIN-PRE-LET-1`), `verifier/i5_*` and `verifier/rbl_*`
 (`REC-BOOL-LET-1`) and `verifier/dm_*` (`DECREASES-MSG-1`) files and the
-`pbt/fm_*` files (`PBT-FUEL-MSG-1`). No test reads the others yet. Some files fail `check` on purpose (B1, B4, B9, B10, F8).
+`pbt/fm_*` files (`PBT-FUEL-MSG-1`). `scripts/tests/test_aoc_batch4.py` reads the
+`verifier/i24_*` files (`POST-SELF-EQ-1`). No test reads the others yet. Some files fail `check` on purpose (B1, B4, B9, B10, F8).
 
 The filename prefix is the report's item ID. The `verifier/i*` files are from the
 report's Day 3 section (I1 to I10). They were run on `main` `c019d1b4` (v0.44.0 plus
@@ -44,7 +45,7 @@ report's Day 3 section (I1 to I10). They were run on `main` `c019d1b4` (v0.44.0 
 | `frontend/f8*`, `frontend/g5*` | `CORE-GATE-LAMBDA-SKIP-1`, `PARSE-NEST-MSG-1` | core gate and no-post shells; paren mismatch in a `post`. The split is the int parameter, not lambda use: a function with no int-sorted parameter and no contract was skipped by the gate. `g5_str.llmll` (a string-only no-post shell) and `g5_callpre.llmll` (a string-only shell that breaks a callee pre) pass `--strict-verified-core` on `480a046c` and fail it after the fix, as does `g5b.llmll`'s `lam` (`test_aoc_batch3.py` CG1-CG3) |
 | `frontend/g4/` | `UPPER-BINDER-1` | `g4.llmll`: an uppercase `let` binder passed `check` and failed `build` on `480a046c`; `g4_kinds.llmll`: an uppercase parameter, lambda, match, function and check binder. Both build after the fix (`test_aoc_batch3.py` UB1, UB2) |
 | `verifier/i1*` | `DESCENT-SCC-1` | a measured shell calling another measured shell outside its cycle; `i1_descent_wrap` is the workaround. Added 2026-12-03: `_bad_inner`, `_outer_bad`, `_mutual_bad`, `_mutual_ok`, `_mutual_outside` (descent must still fail on a real cycle edge, and only there); `_hof_loop`, `_hof_loop_both`, `_hof_ok` (a function passed as a value closes a cycle) |
-| `verifier/i3*` | `MAP-PUT-NEG-1`, `POST-SELF-EQ-1` | `-1` as a `map-put` value crashes the solver (`_pos` is the control); a post true for every input crashes it too. Added 2026-12-03: `_neg_get` (reads `-1` back), `_neg_bug` (a `-2` post, must be refuted) and `i3_neg_args` (`-1` under `-`, `*`, `if` and `pair`; only `pair` crashed) |
+| `verifier/i3*` | `MAP-PUT-NEG-1`, `POST-SELF-EQ-1` | `-1` as a `map-put` value crashes the solver (`_pos` is the control); a post true for every input crashes it too. Added 2026-12-03: `_neg_get` (reads `-1` back), `_neg_bug` (a `-2` post, must be refuted) and `i3_neg_args` (`-1` under `-`, `*`, `if` and `pair`; only `pair` crashed). `i3_post_self_eq` verifies after the `POST-SELF-EQ-1` fix |
 | `verifier/i4*` | `MAP-IF-1` | an `if` whose two branches are map variables falls back; one `map-put` branch proves |
 | `verifier/i5*` | `REC-BOOL-LET-1` | a let-bound `map-has` result gives `W-FQ-FREEVAR` in a recursive shell; `_ctrl` is non-recursive and proves |
 | `verifier/i7*`, `verifier/i8*` | `STRING-RESULT-FRAG-1` | `string-concat` and `int-to-string` bodies fall back with a length post |
@@ -55,3 +56,4 @@ report's Day 3 section (I1 to I10). They were run on `main` `c019d1b4` (v0.44.0 
 | `verifier/rbl_*` | `REC-BOOL-LET-1` | a bug twin and a non-decreasing twin of `i5_rec_bool_let` |
 | `verifier/dm_*` | `DECREASES-MSG-1` | Day 4 I13: a measure that can be negative under the pre, and one that does not decrease |
 | `pbt/fm_*` | `PBT-FUEL-MSG-1` | Day 4 I19: a property 300 calls deep (skipped, names the limit), `fm_mixed` (false only on samples that reach the limit; passed on `ec36e98d`, skipped after) and a 50-deep control |
+| `verifier/i24*` | `POST-SELF-EQ-1` | Day 5 I24: a post or callee pre that compares a term with itself (`(= k k)`, `(>= x x)`, a reflexive refinement) stopped the solver with `RHS without single conjunct` on `62cc7400`. After the fix the reflexive goals are decided, `bad-gt`, `bad-mix` and `bad-call` are refuted and `nd` stays ill-defined (`test_aoc_batch4.py` PS1-PS4) |
