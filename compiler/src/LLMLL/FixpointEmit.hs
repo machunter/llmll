@@ -6659,8 +6659,20 @@ bodyToPredM env se cenv sccSet (ELet [] body) = bodyToPredM env se cenv sccSet b
 -- sort. Guard + payloads ride the BranchVC binder field for 'collectBranchBinders'
 -- to declare (FQTrue skolems). Subsumes the former top-level flat-Result
 -- special-case; fires at any nesting depth.
+-- SCRUT-SHADOW-TAG-1: the raw keys "<v>$ok"/"<v>$err", "<v>$<Ctor>" and
+-- "<v>$tag" are seeded only under PARAMETER names, and a parameter is never in
+-- the renaming env (it starts empty). A parameter name that IS in the env has
+-- been shadowed by a let (or an arm payload), and its raw keys are the outer
+-- parameter's. Reading them made an inner match on the shadowing binding reuse
+-- the parameter's tag, so the inner live arm's guard was false and its VCs
+-- vacuous. Such a name falls through to the MATCH-SCRUT-BIND clause, which
+-- resolves it through the env. A name in the env with no seeded keys (a compiler
+-- ANF temp `_bv_anf_N` bound to a call result, a fresh let name) keeps the old
+-- encoding: its tag `<v>$tag` is a free skolem linked to nothing, which is sound
+-- (each arm is reachable for some tag) and only imprecise ('shadowedParam').
 bodyToPredM env se cenv sccSet (EMatch (EVar r) arms)
-  | Just (sV, sB, eV, eB) <- classifyResultArms arms
+  | not (shadowedParam env se r)
+  , Just (sV, sB, eV, eB) <- classifyResultArms arms
   , Just okSort  <- Map.lookup (r <> "$ok")  se
   , Just errSort <- Map.lookup (r <> "$err") se
   = do (refEnv, _, _, _, _) <- ask
@@ -6686,8 +6698,11 @@ bodyToPredM env se cenv sccSet (EMatch (EVar r) arms)
 -- binary encoding. A payload arm requires its `<r>$<Ctor>` sort key (admissible
 -- payload); an arm whose key is absent (non-admissible/recursive) → whole match
 -- falls back. Exhaustiveness is upstream (TypeCheck.checkExhaustive).
+-- SCRUT-SHADOW-TAG-1: not for a shadowed parameter (see the Result clause
+-- above); that scrutinee takes MATCH-SCRUT-BIND below.
 bodyToPredM env se cenv sccSet (EMatch (EVar r) arms)
-  | Just (ctorArms, mWild) <- classifyNArmAdtArms arms
+  | not (shadowedParam env se r)
+  , Just (ctorArms, mWild) <- classifyNArmAdtArms arms
   , not (null ctorArms)
   , all (\(c, mv, _) -> armOk c mv) ctorArms
   = do (refEnv, stm, _, _, _) <- ask
@@ -6910,6 +6925,18 @@ bodyToPredM env se _ _ e@(EApp sel [a])
         _ -> Nothing
 
 bodyToPredM _ _ _ _ _ = return Nothing
+
+-- | SCRUT-SHADOW-TAG-1: @r@ is a sum parameter's name that a binding inside the
+-- body has shadowed: it is in the renaming env, and the driver seeded raw keys
+-- under it. The driver seeds "<v>$tag" for every sum parameter with two or more
+-- constructors (Result included) and "<v>$ok" for every Result parameter. The
+-- ScrutTags map ('stm') holds only a subset of the "$tag"-seeded parameters
+-- (plus names 'sumArms' resolved, which are never a rebound source name), so
+-- testing it as well would add nothing; the check stays pure and the two raw
+-- clauses keep it as a guard, so a shadowed parameter falls through.
+shadowedParam :: Map Name Name -> SortEnv -> Name -> Bool
+shadowedParam env se r =
+  Map.member r env && (Map.member (r <> "$tag") se || Map.member (r <> "$ok") se)
 
 -- | COMP-3b-general / COMP-4 (d-elim): build the opaque-sum elimination
 -- skolem-branch for a two-arm match on an opaque (param/let-bound) variable
