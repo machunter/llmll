@@ -1,0 +1,5 @@
+(type Button (| Append int) (| Mul int) (| Oct) (| Bksp))
+(def-shell h2 [x: int] -> int (pre (>= x 0)) (post (>= result 0)) x)
+(def-shell bad [bt: Button] -> int (post (>= result 0)) (match bt ((Append a) (h2 a)) ((Mul a) 0) ((Oct) 0) ((Bksp) 0)))
+(def-shell good [bt: Button] -> int (post (>= result 0)) (match bt ((Append a) (if (>= a 0) (h2 a) 0)) ((Mul a) 0) ((Oct) 0) ((Bksp) 0)))
+(def-shell twoarm [bt: Button] -> int (post (>= result 0)) (match bt ((Append a) (h2 7)) ((Mul a) (h2 (- 0 1))) ((Oct) 0) ((Bksp) 0)))

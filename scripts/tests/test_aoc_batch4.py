@@ -1,6 +1,7 @@
 """AoC 2026 report, batch 4: verifier and test-evaluator witnesses.
 
-Rows: POST-SELF-EQ-1 (PS), PBT-XMOD-CTOR-1 (PX). Each cell copies its witness from
+Rows: POST-SELF-EQ-1 (PS), PBT-XMOD-CTOR-1 (PX), ARM-CALL-FREEVAR-1 (AC).
+Each cell copies its witness from
 scripts/tests/fixtures/aoc2026/ into tmp_path and runs llmll there, so no
 sidecar or build output lands in the fixture tree. The behaviour on main
 62cc7400 (0.44.2) is named in each cell's comment.
@@ -170,3 +171,72 @@ def test_px4_the_built_program_agrees_with_the_evaluator(tmp_path):
     r = subprocess.run([str(exes[0])], input="x\n", capture_output=True, text=True,
                        timeout=TIMEOUT_S)
     assert r.stdout.splitlines()[0] == "3 0", _out(r)
+
+
+# --- ARM-CALL-FREEVAR-1 ------------------------------------------------------
+# A call inside a match arm on a payload sum: the call-pre and descent
+# constraints declare the arm's tag and payload binders, so the body VC is no
+# longer withdrawn (W-FQ-FREEVAR ... bt_tag) and the post silently assumed.
+# Each refutation below is also a vacuity canary for the added hypotheses.
+
+FREEVAR = "W-FQ-FREEVAR"
+
+
+def test_ac1_arm_calls_are_proved(tmp_path):
+    # 62cc7400: body-fallback: ap1, ap3 (W-FQ-FREEVAR naming bt_tag), "⚠️ … SAFE
+    # (liquid-fixpoint), partial: 2 of 4 contracted functions proved", exit 0
+    p = _run(tmp_path, "verifier/i21_t2.llmll")
+    assert p.returncode == 0, _out(p)
+    assert _faithful(p) == {"h", "ap1", "ap2", "ap3"}, _out(p)
+    assert FREEVAR not in _out(p), _out(p)
+    assert f"✅ i21_t2.llmll {DASH} SAFE (liquid-fixpoint)" in p.stdout.splitlines(), _out(p)
+
+
+def test_ac2_a_broken_callee_pre_in_an_arm_is_refuted(tmp_path):
+    # 62cc7400: bad, good, twoarm fell back (assumed), exit 0
+    p = _run(tmp_path, "verifier/i21_callpre.llmll")
+    assert p.returncode == 1, _out(p)
+    assert FREEVAR not in _out(p), _out(p)
+    assert _last_line(p) == (f"❌ i21_callpre.llmll {DASH} REFUTED (liquid-fixpoint): "
+                             "bad, twoarm"), _out(p)
+    assert "'good'" not in p.stdout, _out(p)
+
+
+def test_ac3_a_wrong_post_over_an_arm_call_is_refuted(tmp_path):
+    # 62cc7400: badpost, okpost fell back (assumed), exit 0
+    p = _run(tmp_path, "verifier/i21_post.llmll")
+    assert p.returncode == 1, _out(p)
+    assert FREEVAR not in _out(p), _out(p)
+    assert _last_line(p) == (f"❌ i21_post.llmll {DASH} REFUTED (liquid-fixpoint): "
+                             "badpost"), _out(p)
+
+
+def test_ac4_descent_in_an_arm_is_checked(tmp_path):
+    # 62cc7400: walk fell back, W-DECREASES-UNDISCHARGED, exit 0 (both files)
+    p = _run(tmp_path, "verifier/i21_descent_bug.llmll")
+    assert p.returncode == 1, _out(p)
+    assert FREEVAR not in _out(p), _out(p)
+    assert any(ln.startswith("error: descent-condition of 'walk' not verified: the measure "
+                             "does not decrease at a recursive call")
+               for ln in p.stdout.splitlines()), _out(p)
+    assert _last_line(p) == f"❌ i21_descent_bug.llmll {DASH} REFUTED (liquid-fixpoint)", _out(p)
+    ok = _run(tmp_path, "verifier/i21_descent_ok.llmll")
+    assert ok.returncode == 0, _out(ok)
+    assert f"✅ i21_descent_ok.llmll {DASH} SAFE (liquid-fixpoint)" in ok.stdout.splitlines(), _out(ok)
+    assert "W-DECREASES-UNDISCHARGED" not in _out(ok), _out(ok)
+
+
+def test_ac5_the_payload_refinement_is_a_hypothesis(tmp_path):
+    # 62cc7400: pk, pk-bad fell back (W-FQ-FREEVAR naming _bv_n_0, s_tag), exit 0
+    p = _run(tmp_path, "verifier/i21_payload.llmll")
+    assert p.returncode == 1, _out(p)
+    assert FREEVAR not in _out(p), _out(p)
+    assert _last_line(p) == (f"❌ i21_payload.llmll {DASH} REFUTED (liquid-fixpoint): "
+                             "pk-bad"), _out(p)
+    assert "'pk'" not in p.stdout, _out(p)
+
+
+def test_ac6_strict_core_passes_once_the_arm_calls_are_proved(tmp_path):
+    # 62cc7400: exit 1 (ap1, ap3 fell back)
+    p = _run(tmp_path, "verifier/i21_t2.llmll", cmd=("verify", "--strict-verified-core"))
+    assert p.returncode == 0, _out(p)

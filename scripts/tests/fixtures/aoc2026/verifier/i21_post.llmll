@@ -1,0 +1,4 @@
+(type Button (| Append int) (| Mul int) (| Oct) (| Bksp))
+(def-shell h2 [x: int] -> int (pre (>= x 0)) (post (>= result 0)) x)
+(def-shell badpost [bt: Button] -> int (post (> result 0)) (match bt ((Append a) (if (>= a 0) (h2 a) 1)) ((Mul a) 1) ((Oct) 0) ((Bksp) 1)))
+(def-shell okpost [bt: Button] -> int (post (>= result 0)) (match bt ((Append a) (if (>= a 0) (h2 a) 1)) ((Mul a) 1) ((Oct) 0) ((Bksp) 1)))

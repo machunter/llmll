@@ -2660,7 +2660,10 @@ emitFnConstraints opts srcFile freshCid freshBid addBind addConst0 addQuals
                     -- vars. Trivial refinement FQTrue = an arbitrary value of the
                     -- sort = the universal per-arm hypothesis. 'collectBranchBinders'
                     -- is the SOLE emitter of these binders (no double-declaration);
-                    -- empty for a branch-free body.
+                    -- empty for a branch-free body. ARM-CALL-FREEVAR-1: the body-post,
+                    -- call-pre and descent constraints all declare them, so a call
+                    -- inside a match arm on a payload sum is checked (its path guard
+                    -- names the arm's tag and payload binders).
                     extraBindIds <- mapM (\(vn, vs, vp) -> do
                       ebid <- freshBid
                       addBind (FQBind ebid vn (FQReft "v" vs vp))
@@ -2874,7 +2877,7 @@ emitFnConstraints opts srcFile freshCid freshBid addBind addConst0 addQuals
                             lhs = FQReft "v" FQInt lhsPred
                             -- RHS: callee's precondition (PROVE polarity — caller must prove this)
                             rhs = FQReft "v" FQInt prePred
-                            c = FQConstraint cid (envIds ++ ctxBindIds ++ lbCtxBindIds ++ poBindIds) lhs rhs [name, cpTag]
+                            c = FQConstraint cid (envIds ++ extraBindIds ++ ctxBindIds ++ lbCtxBindIds ++ poBindIds) lhs rhs [name, cpTag]
                         -- CALL-RESULT-MARK-1 (C1): the walk already keeps the
                         -- path guard apart from the prior calls' posts.
                         addConeRec cid emptyConeRec
@@ -2968,7 +2971,7 @@ emitFnConstraints opts srcFile freshCid freshBid addBind addConst0 addQuals
                                         lhs = FQReft "v" FQInt lhsPred
                                         -- callee tuple <_lex caller tuple (k=1 → bare '<')
                                         rhs = FQReft "v" FQInt (lexLess gMeasSubsts fMeasPreds)
-                                        dc  = FQConstraint dcid (envIds ++ ctxBindIds ++ lbCtxBindIds) lhs rhs [name, "descent"]
+                                        dc  = FQConstraint dcid (envIds ++ extraBindIds ++ ctxBindIds ++ lbCtxBindIds) lhs rhs [name, "descent"]
                                     -- CALL-RESULT-MARK-1 (C1): as at the call-pre site.
                                     addConeRec dcid emptyConeRec
                                       { crFacts    = concatMap atomsOf ctxPosts

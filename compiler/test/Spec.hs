@@ -10132,6 +10132,42 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
         map (reftPred . conRhs) (tagged "call-pre:need")
           `shouldBe` replicate 2 (FQAnd [FQBinPred FQGe y y, FQBinPred FQGe y (FQLit 0)])
 
+      -- ARM-CALL-FREEVAR-1: the call-pre and descent constraints declare the
+      -- match-arm binders (tag and payload) their path guard names.
+      let acButton = "(type Button (| Append int) (| Mul int) (| Oct) (| Bksp)) "
+          acH2 = "(def-shell h2 [x: int] -> int (pre (>= x 0)) (post (>= result 0)) x) "
+          acFile er = erFQFile er
+          acTagged er t = [ c | c <- fqConstraints (acFile er), t `elem` conTag c ]
+          acBindsIn er c = [ b | b <- fqBinds (acFile er), bindId b `elem` conEnv c ]
+          acFreevar er = [ d | d <- erDiagnostics er, "W-FQ-FREEVAR" `T.isInfixOf` T.pack (show d) ]
+      it "AC-H1 ARM-CALL-FREEVAR-1 a call in a payload-sum arm declares the tag binder in its call-pre env" $ do
+        er <- emitA2 (acButton ++ acH2 ++ "(def-shell bad [bt: Button] -> int (post (>= result 0)) (match bt ((Append a) (h2 a)) ((Mul a) 0) ((Oct) 0) ((Bksp) 0)))")
+        let cps = acTagged er "call-pre:h2"
+        length cps `shouldBe` 1
+        map bindName (concatMap (acBindsIn er) cps) `shouldSatisfy` elem "bt$tag"
+        erBodyFaithfulFns er `shouldSatisfy` elem "bad"
+        acFreevar er `shouldBe` []
+
+      it "AC-H2 ARM-CALL-FREEVAR-1 a recursive call in a payload-sum arm declares the tag binder in its descent env" $ do
+        er <- emitA2 (acButton ++ "(def-shell walk [bt: Button n: int] -> int (pre (>= n 0)) (post (>= result 0)) (decreases n) (match bt ((Append a) (if (<= n 0) 0 (walk bt (- n 1)))) ((Mul a) (if (<= n 0) 0 (walk bt (- n 1)))) ((Oct) 0) ((Bksp) 0)))")
+        let ds = acTagged er "descent"
+        ds `shouldNotBe` []
+        forM_ ds $ \c -> map bindName (acBindsIn er c) `shouldSatisfy` elem "bt$tag"
+        erBodyFaithfulFns er `shouldSatisfy` elem "walk"
+        acFreevar er `shouldBe` []
+
+      it "AC-H3 ARM-CALL-FREEVAR-1 the payload binder carries its declared refinement into the call-pre env" $ do
+        er <- emitA2 ("(type Nat (where [v: int] (>= v 0))) (type Sg (| Pos Nat) (| Neg int)) " ++ acH2
+                      ++ "(def-shell pk [s: Sg] -> int (post (>= result 0)) (match s ((Pos n) (h2 n)) ((Neg m) 0)))")
+        let cps = acTagged er "call-pre:h2"
+        length cps `shouldBe` 1
+        let payload = [ b | b <- concatMap (acBindsIn er) cps, "_bv_n_" `T.isPrefixOf` bindName b ]
+        length payload `shouldBe` 1
+        forM_ payload $ \b ->
+          reftPred (bindReft b) `shouldBe` FQBinPred FQGe (FQVar (bindName b)) (FQLit 0)
+        erBodyFaithfulFns er `shouldSatisfy` elem "pk"
+        acFreevar er `shouldBe` []
+
       -- MATCH-POST-1 / SUM-VALUE-1 for Result: `Success`/`Error` patterns name
       -- the declared `ok`/`err` constructors, `is-ok` reflects as the Success
       -- test, a Result param gets a value binder, and the Result datatype is

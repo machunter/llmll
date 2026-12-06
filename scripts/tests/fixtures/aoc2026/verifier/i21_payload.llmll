@@ -1,0 +1,5 @@
+(type Nat (where [v: int] (>= v 0)))
+(type Sg (| Pos Nat) (| Neg int))
+(def-shell h2 [x: int] -> int (pre (>= x 0)) (post (>= result 0)) x)
+(def-shell pk [s: Sg] -> int (post (>= result 0)) (match s ((Pos n) (h2 n)) ((Neg m) 0)))
+(def-shell pk-bad [s: Sg] -> int (post (>= result 0)) (match s ((Pos n) 0) ((Neg m) (h2 m))))
