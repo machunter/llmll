@@ -782,6 +782,24 @@ jobs:
           grep -q ' 18 passed' "$RUNNER_TEMP/aoc-batch4-adv-r2.log" \
             || { echo "AoC batch 4 adversary round 2: expected 18 passed cells"; exit 1; }
 
+      # AoC batch 4, soundness-adversary round 3 on SCRUT-UNSEEDED-TAG-1:
+      # correct refutations and fallbacks for unseeded match scrutinees, plus
+      # strict xfails for the two open findings (BV-NAME-RESERVE-1: a parameter
+      # named like an internal let binder; SCRUT-UNLINKED-REFUTE-1: a wildcard arm
+      # on an unlinked tag is refuted). A fix that makes an xfail pass must
+      # convert it and move this pin.
+      - name: Run AoC batch-4 adversary round-3 cells (pytest, needs the solver)
+        run: |
+          set -euo pipefail
+          SUBJECT="$(cd compiler && stack path --local-install-root)/bin/llmll"
+          LLMLL_BIN="$SUBJECT" python3 -m pytest scripts/tests/test_aoc_batch4_adversary_r3.py -v -rs \
+            | tee "$RUNNER_TEMP/aoc-batch4-adv-r3.log"
+          if grep -q SKIPPED "$RUNNER_TEMP/aoc-batch4-adv-r3.log"; then
+            echo "an AoC batch-4 adversary round-3 cell skipped; LLMLL_BIN must be set here"; exit 1
+          fi
+          grep -q ' 7 passed, 6 xfailed' "$RUNNER_TEMP/aoc-batch4-adv-r3.log" \
+            || { echo "AoC batch 4 adversary round 3: expected 7 passed, 6 xfailed"; exit 1; }
+
       # BYTE-IO step 3 (BYTES-UNSIZED-1, BYTES-READ-1, BYTES-WRITE-1): built
       # programs check each pure bytes operation against a Python reference
       # (B cells, GHC) and the four byte commands on real files, pipes and
