@@ -22784,10 +22784,10 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
       -- AND-GUARD-PRE-1 to "6", CLAUSE-WELLDEF-1 to "7", FQ-NAME-COLLIDE-1 to
       -- "8" (AGP-9), BYTES-MAKE-ALIAS-1 to "9", DIV-VAR-1 step 5 to "10",
       -- DIV-POST-WD-EVIDENCE-1 to "11", DESCENT-SCC-1 step 2b to "12",
-      -- SCRUT-SHADOW-TAG-1 / PAYLOAD-REFINE-GUARD-1 to "13" (pinned by T-V24);
-      -- FS-13 pins "3" as discarded.
-      it "RF-P4 checker_soundness_version is \"13\" (SCRUT-SHADOW-TAG-1, PAYLOAD-REFINE-GUARD-1): a sidecar stamped \"1\" or \"2\" is discarded" $ do
-        checkerSoundnessVersion `shouldBe` "13"
+      -- SCRUT-SHADOW-TAG-1 / PAYLOAD-REFINE-GUARD-1 to "13", BV-NAME-RESERVE-1
+      -- to "14" (pinned by T-V24); FS-13 pins "3" as discarded.
+      it "RF-P4 checker_soundness_version is \"14\" (BV-NAME-RESERVE-1): a sidecar stamped \"1\" or \"2\" is discarded" $ do
+        checkerSoundnessVersion `shouldBe` "14"
         sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "2")]) `shouldBe` True
         sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "1")]) `shouldBe` True
 
@@ -28062,8 +28062,8 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
     -- CLAUSE-WELLDEF-1 moved the stamp past "6" (CW-S1 pins "6" as discarded);
     -- FQ-NAME-COLLIDE-1 moved it past "7", BYTES-MAKE-ALIAS-1 past "8", DIV-VAR-1
     -- step 5 past "9", DIV-POST-WD-EVIDENCE-1 past "10", DESCENT-SCC-1 step 2b
-    -- past "11", SCRUT-SHADOW-TAG-1 / PAYLOAD-REFINE-GUARD-1 past "12" (T-V24
-    -- pins "13").
+    -- past "11", SCRUT-SHADOW-TAG-1 / PAYLOAD-REFINE-GUARD-1 past "12",
+    -- BV-NAME-RESERVE-1 past "13" (T-V24 pins "14").
     it "AGP-9 a sidecar stamped \"5\" or \"7\" is discarded" $ do
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "5")]) `shouldBe` True
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "7")]) `shouldBe` True
@@ -28593,7 +28593,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
 
     it "A4 the writer emits the epoch member" $ do
       let js = BLC.unpack (encode liveComposedVersions)
-      js `shouldSatisfy` isInfixOf "\"checker_soundness_version\":\"13\""
+      js `shouldSatisfy` isInfixOf "\"checker_soundness_version\":\"14\""
 
     it "A5 proof_artifact_version is 0.4.0 (BYTES-TABULATE-1)" $
       proofArtifactVersion `shouldBe` "0.4.0"
@@ -29121,7 +29121,6 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
             , ("f", "(def f [a-b: string a_b: string] -> int (pre (>= (string-length a-b) 1)) (post (>= (string-length a_b) 1)) 0)")
             , ("f", "(type Box (| B int) (| C int))\n(def f [s: Box s_tag: int] -> int (post (or (= s_tag 0) (= s_tag 1))) (match s ((B q) 0) ((C q) 0)))")
             , ("f", "(def f [m: map[int,int] m_has: bytes[4]] -> int (pre (map-has m 1)) (post (= (bytes-get m_has 1) 1)) 0)")
-            , ("f", "(def f [_bv_y_0: int] -> int (post (= _bv_y_0 1)) (let [(y 1)] 0))")
             , ("f", "(type PosInt (where [n: int] (> n 0)))\n(def f [result: PosInt] -> int (post (= result 99)) 0)")
             , ("f", "(def f [strlit_000061: string] -> string (post (= result strlit_000061)) \"a\")")
             , ("f", "(type S (| N) (| P int))\n(def f [ctor_n: S] -> S (post (= result ctor_n)) N)")
@@ -29161,6 +29160,10 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
       case parseStatements GrammarCoreInversion "test" "(def f [a.b: int a_b: int] -> int (pre (>= a.b 1)) (post (>= a_b 1)) 0)" of
         Left err -> show err `shouldSatisfy` isInfixOf "invalid-name: parameter name 'a.b'"
         Right _  -> expectationFailure "a dotted parameter parsed"
+    it "FNC-8c: the _bv_y_0 witness no longer reaches the emitter; the parser refuses it (BV-NAME-RESERVE-1)" $ do
+      case parseStatements GrammarCoreInversion "test" "(def f [_bv_y_0: int] -> int (post (= _bv_y_0 1)) (let [(y 1)] 0))" of
+        Left err -> show err `shouldSatisfy` isInfixOf "invalid-name: parameter name '_bv_y_0' spells an internal verifier name"
+        Right _  -> expectationFailure "a parameter spelled _bv_y_0 parsed"
 
   -- -----------------------------------------------------------------------
   -- AST-NAME-DOT-1 (decided 2026-12-01 with DIV-POST-WD-EVIDENCE-1 adversary
@@ -29228,6 +29231,10 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
       let call = "{\"kind\":\"app\",\"fn\":\"cq.cq\",\"args\":[" <> var "x" <> "]}"
       either (expectationFailure . show) (const (pure ())) (parseJ (shellJ "f" (intParam "x") call))
       either (expectationFailure . show) (const (pure ())) (parseJ (shellJ "cq-cq" (intParam "x") (var "x")))
+    it "ND-6: the JSON-AST parser refuses a parameter spelled _bv_y_0 with kind invalid-name (BV-NAME-RESERVE-1)" $
+      case parseJ (shellJ "f" (intParam "_bv_y_0") (var "_bv_y_0")) of
+        Left d  -> (diagKind d, T.isInfixOf "spells an internal verifier name" (diagMessage d)) `shouldBe` (Just "invalid-name", True)
+        Right _ -> expectationFailure "a parameter spelled _bv_y_0 parsed"
 
   -- -----------------------------------------------------------------------
   -- FQ-OUT-SPECIAL-1: the solver reads only a private temp file, and a verdict
@@ -30490,10 +30497,11 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "10")]) `shouldBe` True
     it "T-V23 a sidecar stamped \"11\" (v0.44.0) is discarded (DESCENT-SCC-1 step 2b)" $
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "11")]) `shouldBe` True
-    it "T-V24 checker_soundness_version is \"13\" (SCRUT-SHADOW-TAG-1, PAYLOAD-REFINE-GUARD-1): a sidecar stamped \"12\" (v0.44.1 to v0.45.0) is discarded" $ do
-      checkerSoundnessVersion `shouldBe` "13"
+    it "T-V24 checker_soundness_version is \"14\" (BV-NAME-RESERVE-1): a sidecar stamped \"12\" (v0.44.1 to v0.45.0) or \"13\" (v0.45.1) is discarded" $ do
+      checkerSoundnessVersion `shouldBe` "14"
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "12")]) `shouldBe` True
-      sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "13")]) `shouldBe` False
+      sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "13")]) `shouldBe` True
+      sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "14")]) `shouldBe` False
 
   -- -----------------------------------------------------------------------
   -- BYTE-IO step 3, S6 (BYTES-READ-1): the sixth Response arm, RBytes. It sits

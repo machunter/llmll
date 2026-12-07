@@ -14,6 +14,8 @@ What a pass here means:
   `v-id`, the same shape on a true program, verifies.
 * `json-carrier`, a JSON-AST parameter spelled `s$tag`, is a parse error of
   kind `invalid-name`.
+* `fresh-prefix`, a parameter spelled like a fresh let binder (`_bv_y_0`), is
+  a parse error of kind `invalid-name` (BV-NAME-RESERVE-1), not a fallback.
 * The companions (a hyphen alone, a parameter `v` with no binder) still verify,
   and the controls with distinct names are still refuted.
 * `--strict-verified-core` refuses `collide`; its sidecar records `asserted`
@@ -99,7 +101,6 @@ FALSE_PROOFS = [
     ("string-len.llmll", "f"),
     ("tag-carrier.llmll", "f"),
     ("map-carrier.llmll", "f"),
-    ("fresh-prefix.llmll", "f"),
     ("result-param.llmll", "f"),
     ("strlit.llmll", "f"),
     ("ctor-same-sort.llmll", "f"),
@@ -127,6 +128,19 @@ def test_dotted_witness_is_refused_at_parse(tmp_path):
     assert '"kind":"invalid-name"' in p.stdout.replace(" ", ""), p.stdout + p.stderr
     assert "parameter name 'a.b'" in p.stdout, p.stdout + p.stderr
     assert _sidecar(tmp_path, "dot.llmll") is None
+
+
+def test_fresh_prefix_witness_is_refused_at_parse(tmp_path):
+    """BV-NAME-RESERVE-1: a parameter that spells a fresh let binder
+    (`_bv_y_0`) is refused before verification, with the diagnostic kind
+    invalid-name, and writes no sidecar. It fell back on fq-name-collision
+    before; the round-3 twin `c1_col` was a false `verified`."""
+    shutil.copy(FIX / "fresh-prefix.llmll", tmp_path / "fresh-prefix.llmll")
+    p = _run(["--json", "verify", "fresh-prefix.llmll"], tmp_path)
+    assert p.returncode == 1, p.stdout + p.stderr
+    assert '"kind":"invalid-name"' in p.stdout.replace(" ", ""), p.stdout + p.stderr
+    assert "parameter name '_bv_y_0'" in p.stdout, p.stdout + p.stderr
+    assert _sidecar(tmp_path, "fresh-prefix.llmll") is None
 
 
 def test_v_capture_is_refuted(tmp_path):
@@ -180,7 +194,7 @@ def test_collide_sidecar_is_asserted_under_current_stamp(tmp_path):
     side = _sidecar(tmp_path, "collide.llmll")
     # "8" when written; BYTES-MAKE-ALIAS-1 moved it to "9", DIV-VAR-1 step 5 to "10",
     # DIV-POST-WD-EVIDENCE-1 to "11".
-    assert side["checker_soundness_version"] == "13"
+    assert side["checker_soundness_version"] == "14"
     assert _level(side, "collide") == "asserted"
 
 

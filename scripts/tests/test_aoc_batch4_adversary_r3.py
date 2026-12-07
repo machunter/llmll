@@ -1,6 +1,7 @@
 """Soundness-adversary round-3 cells for AoC batch 4 (SCRUT-UNSEEDED-TAG-1).
 
-ADV3-C1, roadmap BV-NAME-RESERVE-1 (CRITICAL, open, pre-existing since <= v0.44.2): a parameter named like
+ADV3-C1, roadmap BV-NAME-RESERVE-1 (CRITICAL, closed: both parsers now refuse
+the name with kind invalid-name; pre-existing since <= v0.44.2): a parameter named like
 an internal let binder (`_bv_y_0`) shares its `$tag` skolem with the fresh
 binder of `(let [[y ...]] ...)`. The n-ary MATCH-WIDEN-2 clause keys the inner
 match on the env-resolved binder `_bv_y_0`, which is the parameter's own name,
@@ -68,10 +69,19 @@ def _not_verified(tmp_path, name):
     assert code == 1, out
 
 
-@pytest.mark.xfail(strict=True, reason="BV-NAME-RESERVE-1 (ADV3-C1): param `_bv_y_0` shares the let binder's tag skolem; false verified")
-@pytest.mark.parametrize("name", ["c1_col", "c1_col_def", "c1_col_reg", "c1_col_reg2"])
+# BV-NAME-RESERVE-1: a parameter that spells an internal `_bv_` binder is
+# refused at parse with kind invalid-name. `ok_col_call` (parameter
+# `_bv_call_mk_0`) was a correct refutation; it is now refused the same way.
+@pytest.mark.parametrize("name", ["c1_col", "c1_col_def", "c1_col_reg", "c1_col_reg2", "ok_col_call"])
 def test_adv3_c1_internal_name_param_never_verified(tmp_path, name):
-    _not_verified(tmp_path, name)
+    p = tmp_path / f"{name}.llmll"
+    p.write_text(PROGRAMS[name])
+    r = subprocess.run(shlex.split(os.environ["LLMLL_BIN"]) + ["--json", "verify", "--strict-verified-core", p.name],
+                       cwd=tmp_path, capture_output=True, text=True, timeout=TIMEOUT_S)
+    code, out = r.returncode, r.stdout + r.stderr
+    assert code == 1, out
+    assert '"kind":"invalid-name"' in out.replace(" ", ""), out
+    assert "spells an internal verifier name" in out, out
 
 
 @pytest.mark.xfail(strict=True, reason="SCRUT-UNLINKED-REFUTE-1 (ADV3-H1): unlinked tag skolem refutes an unreachable wildcard arm")
@@ -81,7 +91,7 @@ def test_adv3_h1_no_false_refutation(tmp_path, name):
     assert "REFUTED" not in out, out
 
 
-@pytest.mark.parametrize("name", ["ok_wild_call", "ok_arm_call", "ok_col_call", "ok_alias_nub"])
+@pytest.mark.parametrize("name", ["ok_wild_call", "ok_arm_call", "ok_alias_nub"])
 def test_adv3_real_violation_is_refuted(tmp_path, name):
     code, out = _verify(tmp_path, name)
     assert code == 1 and "REFUTED" in out, out

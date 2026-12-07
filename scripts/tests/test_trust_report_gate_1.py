@@ -60,7 +60,7 @@ FORGED = {
     # The current stamp (DIV-POST-WD-EVIDENCE-1 moved it to "11"): a forged record
     # must be refused by the evidence checks, not merely discarded for an old
     # stamp.
-    "checker_soundness_version": "13",
+    "checker_soundness_version": "14",
     "sq3": {
         "post": {"display_level": {"level": "verified", "prover": "liquid-fixpoint"}},
         "pre": {"display_level": {"level": "asserted"}},

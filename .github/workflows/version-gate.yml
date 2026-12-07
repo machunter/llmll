@@ -783,11 +783,12 @@ jobs:
             || { echo "AoC batch 4 adversary round 2: expected 18 passed cells"; exit 1; }
 
       # AoC batch 4, soundness-adversary round 3 on SCRUT-UNSEEDED-TAG-1:
-      # correct refutations and fallbacks for unseeded match scrutinees, plus
-      # strict xfails for the two open findings (BV-NAME-RESERVE-1: a parameter
-      # named like an internal let binder; SCRUT-UNLINKED-REFUTE-1: a wildcard arm
-      # on an unlinked tag is refuted). A fix that makes an xfail pass must
-      # convert it and move this pin.
+      # correct refutations and fallbacks for unseeded match scrutinees, the
+      # BV-NAME-RESERVE-1 witnesses (a parameter named like an internal let
+      # binder), now refused at parse with kind invalid-name, plus strict xfails
+      # for the open finding SCRUT-UNLINKED-REFUTE-1 (a wildcard arm on an
+      # unlinked tag is refuted). A fix that makes an xfail pass must convert it
+      # and move this pin.
       - name: Run AoC batch-4 adversary round-3 cells (pytest, needs the solver)
         run: |
           set -euo pipefail
@@ -797,8 +798,25 @@ jobs:
           if grep -q SKIPPED "$RUNNER_TEMP/aoc-batch4-adv-r3.log"; then
             echo "an AoC batch-4 adversary round-3 cell skipped; LLMLL_BIN must be set here"; exit 1
           fi
-          grep -q ' 7 passed, 6 xfailed' "$RUNNER_TEMP/aoc-batch4-adv-r3.log" \
-            || { echo "AoC batch 4 adversary round 3: expected 7 passed, 6 xfailed"; exit 1; }
+          grep -q ' 11 passed, 2 xfailed' "$RUNNER_TEMP/aoc-batch4-adv-r3.log" \
+            || { echo "AoC batch 4 adversary round 3: expected 11 passed, 2 xfailed"; exit 1; }
+
+      # BV-NAME-RESERVE-1: both parsers refuse, with kind invalid-name, every
+      # introduced name whose .fq spelling starts with _bv_ (the verifier's
+      # fresh binders), at every binder site of the AST-NAME-DOT-1 dot rule;
+      # the spellings _bv-q-0 and _bv?q, a top-level _bv_f_0 and the four
+      # round-3 c1 witnesses end to end; _bvx, bv_q_0, x_bv_q and _b parse.
+      - name: Run BV-NAME-RESERVE-1 cells (pytest, needs the solver)
+        run: |
+          set -euo pipefail
+          SUBJECT="$(cd compiler && stack path --local-install-root)/bin/llmll"
+          LLMLL_BIN="$SUBJECT" python3 -m pytest scripts/tests/test_bv_name_reserve_1.py -v -rs \
+            | tee "$RUNNER_TEMP/bv-name-reserve-1.log"
+          if grep -q SKIPPED "$RUNNER_TEMP/bv-name-reserve-1.log"; then
+            echo "a BV-NAME-RESERVE-1 cell skipped; LLMLL_BIN must be set here"; exit 1
+          fi
+          grep -q ' 51 passed' "$RUNNER_TEMP/bv-name-reserve-1.log" \
+            || { echo "BV-NAME-RESERVE-1: expected 51 passed cells"; exit 1; }
 
       # BYTE-IO step 3 (BYTES-UNSIZED-1, BYTES-READ-1, BYTES-WRITE-1): built
       # programs check each pure bytes operation against a Python reference

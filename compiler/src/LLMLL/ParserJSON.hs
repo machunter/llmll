@@ -890,6 +890,9 @@ parseExpr = withObject "Expr" $ \o -> do
 --
 -- AST-NAME-DOT-1: nor may it hold @.@, as in the S-expression front end
 -- ('LLMLL.Parser.pBinderIdent'); 'binderNameAs' names the binder's role.
+--
+-- BV-NAME-RESERVE-1: nor may it spell an internal verifier binder
+-- ('LLMLL.Syntax.isReservedInternalName'), as in the S-expression front end.
 binderName :: Name -> Parser Name
 binderName = binderNameAs "binder"
 
@@ -898,15 +901,18 @@ binderNameAs what n
   | "$" `T.isInfixOf` n = fail $ "invalid-name: binder '" ++ T.unpack n
       ++ "' holds '$', which is reserved for names the verifier makes"
   | "." `T.isInfixOf` n = fail (T.unpack (dottedBinderMessage what n))
+  | isReservedInternalName n = fail (T.unpack (reservedInternalBinderMessage what n))
   | otherwise = pure n
 
 -- | AST-NAME-DOT-1: a declared name that is not a value binder (an
 -- interface, an interface method, a type, a constructor, a type parameter)
 -- may not hold @.@ either. Only the dot is refused here; the @$@ rule of
--- 'binderNameAs' is for value binders the verifier names.
+-- 'binderNameAs' is for value binders the verifier names. BV-NAME-RESERVE-1:
+-- the internal-name rule applies wherever the dot rule does.
 dotFreeNameAs :: Text -> Name -> Parser Name
 dotFreeNameAs what n
   | "." `T.isInfixOf` n = fail (T.unpack (dottedBinderMessage what n))
+  | isReservedInternalName n = fail (T.unpack (reservedInternalBinderMessage what n))
   | otherwise = pure n
 
 parseLet1Binding :: Value -> Parser (Pattern, Maybe Type, Expr)
