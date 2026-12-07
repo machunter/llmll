@@ -359,6 +359,8 @@ Tracked and gated on a named trigger, external or internal (widened from the ext
 
 **Trigger:** a production use case requiring true namespace isolation.
 
+**Trigger evidence (2026-12-07, llmll 0.45.0).** llmll-raster (IMAGE-LIB-2) cannot build one shell over both of its codecs: a `main` importing `pnm` and `y4m` (with `pnmhdr` and `y4m-hdr` below them) fails `verify` with six duplicate top-level names (`is-digit`, `acc-digit`, `num-end`, `num-val` in `pnmhdr` and `y4m-hdr`; `encode`, `header-end` in `pnm` and `y4m`), because a build's top-level names share one scope (§8.5, v0.28.0). The library is written in module-per-level style with short names, and renaming verified, hole-filled modules to dodge the clash means refilling them. Workaround taken: a second shell program (`video`) for the Y4M commands. With MOD-2/MOD-3 the two shells could merge.
+
 ---
 
 ## Future — WASM Sandboxing (unversioned)
