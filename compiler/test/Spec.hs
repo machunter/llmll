@@ -23244,6 +23244,27 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
       on <- emitFC src
       fqConstraints (erFQFile on) `shouldBe` []
 
+    -- STRICT-LETREC-1: a letrec has no body VC, so it is always a body
+    -- fallback, on both branches of the int-parameter/contract test, and its
+    -- body decides the cause (hole, then no post, then body).
+    let emitLegacy src = case parseStatements GrammarLegacy "test" (T.pack src) of
+          Left err    -> error ("parse failed: " <> show err)
+          Right stmts -> emitFixpointWith (EmitOptions True Nothing Set.empty False) "test.llmll" stmts
+    it "SL-H1: every letrec is a body fallback, never body-faithful, with cause body or no-post" $ do
+      er <- emitLegacy (unlines
+        [ "(letrec need [n: int] (pre (>= n 0)) (post (>= result 0)) :decreases n (if (<= n 0) 0 (+ 1 (need (- n 1)))))"
+        , "(letrec lr [n: int] (pre (>= n 0)) :decreases n (if (<= n 0) (need (- 0 1)) (lr (- n 1))))" ])
+      erBodyFallback er `shouldBe` ["need", "lr"]
+      erBodyFaithfulFns er `shouldBe` []
+      causeOf "need" er `shouldBe` Just FallbackBody
+      causeOf "lr" er `shouldBe` Just FallbackNoPost
+      consOf "need" er `shouldBe` Nothing
+
+    it "SL-H2: a letrec with a hole body reports unfilled-hole before no-post" $ do
+      er <- emitLegacy "(letrec hh [n: int] :decreases n ?todo)"
+      erBodyFallback er `shouldBe` ["hh"]
+      causeOf "hh" er `shouldBe` Just FallbackHole
+
     it "a refinement-aliased return with no written post is NOT no-post (DEF-RET folds it in)" $ do
       er <- emitFC (unlines
         [ "(type NonNeg (where [v: int] (>= v 0)))"

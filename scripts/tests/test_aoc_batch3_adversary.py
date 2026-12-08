@@ -85,7 +85,7 @@ def test_mk4_hole_cause_in_the_new_branch(tmp_path):
 
 
 # F1: legacy-grammar letrec program, strict gate exits 0 with nothing body-faithful.
-@pytest.mark.xfail(strict=True, reason="F1: strict-verified-core passes letrec functions (no body VC)")
+# STRICT-LETREC-1 (AoC B1 step 1) fixed this: every letrec is a body fallback.
 def test_f1_strict_core_fails_letrec_program(tmp_path):
     _w(tmp_path, "l3.llmll",
        "(letrec need [n: int] (pre (>= n 0)) (post (>= result 0)) :decreases n (if (<= n 0) 0 (+ 1 (need (- n 1)))))\n"
