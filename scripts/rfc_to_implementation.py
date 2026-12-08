@@ -1653,20 +1653,25 @@ def self_test() -> int:
     elif shutil.which(llmll) is None:
         print("  SKIP  llmll not on PATH (set LLMLL_CMD); clause-surface check skipped")
     else:
-        tr = Path("/tmp/rfc-selftest-tr.json")
         p = subprocess.run([llmll, "verify", str(roots / "tftp.llmll"),
                             "--trust-report", "--json"],
                            capture_output=True, text=True, check=False)
         # TRUST-REPORT-GATE-1: the envelope always parses; the report is its
         # "trust_report" key. RFC-COV-1 reads it out of the envelope.
         if p.stdout.strip().startswith("{") and '"trust_report"' in p.stdout:
-            tr.write_text(p.stdout, encoding="utf-8")
-            cov = subprocess.run(
-                [sys.executable, str(RFC_COVERAGE), "--inventory",
-                 str(data / "inventory-dispositioned.json"),
-                 "--trust-report", str(tr), "--roots", str(roots / "ROOTS.txt"),
-                 "--require-full-coverage"],
-                capture_output=True, text=True, check=False)
+            # TMPDIR-HONOUR-1: a fresh private folder under $TMPDIR (tempfile
+            # reads it), removed afterwards. It was a fixed
+            # /tmp/rfc-selftest-tr.json, which ignored TMPDIR and was shared by
+            # every concurrent self-test.
+            with tempfile.TemporaryDirectory(prefix="rfc-selftest-") as td:
+                tr = Path(td) / "trust-report.json"
+                tr.write_text(p.stdout, encoding="utf-8")
+                cov = subprocess.run(
+                    [sys.executable, str(RFC_COVERAGE), "--inventory",
+                     str(data / "inventory-dispositioned.json"),
+                     "--trust-report", str(tr), "--roots", str(roots / "ROOTS.txt"),
+                     "--require-full-coverage"],
+                    capture_output=True, text=True, check=False)
             check("RFC-COV-1 at freeze strength", cov.returncode, 0)
             for line in cov.stdout.splitlines():
                 print(f"     {line}")
