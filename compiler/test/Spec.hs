@@ -30,7 +30,7 @@ import LLMLL.ObligationAssembly
   , assembleConsumedGuarantees, assembleFunctionLists
   , assembleSafePreObligations, assembleConstraintObligations, ObligationObj(..), assembleReport )
 import LLMLL.ObligationMining (mineObligations, formatObligations, formatObligationsJson, ObligationSuggestion(..), SuggestionStrength(..), isQfLia, isSigmaAuto, clauseStrength, generateCandidates, CandidateExpr(..))
-import LLMLL.DiagnosticFQ (ConstraintOrigin(..), FQVerifyResult(..), parseFQResult, parseFQResultJSON, parseFQOutcome, fqPathFor, runDirFor, fqResultToReport, fqResultToReportWD, WdReportCtx(..), WdFailKind(..), emptyWdReportCtx, isWdClause, runFQSolver, resourceStopText, resourceStopValue, parseFQNumCstr, decideSolved, solveFQText)
+import LLMLL.DiagnosticFQ (ConstraintOrigin(..), FQVerifyResult(..), parseFQResult, parseFQResultJSON, parseFQOutcome, fqPathFor, runDirFor, resolveTempRoot, fqResultToReport, fqResultToReportWD, WdReportCtx(..), WdFailKind(..), emptyWdReportCtx, isWdClause, runFQSolver, resourceStopText, resourceStopValue, parseFQNumCstr, decideSolved, solveFQText)
 import LLMLL.SolverGuard (SolverLimits(..), defaultSolverLimits, setSolverLimits, renderLimits, parseLimits, StopKind(..), ResourceStop(..), runSolverGuarded, sumGroupRssKb, QualSyntax(..), decideQualSyntax)
 import LLMLL.FixpointEmit (bodyToPredFrom, BodyVC(..), LetBinding(..), SortEnv, flattenBodyVC, countPathsBounded, EmitResult(..), FallbackCause(..), renderFallbackCause, emitFixpoint, emitFixpointWith, emitFixpointWithCache, EmitOptions(..), defaultEmitOptions, exprToPred, strlitConst, strlitLen, ContractEnv, buildContractEnv, applySubst, isConstructorDependent, collectCallPreObligations, buildAliasMap, isIntLike, bodyHasOverflowArith, augmentContractPost, desugarCtorValues, buildCtorTagMap, pathBranchSides, collectBranchBinders, bodyToPredFromR, cacheAwareContractEnv, renderCallSite, BuiltinAxiom(..), payloadRefinement, payloadArms, admissibleDatatype, sortableComponent, resultReturnUnsafe, typeToSortA, typeToSort, typeSorts, fieldSort, buildCtorSums, sealedAxiomBuiltins, buildSortEnv, contractSigGuardsBlock, contractArrGuardsBlock, contractMentionsArrOp, exprMentionsArrOp, hasHole, refusedConstructs, buildKeyEnv, injectRangeFactsLabeled, envMeasureTerms, pairParamSorts, bodyRefusalLabels, aNormalizeBody, evalClosedFQ, exprToPredWD, WDObl(..), PartialOp(..), partialPre, bytesSetSpec, mapRetChain, MapRetTree(..), MapRetStep(..), selfEqReft, arrayTheorySyms, abstractedBuiltins, exactSealedBuiltins, flattenBodyVCTagged, collectLenDefs)
 import LLMLL.FixpointIR (FQPred(..), FQBinOp(..), FQSort(..), FQDataDecl(..), emitPred, emitDisclosure, emitFQFile, FQFile(..), FQQualifier(..), emptyFQFile, qualifiersToBraces, FQConstant(..), fqCtorSym, emitSort, FQConstraint(..), FQReft(..), FQBind(..), fqNameCollisions, fqFreeSymbols)
@@ -96,7 +96,7 @@ import LLMLL.DivergenceCheck
 import LLMLL.PatchApply (applyOp, applyOps, validateScope, parsePatchOp, PatchOp(..), toPatchOpInfos, PatchResult(..), PatchedFn(..), VerifyUnavailable(..), PatchRequest(..), CalleePreUnmet(..), applyPatch, applyPatchWithMode, PatchScopeMode(..), hasContracts, patchTargetFns, notProvedMessage)
 import LLMLL.AbstractionVerdict (AbstractionOutcome(..), applyAbstractionVerdict, aoFallbackFns, aoReportCtx, aoCitedResult)
 import LLMLL.AbstractionCone (ConeRec(..), emptyConeRec, coneHits, clause1SeedUFs, coneFrozenHeads, exactLengthBuiltins)
-import System.FilePath ((</>))
+import System.FilePath ((</>), takeFileName)
 import LLMLL.WeaknessCheck (generateWeaknessCandidates, generateCDPCandidates, WeaknessCandidate(..), TrivialBody(..), wcSyntheticName)
 import LLMLL.CDP
   ( CDPResult(..), CDPWarning(..), CDPScope(..)
@@ -3599,21 +3599,21 @@ main = hspec $ do
 
     it "VU-1: two files with the SAME basename get DIFFERENT .fq paths" $ do
       -- The regression pin. If this fails the race is back.
-      let a = fqPathFor Nothing "/repo/examples/token-revocation-emergent/work/spine.ast.json"
-          b = fqPathFor Nothing "/repo/examples/secure-channel-emergent/work/spine.ast.json"
+      let a = fqPathFor "/tmp" Nothing "/repo/examples/token-revocation-emergent/work/spine.ast.json"
+          b = fqPathFor "/tmp" Nothing "/repo/examples/secure-channel-emergent/work/spine.ast.json"
       a `shouldNotBe` b
 
     it "VU-2: the same file gets the SAME path twice, so /tmp does not grow" $ do
-      let p1 = fqPathFor Nothing "/repo/examples/a/spine.ast.json"
-          p2 = fqPathFor Nothing "/repo/examples/a/spine.ast.json"
+      let p1 = fqPathFor "/tmp" Nothing "/repo/examples/a/spine.ast.json"
+          p2 = fqPathFor "/tmp" Nothing "/repo/examples/a/spine.ast.json"
       p1 `shouldBe` p2
 
     it "VU-3: an explicit --fq-out is honoured exactly as given" $
-      fqPathFor (Just "/somewhere/mine.fq") "/repo/examples/a/spine.ast.json"
+      fqPathFor "/tmp" (Just "/somewhere/mine.fq") "/repo/examples/a/spine.ast.json"
         `shouldBe` "/somewhere/mine.fq"
 
     it "VU-4: the basename still appears, so a manual fixpoint run is findable" $ do
-      let p = fqPathFor Nothing "/repo/examples/a/withdraw.llmll"
+      let p = fqPathFor "/tmp" Nothing "/repo/examples/a/withdraw.llmll"
       ("llmll-withdraw-" `isInfixOf` p) `shouldBe` True
       (".fq" `isSuffixOf` p) `shouldBe` True
 
@@ -3641,25 +3641,55 @@ main = hspec $ do
 
     it "RT-P1: two files with the SAME basename get DIFFERENT build dirs" $ do
       -- The regression pin. If this fails the collision is back.
-      let a = runDirFor "/work/a/collide.llmll"
-          b = runDirFor "/work/b/collide.llmll"
+      let a = runDirFor "/tmp" "/work/a/collide.llmll"
+          b = runDirFor "/tmp" "/work/b/collide.llmll"
       a `shouldNotBe` b
 
     it "RT-P2: the same file gets the SAME dir twice, so the cache survives" $ do
       -- A fresh temporary directory per run would pass RT-P1 and fail here,
       -- and it would lose the .stack-work cache that makes a warm run ~6 s.
-      let d1 = runDirFor "/work/a/collide.llmll"
-          d2 = runDirFor "/work/a/collide.llmll"
+      let d1 = runDirFor "/tmp" "/work/a/collide.llmll"
+          d2 = runDirFor "/tmp" "/work/a/collide.llmll"
       d1 `shouldBe` d2
 
     it "RT-P3: the basename still appears, so the generated package is findable" $ do
-      let d = runDirFor "/work/a/withdraw.llmll"
+      let d = runDirFor "/tmp" "/work/a/withdraw.llmll"
       ("/tmp/llmll-run-withdraw-" `isPrefixOf` d) `shouldBe` True
 
     it "RT-P4: the dir is NOT the pre-fix basename-keyed path" $ do
       -- The pre-fix value verbatim. A patch that keeps the old shape for any
       -- input fails here rather than in a concurrent run nobody re-ran.
-      runDirFor "/work/a/collide.llmll" `shouldNotBe` "/tmp/llmll-run-collide"
+      runDirFor "/tmp" "/work/a/collide.llmll" `shouldNotBe` "/tmp/llmll-run-collide"
+
+  -- =========================================================================
+  -- TMPDIR-HONOUR-1: fqPathFor and runDirFor named a literal /tmp, so a caller
+  -- that set TMPDIR to a larger volume still filled the system volume with
+  -- one ~105 MB build tree and one .fq copy per source file. The root is now
+  -- an argument, resolved once from TMPDIR by llmllTempRoot.
+  -- =========================================================================
+
+  describe "TMPDIR-HONOUR-1: the temporary root" $ do
+
+    it "TH-1: TMPDIR, when set, is the root" $
+      resolveTempRoot (Just "/Volumes/Big/tmp") `shouldBe` "/Volumes/Big/tmp"
+
+    it "TH-2: an unset or empty TMPDIR falls back to /tmp" $ do
+      resolveTempRoot Nothing   `shouldBe` "/tmp"
+      resolveTempRoot (Just "") `shouldBe` "/tmp"
+
+    it "TH-3: the run dir and the .fq copy go under the root given" $ do
+      let d = runDirFor "/Volumes/Big/tmp" "/work/a/withdraw.llmll"
+          q = fqPathFor "/Volumes/Big/tmp" Nothing "/work/a/withdraw.llmll"
+      ("/Volumes/Big/tmp/llmll-run-withdraw-" `isPrefixOf` d) `shouldBe` True
+      ("/Volumes/Big/tmp/llmll-withdraw-" `isPrefixOf` q) `shouldBe` True
+
+    it "TH-4: a trailing slash on the root does not double the separator" $
+      runDirFor "/var/folders/x/T/" "/work/a/withdraw.llmll"
+        `shouldBe` runDirFor "/var/folders/x/T" "/work/a/withdraw.llmll"
+
+    it "TH-5: the root changes the directory only, not the tag" $
+      takeFileName (runDirFor "/a" "/work/a/withdraw.llmll")
+        `shouldBe` takeFileName (runDirFor "/b" "/work/a/withdraw.llmll")
 
   describe "VERDICT-UNSTABLE-1: parseFQOutcome (a dead solver is not a refutation)" $ do
 

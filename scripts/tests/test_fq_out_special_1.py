@@ -1,7 +1,7 @@
 """FQ-OUT-SPECIAL-1: the solver reads only a private temp file.
 
 Every solver call used to hand liquid-fixpoint a path anyone could name in
-advance: `--fq-out`, the default `/tmp/llmll-<base>-<tag>.fq`, or a fixed
+advance: `--fq-out`, the default `$TMPDIR/llmll-<base>-<tag>.fq` (else /tmp), or a fixed
 `/tmp/llmll-{weakness,cdp,patch}-<name>.fq` and `/tmp/llmll-replay-artifact.fq`.
 llmll wrote the constraints there and the solver read them back. A symlink to
 `/dev/null`, a FIFO, or a concurrent writer at that path made the solver read
@@ -87,10 +87,12 @@ def _sidecar(tmp_path, name):
 
 
 def _default_fq_path(src: Path) -> str:
-    """`fqPathFor Nothing`: /tmp/llmll-<base>-<12 hex of sha256(abs path)>.fq."""
+    """`fqPathFor root Nothing`: <root>/llmll-<base>-<12 hex of sha256(abs path)>.fq,
+    where root is $TMPDIR, or /tmp when it is unset or empty (TMPDIR-HONOUR-1)."""
     absolute = os.path.join(os.path.realpath(src.parent), src.name)
     tag = hashlib.sha256(absolute.encode("utf-8")).hexdigest()[:12]
-    return f"/tmp/llmll-{src.stem}-{tag}.fq"
+    root = os.path.abspath(os.environ.get("TMPDIR") or "/tmp")
+    return os.path.join(root, f"llmll-{src.stem}-{tag}.fq")
 
 
 def _remove_own(path: str):

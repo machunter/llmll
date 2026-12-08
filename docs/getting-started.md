@@ -283,7 +283,7 @@ $ llmll hub query --signature "list[int] -> int" --json
 $ stack exec llmll -- verify ../examples/payments-core/conserve.llmll
    body-faithful: conserve
    Running liquid-fixpoint ...
-   .fq written to /tmp/llmll-conserve-<hash>.fq
+   .fq written to /tmp/llmll-conserve-<hash>.fq    # under $TMPDIR when it is set
 ✅ ../examples/payments-core/conserve.llmll — SAFE (liquid-fixpoint)
    .verified.json written to ../examples/payments-core/conserve.llmll.verified.json
 
