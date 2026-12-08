@@ -1,7 +1,7 @@
 ---
 name: if-term-proposal
 title: "IF-TERM (batch B4): an `if` is a term in every position where its parts translate"
-status: "Rev 0, DRAFT 2026-12-08. Batch B4 of docs/design/aoc-batching-proposal.md (Rev 0a, order 1, usability first). Awaits user adjudication and one professor review (questions at the end)."
+status: "Rev 1, DRAFT — professor amendments folded; awaits user settlement. Batch B4 of docs/design/aoc-batching-proposal.md (Rev 0a, order 1, usability first). Review: docs/design/aoc-designs-review.md, folded in the appendix."
 date: 2026-12-08
 author: language-team
 rows: "IF-ARG-1 (G1, PLAN), PATH-CAP-TERM-1 (G1, DECIDE), CONTRACT-IF-1 (G7, DECIDE), MAP-IF-1 (G3, DECIDE), DECREASES-IF-GUARD-1 (G1, MEASURE; the guard half here, the descent half in docs/design/container-length-proposal.md)."
@@ -12,6 +12,8 @@ consumers: [user, professor, compiler-engineer, documentation-lead]
 
 
 # IF-TERM (batch B4): an `if` is a term in every position where its parts translate
+
+> **Rev 1 (2026-12-08).** Folds the professor review [`aoc-designs-review.md`](aoc-designs-review.md) (H4, H5, H10.2; recommendations B4-1 to B4-5). Changes from Rev 0: (1) one purity predicate, `isPureIfArm`, shared by R2 and its tests (B4-1); (2) R1 is stated against the code: the lifted `if` is normalized with `normTail`, and the lift never crosses an `ELambda` (B4-2); (3) the professor's completeness answer is recorded: R2 loses no completeness, termination included (B4-3); (4) a join for arms that hold a call is deferred, and its correct criterion (guarded facts) replaces Rev 0's "result unused" (B4-4); (5) drift fixes D1 and D2 ship in the same release (B4-5). The Rev 0 professor question is answered. The full mapping is in the appendix.
 
 ## Restatement
 
@@ -48,11 +50,17 @@ Today the verifier translates an `if` in two places only: at the tail of a body 
 
 Let `⟦e⟧` be the term translation of `e`. Let a *pure term* be a translation that emits no obligation, introduces no binder, and contains no `CallVC`. A pure term holds only variables, literals, linear arithmetic, comparisons, reflected measures (`strLen`, `listLen`, `bytesLen` on a variable) and the existing `FQIte` reflections. Calls, `map-get`, `bytes-get`, `string-code-at` and a variable-divisor `/` or `mod` are never pure: ANF already hoists each of them to a `let`.
 
+**One purity predicate (Rev 1, B4-1).** "Pure" is decided by one function in the emitter. This proposal calls it `isPureIfArm`; the engineer chooses the final name. R2 calls it. The R2 tests call the same function, so a test cannot pass on a wider notion than the emitter uses. Any later change that widens purity changes this one function, and it needs its own soundness-adversary pass (Risk 1).
+
 **R1 (lift, the general rule).** An `if` in atom position is bound to a fresh `let` by `aNormalizeBody`, as a call is today:
 
 ```
 (f … (if c a b) …)   ⇝   (let [(t (if c a b))] (f … t …))      t fresh
 ```
+
+**How the lift is built (Rev 1, B4-2).** `atomize` gains an `EIf` case. It normalizes the whole `if` with `normTail`, not with `atomize`, and binds the result to a fresh name. This is the shape of the existing AND-GUARD-PRE-1 case (`lowerValue`, `FixpointEmit.hs:5656-5659`). `normTail` on an `EIf` atomizes the condition and normalizes each arm in tail context. So a call in the condition is hoisted before the `if`, which is correct because the condition is always evaluated. A call in an arm stays inside that arm. If the arms were atomized instead, a call in an arm could move out of the arm, and its `pre` would be owed on the other path too.
+
+**The lift never crosses a lambda.** `atomize` falls to its default case on an `ELambda` and does not descend into it. R1 inherits this. An `if` inside a lambda body is not lifted to the enclosing function's body, where its arms would be evaluated in the wrong scope.
 
 The existing let-graft (Context item 2) then splits the path at `t`. Each arm's obligations stay under the arm's guard. The hoist stays inside the nearest enclosing `if` arm or `match` arm, because `atomize` runs inside `normTail` for each arm. A short-circuit `and`, `or` or `=>` is lowered to nested `if`s before this point (AND-GUARD-PRE-1), so the hoist never moves an operand out of short-circuit scope.
 
@@ -69,13 +77,23 @@ The bool form uses no `ite` at sort bool, so it does not depend on how liquid-fi
 
 R2 is exact because pure terms are total and free of binders: `ite(c, a, b)` denotes the value of `(if c a b)` in every model. R2 adds one path, not two. Twelve or thirteen pure let-bound `if`s become one path.
 
+**R2 loses no completeness (Rev 1, B4-3, review H4).** The emitted constraints contain no κ variables (`FixpointEmit.hs:5255`). Each constraint is a closed quantifier-free formula. For a pure `if`, the binding `t = ite(c, a, b)` and the two-path split are equivalid (the passive-form equivalence of Flanagan and Saxe, POPL 2001, and Leino, IPL 2005). Descent obligations stay complete too. A recursive call is never pure, so it never sits in a joined arm. Its descent obligation keeps its own arm guard. A joined sibling adds only a valid equation to its environment. The only cost of the join is localization of a refutation, which is why R3 keeps the tail split.
+
+**A join for arms that hold a call is deferred (Rev 1, B4-4, review H5).** Rev 0 asked whether R2 could also join an `if` whose arm holds a call when the post does not read the call's result. That criterion is wrong. A call adds a `pre` obligation, a descent obligation and the callee's post as a hypothesis. The post hypothesis can make the other arm vacuous even when nothing reads the result. The correct criterion is the guarded encoding:
+
+- each obligation of an arm is emitted with the arm guard in its environment;
+- each fact an arm adds reaches the continuation only as `c ⇒ fact`;
+- the binding is `t = ite(c, r_a, r_b)`.
+
+Every fact source must then take a guard premise: callee posts, the DIV-VAR-1 `D0` and `G` facts (`ProductFacts.hs:84`), payload tag facts, and the B5 length lemmas. One unguarded source gives the SCRUT-* false-`verified` pattern again. The abstraction-cone rule that a lemma counts only "on this constraint's path" (`AbstractionCone.hs:143-150`) must also be restated for guarded facts. This is a later revision with its own soundness-adversary pass. Rev 1 keeps R2 to pure arms.
+
 **R3 (tail position).** An `if` at the tail of a body keeps today's `BranchVC`. Path-splitting at the tail gives the `body-post-then` / `body-post-else` localization of a refutation. R3 changes nothing for the existing corpus.
 
 ### PATH-CAP-TERM-1: the decision
 
 Join with R2, and keep the cap. With R2, the report's thirteen-`if` witness (`scripts/tests/fixtures/aoc2026/verifier/g3_n13_ok.llmll`) has one path. An `if` whose arms carry a call still splits, and enough of them still reach 4096. The cap stays a fallback (`FallbackPathCap`), which `--strict-verified-core` already rejects as an assumed function. Whether `--strict-verify` should also fail on it is STRICT-VERIFY-GATE-1 (batch B3), not this proposal.
 
-Spec text owed (D2): "A function over the path limit has no body VC. Its post is assumed, and its `(decreases …)` is not discharged (`W-DECREASES-UNDISCHARGED … (path-cap-exceeded)`)."
+Spec text owed (D2), in the same release as the code (Rev 1, B4-5): "A function over the path limit has no body VC. Its post is assumed, and its `(decreases …)` is not discharged (`W-DECREASES-UNDISCHARGED … (path-cap-exceeded)`)."
 
 ### CONTRACT-IF-1: an `if` in a `pre` or `post`
 
@@ -151,14 +169,15 @@ Nothing escapes to Lean. Nothing new enters the sealed-builtin axiom set.
 - `compiler/src/LLMLL/FixpointEmit.hs`: `aNormalizeBody` (`atomize` hoists `EIf`), the `ELet` case of `bodyToPredM` (R2 before the graft), `exprToPredWD` (`EIf` case), `arrGateActive` (return-type gate), the map-return and `MAP-RET-CALL` tail pinning (mixed tails).
 - `compiler/src/LLMLL/GuardClassifier.hs`: three guard arms.
 - `compiler/src/LLMLL/FixpointIR.hs`: the `FQIte` comment ("int-valued") becomes "int-valued; bool uses implications".
-- `LLMLL.md` §5.3.5 (`EIf` rows, drift D1), §5.3.4 (path limit, drift D2; coverage list names R1 and R2), §5.3.3 (fragment sentence for `if`).
+- `LLMLL.md` §5.3.5 (`EIf` rows, drift D1), §5.3.4 (path limit, drift D2; coverage list names R1 and R2), §5.3.3 (fragment sentence for `if`). D1 and D2 are corrected in the same release as the code, not later (Rev 1, B4-5).
 - `checker_soundness_version`: increase it. Verdicts move from fallback to verified and refuted, so an old sidecar's `verified` was computed by a different translation.
 - Census: every verdict change is fallback → faithful. A faithful → fallback change, or a verified → refuted change on an unchanged file, blocks the release.
 - Tests: the AoC witnesses `frontend/f3*`, `frontend/g2*`, `verifier/g3*`, `verifier/i4*`, and the MUL-VAR-1 known divergences A5 and AF3, become cells. Each new test file needs its CI pin.
 
 ## Risks and open questions
 
-1. **Vacuity from an unguarded fact inside a joined term.** Soundness. Source: edge cases 3 and 4. R2 admits only pure terms, so no fact can enter through R2. The risk is a later change that widens "pure". Bite: blocks a release if it happens. The purity predicate must be one function, shared by R2 and its test.
+1. **Vacuity from an unguarded fact inside a joined term.** Soundness. Source: edge cases 3 and 4. R2 admits only pure terms, so no fact can enter through R2. The risk is a later change that widens "pure". Bite: blocks a release if it happens. The purity predicate is one function, `isPureIfArm`, shared by R2 and its tests (Rev 1). The deferred call-arm join (review H5) is the planned widening, and it needs the guarded encoding first.
+1a. **A lift that atomizes the arms (Rev 1, review H10.2).** Soundness. If the R1 case used `atomize` on the arms instead of `normTail` on the `if`, a call in one arm would be hoisted before the `if`. Its `pre` would be owed on both paths, which gives a false refutation, and its post would be assumed on both paths, which gives a false `verified`. Bite: blocks. Edge case 1 is the cell that catches it.
 2. **Census volume.** Verification-ergonomics. Source: the DECREASES-IF-GUARD-1 measurement (26 guards in 13 files). R2 also changes the `.fq` of every existing let-bound pure `if`. Bite: complicates the release gate (many expected diffs). Each diff must be a verdict-preserving shape change or a fallback that became faithful.
 3. **`ite` at sort `Str`.** Decidability / tool support. Source: `FixpointIR.hs:167` says int-valued; liquid-fixpoint elaboration at `Str` is not measured. Bite: only limits R2's sorts. Engineer measures; until then string stays with R1.
 4. **R1 on a datatype-sorted `if`.** Scope. Source: `leafSort` at `FixpointEmit.hs:8478`. Lifting an `if` whose arms are constructors may still fall back where `leafSort` cannot decide. Bite: only matters at scale; no false verdict.
@@ -166,4 +185,25 @@ Nothing escapes to Lean. Nothing new enters the sealed-builtin axiom set.
 
 ## Open questions for the professor
 
-1. R2 joins paths only for pure arms and keeps exact path-splitting for arms with obligations. Is there a known completeness loss in this mix compared with full SSA-style `ite` encoding (as in Dafny's or Boogie's VC generation), specifically for descent obligations on a recursive call in one arm when a sibling `if` was joined? The answer decides whether R2 may also apply to an `if` whose arms hold a call when the call's result is unused by the post.
+None open. Rev 0's question is answered in review H4 (no completeness loss, termination included) and H5 (a call-arm join needs the guarded encoding, deferred). See "R2 loses no completeness" and "A join for arms that hold a call is deferred".
+
+## Open questions for the user
+
+One optional timing question, from review H5: when to schedule the guarded call-arm join. Recommendation: a later revision, after B4 and B5 ship and the census shows how many paths still reach the cap.
+
+## Appendix: review fold (Rev 1)
+
+Source: [`aoc-designs-review.md`](aoc-designs-review.md), professor, 2026-12-08.
+
+| Finding | Disposition | Where in Rev 1 |
+|---|---|---|
+| H4 mixed join/split completeness | Accepted; answers the Rev 0 professor question | "R2 loses no completeness" |
+| H5 call-arm join: guarded criterion, not "result unused" | Accepted; join deferred | "A join for arms that hold a call is deferred"; risk 1; open question for the user (timing) |
+| H10.2 lift with `normTail` | Accepted | "How the lift is built"; risk 1a |
+| B4-1 one purity predicate | Accepted | "One purity predicate" |
+| B4-2 `normTail`, never across `ELambda` | Accepted | "How the lift is built"; "The lift never crosses a lambda" |
+| B4-3 record the H4 answer | Accepted | "R2 loses no completeness" |
+| B4-4 defer call-arm join, drop "result unused" | Accepted | "A join for arms that hold a call is deferred" |
+| B4-5 D1 and D2 in the same release | Accepted | "Spec text owed"; Affected surface |
+
+No finding was rejected.
