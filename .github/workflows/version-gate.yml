@@ -822,6 +822,8 @@ jobs:
       # to the value (is$ testers; the let binder is sorted at its datatype).
       # SAFE cells prove body-faithfully, REFUTED cells still refute, an
       # untranslated match still falls back, and llmll test agrees with both.
+      # ADV-1: a match on a value of an imported sum is SAFE (no is$ testers
+      # for a datatype the .fq does not declare); ADV-2 is a strict xfail.
       - name: Run SCRUT-UNLINKED-REFUTE-1 cells (pytest, needs the solver)
         run: |
           set -euo pipefail
@@ -831,8 +833,8 @@ jobs:
           if grep -q SKIPPED "$RUNNER_TEMP/scrut-unlinked-refute-1.log"; then
             echo "a SCRUT-UNLINKED-REFUTE-1 cell skipped; LLMLL_BIN must be set here"; exit 1
           fi
-          grep -q ' 39 passed' "$RUNNER_TEMP/scrut-unlinked-refute-1.log" \
-            || { echo "SCRUT-UNLINKED-REFUTE-1: expected 39 passed cells"; exit 1; }
+          grep -q ' 45 passed, 1 xfailed' "$RUNNER_TEMP/scrut-unlinked-refute-1.log" \
+            || { echo "SCRUT-UNLINKED-REFUTE-1: expected 45 passed cells and 1 xfailed"; exit 1; }
 
       # BYTE-IO step 3 (BYTES-UNSIZED-1, BYTES-READ-1, BYTES-WRITE-1): built
       # programs check each pure bytes operation against a Python reference

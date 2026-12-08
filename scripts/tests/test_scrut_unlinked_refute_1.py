@@ -15,6 +15,8 @@ Cells:
   value, an `if`-valued let).
 - PBT parity: `llmll test`, with the post stated as a check block, passes
   every SAFE cell and fails every REFUTED one.
+- ADV-1: a match on a value of an imported sum emits no testers and is SAFE.
+- ADV-2: strict xfail for the open dead-arm callee-pre refutation.
 
 Gated on LLMLL_BIN.
 """
@@ -119,3 +121,60 @@ def test_pbt_passes_every_safe_cell(tmp_path, name):
 def test_pbt_fails_every_refuted_cell(tmp_path, name):
     code, out = _run(tmp_path, name, "test", extra=_check_for(name))
     assert code != 0 and "1 properties" in out, out
+
+
+# ADV-1: a match on a value of a sum declared in an IMPORTED module. The value
+# is datatype-sorted, but this file's .fq has no `data` declaration for the
+# sum, so the is$ testers would be swept up as measure constants and crash the
+# solver ("Cannot unify Str with Bt"). The match keeps the range-only tag, as
+# in v0.45.1, which proves every cell below SAFE.
+LIB2 = BT + MK
+LIB3 = BT + "(type Ct Bt)\n(def-shell mk [k: int] -> Ct (post true) (Mu k))\n"
+
+XMOD_SAFE = {
+    # the adversary's x6: a direct match on the imported call result
+    "adv1_direct": ("lib2", LIB2, "(import lib2)\n"
+                    "(def h [n: int] -> int (pre (>= n 0)) (post (>= result 1)) (+ n 1))\n"
+                    + HEAD + "(match (lib2.mk n) ((Oc) 0) (_ 1)))\n"),
+    # the let-bound variant (crashed on the step-2 build, SAFE on v0.45.1)
+    "adv1_let": ("lib2", LIB2, "(import lib2)\n"
+                 + HEAD + "(let [[y (lib2.mk n)]] (match y ((Oc) 0) (_ 1))))\n"),
+    "adv1_nested": ("lib2", LIB2, "(import lib2)\n"
+                    + HEAD + "(match (lib2.mk n) ((Oc) (match (lib2.mk 1) ((Oc) 0) (_ 1))) (_ 1)))\n"),
+    "adv1_let_nested": ("lib2", LIB2, "(import lib2)\n"
+                        + HEAD + "(let [[y (lib2.mk n)]] (match y ((Oc) (match y ((Oc) 0) (_ 1))) (_ 1))))\n"),
+    # an imported alias sum, direct and let-bound
+    "adv1_alias": ("lib3", LIB3, "(import lib3)\n"
+                   + HEAD + "(match (lib3.mk n) ((Oc) 0) (_ 1)))\n"),
+    "adv1_alias_let": ("lib3", LIB3, "(import lib3)\n"
+                       + HEAD + "(let [[y (lib3.mk n)]] (match y ((Oc) 0) (_ 1))))\n"),
+}
+
+
+@pytest.mark.parametrize("name", sorted(XMOD_SAFE))
+def test_imported_sum_match_does_not_crash(tmp_path, name):
+    lib, lib_src, main_src = XMOD_SAFE[name]
+    (tmp_path / f"{lib}.llmll").write_text(lib_src)
+    (tmp_path / "m.llmll").write_text(main_src)
+    r = subprocess.run(shlex.split(os.environ["LLMLL_BIN"]) + ["verify", "m.llmll"],
+                       cwd=tmp_path, capture_output=True, text=True, timeout=TIMEOUT_S)
+    out = r.stdout + r.stderr
+    assert "SOLVER ERROR" not in out and "Cannot unify" not in out, out
+    assert r.returncode == 0 and "SAFE" in out and "REFUTED" not in out, out
+
+
+# ADV-2 (SCRUT-DEAD-ARM-PRE-1, open): the tester facts do not reach a callee
+# precondition obligation (inScopeLbs drops the _bv_tagfact_N binder), so a
+# call in a dead arm of a match on a let-bound value is still refuted.
+ADV2 = (BT + "(def h [n: int] -> int (pre (>= n 0)) (post (>= result 0)) n)\n"
+        + HEAD + "(let [[y (Oc)]] (match y ((Oc) 0) (_ (h (- 0 1))))))\n")
+
+
+@pytest.mark.xfail(strict=True, reason="ADV-2 / SCRUT-DEAD-ARM-PRE-1: tester facts "
+                   "do not reach callee-pre contexts (inScopeLbs)")
+def test_dead_arm_callee_pre_is_not_refuted(tmp_path):
+    (tmp_path / "m.llmll").write_text(ADV2)
+    r = subprocess.run(shlex.split(os.environ["LLMLL_BIN"]) + ["verify", "m.llmll"],
+                       cwd=tmp_path, capture_output=True, text=True, timeout=TIMEOUT_S)
+    out = r.stdout + r.stderr
+    assert r.returncode == 0 and "REFUTED" not in out, out

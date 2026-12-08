@@ -5401,13 +5401,25 @@ buildDeclTags am =
 -- (@(type Ct Bt)@) declares no datatype; its constructors are the sum's, so
 -- they map to the sum's own name. An imported sum has no declaration in this
 -- file and is left out.
+--
+-- ADV-1: the table is read off the declarations 'typeSorts' prints, so its
+-- datatype names ('declaredData') are exactly the @data@ declarations of the
+-- emitted .fq. The is$ testers of a datatype outside it would be swept up as
+-- measure constants and crash the solver.
 type CtorData = Map Name Text
 
 -- | SCRUT-UNLINKED-REFUTE-1: the 'CtorData' table.
 buildCtorData :: AliasMap -> Set.Set Name -> CtorData
 buildCtorData am localSums =
-  Map.fromList [ (c, n) | (n, TSumType ctors) <- Map.toList am
-                        , n `Set.member` localSums, (c, _) <- ctors ]
+  Map.fromList [ (c, ddName d) | n <- Set.toList localSums
+                               , Just body <- [Map.lookup n am]
+                               , d <- typeSorts am localSums n body
+                               , (c, _) <- ddCtors d ]
+
+-- | ADV-1: the datatypes the emitted .fq declares with a @data@ declaration
+-- of arity 0 (the sorts 'FQData' names), as 'CtorData' records them.
+declaredData :: CtorData -> Set.Set Text
+declaredData = Set.fromList . Map.elems
 
 -- | The read-only context of the body translator.
 --
@@ -7151,9 +7163,15 @@ buildOpaqueSumBranchN env se cenv sccSet scrutVar tags arms mWild = do
   -- guarded by the tag, so two arms never assert contradictory values. A
   -- payload arm carries it on its payload binder; a nullary arm on the tag
   -- binder. Without a value binder nothing changes (byte-identical .fq).
-  (_, stm, _, _, _) <- ask
+  (_, stm, _, (_, _, _, ctorData), _) <- ask
   let linked = case Map.lookup scrutVar se of
         Just (FQData _) -> Map.notMember scrutVar env
+        _               -> False
+      -- ADV-1: the testers exist only for a datatype the .fq declares. A
+      -- value of an imported sum is datatype-sorted but has no @data@
+      -- declaration here, so it keeps the range-only tag (as in v0.45.1).
+      declaredHere = case Map.lookup scrutVar se of
+        Just (FQData d) -> d `Set.member` declaredData ctorData
         _               -> False
       ctorOf t = listToMaybe [ c | Just m <- [Map.lookup scrutVar stm]
                                  , (c, k) <- Map.toList m, k == t ]
@@ -7174,9 +7192,10 @@ buildOpaqueSumBranchN env se cenv sccSet scrutVar tags arms mWild = do
       -- the value binder only on its own path (W-FQ-FREEVAR otherwise).
       tester c  = FQApp ("is$" <> fqCtorSym c) [FQVar scrutVar]
       testerFacts
-        | linked    = concat [ [ FQOr [FQNot (tagEq k), tester c]
-                               , FQOr [tagEq k, FQNot (tester c)] ]
-                             | (c, k) <- Map.toList tags ]
+        | linked && declaredHere =
+            concat [ [ FQOr [FQNot (tagEq k), tester c]
+                     , FQOr [tagEq k, FQNot (tester c)] ]
+                   | (c, k) <- Map.toList tags ]
         | otherwise = []
       tagFact = if null nullaryLinks then rangeF else FQAnd (rangeF : nullaryLinks)
   -- Bind then translate each arm in source order (preserves the freshName counter

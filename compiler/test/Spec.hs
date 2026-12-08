@@ -12630,6 +12630,17 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
             T.pack (show vc) `shouldSatisfy` not . T.isInfixOf "is$"
             T.pack (show vc) `shouldSatisfy` not . T.isInfixOf "LetFact"
 
+      -- SCRUT-UNLINKED-REFUTE-1 (G1): the is$ testers are the datatype's own
+      -- (ctorNames), never swept up as measure constants.
+      it "G1: the h1_letoc .fq declares no is$ tester as a constant" $ do
+        er <- emitSrc (T.unlines
+          [ "(type Bt (| Ap int) (| Mu int) (| Oc))"
+          , "(def-shell f [n: int] -> int (post (>= result 0))"
+          , "  (let [[y (Oc)]] (match y ((Oc) 0) (_ (- 0 1)))))" ])
+        let txt = erFQText er
+        txt `shouldSatisfy` T.isInfixOf "(is$ctor_oc _bv_y_0)"
+        [ l | l <- T.lines txt, "constant is$" `T.isPrefixOf` l ] `shouldBe` []
+
       -- MATCH-WIDEN-2 Commit B: sequential matches in one body. A let-bound
       -- multi-path match RHS is threaded into the body (§S4) instead of falling
       -- back; when the body is itself a match this nests (two sequential matches).
