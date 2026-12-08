@@ -4,6 +4,52 @@
 
 <a id="Latest"></a>
 
+## v0.46.0: every unchecked call-pre fails the strict gate and `--json`; a `letrec` is a body fallback; `verify_json_version` 1.4.0 (2026-12-08)
+
+**`verify_json_version` 1.3.0 → 1.4.0: a SAFE verdict carries `call_pre_unchecked`, and
+`all_proved` is false when it is non-empty. `--strict-verified-core` now fails a program that
+v0.45.2 passed when any reached call's callee `pre` is checked by nothing, and fails a
+legacy-grammar `letrec`. `checker_soundness_version` (14), `trust_report_version` (1.13.0),
+`proof_artifact_version` (0.4.0), `codegen_semantics_version` (`int-unbounded-1`),
+`pbtGeneratorTag` (gen5) and the JSON-AST schema are unchanged.**
+
+### AoC batch B1: strict-gate and call-pre holes — `STRICT-LETREC-1`, `SELFCALL-HEADLINE-1`, `MAIN-CALLPRE-1`, `XMOD-STRICT-CALLPRE-1`, `LAMBDA-CALLPRE-STRICT-1`, `CALLPRE-HEADLINE-JSON-1`
+
+`4fdd4440`, `6d3c4f0a`, `c97e8975`, `38d5bc9d`.
+
+- **A `letrec` is a body fallback** (`STRICT-LETREC-1`, critical; present on 0.44.1). It has no
+  body VC and was in neither emitter list, so `--strict-verified-core` passed it. It is now
+  recorded in `erBodyFallback`, and the gate fails it: `lr (no-post)`.
+- **One unchecked-call list.** `call-pre unchecked:` and the headline now also name a self-call
+  from a caller with no body VC or inside a lambda (`rec -> rec`, `SELFCALL-HEADLINE-1`), a call
+  in any `def-main` slot (`def-main -> need`, `MAIN-CALLPRE-1`), and an unchecked call inside an
+  imported function the entry reaches (`lib.wrapi -> lib.need`, `XMOD-STRICT-CALLPRE-1`). Each
+  turns `✅` into `⚠️`. The exit status of a default `verify` does not change.
+- **The strict gate fails every listed call** (`LAMBDA-CALLPRE-STRICT-1`, and the gate half of
+  `MAIN-CALLPRE-1` and `XMOD-STRICT-CALLPRE-1`), with the new cause `call_pre_unchecked`:
+  `ERROR: --strict-verified-core: 1 call(s) are not checked against the callee's pre: def-main ->
+  need`. A caller that already fell back is reported once, by its fallback entry.
+- **`--json` agrees with the headline** (`CALLPRE-HEADLINE-JSON-1`). A SAFE verdict always
+  carries `call_pre_unchecked: [{caller, callee}]`, and `all_proved` is true exactly when the text
+  headline starts with `✅`.
+
+### Notes
+
+- **Census:** 0 lost strict passes (117, with the six existing waivers), ratio 0.929.
+- **Witnesses:** `scripts/tests/test_aoc_b1.py` (a pinned CI step), `test_aoc_b1_json.py`,
+  `test_aoc_b1_adv3.py`, `test_aoc_b1_adv4.py`; the four `test_aoc_batch3_adversary.py` xfail cells
+  now pass.
+- **Docs:** the `docs/getting-started.md` response-fact transcript showed `✅` beside an unchecked
+  call-pre since v0.44.2; it now shows the real headline.
+- **Tests:** hspec 3648 → 3661, pytest 1371 → 1397 passed, 5 → 1 xfailed (10 skipped).
+
+### Roadmap
+
+- Closed the six rows above (G1).
+- Filed from the plan, the adversary pass and the doc pass: `B1-PIN-GAPS-1`,
+  `IMPORT-CONTRACT-ROOT-1` (G1), `LETREC-CAUSE-1`, `CALLPRE-HINT-TEXT-1` (G3),
+  `VERIFY-BASENAME-RESOLVE-1` (G6).
+
 ## v0.45.2: a false `verified` and a false refutation fixed; `_bv` binder names refused; `checker_soundness_version` 14 (2026-12-08)
 
 **`checker_soundness_version` 13 → 14: every sidecar written by v0.45.1 is rechecked once. A binder

@@ -902,90 +902,6 @@
 
 **DECIDE:** Keep `verified` for a function whose constraints are all absent from liquid-fixpoint's Unsafe list in a refuted run. The decision is whether a refuted run may write sidecar evidence, and how `refutedClosure` excludes callers of the refuted function.
 
-### CALLPRE-HEADLINE-JSON-1
-
-**CALLPRE-HEADLINE-JSON-1** (`verify --json` reports `all_proved: true` where the text headline is `⚠️` for an unchecked call-pre) `[CT]`
-
-**Group:** G1 (P1) — The verdict: soundness and disclosure · **Marker:** PLAN · **Filed:** 2026-12-04
-
-#### Status
-
-**OPEN.** Filed 2026-12-04 from the `NOPOST-CALLPRE-HEADLINE-1` plan (risk 4, accepted spec drift). That fix moved the text headline to `⚠️ … 1 call-pre unchecked: bad -> need` and left the JSON `all_proved` key's meaning alone. Reproduced on `99b3caa4`: `need` with a pre and a post, `(def-shell good [p: int] -> int (post (>= result 0)) (need (* p p)))` and `(def-shell bad [p: int] -> int (need (- 0 p)))` give that headline in text, and `llmll --json verify` gives `all_proved: true`, `verify_json_version` 1.3.0. No test yet.
-
-#### Next action
-
-**PLAN:** The `--json` twin of the text headline: `all_proved` false with an unchecked call-pre, or a `call_pre_unchecked` key, with `verify_json_version` 1.4.0 and its six pins.
-
-### LAMBDA-CALLPRE-STRICT-1
-
-**LAMBDA-CALLPRE-STRICT-1** (a body-faithful function whose lambda calls a pre-carrying function passes `--strict-verified-core` with the call-pre unchecked) `[CT]`
-
-**Group:** G1 (P1) — The verdict: soundness and disclosure · **Marker:** MEASURE · **Filed:** 2026-12-04
-
-#### Status
-
-**OPEN.** Filed 2026-12-04 from the `NOPOST-CALLPRE-HEADLINE-1` plan. A body VC proves the pre of each direct call it translates and nothing else (`LLMLL.md` §5.3.4, "A caller with no body VC"). With `pos-le` carrying `(pre (> x 0))`, `(min2-by (fn [x: int y: int] (pos-le x y)) a b)` in a body-faithful function is SAFE and prints `call-pre unchecked: … -> pos-le`; since `NOPOST-CALLPRE-HEADLINE-1` the headline is `⚠️`, but the strict gate reads the fallback list only, so it passes. `uncheckedCallPres` reports the edge (`TrustReport.hs:1338`, comment R5). No test yet.
-
-#### Next action
-
-**MEASURE:** Count how many corpus files pass `--strict-verified-core` with such an edge, before deciding whether the gate fails it.
-
-### STRICT-LETREC-1
-
-**STRICT-LETREC-1** (`--strict-verified-core` passes a `letrec`: it has no body VC and is in neither emitter list) `[CT]`
-
-**Group:** G1 (P1) — The verdict: soundness and disclosure · **Marker:** PLAN · **Filed:** 2026-12-04
-
-#### Status
-
-**OPEN, critical.** Filed 2026-12-04 from the soundness-adversary pass on the AoC batch 3 fixes (merge `417d976c`) (F1), reproduced on `99b3caa4` with liquid-fixpoint 0.9.6.3.7; present on 0.44.1. Under `--grammar legacy` a `letrec` reaches the emitter with no body (`mBody` is `Nothing`), so it is in neither `erBodyFaithfulFns` nor `erBodyFallback`, and the strict gate, which reads the fallback list, never sees it. With `(letrec need [n: int] (pre (>= n 0)) (post (>= result 0)) :decreases n …)` and `(letrec lr [n: int] (pre (>= n 0)) :decreases n (if (<= n 0) (need (- 0 1)) (lr (- n 1))))`, `llmll --grammar legacy verify --strict-verified-core l3.llmll` exits 0 while its own headline reads `partial: 0 of 1 contracted functions proved; 1 assumed, not proved: need; … call-pre unchecked: lr -> need …` and `(--strict-verified-core fails on assumed functions)`. Under `--json`, `body_faithful` and `body_fallback` are empty. Test: `test_f1_strict_core_fails_letrec_program` in `scripts/tests/test_aoc_batch3_adversary.py` (strict xfail).
-
-#### Next action
-
-**PLAN:** Record each `letrec` in `erBodyFallback` with a cause, as `CORE-GATE-LAMBDA-SKIP-1` did for a function with no `int` parameter, so the gate fails it; the xfail cell then passes and loses its marker.
-
-### XMOD-STRICT-CALLPRE-1
-
-**XMOD-STRICT-CALLPRE-1** (an imported no-post callee whose body breaks a callee's pre passes the importer's `--strict-verified-core`) `[CT]`
-
-**Group:** G1 (P1) — The verdict: soundness and disclosure · **Marker:** PLAN · **Filed:** 2026-12-04
-
-#### Status
-
-**OPEN, high.** Filed 2026-12-04 from the soundness-adversary pass on the AoC batch 3 fixes (merge `417d976c`) (F2), reproduced on `99b3caa4` with liquid-fixpoint 0.9.6.3.7; present on 0.44.1. `lib.llmll` holds `(def need [n: int] -> int (pre (>= n 0)) (post (>= result 0)) n)` and `(def-shell wrapi [n: int] -> int (need (- 0 (+ 1 n))))`; `x4i.llmll` holds `(import lib)` and `(def-shell top [n: int] -> int (post true) (+ n (lib.wrapi 3)))`. After `verify lib.llmll`, `verify --strict-verified-core x4i.llmll` prints `✅ x4i.llmll — SAFE (liquid-fixpoint)`, exit 0, and the built program stops with `Precondition violated in need`. The single-module twin fails the gate: `wrapi (no-post; call-pre unchecked: need)`. Conjunct (d) reads an imported callee's contract level, and `wrapi` has no contract. Test: `test_f2_strict_core_fails_on_imported_fallback_callee` in `scripts/tests/test_aoc_batch3_adversary.py` (strict xfail).
-
-#### Next action
-
-**PLAN:** `LLMLL.md` §5.3.4 already puts every function in the transitive call graph under the gate, so no decision is open: refuse a caller that reaches an imported function whose sidecar records a fallback (here `no-post`), naming it as `import_assumed` names an unproved import.
-
-### MAIN-CALLPRE-1
-
-**MAIN-CALLPRE-1** (a call in `def-main` that breaks a callee's pre gets `✅` and passes `--strict-verified-core`) `[CT]`
-
-**Group:** G1 (P1) — The verdict: soundness and disclosure · **Marker:** PLAN · **Filed:** 2026-12-04
-
-#### Status
-
-**OPEN, high.** Filed 2026-12-04 from the soundness-adversary pass on the AoC batch 3 fixes (merge `417d976c`) (F3), reproduced on `99b3caa4` with liquid-fixpoint 0.9.6.3.7; present on 0.44.1. `(def need [n: int] -> int (pre (>= n 0)) (post (>= result 0)) n)` and `(def-main :mode cli :init (pair 0 (wasi.io.stdout (int-to-string (need (- 0 5))))) …)`: `verify --strict-verified-core a2b_main.llmll` prints `✅ a2b_main.llmll — SAFE (liquid-fixpoint)`, exit 0, and the built program stops at run time. `uncheckedCallPres` builds its function list from `normalizeDefStmt`, which has no `SDefMain` case, so the call is neither checked nor listed. Test: `test_f3_def_main_unchecked_call_pre` in `scripts/tests/test_aoc_batch3_adversary.py` (strict xfail).
-
-#### Next action
-
-**PLAN:** List the calls in `def-main` (`:init`, `:step`, `:done?`) in `uncheckedCallPres`, so the headline is `⚠️` and the strict gate fails them.
-
-### SELFCALL-HEADLINE-1
-
-**SELFCALL-HEADLINE-1** (an unchecked self-call that breaks the function's own pre keeps `✅` in the default headline) `[CT]`
-
-**Group:** G1 (P1) — The verdict: soundness and disclosure · **Marker:** PLAN · **Filed:** 2026-12-04
-
-#### Status
-
-**OPEN, medium.** Filed 2026-12-04 from the soundness-adversary pass on the AoC batch 3 fixes (merge `417d976c`) (F4), reproduced on `99b3caa4` with liquid-fixpoint 0.9.6.3.7; new in this batch (the `⚠️` clause it bypasses is new). `uncheckedCallPres` filters `c /= f` (`TrustReport.hs:1349`), so with `(def-shell rec [s: string] -> int (pre (> (string-length s) 0)) (if (= (string-length s) 1) 1 (rec "")))`, `verify a1_selfcall.llmll` prints `✅ a1_selfcall.llmll — SAFE (liquid-fixpoint)`. `--strict-verified-core` does fail it, as `no-post`. Test: `test_f4_self_call_pre_is_not_a_check_mark` in `scripts/tests/test_aoc_batch3_adversary.py` (strict xfail).
-
-#### Next action
-
-**PLAN:** Keep a self-call edge in `uncheckedCallPres` when the caller has no body VC, so it is named in the headline and the `call-pre unchecked:` line.
-
 ### BLUR-PRODUCT-LIMIT-1
 
 **BLUR-PRODUCT-LIMIT-1** (the 3×3 blur generator's exact contract falls back, because the product check refuses it) `[CT]`
@@ -1111,6 +1027,34 @@
 #### Next action
 
 **PLAN:** Put the payload arm link on the match's own path, as the v0.45.2 tester facts are (`_bv_tagfact_N`), so it is declared only where the value binder is in scope; the witness then verifies and a wrong twin is refuted.
+
+### B1-PIN-GAPS-1
+
+**B1-PIN-GAPS-1** (two behaviours the AoC batch B1 changed have no test: `patch --require-proof` refusing a false `letrec`, and three masked mutants of `importBodyVCFns`) `[CT]`
+
+**Group:** G1 (P1) — The verdict: soundness and disclosure · **Marker:** PLAN · **Filed:** 2026-12-08
+
+#### Status
+
+**OPEN.** Filed 2026-12-08 from the soundness-adversary pass on AoC batch B1 (ADV-B1-1, step 1; F2, step 4); behaviour correct, test gap only. (1) `patch --require-proof` accepted a `letrec` with a false post before `STRICT-LETREC-1`, and now refuses it; no test pins the refusal, so a change that records the letrec fallback for the strict gate only would bring the false acceptance back. (2) Three mutants of `importBodyVCFns` (`ProgramGraph.hs`) survive because an import not at a positive tier is already in `import_assumed_fns`, which fails `✅`, `all_proved` and the strict gate first.
+
+#### Next action
+
+**PLAN:** Add a `patch --require-proof` cell over the `L3` letrec fixture of `scripts/tests/test_aoc_b1.py`, and a unit cell that calls `importBodyVCFns` directly on a cache whose import is verified but not body-faithful.
+
+### IMPORT-CONTRACT-ROOT-1
+
+**IMPORT-CONTRACT-ROOT-1** (a call inside an entry function's `pre` or `post` is not a root when the unchecked edges of reached imports are listed) `[CT]`
+
+**Group:** G1 (P1) — The verdict: soundness and disclosure · **Marker:** PLAN · **Filed:** 2026-12-08
+
+#### Status
+
+**OPEN.** Filed 2026-12-08 from the soundness-adversary pass on AoC batch B1 (step 2, LOW-1). `importUncheckedCallPres` seeds its roots from `defsOf entryStmts` (bodies only) and `defMainRefs`; a call in a contract clause, which the run-time contract check executes, is not a root, so the import edges below it are not listed. No false `✅` was found through this path: clause translation sends the function to fallback first. Proposed test: `test_b1adv_contract_reach_not_checkmark` in the step-2 report.
+
+#### Next action
+
+**PLAN:** Seed the import reachability roots with the calls in entry `pre` and `post` clauses, and adopt the adversary's proposed cell.
 
 ## G2 (P1) — Crash-freedom of built programs
 
@@ -1754,6 +1698,34 @@
 
 **PLAN:** Run R1 (`BuildScope.checkBuildScope`) in `llmll test` before any property, and fail as `check` does.
 
+### LETREC-CAUSE-1
+
+**LETREC-CAUSE-1** (a `letrec` body fallback is reported with the `no-post` or body cause and its patch advice, which does not say that recursion is the reason) `[CT]`
+
+**Group:** G3 (P2) — One verdict across `check`, `build` and diagnostics · **Marker:** DECIDE · **Filed:** 2026-12-08
+
+#### Status
+
+**OPEN.** Filed 2026-12-08 from the soundness-adversary pass on AoC batch B1 (ADV-B1-2). `STRICT-LETREC-1` records each `letrec` in `erBodyFallback` with the cause the step contract named (`FallbackBody` over the body: unfilled hole, then absent post, then body-outside-fragment). The gate and the verdict are right; the label and the advice to add a post or rewrite the body are wrong for a `letrec` that has a post. The census key `body_fallback_constructs` is not affected.
+
+#### Next action
+
+**DECIDE:** Decide whether a `letrec` gets its own cause (`recursive` or `letrec`) with advice to rewrite it as a `def-shell` with `(decreases …)`.
+
+### CALLPRE-HINT-TEXT-1
+
+**CALLPRE-HINT-TEXT-1** (the hint line after a `call-pre unchecked` headline names three causes and not the `def-main` and import edges the list now holds) `[CT]`
+
+**Group:** G3 (P2) — One verdict across `check`, `build` and diagnostics · **Marker:** PLAN · **Filed:** 2026-12-08
+
+#### Status
+
+**OPEN.** Filed 2026-12-08 from the AoC batch B1 doc pass. Since v0.46.0 the unchecked list holds `def-main -> f` and `M.f -> M.g` edges, but the hint still reads `(an unchecked call is not checked against the callee's pre: the caller has no body VC, or the call is in a lambda or passes the function as a value)`. Reproduced on the branch build with `def-main -> need` and `lib.wrapi -> lib.need`.
+
+#### Next action
+
+**PLAN:** Extend the hint to name a call in `def-main` and a call inside a reached import, and pin the text in `scripts/tests/test_aoc_b1.py`.
+
 ## G4 (P2) — Command, Response and replay
 
 ### RESP-FACT-2
@@ -1871,6 +1843,20 @@
 #### Next action
 
 **DECIDE:** language-team. Whether this meets the STRICT-SIBLING reopening trigger. If not, make the error name the `def-shell` idiom and the `verify`-first staging.
+
+### VERIFY-BASENAME-RESOLVE-1
+
+**VERIFY-BASENAME-RESOLVE-1** (`verify util/lib2.llmll` run alone resolves `(import lib)` to `util/lib`, where the built program resolves it to the top-level `lib`) `[CT]`
+
+**Group:** G6 (P3) — Module system · **Marker:** MEASURE · **Filed:** 2026-12-08
+
+#### Status
+
+**OPEN.** Filed 2026-12-08 from the soundness-adversary pass on AoC batch B1 (step 3, noted as older than B1). With a `lib` module at the top level and one in `util/`, the entry and the built program resolve `lib` to the top-level module, so their verdict matches what runs; a standalone `verify` of a module in `util/` resolves it to `util/lib`. The sidecar of that standalone run then describes a module the program does not import.
+
+#### Next action
+
+**MEASURE:** Measure whether a sidecar written by the standalone run can be read by the importer of the program (a verdict about the wrong `lib`), before deciding which resolution is the rule.
 
 ## G7 (P3) — WASI and builtin surface
 

@@ -1724,10 +1724,11 @@ A step that preconditions on the program's own control tag receives the compiler
 ```text
 $ llmll verify witness.llmll
    body-faithful: ran-step
-   body-fallback: go
+   body-fallback: go, step, done?
    call-pre unchecked: step -> ran-step
    Running liquid-fixpoint ...
-✅ witness.llmll — SAFE (liquid-fixpoint)
+⚠️  witness.llmll — SAFE (liquid-fixpoint), 1 of 1 contracted functions proved; 1 call-pre unchecked: step -> ran-step
+   (an unchecked call is not checked against the callee's pre: the caller has no body VC, or the call is in a lambda or passes the function as a value)
 $ llmll verify --trust-report witness.llmll
   ran-step:
     pre:  asserted  |  post: verified (liquid-fixpoint)
