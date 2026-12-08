@@ -37,6 +37,13 @@ DESIGN = REPO / "docs" / "design"
 CAMPAIGN = DESIGN / "llmll-tooling-campaign.md"
 TEMPLATE = DESIGN / "TOOL-RFC-TEMPLATE.md"
 ROADMAP = REPO / "docs" / "compiler-team-roadmap.md"
+# Since ROADMAP-READABLE-1 (2026-12-08) the roadmap is an index plus detail files:
+# a closed row's record lives in docs/roadmap/closed-rows.md, not in the index.
+ROADMAP_FILES = [ROADMAP, *sorted((REPO / "docs" / "roadmap").glob("*.md"))]
+
+
+def _roadmap_text():
+    return "\n".join(f.read_text() for f in ROADMAP_FILES)
 
 STATES = {"blocked", "oracle", "retired"}
 DISPOSITIONS = {"BLOCKS", "SHAPES", "COSMETIC"}
@@ -232,7 +239,7 @@ def test_every_blocking_or_shaping_gap_cites_a_tag_or_says_it_is_owed():
             named = re.findall(r"[A-Z][A-Z0-9-]{3,}", tag)
             assert named, f"{p.name} gap {row[0]!r} cites {tag!r}, which names no tag"
             for t in named:
-                assert t in ROADMAP.read_text(), (
+                assert t in _roadmap_text(), (
                     f"{p.name} gap {row[0]!r} cites {t}, which is in no roadmap row")
 
 
