@@ -154,7 +154,7 @@ def test_verify_json_validates(tmp_path, name):
     doc = _doc(p)
     errors = sorted(v.iter_errors(doc), key=lambda e: list(e.path))
     assert not errors, "\n".join(f"{list(e.path)}: {e.message}" for e in errors)
-    assert doc["verify_json_version"] == "1.3.0"  # CALL-RESULT-MARK-1 added the lh-may-fail kind
+    assert doc["verify_json_version"] == "1.4.0"  # CALLPRE-HEADLINE-JSON-1 added call_pre_unchecked
     assert doc["exit_code"] == p.returncode
 
 

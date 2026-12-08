@@ -20,7 +20,7 @@ What a pass here means:
   with the H1 sites on the else path still marked `lh-may-fail`.
 * CRM-H1, H2: a refuted function cites only its unmarked failing check; the
   marked one is a `lh-may-fail` warning (H4), and `verify_json_version` is
-  1.3.0.
+  1.4.0 (1.3.0 added the kind; CALLPRE-HEADLINE-JSON-1 raised it).
 * CRM-S1: `--strict-verified-core` names the refutation, not the fallback.
 * RT-1..RT-6: a built program on each counterexample input stops with the named
   pre-condition error, so each refutation is a real run-time failure.
@@ -200,7 +200,7 @@ def test_crm_v13b_h1_original_is_a_modular_refutation(tmp_path):
 def test_crm_h1_refuted_function_cites_only_the_unmarked_check(tmp_path):
     p, doc = _verify(tmp_path, "h4_cite", "--obligation-report")
     assert p.returncode == 1, p.stdout + p.stderr
-    assert doc["verify_json_version"] == "1.3.0"
+    assert doc["verify_json_version"] == "1.4.0"
     assert doc["solver_verdict"] == "refuted", doc
     errs = [d for d in doc["diagnostics"] if d.get("severity") == "error"]
     assert [d["kind"] for d in errs] == ["lh-unsafe"], doc["diagnostics"]

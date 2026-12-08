@@ -85,7 +85,7 @@ def test_mk4_hole_cause_in_the_new_branch(tmp_path):
 
 
 # F1: legacy-grammar letrec program, strict gate exits 0 with nothing body-faithful.
-@pytest.mark.xfail(strict=True, reason="F1: strict-verified-core passes letrec functions (no body VC)")
+# STRICT-LETREC-1 (AoC B1 step 1) fixed this: every letrec is a body fallback.
 def test_f1_strict_core_fails_letrec_program(tmp_path):
     _w(tmp_path, "l3.llmll",
        "(letrec need [n: int] (pre (>= n 0)) (post (>= result 0)) :decreases n (if (<= n 0) 0 (+ 1 (need (- n 1)))))\n"
@@ -95,7 +95,7 @@ def test_f1_strict_core_fails_letrec_program(tmp_path):
 
 
 # F2: an imported no-post callee whose body breaks a callee pre; the entry passes strict.
-@pytest.mark.xfail(strict=True, reason="F2: imported no-post fallback callee not checked by the entry's strict gate")
+# XMOD-STRICT-CALLPRE-1 (AoC B1 step 3) fixed this: cause call_pre_unchecked.
 def test_f2_strict_core_fails_on_imported_fallback_callee(tmp_path):
     _w(tmp_path, "lib.llmll",
        "(def need [n: int] -> int (pre (>= n 0)) (post (>= result 0)) n)\n"
@@ -108,7 +108,7 @@ def test_f2_strict_core_fails_on_imported_fallback_callee(tmp_path):
 
 
 # F3: def-main :init calls a pre-carrying function with a violating argument.
-@pytest.mark.xfail(strict=True, reason="F3: def-main call-pres are neither gated nor counted in the headline")
+# MAIN-CALLPRE-1 (AoC B1 steps 2-3) fixed this: headline and strict gate.
 def test_f3_def_main_unchecked_call_pre(tmp_path):
     _w(tmp_path, "a2b.llmll",
        "(import wasi.io (capability stdout))\n"
@@ -119,7 +119,7 @@ def test_f3_def_main_unchecked_call_pre(tmp_path):
 
 
 # F4: a no-post function's self-call breaks its own pre; default headline is the check mark.
-@pytest.mark.xfail(strict=True, reason="F4: uncheckedCallPres drops self-calls, so the headline is a check mark")
+# SELFCALL-HEADLINE-1 (AoC B1 step 2) fixed this: the self-edge is listed.
 def test_f4_self_call_pre_is_not_a_check_mark(tmp_path):
     _w(tmp_path, "a1.llmll",
        "(def need [n: int] -> int (pre (>= n 0)) (post (>= result 0)) n)\n"

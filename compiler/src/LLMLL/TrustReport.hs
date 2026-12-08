@@ -63,6 +63,7 @@ module LLMLL.TrustReport
   , markTerminationAssumed -- HEADLINE-TERM-1: the caller closure of the undischarged cycles
   , sidecarDischargedSet   -- TERM-REPORT-PLAIN: persisted discharge for the render-only path
   , uncheckedCallPres      -- SHELL-CALL-PRE-1 Part 1: calls whose callee pre nothing proved
+  , collectDeclaredRequires -- AOC-B1: pre-carrying functions, qualified (ProgramGraph.importUncheckedCallPres)
   , entryHeadlineLevel  -- COVERAGE-TIER: the one per-function tier notion (post-side, met + joint-demoted)
   , refutedClosure     -- VERIFY-RPT-1: refuted ∪ transitive callers (strict-core gate)
   , injectOpenedAliases -- XMOD-CG-BRIEF: bare-alias opened imports in any qualified-keyed map
@@ -94,7 +95,7 @@ import LLMLL.CDP (CDPResult(..), CDPWarning(..), cdpWarningLabel, overAnnotation
 import LLMLL.AstEmit (exprToJson)
 -- PARTIAL-FNS-GRAPH-1: 'partial_fns' reads the module-qualified graph, the
 -- same one 'termination_assumed_fns' reads ('LLMLL.ProgramGraph').
-import LLMLL.CallGraph (qualifiedCallGraph, undischargedCycleMembers, extractRefs, unprovedEdges)
+import LLMLL.CallGraph (qualifiedCallGraph, undischargedCycleMembers, extractRefs, unprovedEdges, defMainRefs)
 import LLMLL.HoleAnalysis (extractCallsScoped)
 import LLMLL.Ffi (FfiEntry(..), ffiEntriesOf, camelName)
 import LLMLL.EvidenceKey (evidenceKeys, moduleKeyEnv)  -- HASH-PRE-ASYM
@@ -1373,8 +1374,17 @@ injectOpenedAliases entryStmts allCS =
 -- declares a pre. Call-site pre obligations come only from a built body VC
 -- ('FixpointEmit.collectCallPreObligations'), so nothing proved the callee's
 -- pre at these sites; the runtime assertion is the only check. 'faithful' is
--- the emitter's body-faithful list. A self-call is left out, as in
--- 'markCallerObligations'. Order: statement order, then graph order.
+-- the emitter's body-faithful list.
+--
+-- AOC-B1 (SELFCALL-HEADLINE-1): a self-edge is listed like any other. A
+-- body-faithful caller's direct self-call is checked by its body VC and is not
+-- in 'unprovedEdges', so it stays out; a self-reference in a lambda or as a
+-- value, or any self-call from a caller with no body VC, is listed.
+-- AOC-B1 (MAIN-CALLPRE-1): @def-main@ has no body VC, so every pre-carrying
+-- function it calls or names ('defMainRefs') is listed with the caller
+-- @def-main@, a keyword no function can be named. Imported edges are
+-- 'ProgramGraph.importUncheckedCallPres'. Order: statement order, then graph
+-- order, then the @def-main@ edges.
 uncheckedCallPres :: ModuleCache -> [Statement] -> [Name] -> [(Name, Name)]
 uncheckedCallPres cache entryStmts faithful =
   [ (f, c)
@@ -1386,8 +1396,8 @@ uncheckedCallPres cache entryStmts faithful =
   , c <- if f `elem` faithful
            then Map.findWithDefault [] f unproved
            else Map.findWithDefault [] f graph
-  , c /= f
   , Map.member c reqs ]
+  ++ [ ("def-main", c) | c <- nub (defMainRefs cache entryStmts), Map.member c reqs ]
   where
     graph    = qualifiedCallGraph cache entryStmts
     unproved = unprovedEdges cache entryStmts

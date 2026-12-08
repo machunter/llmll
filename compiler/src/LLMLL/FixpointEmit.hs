@@ -1247,11 +1247,28 @@ emitFixpointWithCache opts0 srcFile cache retTypes stmts = do
           addEmittedPre addEmittedPost addCallPre addOverflowTainted addBuiltinAxioms addCallBinders addGroundFacts addBytesArrs addConeRec addDet bodyCounterRef aliases localSums cenv (ownScc name) measureMap respRefs
           name params (effRet retTypes name mRet) contract (Just body) Nothing idx
 
-      SLetrec name params mRet contract dec body ->
+      SLetrec name params mRet contract dec body -> do
         emitFnConstraints opts srcFile freshCid freshBid addBind addConst
           addQuals addSkip addOrigin addBodyFaithful addBodyFallback addDiag
           addEmittedPre addEmittedPost addCallPre addOverflowTainted addBuiltinAxioms addCallBinders addGroundFacts addBytesArrs addConeRec addDet bodyCounterRef aliases localSums cenv (ownScc name) measureMap respRefs
           name params (effRet retTypes name mRet) contract Nothing (Just dec) idx
+        -- STRICT-LETREC-1: a letrec gets no body VC ('mBody' is Nothing above),
+        -- so it is never body-faithful. It used to reach neither
+        -- 'erBodyFaithfulFns' nor 'erBodyFallback', and '--strict-verified-core'
+        -- (which reads the fallback list) passed a program of letrecs. It is
+        -- recorded here once, whichever branch 'emitFnConstraints' took. The
+        -- body decides the cause only (hole, then no post, then body); it is
+        -- not emitted, so the .fq is unchanged. No construct label: the census
+        -- counts construct labels, and a letrec refused no construct. The
+        -- post test reads the contract with the return refinement folded in,
+        -- as the body-VC path does.
+        let effR       = effRet retTypes name mRet
+            contractLr = augmentContractPost aliases effR (augmentContractPre aliases params contract)
+            causeLr | hasHole body                         = FallbackHole
+                    | isNothing (contractPost contractLr)  = FallbackNoPost
+                    | otherwise                            = FallbackBody
+        when (emitBodyVCs opts && bodyVCTargeted opts name) $
+          addBodyFallback name causeLr []
 
       -- LT-INV (v0.11): SDef and SDefShell emit constraints identically to SDefLogic.
       SDef name params mRet contract body ->
@@ -2087,7 +2104,8 @@ emitFnConstraints opts srcFile freshCid freshBid addBind addConst0 addQuals
     -- '--strict-verified-core' (which reads the fallback list) passed it
     -- silently. The cause is this int-parameter test, not lambda use. No
     -- binder, constraint or diagnostic is added, so the .fq is unchanged. A
-    -- letrec ('mBody' Nothing) is skipped as before.
+    -- letrec ('mBody' Nothing) is skipped here: STRICT-LETREC-1 records it as
+    -- a fallback at its 'SLetrec' call site, once, on both branches.
     then when (emitBodyVCs opts && bodyVCTargeted opts name) $ forM_ mBody $ \b ->
            addBodyFallback name (if hasHole b then FallbackHole else FallbackNoPost) []
     else do
@@ -2205,7 +2223,7 @@ emitFnConstraints opts srcFile freshCid freshBid addBind addConst0 addQuals
     -- v0.8.0: Emit body-faithful verification conditions
     -- Body VCs prove: P ∧ (result = ⟦body⟧) ⟹ Q
     when (emitBodyVCs opts && bodyVCTargeted opts name) $ case mBody of
-      Nothing -> pure ()  -- letrec: no body VC (recursive, excluded from BODY-VC-0)
+      Nothing -> pure ()  -- letrec: no body VC (recursive, excluded from BODY-VC-0); its fallback is recorded at the 'SLetrec' call site (STRICT-LETREC-1)
       Just body -> do
         -- Fallback policy (§0.7): require translatable post. If pre exists, it must
         -- also be translatable, otherwise fallback conservatively.
