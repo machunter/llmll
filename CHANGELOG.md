@@ -9,7 +9,7 @@
 **`checker_soundness_version` 13 → 14: every sidecar written by v0.45.1 is rechecked once. A binder
 name that starts with `_bv` followed by `_`, `-`, `?` or `.` is now a parse error (`invalid-name`),
 in S-expression and JSON-AST input alike; no tracked source spells one, apart from a test
-fixture written to. A `match` on a `let`-bound
+fixture written to show the bug. A `match` on a `let`-bound
 sum value that v0.45.1 refuted on an arm no run reaches now verifies. `verify_json_version`
 (1.3.0), `trust_report_version` (1.13.0), `proof_artifact_version` (0.4.0),
 `codegen_semantics_version` (`int-unbounded-1`), `pbtGeneratorTag` (gen5) and the JSON-AST schema
