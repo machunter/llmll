@@ -4,6 +4,65 @@
 
 <a id="Latest"></a>
 
+## v0.45.2: a false `verified` and a false refutation fixed; `_bv` binder names refused; `checker_soundness_version` 14 (2026-12-08)
+
+**`checker_soundness_version` 13 → 14: every sidecar written by v0.45.1 is rechecked once. A binder
+name that starts with `_bv` followed by `_`, `-`, `?` or `.` is now a parse error (`invalid-name`),
+in S-expression and JSON-AST input alike; no tracked source spells one, apart from a test
+fixture written to. A `match` on a `let`-bound
+sum value that v0.45.1 refuted on an arm no run reaches now verifies. `verify_json_version`
+(1.3.0), `trust_report_version` (1.13.0), `proof_artifact_version` (0.4.0),
+`codegen_semantics_version` (`int-unbounded-1`), `pbtGeneratorTag` (gen5) and the JSON-AST schema
+are unchanged.**
+
+### The two rows filed from round 3 of the v0.45.1 soundness-adversary pass — `BV-NAME-RESERVE-1`, `SCRUT-UNLINKED-REFUTE-1`
+
+`972716a2`, `58ccb94a`, `5e56c287`, `7ababd8e`; merge `ac424864`.
+
+- **A binder can no longer spell an internal verifier name** (`BV-NAME-RESERVE-1`, critical; a
+  false `verified`, present in v0.44.2 to v0.45.1). The verifier names its own binders
+  `_bv_<base>_<n>`, so a parameter `_bv_y_0` shared the tag of the binder a `let [[y …]]` in its
+  body made, a live arm's guard contradicted the outer arm's, and a function that returns -1 was
+  reported verified. Both parsers now refuse every binder name that starts with `_bv` followed by
+  `_`, `-`, `?` or `.` (`pBinderIdent`; `binderNameAs`, `dotFreeNameAs`), at every site of the
+  dot rule (§2.2): `invalid-name: parameter name '_bv_y_0' spells an internal verifier name (_bv_…);
+  rename it (for example 'bv_y_0')`. The S-expression refusal has its own hint, `rename the binder;
+  a name that starts with _bv followed by _, -, ? or . is reserved for the verifier`; the dot
+  refusal keeps its hint, and the JSON-AST refusal prints none. `_bv`, `_bvx` and `bv_q_0` still
+  parse. **`checker_soundness_version` 13 → 14**: a "13" sidecar can record this false `verified`.
+- **A `match` on a `let`-bound sum value links its tag to the value** (`SCRUT-UNLINKED-REFUTE-1`,
+  high; a false refutation, introduced in v0.45.1 by `SCRUT-UNSEEDED-TAG-1`). A `let` binder whose
+  right-hand side is a constructor or a datatype-sorted variable is now sorted at its datatype, and
+  a match on a datatype-sorted value (such a binder, or a datatype-sorted call result) carries on
+  its path `(tag = k) ⇔ is$ctor_<Cₖ>(y)` for each constructor, in a
+  separate internal `_bv_tagfact_N` boolean binding. The facts hold on every run, so
+  `(let [[y (Oc)]] (match y ((Oc) 0) (_ (- 0 1))))` verifies and `(let [[y (Oc)]] (match y ((Oc)
+  (- 0 1)) (_ 0)))` is still refuted. A `let` alias of a constructor, which stopped the solver with
+  a sort error, now verifies; a payload arm on a `let`-bound value is now translated instead of
+  falling back. An enum (all-nullary) or alias-sum call result keeps the range-only tag of
+  v0.45.1. The testers are emitted only for sums declared in the file being verified: a match on a
+  value of an imported sum keeps the v0.45.1 behaviour (ADV-1, found by the adversary pass on this
+  release; without the gate such a file stopped with `Cannot unify Str with Bt`).
+
+### Notes
+
+- **Corpus:** no exit change over the 174-file corpus against a v0.45.1-equivalent build.
+  **Census:** 0 per-file diffs, ratio 0.929.
+- **Witnesses:** `scripts/tests/test_bv_name_reserve_1.py` (53 cells) and
+  `test_scrut_unlinked_refute_1.py` (45 passed, 1 xfailed), each a pinned CI step;
+  `test_aoc_batch4_adversary_r3.py` loses its xfail markers (13 passed).
+- **Tests:** hspec 3634 → 3643, pytest 1267 → 1371 passed, 10 → 5 xfailed (10 skipped).
+
+### Roadmap
+
+- Closed `BV-NAME-RESERVE-1` and `SCRUT-UNLINKED-REFUTE-1` (G1).
+- Filed from the plan and the adversary pass, each pre-existing on v0.45.1 unless stated:
+  `SCRUT-DEAD-ARM-PRE-1`, `SCRUT-IMPORTED-TAG-1`, `SCRUT-SEEDED-ALIAS-1` (false refutations),
+  `FQ-CTOR-SYM-COLLIDE-1` (a solver crash, fails closed; reached by more programs since this
+  release) and `SCRUT-IF-FREEVAR-1` (G1). Evidence notes on `XMOD-CTOR-POST-1` (a `match` link
+  that names an imported sum's constructors stops the solver) and `INVALID-NAME-JSON-1` (the
+  JSON-AST `_bv` refusal has no hint; JSON names with spaces or `+` are accepted).
+
 ## v0.45.1: Advent of Code Day 5 fixes and three false-`verified` fixes; `checker_soundness_version` 13 (2026-12-06)
 
 **`checker_soundness_version` 12 → 13: every sidecar written by v0.44.1 to v0.45.0 is rechecked
