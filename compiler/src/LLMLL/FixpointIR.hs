@@ -322,9 +322,11 @@ mulSymbolPrefix :: Text
 mulSymbolPrefix = "mul##"
 
 -- | The prefixes of the emitter's own symbols: @mul##k@, and (DIV-VAR-1)
--- @div##k@ and @mod##k@.
+-- @div##k@ and @mod##k@. SCRUT-UNLINKED-REFUTE-1: and @is$@, the prefix of a
+-- datatype tester (@is$ctor_oc@). A source name cannot hold @$@ (Lexer; JSON
+-- 'binderNameAs'), so no program name reaches it.
 emitterSymbolPrefixes :: [Text]
-emitterSymbolPrefixes = [mulSymbolPrefix, "div##", "mod##"]
+emitterSymbolPrefixes = [mulSymbolPrefix, "div##", "mod##", "is$"]
 
 -- | The emitted @.fq@ symbol for a datatype constructor (FQ-CTOR-COLLIDE-1).
 --
@@ -696,6 +698,8 @@ fqFreeSymbols theory f =
       , Set.fromList $ concat
           [ sanitizeFQId (ddName d)
             : [ fqCtorSym cn | (cn, _) <- ddCtors d ]
+            -- SCRUT-UNLINKED-REFUTE-1: the tester of each declared constructor.
+            ++ [ "is$" <> fqCtorSym cn | (cn, _) <- ddCtors d ]
             ++ [ fqCtorSym cn <> "_" <> T.pack (show i)
                | (cn, flds) <- ddCtors d, i <- [0 .. length flds - 1] ]
           | d <- fqDataDecls f ]

@@ -136,6 +136,7 @@ import LLMLL.FixpointEmit (scopedContractEnv, localBinderNames, sigmaAutoPred)
 import LLMLL.FixpointEmit (addCongruence, congruenceFact, conjoinAll)
 import LLMLL.FixpointEmit (abstractedBuiltins, exactBitBuiltins, BitExact(..), bitExact, bitExactTerm, wdSiteText, wdGoalInContext, bytesCallNames, bytesParamSorts)
 import LLMLL.FixpointEmit (sccMembership)
+import LLMLL.FixpointEmit (bodyToPredFromRS)
 import Data.Graph (SCC(..))
 import LLMLL.Checkout (bitCharFuncEntries)
 import LLMLL.AbstractionVerdict (abstractionRepair)
@@ -10303,9 +10304,27 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
         er <- emitA2 (ctlTT ++ "(def st [c: Ctl] -> int (post (>= result 0)) (match c ((Boot p) (if (< (first p) 0) 0 (first p))) ((Done x) (if (< x 0) 0 x))))")
         erBodyFallback er `shouldSatisfy` elem "st"
 
-      it "MSB-10 a let-bound constructor value is not given a free tag: it falls back, never REFUTED" $ do
+      -- SCRUT-UNLINKED-REFUTE-1: the let binder is sorted at Ctl and the match
+      -- tag is linked to it by the is$ testers, so the match proves; it is
+      -- never REFUTED (it used to fall back).
+      it "MSB-10 a let-bound constructor value is linked, not given a free tag: body-faithful and SAFE, never REFUTED" $ do
         er <- emitA2 (ctlT ++ "(def st [x: int] -> int (post (= result 1)) (let [[k (Done x)]] (match k ((Boot b) 0) ((Done y) 1))))")
-        erBodyFallback er `shouldSatisfy` elem "st"
+        erBodyFallback er `shouldSatisfy` not . elem "st"
+        erBodyFaithfulFns er `shouldSatisfy` elem "st"
+        m <- solveFq er
+        case m of
+          Nothing  -> pendingWith "solver not installed"
+          Just out -> do
+            out `shouldSatisfy` T.isInfixOf "\"tag\":\"Safe\""
+            out `shouldSatisfy` not . T.isInfixOf "\"tag\":\"Unsafe\""
+
+      it "MSB-10b its twin with a post the reached arm violates is REFUTED" $ do
+        er <- emitA2 (ctlT ++ "(def st [x: int] -> int (post (= result 0)) (let [[k (Done x)]] (match k ((Boot b) 0) ((Done y) 1))))")
+        erBodyFaithfulFns er `shouldSatisfy` elem "st"
+        m <- solveFq er
+        case m of
+          Nothing  -> pendingWith "solver not installed"
+          Just out -> out `shouldSatisfy` T.isInfixOf "\"tag\":\"Unsafe\""
 
       it "MSB-11 an unused sealed Json payload is a leaf, not a recursion: the match proves" $
         -- The drv-status shape: Ctl carries Json in arms that ignore it. Only a
@@ -12572,6 +12591,44 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
                 nonExh = filter (\d -> diagKind d == Just "non-exhaustive-match")
                                 (reportDiagnostics report)
             nonExh `shouldSatisfy` not . null
+
+      -- SCRUT-UNLINKED-REFUTE-1: a let-bound constructor is sorted at its
+      -- datatype, and the match links its tag to it with the is$ testers.
+      it "SUR-1: a match on a let-bound constructor declares the binder at Bt and links its tag with is$ testers" $ do
+        er <- emitSrc (T.unlines
+          [ "(type Bt (| Ap int) (| Mu int) (| Oc))"
+          , "(def-shell f [n: int] -> int (post (>= result 0))"
+          , "  (let [[y (Oc)]] (match y ((Oc) 0) (_ (- 0 1)))))" ])
+        let txt = erFQText er
+        txt `shouldSatisfy` T.isInfixOf "_bv_y_0 : { v : Bt | "
+        txt `shouldSatisfy` T.isInfixOf "(is$ctor_oc _bv_y_0)"
+        txt `shouldSatisfy` T.isInfixOf "(is$ctor_ap _bv_y_0)"
+        txt `shouldSatisfy` not . T.isInfixOf "is_ctor"
+        -- the facts ride a path-local bool binder, not the tag binder
+        txt `shouldSatisfy` T.isInfixOf " _bv_tagfact_"
+        [ l | l <- T.lines txt, " _bv_y_0_tag : " `T.isInfixOf` l, "is$" `T.isInfixOf` l ] `shouldBe` []
+        erBodyFaithfulFns er `shouldSatisfy` elem "f"
+
+      it "SUR-2: a match on a seeded sum parameter emits no is$ tester (no value binder)" $ do
+        er <- emitSrc (T.unlines
+          [ "(type Bt (| Ap int) (| Mu int) (| Oc))"
+          , "(def-shell f [x: Bt] -> int (post (>= result 0)) (match x ((Oc) 0) (_ 1)))"
+          , "(def-shell g [x: Bt] -> int (post (>= result 0)) (match x ((Ap a) 0) ((Mu b) 2) ((Oc) 1)))" ])
+        erFQText er `shouldSatisfy` not . T.isInfixOf "is$"
+        erBodyFaithfulFns er `shouldSatisfy` (\fs -> "f" `elem` fs && "g" `elem` fs)
+
+      it "SUR-3: an n-ary match on a scrutinee neither seeded nor data-sorted keeps the range-only tag (no is$ fact)" $ do
+        let body = EMatch (EVar "y")
+                     [ (PConstructor "Oc" [], ELit (LitInt 0))
+                     , (PWildcard, ELit (LitInt 1)) ]
+            declTags = Map.fromList [ (c, Map.fromList [("Ap", 0), ("Mu", 1), ("Oc", 2)]) | c <- ["Ap", "Mu", "Oc"] ]
+            (_, result) = bodyToPredFromRS 0 Map.empty Map.empty Map.empty Map.empty
+                            (Map.empty, Map.empty, declTags, Map.empty) Set.empty Map.empty Set.empty body
+        case result of
+          Nothing -> expectationFailure "expected the range-only translation, got a fallback"
+          Just vc -> do
+            T.pack (show vc) `shouldSatisfy` not . T.isInfixOf "is$"
+            T.pack (show vc) `shouldSatisfy` not . T.isInfixOf "LetFact"
 
       -- MATCH-WIDEN-2 Commit B: sequential matches in one body. A let-bound
       -- multi-path match RHS is threaded into the body (§S4) instead of falling

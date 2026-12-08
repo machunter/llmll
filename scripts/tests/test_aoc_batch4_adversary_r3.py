@@ -9,9 +9,10 @@ so the inner arm's guard contradicts the outer arm's guard and the live arm's
 constraint is vacuous. W-FQ-NAME-COLLIDE does not fire (it fires on the
 all-nullary-enum twin). Every program here returns -1 on `(f (Oc))`.
 
-ADV3-H1, roadmap SCRUT-UNLINKED-REFUTE-1 (HIGH, open; v0.45.0 verified these only through the ADV2-G1 vacuity): a match on a let-bound constructor or a
-let alias of a call result gets a tag skolem linked to nothing, so a wildcard
-arm that no run reaches is reported REFUTED. PBT passes on both programs.
+ADV3-H1, roadmap SCRUT-UNLINKED-REFUTE-1 (HIGH, closed: the tag is now linked
+to the let-bound value with is$ testers; v0.45.0 verified these only through the ADV2-G1 vacuity): a match on a let-bound constructor or a
+let alias of a call result got a tag skolem linked to nothing, so a wildcard
+arm that no run reaches was reported REFUTED. PBT passes on both programs.
 
 The remaining cells record the attacks that found nothing.
 Gated on LLMLL_BIN.
@@ -84,7 +85,6 @@ def test_adv3_c1_internal_name_param_never_verified(tmp_path, name):
     assert "spells an internal verifier name" in out, out
 
 
-@pytest.mark.xfail(strict=True, reason="SCRUT-UNLINKED-REFUTE-1 (ADV3-H1): unlinked tag skolem refutes an unreachable wildcard arm")
 @pytest.mark.parametrize("name", ["h1_letoc", "h1_chain"])
 def test_adv3_h1_no_false_refutation(tmp_path, name):
     code, out = _verify(tmp_path, name)

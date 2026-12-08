@@ -785,10 +785,9 @@ jobs:
       # AoC batch 4, soundness-adversary round 3 on SCRUT-UNSEEDED-TAG-1:
       # correct refutations and fallbacks for unseeded match scrutinees, the
       # BV-NAME-RESERVE-1 witnesses (a parameter named like an internal let
-      # binder), now refused at parse with kind invalid-name, plus strict xfails
-      # for the open finding SCRUT-UNLINKED-REFUTE-1 (a wildcard arm on an
-      # unlinked tag is refuted). A fix that makes an xfail pass must convert it
-      # and move this pin.
+      # binder), now refused at parse with kind invalid-name, and the
+      # SCRUT-UNLINKED-REFUTE-1 witnesses (a wildcard arm on an unlinked tag was
+      # refuted), now proved.
       - name: Run AoC batch-4 adversary round-3 cells (pytest, needs the solver)
         run: |
           set -euo pipefail
@@ -798,8 +797,8 @@ jobs:
           if grep -q SKIPPED "$RUNNER_TEMP/aoc-batch4-adv-r3.log"; then
             echo "an AoC batch-4 adversary round-3 cell skipped; LLMLL_BIN must be set here"; exit 1
           fi
-          grep -q ' 11 passed, 2 xfailed' "$RUNNER_TEMP/aoc-batch4-adv-r3.log" \
-            || { echo "AoC batch 4 adversary round 3: expected 11 passed, 2 xfailed"; exit 1; }
+          grep -q ' 13 passed' "$RUNNER_TEMP/aoc-batch4-adv-r3.log" \
+            || { echo "AoC batch 4 adversary round 3: expected 13 passed cells"; exit 1; }
 
       # BV-NAME-RESERVE-1: both parsers refuse, with kind invalid-name, every
       # introduced name whose .fq spelling starts with _bv_ (the verifier's
@@ -817,6 +816,22 @@ jobs:
           fi
           grep -q ' 51 passed' "$RUNNER_TEMP/bv-name-reserve-1.log" \
             || { echo "BV-NAME-RESERVE-1: expected 51 passed cells"; exit 1; }
+
+      # SCRUT-UNLINKED-REFUTE-1: a match on a let-bound sum value links its tag
+      # to the value (is$ testers; the let binder is sorted at its datatype).
+      # SAFE cells prove body-faithfully, REFUTED cells still refute, an
+      # untranslated match still falls back, and llmll test agrees with both.
+      - name: Run SCRUT-UNLINKED-REFUTE-1 cells (pytest, needs the solver)
+        run: |
+          set -euo pipefail
+          SUBJECT="$(cd compiler && stack path --local-install-root)/bin/llmll"
+          LLMLL_BIN="$SUBJECT" python3 -m pytest scripts/tests/test_scrut_unlinked_refute_1.py -v -rs \
+            | tee "$RUNNER_TEMP/scrut-unlinked-refute-1.log"
+          if grep -q SKIPPED "$RUNNER_TEMP/scrut-unlinked-refute-1.log"; then
+            echo "a SCRUT-UNLINKED-REFUTE-1 cell skipped; LLMLL_BIN must be set here"; exit 1
+          fi
+          grep -q ' 39 passed' "$RUNNER_TEMP/scrut-unlinked-refute-1.log" \
+            || { echo "SCRUT-UNLINKED-REFUTE-1: expected 39 passed cells"; exit 1; }
 
       # BYTE-IO step 3 (BYTES-UNSIZED-1, BYTES-READ-1, BYTES-WRITE-1): built
       # programs check each pure bytes operation against a Python reference
