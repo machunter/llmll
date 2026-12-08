@@ -4831,6 +4831,16 @@ main = hspec $ do
       emitted `shouldSatisfy` (not . null)
       mapM_ (\k -> KM.member k composedProps `shouldBe` True) emitted
 
+    -- CALLPRE-HEADLINE-JSON-1 (1.4.0): the SAFE verdict key the emitter writes
+    -- is published, as a closed array of {caller, callee} edges.
+    it "VS-5 the schema lists call_pre_unchecked as an array of {caller, callee}, both required" $ do
+      s <- loadSchema
+      let items = case KM.lookup "call_pre_unchecked" (props s) of
+            Just (Object o) | Just (Object i) <- KM.lookup "items" o -> i
+            _ -> KM.empty
+      KM.lookup "required" items `shouldBe` Just (toJSON (["caller", "callee"] :: [T.Text]))
+      KM.lookup "additionalProperties" items `shouldBe` Just (Bool False)
+
   describe "kernelCheck fail-closed on missing lake (FIX D)" $
     it "returns LeanstralUnavailable (not an exception) when lake is off PATH" $ do
       tmp <- getTemporaryDirectory
@@ -24992,6 +25002,32 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
                                , meBuiltinAxioms = Nothing, meGenericSites = DM.empty }
         PG.importBodyVCFns (DM.fromList [(["lib"], libEnv)]) `shouldBe` Set.empty
 
+      -- B1-ADV4 (soundness adversary, step 4): importBodyVCFns reads the
+      -- sidecar through 'validated' (the staleness gate). Kills mutant
+      -- B1ADV4-M9 (read 'meContractStatus' raw): a verified, body-faithful
+      -- record with no matching hash would count as a body VC and hide every
+      -- direct edge of that import. The tested record pins that a non-positive
+      -- tier never counts either. Insert after B1-U6 in the
+      -- "AOC-B1 uncheckedCallPres" describe.
+      it "B1-ADV4-U1 importBodyVCFns refuses a tested record and an unhashed verified record" $ do
+        let lib = parsedOk $ unlines
+              [ "(def need [n: int] -> int (pre (>= n 0)) (post (>= result 0)) n)"
+              , "(def-shell tst [n: int] -> int (post (>= result 0)) (need n))"
+              , "(def-shell stl [n: int] -> int (post (>= result 0)) (need n))" ]
+            rec lvl = EvidenceRecord lvl True Nothing [] False Nothing Nothing False Nothing False []
+            cs lvl = ContractStatus Nothing (Just (rec lvl)) []
+            libEnv = ModuleEnv { meExports = DM.empty, meStatements = lib, meInterfaces = DM.empty
+                               , meAliasMap = DM.empty, mePath = ["lib"]
+                               , meContractStatus = DM.fromList
+                                   [ ("tst", cs (DLTested 100))
+                                   , ("stl", cs (DLVerified "liquid-fixpoint")) ]
+                               , meContracts = DM.empty, meRetTypes = DM.empty
+                               , meBuiltinAxioms = Nothing, meGenericSites = DM.empty }
+            cache = DM.fromList [(["lib"], libEnv)]
+            entry = parsedOk "(import lib)\n(def-shell top [n: int] -> int (post true) (+ (lib.tst n) (lib.stl n)))"
+        PG.importBodyVCFns cache `shouldBe` Set.empty
+        PG.importUncheckedCallPres cache entry `shouldBe` [("lib.tst", "lib.need"), ("lib.stl", "lib.need")]
+
       -- LAMBDA-CALLPRE-STRICT-1 (step 3): the strict gate's call_pre_unchecked
       -- cause reads the list minus this run's fallback callers (a fallback is
       -- already refused, and reported once). This pins the partition it rests
@@ -25009,6 +25045,24 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
         let edges = uncheckedCallPres Map.empty (parsedOk src) (erBodyFaithfulFns er)
         edges `shouldSatisfy` elem ("k", "need")
         [ e | e@(f, _) <- edges, f `notElem` erBodyFallback er ] `shouldBe` [("user", "pos-le")]
+
+      -- CALLPRE-HEADLINE-JSON-1 (step 4): '--json' 'all_proved' is false
+      -- exactly when this list (post-emit body-faithful set) is non-empty.
+      it "B1-U8 the LAMBDA witness lists user -> pos-le, so all_proved is false" $ do
+        let src = unlines
+              [ "(def-shell pos-le [x: int y: int] -> bool (pre (> x 0)) (post true) (<= x y))"
+              , minBy
+              , "(def-shell user [a: int b: int] -> int (post (or (= result a) (= result b))) (min2-by (fn [x: int y: int] (pos-le x y)) a b))" ]
+        er <- emitSrc src
+        uncheckedCallPres Map.empty (parsedOk src) (erBodyFaithfulFns er) `shouldBe` [("user", "pos-le")]
+
+      it "B1-U9 only direct calls in body-faithful functions: the list is empty, so all_proved can hold" $ do
+        let src = unlines
+              [ "(def need [n: int] -> int (pre (>= n 0)) (post (>= result 0)) n)"
+              , "(def-shell k [n: int] -> int (pre (>= n 0)) (post (>= result 0)) (need (+ n 1)))" ]
+        er <- emitSrc src
+        erBodyFaithfulFns er `shouldSatisfy` elem "k"
+        uncheckedCallPres Map.empty (parsedOk src) (erBodyFaithfulFns er) `shouldBe` []
 
     it "FP-W10 a def calling a function-typed parameter is still refused (R6), naming a parameter" $
       [ diagMessage d | d <- reportDiagnostics (typeCheck GrammarCoreInversion emptyEnv (parsedOk
@@ -28829,9 +28883,10 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
     -- MUL-VAR-1: verify_json_version 1.2.0 (abstraction:nonlinear:*); the
     -- trust report version does not move (design decision 4).
     -- CALL-RESULT-MARK-1: 1.3.0 (the lh-may-fail diagnostics kind).
-    it "H-3 trust_report_version is 1.13.0 and verify_json_version is 1.3.0" $ do
+    -- CALLPRE-HEADLINE-JSON-1: 1.4.0 (the call_pre_unchecked key).
+    it "H-3 trust_report_version is 1.13.0 and verify_json_version is 1.4.0" $ do
       trustReportEmitVersion `shouldBe` "1.13.0"
-      verifyJsonVersion `shouldBe` "1.3.0"
+      verifyJsonVersion `shouldBe` "1.4.0"
 
   -- CLAUSE-WELLDEF-1 (commit 3 of 3): the run-time guard (clause-welldef-
   -- proposal.md Rev 3 §4.6). A partial operation inside a clause check stops

@@ -1945,7 +1945,12 @@ doVerify json gm fp mFqOut lsOpts trustReportArg weaknessCheckArg obligations sp
                 -- a refuted or crashed run proved nothing it could name.
                 ++ (case fqResult of
                       FQSafe ->
-                        [ "all_proved"       .= headlineAllProved headline
+                        -- CALLPRE-HEADLINE-JSON-1: 'all_proved' agrees with
+                        -- the text check mark ('safeHeadlineLines'), so an
+                        -- unchecked call-pre clears it, and the edges are
+                        -- named (always present on SAFE; empty when none).
+                        [ "all_proved"       .= (headlineAllProved headline && null uncheckedH)
+                        , "call_pre_unchecked" .= [ object ["caller" .= f, "callee" .= c] | (f, c) <- uncheckedH ]
                         , "proved_count"     .= length (hcProved headline)
                         , "contracted_count" .= length (hcContracted headline)
                         , "assumed_fns"      .= hcAssumed headline
@@ -3489,8 +3494,10 @@ headlineAllProved h = not (null (hcContracted h)) && null (hcAssumed h)
 --
 -- NOPOST-CALLPRE-HEADLINE-1: 'unchecked' is the 'allUncheckedCallPres' list. A
 -- call whose callee pre nothing checked is not a proof, so the check mark
--- needs it empty; the warning names each call. The JSON 'all_proved' key
--- ('headlineAllProved') is unchanged (CALLPRE-HEADLINE-JSON-1).
+-- needs it empty; the warning names each call. CALLPRE-HEADLINE-JSON-1: the
+-- JSON 'all_proved' key is 'headlineAllProved' AND this list empty, so it is
+-- true exactly when this function's first line starts with the check mark;
+-- the JSON 'call_pre_unchecked' key lists the same edges.
 safeHeadlineLines :: FilePath -> HeadlineCounts -> [(Name, Name)] -> [T.Text]
 safeHeadlineLines fp h unchecked
   | headlineAllProved h && null unchecked = [ "\x2705 " <> verdict ]

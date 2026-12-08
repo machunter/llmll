@@ -197,14 +197,17 @@ def test_nc2_strict_core_error_names_the_unchecked_callee(tmp_path):
 
 
 def test_nc3_no_unchecked_call_keeps_the_check_mark(tmp_path):
-    # unchanged: a1.llmll has no unchecked call, so the check mark stays, and
-    # the JSON all_proved key of g6 keeps its meaning (CALLPRE-HEADLINE-JSON-1)
+    # unchanged: a1.llmll has no unchecked call, so the check mark stays.
+    # CALLPRE-HEADLINE-JSON-1 (verify_json_version 1.4.0): the JSON all_proved
+    # key of g6 now agrees with its warning headline, and the edge is named.
     p = _verify(tmp_path, "verifier/a1.llmll")
     assert p.returncode == 0, _out(p)
     assert f"✅ a1.llmll {DASH} SAFE (liquid-fixpoint)" in p.stdout, _out(p)
     j = _verify(tmp_path, "verifier/g6.llmll", args=["--json"])
     assert j.returncode == 0, _out(j)
-    assert json.loads(j.stdout)["all_proved"] is True, j.stdout
+    d = json.loads(j.stdout)
+    assert d["all_proved"] is False, j.stdout
+    assert d["call_pre_unchecked"] == [{"caller": "nopost-bad", "callee": "dist"}], j.stdout
 
 
 # --- CORE-GATE-LAMBDA-SKIP-1 -------------------------------------------------

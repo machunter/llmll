@@ -63,8 +63,11 @@ data VerifyEnvelope = VerifyEnvelope
 -- CALL-RESULT-MARK-1 (1.3.0): a @diagnostics@ item may carry the kind
 -- @lh-may-fail@, and a failing constraint of a refuted function may be a
 -- warning (byte-io-proposal Rev 2b item 8); no key is added.
+-- CALLPRE-HEADLINE-JSON-1 (1.4.0): the SAFE verdict key
+-- 'call_pre_unchecked' (caller/callee edges whose callee pre nothing
+-- checked); 'all_proved' is false when it is non-empty.
 verifyJsonVersion :: Text
-verifyJsonVersion = "1.3.0"
+verifyJsonVersion = "1.4.0"
 
 -- | The fixed key of each nested report, in emit order (design §3.3).
 nestedReportKeys :: [Text]
