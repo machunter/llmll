@@ -1557,6 +1557,12 @@ doVerify json gm fp mFqOut lsOpts trustReportArg weaknessCheckArg obligations sp
       -- (sound modulo the Int64 overflow gap at LLMLL.md §5.3.5). The two
       -- categories are mutually exclusive — overflow-taint is gated on
       -- body-faithful success — so a function appears in at most one list.
+      -- AOC-B1 (LAMBDA-CALLPRE-STRICT-1, MAIN-CALLPRE-1,
+      -- XMOD-STRICT-CALLPRE-1): (c) any reached call whose callee pre nothing
+      -- checked ('allUncheckedCallPres': lambda and value uses, calls from a
+      -- function with no body VC, def-main, reached imports) fails with cause
+      -- 'call_pre_unchecked'. A caller already in this run's fallbacks is
+      -- reported once, by the fallback entry.
       when strictCore $ do
         let fallbacks = erBodyFallback emitR0
             causes    = erBodyFallbackCauses emitR0  -- FALLBACK-REASON-CONST-1
@@ -1599,6 +1605,16 @@ doVerify json gm fp mFqOut lsOpts trustReportArg weaknessCheckArg obligations sp
                       <> renderVia importDeps)
                    | not (null importDeps)
                    ]
+                ++ [ ("call_pre_unchecked", gateCallers
+                    , T.pack (show (length uncheckedGate))
+                      <> " call(s) are not checked against the callee's pre: "
+                      <> T.intercalate ", " [ f <> " -> " <> c | (f, c) <- uncheckedGate ])
+                   | not (null uncheckedGate)
+                   ]
+            uncheckedGate = [ e | e@(f, _) <- uncheckedS, f `notElem` fallbacks ]
+            -- distinct callers, first-occurrence order
+            gateCallers = reverse $ foldl (\acc (f, _) -> if f `elem` acc then acc else f : acc)
+                                          [] uncheckedGate
         unless (null errs) $ do
           -- TRUST-REPORT-GATE-1: the refusal nests under 'strict_errors'; the
           -- other keys stay verdict keys. 'solver_verdict' is 'not-run'.

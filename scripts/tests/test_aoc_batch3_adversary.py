@@ -95,7 +95,7 @@ def test_f1_strict_core_fails_letrec_program(tmp_path):
 
 
 # F2: an imported no-post callee whose body breaks a callee pre; the entry passes strict.
-@pytest.mark.xfail(strict=True, reason="F2: imported no-post fallback callee not checked by the entry's strict gate")
+# XMOD-STRICT-CALLPRE-1 (AoC B1 step 3) fixed this: cause call_pre_unchecked.
 def test_f2_strict_core_fails_on_imported_fallback_callee(tmp_path):
     _w(tmp_path, "lib.llmll",
        "(def need [n: int] -> int (pre (>= n 0)) (post (>= result 0)) n)\n"
@@ -108,7 +108,7 @@ def test_f2_strict_core_fails_on_imported_fallback_callee(tmp_path):
 
 
 # F3: def-main :init calls a pre-carrying function with a violating argument.
-@pytest.mark.xfail(strict=True, reason="F3: def-main call-pres are neither gated nor counted in the headline")
+# MAIN-CALLPRE-1 (AoC B1 steps 2-3) fixed this: headline and strict gate.
 def test_f3_def_main_unchecked_call_pre(tmp_path):
     _w(tmp_path, "a2b.llmll",
        "(import wasi.io (capability stdout))\n"

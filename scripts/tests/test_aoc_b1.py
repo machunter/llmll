@@ -9,6 +9,11 @@ unchecked call-pre list gains self-edges (caller with no body VC, or a self
 reference as a value or in a lambda), `def-main -> f` edges, and the edges
 inside reached imported functions. Text output only: the headline and the
 `call-pre unchecked:` line. The strict gate and `--json` follow in steps 3-4.
+
+Step 3, LAMBDA-CALLPRE-STRICT-1 (and the gate halves of MAIN-CALLPRE-1 and
+XMOD-STRICT-CALLPRE-1): `--strict-verified-core` fails with cause
+`call_pre_unchecked` on every listed edge whose caller is not already a body
+fallback of this run.
 """
 import json
 import os
@@ -180,3 +185,59 @@ def test_b1_xmod_stale_sidecar(tmp_path):
     h = _headline(p)
     assert "\u2705" not in h, h
     assert "call-pre unchecked: lib.wrapi -> lib.need" in h, h
+
+
+STRICT_PREFIX = "ERROR: --strict-verified-core: "
+LAMBDA = ("(def-shell pos-le [x: int y: int] -> bool (pre (> x 0)) (post true) (<= x y))\n"
+          "(def-shell min2-by [le: (fn [int int] -> bool) a: int b: int] -> int "
+          "(post (or (= result a) (= result b))) (if (le a b) a b))\n"
+          "(def-shell user [a: int b: int] -> int (post (or (= result a) (= result b))) "
+          "(min2-by (fn [x: int y: int] (pos-le x y)) a b))\n")
+
+
+def test_b1_lambda_strict(tmp_path):
+    # LAMBDA-CALLPRE-STRICT-1: a body-faithful caller whose call into a
+    # pre-carrying function sits in a lambda. Nothing checks that pre.
+    _w(tmp_path, "lam.llmll", LAMBDA)
+    p = _run(tmp_path, "verify", "--strict-verified-core", "lam.llmll")
+    assert p.returncode == 1, p.stdout + p.stderr
+    assert (STRICT_PREFIX + "1 call(s) are not checked against the callee's pre: "
+            "user -> pos-le\n") in p.stdout, p.stdout
+    # Control: only direct calls in body-faithful functions; their body VCs
+    # check the pre, so the gate passes.
+    _w(tmp_path, "ctl.llmll", NEED +
+       "(def-shell k [n: int] -> int (pre (>= n 0)) (post (>= result 0)) (need (+ n 1)))\n")
+    c = _run(tmp_path, "verify", "--strict-verified-core", "ctl.llmll")
+    assert c.returncode == 0, c.stdout + c.stderr
+    assert STRICT_PREFIX not in c.stdout, c.stdout
+    # A fallback caller is reported once, by the fallback entry (F1 shape).
+    _w(tmp_path, "l3.llmll", L3)
+    f = _run(tmp_path, "--grammar", "legacy", "verify", "--strict-verified-core", "l3.llmll")
+    assert f.returncode == 1, f.stdout + f.stderr
+    assert [l for l in f.stdout.splitlines() if l.startswith(STRICT_PREFIX)] == [
+        STRICT_PREFIX + "2 function(s) fell back from body-faithful verification: "
+        "need (body-outside-fragment), lr (no-post; call-pre unchecked: need)"], f.stdout
+
+
+def test_b1_strict_main_xmod(tmp_path):
+    # F3 shape: def-main :init calls need with a violating argument.
+    _w(tmp_path, "a2b.llmll", "(import wasi.io (capability stdout))\n" + NEED
+       + MAIN_TAIL.format(e="(need (- 0 5))", step=STEP_LAMBDA))
+    m = _run(tmp_path, "verify", "--strict-verified-core", "a2b.llmll")
+    assert m.returncode == 1, m.stdout + m.stderr
+    assert (STRICT_PREFIX + "1 call(s) are not checked against the callee's pre: "
+            "def-main -> need\n") in m.stdout, m.stdout
+    # F2 shape: the reached imported no-post wrapper calls need unchecked.
+    _w(tmp_path, "lib.llmll", NEED + "(def-shell wrapi [n: int] -> int (need (- 0 (+ 1 n))))\n")
+    _w(tmp_path, "x4i.llmll", X4I)
+    assert _run(tmp_path, "verify", "lib.llmll").returncode == 0
+    x = _run(tmp_path, "verify", "--strict-verified-core", "x4i.llmll")
+    assert x.returncode == 1, x.stdout + x.stderr
+    assert (STRICT_PREFIX + "1 call(s) are not checked against the callee's pre: "
+            "lib.wrapi -> lib.need\n") in x.stdout, x.stdout
+    j = _run(tmp_path, "--json", "verify", "--strict-verified-core", "x4i.llmll")
+    assert j.returncode == 1, j.stdout + j.stderr
+    d = json.loads(j.stdout)
+    assert d["strict_errors"] == [{
+        "cause": "call_pre_unchecked", "fns": ["lib.wrapi"],
+        "msg": "1 call(s) are not checked against the callee's pre: lib.wrapi -> lib.need"}], d

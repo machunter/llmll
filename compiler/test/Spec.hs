@@ -24992,6 +24992,24 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
                                , meBuiltinAxioms = Nothing, meGenericSites = DM.empty }
         PG.importBodyVCFns (DM.fromList [(["lib"], libEnv)]) `shouldBe` Set.empty
 
+      -- LAMBDA-CALLPRE-STRICT-1 (step 3): the strict gate's call_pre_unchecked
+      -- cause reads the list minus this run's fallback callers (a fallback is
+      -- already refused, and reported once). This pins the partition it rests
+      -- on: a no-post caller is a fallback, a lambda caller is body-faithful.
+      it "B1-U7 the strict gate's call_pre_unchecked input keeps the lambda caller, drops the fallback caller" $ do
+        let src = unlines
+              [ "(def need [n: int] -> int (pre (>= n 0)) (post (>= result 0)) n)"
+              , "(def-shell k [] -> int (need (- 0 7)))"
+              , "(def-shell pos-le [x: int y: int] -> bool (pre (> x 0)) (post true) (<= x y))"
+              , minBy
+              , "(def-shell user [a: int b: int] -> int (post (or (= result a) (= result b))) (min2-by (fn [x: int y: int] (pos-le x y)) a b))" ]
+        er <- emitSrc src
+        erBodyFallback er `shouldSatisfy` elem "k"
+        erBodyFaithfulFns er `shouldSatisfy` elem "user"
+        let edges = uncheckedCallPres Map.empty (parsedOk src) (erBodyFaithfulFns er)
+        edges `shouldSatisfy` elem ("k", "need")
+        [ e | e@(f, _) <- edges, f `notElem` erBodyFallback er ] `shouldBe` [("user", "pos-le")]
+
     it "FP-W10 a def calling a function-typed parameter is still refused (R6), naming a parameter" $
       [ diagMessage d | d <- reportDiagnostics (typeCheck GrammarCoreInversion emptyEnv (parsedOk
           "(def min2-by [le: (fn [int int] -> bool) a: int b: int] -> int (post (or (= result a) (= result b))) (if (le a b) a b))"))
