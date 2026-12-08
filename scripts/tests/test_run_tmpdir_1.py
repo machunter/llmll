@@ -60,8 +60,11 @@ PROG_B = FIXTURES / "b" / "collide.llmll"
 
 # Both fixtures are named collide.llmll. The pre-fix key was the basename, so
 # the old directory is exactly this path and the new ones carry a hash suffix.
-OLD_DIR = "/tmp/llmll-run-collide"
-DIR_GLOB = "/tmp/llmll-run-collide*"
+# TMPDIR-HONOUR-1: the compiler builds under $TMPDIR (else /tmp), so read the
+# directories from the same root. The child processes inherit this env.
+TMP_ROOT = os.path.abspath(os.environ.get("TMPDIR") or "/tmp")
+OLD_DIR = os.path.join(TMP_ROOT, "llmll-run-collide")
+DIR_GLOB = os.path.join(TMP_ROOT, "llmll-run-collide*")
 
 pytestmark = pytest.mark.skipif(
     not os.environ.get("LLMLL_BIN"),

@@ -26,6 +26,8 @@ module LLMLL.DiagnosticFQ
     -- * Where the constraint file and the run build directory go
   , fqPathFor
   , runDirFor
+  , llmllTempRoot
+  , resolveTempRoot
   , pathTag
   , fqResultToReport
     -- * CLAUSE-WELLDEF-1: definedness obligations in the report
@@ -56,7 +58,7 @@ import qualified Data.Text.Encoding as TE
 import qualified Data.ByteString.Lazy as BL
 import Data.Foldable (toList)
 import System.Exit (ExitCode(..))
-import System.FilePath (takeBaseName)
+import System.FilePath (takeBaseName, isRelative, (</>))
 import Numeric (showHex)
 import qualified Crypto.Hash.SHA256 as SHA
 import qualified Data.ByteString as BS
@@ -64,7 +66,8 @@ import qualified Data.ByteString as BS
 import LLMLL.FixpointIR (FQConstraintId)
 import LLMLL.SolverGuard (ResourceStop(..), SolverLimits(..), renderStopKind, runSolverGuarded, solverFormText)
 import Control.Exception (IOException, SomeException, bracket, try)
-import System.Directory (getTemporaryDirectory, removeFile)
+import System.Directory (getTemporaryDirectory, makeAbsolute, removeFile)
+import System.Environment (lookupEnv)
 import System.IO (hClose, openBinaryTempFile)
 import LLMLL.Diagnostic
   ( Diagnostic(..), DiagnosticReport(..), Severity(..)
@@ -378,12 +381,17 @@ parseFQResultJSON txt =
 -- constraint text there for a human, and the solver never reads it: it reads
 -- a private temp file ('solveFQText'). A symlink, a FIFO or a concurrent
 -- writer at this path therefore cannot change a verdict.
-fqPathFor :: Maybe FilePath   -- ^ an explicit @--fq-out@, which is honoured as given
+--
+-- TMPDIR-HONOUR-1: the folder is 'llmllTempRoot' (@$TMPDIR@, else @/tmp@),
+-- passed in as the first argument. It was the literal @/tmp@, so a caller that
+-- moved its temporary folder off a full system volume still filled it.
+fqPathFor :: FilePath         -- ^ the temporary root, from 'llmllTempRoot'
+          -> Maybe FilePath   -- ^ an explicit @--fq-out@, which is honoured as given
           -> FilePath         -- ^ the ABSOLUTE path of the source file
           -> FilePath
-fqPathFor (Just out) _   = out
-fqPathFor Nothing    src =
-  "/tmp/llmll-" <> takeBaseName src <> "-" <> T.unpack (pathTag src) <> ".fq"
+fqPathFor _    (Just out) _   = out
+fqPathFor root Nothing    src =
+  root </> ("llmll-" <> takeBaseName src <> "-" <> T.unpack (pathTag src) <> ".fq")
 
 -- | RUN-TMPDIR-1: where @llmll run@ builds a source file's generated package.
 --
@@ -406,13 +414,32 @@ fqPathFor Nothing    src =
 -- between runs of the same file. That cache is what makes a warm @llmll run@
 -- cost about 6 s instead of a cold build, and it is the reason this is a hash
 -- rather than a fresh temporary directory.
-runDirFor :: FilePath   -- ^ the ABSOLUTE path of the source file
+--
+-- TMPDIR-HONOUR-1: the folder is 'llmllTempRoot', as for 'fqPathFor'. Each
+-- directory holds a full Stack build (about 105 MB) and nothing removes it.
+runDirFor :: FilePath   -- ^ the temporary root, from 'llmllTempRoot'
+          -> FilePath   -- ^ the ABSOLUTE path of the source file
           -> FilePath
-runDirFor src =
-  "/tmp/llmll-run-" <> takeBaseName src <> "-" <> T.unpack (pathTag src)
+runDirFor root src =
+  root </> ("llmll-run-" <> takeBaseName src <> "-" <> T.unpack (pathTag src))
+
+-- | TMPDIR-HONOUR-1: the folder that 'fqPathFor' and 'runDirFor' name a path
+-- in. @$TMPDIR@ when it is set and not empty, otherwise @/tmp@. This is
+-- 'getTemporaryDirectory' with one difference: an empty @TMPDIR@ falls back to
+-- @/tmp@ instead of naming a path relative to the working directory.
+resolveTempRoot :: Maybe String -> FilePath
+resolveTempRoot (Just d) | not (null d) = d
+resolveTempRoot _                       = "/tmp"
+
+-- | 'resolveTempRoot' over the environment, made absolute when @TMPDIR@ is a
+-- relative path, so the name does not depend on the working directory.
+llmllTempRoot :: IO FilePath
+llmllTempRoot = do
+  root <- resolveTempRoot <$> lookupEnv "TMPDIR"
+  if isRelative root then makeAbsolute root else pure root
 
 -- | Twelve hex characters of the SHA256 of a path. Used by 'fqPathFor' and
--- 'runDirFor', which key a \/tmp name on a source file's identity.
+-- 'runDirFor', which key a temporary name on a source file's identity.
 pathTag :: FilePath -> Text
 pathTag p =
   T.take 12 . T.pack . concatMap byteHex . BS.unpack

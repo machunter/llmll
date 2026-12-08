@@ -67,7 +67,7 @@ import LLMLL.Diagnostic
   , mkReuseWarning, decodeSourceUtf8, importNeedsFile)
 -- D4: liquid-fixpoint verification backend
 import LLMLL.FixpointEmit (emitFixpoint, emitFixpointWith, emitFixpointWithCache, EmitResult(..), FallbackCause(..), renderFallbackCause, EmitOptions(..), defaultEmitOptions, buildAliasMap, augmentContractPost, AliasMap, BuiltinAxiom(..), exactPostsOf)
-import LLMLL.DiagnosticFQ (solveFQText, resourceStopText, resourceStopValue, fqPathFor, runDirFor, fqResultToReportWD, FQVerifyResult(..), ConstraintOrigin(..), nonSafeHeadline)
+import LLMLL.DiagnosticFQ (solveFQText, resourceStopText, resourceStopValue, fqPathFor, runDirFor, llmllTempRoot, fqResultToReportWD, FQVerifyResult(..), ConstraintOrigin(..), nonSafeHeadline)
 import LLMLL.SolverGuard (SolverLimits(..), defaultSolverLimits, setSolverLimits, getSolverLimits, renderLimits, parseLimits, installSolverSignalHandlers)
 -- ABSTRACTION-VERDICT-1: every solver consumer that turns UNSAFE into a claim
 import LLMLL.AbstractionVerdict (AbstractionOutcome(..), aoFallbackFns, aoReportCtx, aoCitedResult, postUnassumedConstruct, tabulateGenConstruct)
@@ -961,7 +961,9 @@ doRun json gm fp extraArgs = do
   -- The package name stays keyed on the basename: it is the generated
   -- package's identity, not the directory's, and `sanitizePkgName modNameT`
   -- below derives the executable's component name from it.
-  tmpDir <- runDirFor <$> makeAbsolute fp
+  -- TMPDIR-HONOUR-1: under $TMPDIR when it is set, not the literal /tmp.
+  tmpRoot <- llmllTempRoot
+  tmpDir <- runDirFor tmpRoot <$> makeAbsolute fp
   let modName = T.unpack . T.pack $ takeBaseName fp
   -- Build into tmp dir (reuses doBuild logic via shared helpers)
   -- XMOD-RUN-LOAD-1: load the import closure and generate the same Lib.hs as
@@ -1506,7 +1508,8 @@ doVerify json gm fp mFqOut lsOpts trustReportArg weaknessCheckArg obligations sp
       -- FQ-OUT-SPECIAL-1: the path is an output copy only. It is written by
       -- 'solveFQText' below (or, with no solver, on the solver-absent path),
       -- and the solver never reads it.
-      fqPath <- fqPathFor mFqOut <$> makeAbsolute fp
+      tmpRoot <- llmllTempRoot
+      fqPath <- fqPathFor tmpRoot mFqOut <$> makeAbsolute fp
       unless json $ do
         unless (null skipped) $
           TIO.putStrLn $ "   skipped (non-linear): " <> T.intercalate ", " skipped
