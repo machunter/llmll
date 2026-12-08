@@ -29,6 +29,9 @@ module LLMLL.CallGraph
   , resolveIn
   , extractRefs
   , unprovedEdges
+  , unprovedEdgesIn
+  , defMainRefs
+  , defsOf
   , undischargedCycleMembers
   , callerClosure
   ) where
@@ -119,11 +122,18 @@ defsOf = mapMaybe go
 -- unproved through that occurrence; a tabulate inside a lambda body stays
 -- unproved through 'lambdaCalls', whose 'extractCallsScoped' yields it.
 unprovedEdges :: ModuleCache -> [Statement] -> Map Name [Name]
-unprovedEdges cache entryStmts =
-  let resolve = resolveWith cache "" entryStmts
+unprovedEdges cache = unprovedEdgesIn cache ""
+
+-- | AOC-B1 (XMOD-STRICT-CALLPRE-1): 'unprovedEdges' for the module whose
+-- statements are given and whose functions carry the name prefix @prefix@
+-- (@""@ for the entry, @"a.b."@ for cached module @a.b@). Keys and targets are
+-- qualified as 'qualifiedCallGraph' qualifies them.
+unprovedEdgesIn :: ModuleCache -> Text -> [Statement] -> Map Name [Name]
+unprovedEdgesIn cache prefix stmts =
+  let resolve = resolveWith cache prefix stmts
   in Map.fromList
-       [ (f, nub (concatMap resolve (refsWith True ps body ++ lambdaCalls (Set.fromList ps) body)))
-       | (f, ps, body) <- defsOf entryStmts ]
+       [ (prefix <> f, nub (concatMap resolve (refsWith True ps body ++ lambdaCalls (Set.fromList ps) body)))
+       | (f, ps, body) <- defsOf stmts ]
   where
     -- call heads inside a lambda body, scope-aware
     lambdaCalls bound e = case e of
@@ -147,6 +157,23 @@ unprovedEdges cache entryStmts =
 
 prefixOf :: ModulePath -> Text
 prefixOf p = T.intercalate "." p <> "."
+
+-- | AOC-B1 (MAIN-CALLPRE-1): the functions the entry's @def-main@ calls or
+-- names as a value in @:init@, @:step@, @:done?@, @:on-done@ and @:status@,
+-- resolved as an entry-module edge is. Nothing checks a callee pre at these
+-- sites: the harness applies them to run-time state. Kept out of
+-- 'qualifiedCallGraph' and 'defsOf' so the termination closure does not see
+-- @def-main@. Order: statement order, then slot order; may repeat a name.
+defMainRefs :: ModuleCache -> [Statement] -> [Name]
+defMainRefs cache stmts =
+  concatMap resolve
+    [ n
+    | SDefMain { defMainInit = i, defMainStep = st, defMainDone = d
+               , defMainOnDone = od, defMainStatus = ss } <- stmts
+    , e <- maybe [] pure i ++ [st] ++ maybe [] pure d ++ maybe [] pure od ++ maybe [] pure ss
+    , n <- extractCallsScoped [] e ++ extractRefs [] e ]
+  where
+    resolve = resolveWith cache "" stmts
 
 -- | PARTIAL-FNS-GRAPH-1: the names a body uses as VALUES (an 'EVar' that no
 -- parameter, @let@, lambda, @match@ or @do@ binder in scope shadows). The

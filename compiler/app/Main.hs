@@ -90,7 +90,7 @@ import LLMLL.Replay (parseEventLog, EventLogEntry(..), runReplay, ReplayResult(.
 import LLMLL.LeanTranslate (translateObligation, TranslateResult(..))
 import LLMLL.MCPClient (MCPResult(..), callLeanstral, proveWithLeanstral, sanitizeProof, defaultMCPConfig, MCPConfig(..))
 import LLMLL.ProofCache (loadProofCache, saveProofCache, lookupProof, insertProof, ProofEntry(..), computeObligationHash, upgradeLeanstralPosts, liveObligationHashes)
-import LLMLL.ProgramGraph (qualifiedCallGraph, undischargedCycleMembers, cachedDischargedFns, withImportDischarge, importUnprovedFns, importProvedFns, callerClosure)
+import LLMLL.ProgramGraph (qualifiedCallGraph, undischargedCycleMembers, cachedDischargedFns, withImportDischarge, importUnprovedFns, importProvedFns, importUncheckedCallPres, callerClosure)
 import LLMLL.TrustReport (markExactPosts, downgradeStaleVerifiedSidecarIn, carryForwardTested, markBodyFallback, markBuiltinAxioms, markInheritedAxioms, markGroundFacts, buildTrustReport, buildTrustReportWithCDP, formatTrustReport, formatTrustReportJson, formatTrustReportWith, formatTrustReportJsonWith, TrustReport(..), TrustEntry(..), CallerObligation(..), markRefuted, markMeasureNotDecreasing, markIllDefined, markDescentDischarged, markTerminationAssumed, sidecarDischargedSet, uncheckedCallPres, refutedClosure, downgradeContradictedTiers, callerObligationJson, injectOpenedAliases, entryHeadlineLevel)
 import LLMLL.ProofArtifact
 import qualified Crypto.Hash.SHA256 as PASHA
@@ -1530,7 +1530,7 @@ doVerify json gm fp mFqOut lsOpts trustReportArg weaknessCheckArg obligations sp
           TIO.putStrLn $ "   call-pre obligations: " <> T.intercalate ", " (erCallPreFns emitR0)
         -- SHELL-CALL-PRE-1 Part 1: calls from a body with no body VC into a
         -- callee that declares a pre. No call-site obligation exists for them.
-        let unchecked = uncheckedCallPres _cache stmts (erBodyFaithfulFns emitR0)
+        let unchecked = allUncheckedCallPres _cache stmts (erBodyFaithfulFns emitR0)
         unless (null unchecked) $
           TIO.putStrLn $ "   call-pre unchecked: "
             <> T.intercalate ", " [ f <> " -> " <> c | (f, c) <- unchecked ]
@@ -1568,11 +1568,15 @@ doVerify json gm fp mFqOut lsOpts trustReportArg weaknessCheckArg obligations sp
             -- only, so before this an imported fallback passed the gate.
             importDeps = importAssumedOf _cache stmts (erBodyFaithfulFns emitR0)
             -- NOPOST-CALLPRE-HEADLINE-1: a no-post fallback names the callees
-            -- whose pre it calls unchecked.
-            uncheckedS = uncheckedCallPres _cache stmts (erBodyFaithfulFns emitR0)
+            -- whose pre it calls unchecked. AOC-B1: the suffix reads entry
+            -- callers only (an import or def-main edge never matches a
+            -- fallback name) and leaves out the caller's own self-edge, so the
+            -- message is the one it was before the list gained self-edges; the
+            -- headline and the call-pre unchecked line name the self-edge.
+            uncheckedS = allUncheckedCallPres _cache stmts (erBodyFaithfulFns emitR0)
             renderCause n c
               | c == FallbackNoPost
-              , cs@(_:_) <- [ callee | (f, callee) <- uncheckedS, f == n ]
+              , cs@(_:_) <- [ callee | (f, callee) <- uncheckedS, f == n, callee /= n ]
               = renderFallbackCause c <> "; call-pre unchecked: " <> T.intercalate ", " cs
               | otherwise = renderFallbackCause c
             errs :: [(T.Text, [T.Text], T.Text)]
@@ -1858,7 +1862,7 @@ doVerify json gm fp mFqOut lsOpts trustReportArg weaknessCheckArg obligations sp
               -- NOPOST-CALLPRE-HEADLINE-1: the calls whose callee pre nothing
               -- checked. Post-solver 'emitR', so a function the abstraction
               -- rule moved out of body-faithful counts as unchecked.
-              uncheckedH = uncheckedCallPres _cache stmts (erBodyFaithfulFns emitR)
+              uncheckedH = allUncheckedCallPres _cache stmts (erBodyFaithfulFns emitR)
           -- TRUST-REPORT-GATE-1 (design §3.3): the verdict is known, so record it
           -- now. Every exit below prints it in the one envelope. The keys are the
           -- pre-v0.30.0 verdict object's, in the same order: the report's, then
@@ -3447,6 +3451,15 @@ headlineCounts aliases retTypes stmts faithful termCl importCl =
       | Set.member n seen = dedupe seen ns
       | otherwise         = n : dedupe (Set.insert n seen) ns
 
+-- | AOC-B1: the one list of calls whose callee pre nothing checked: the
+-- entry's edges, self-edges and @def-main@ edges ('uncheckedCallPres'), then
+-- the edges inside reached imported functions ('importUncheckedCallPres').
+-- The text @call-pre unchecked:@ line, the strict gate's no-post suffix and
+-- the SAFE headline all read it.
+allUncheckedCallPres :: ModuleCache -> [Statement] -> [Name] -> [(Name, Name)]
+allUncheckedCallPres cache stmts faithful =
+  uncheckedCallPres cache stmts faithful ++ importUncheckedCallPres cache stmts
+
 -- | True only when there is something proved and nothing assumed. A program
 -- with no contracted function is NOT all-proved: vacuous truth here is the
 -- defect this row removes.
@@ -3458,7 +3471,7 @@ headlineAllProved h = not (null (hcContracted h)) && null (hcAssumed h)
 -- to the pre-VERIFY-HEADLINE-1 line, and every line keeps the literal
 -- 'SAFE (liquid-fixpoint)' that consumers key on.
 --
--- NOPOST-CALLPRE-HEADLINE-1: 'unchecked' is the 'uncheckedCallPres' list. A
+-- NOPOST-CALLPRE-HEADLINE-1: 'unchecked' is the 'allUncheckedCallPres' list. A
 -- call whose callee pre nothing checked is not a proof, so the check mark
 -- needs it empty; the warning names each call. The JSON 'all_proved' key
 -- ('headlineAllProved') is unchanged (CALLPRE-HEADLINE-JSON-1).

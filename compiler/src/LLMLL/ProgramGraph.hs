@@ -15,9 +15,12 @@ module LLMLL.ProgramGraph
   , withImportDischarge
   , importUnprovedFns
   , importProvedFns
+  , importBodyVCFns
+  , importUncheckedCallPres
   , callerClosure
   ) where
 
+import Data.List (nub)
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
 import Data.Set (Set)
@@ -26,8 +29,9 @@ import Data.Text (Text)
 import qualified Data.Text as T
 
 import LLMLL.Syntax
-import LLMLL.CallGraph (qualifiedCallGraph, undischargedCycleMembers, callerClosure)
-import LLMLL.TrustReport (downgradeStaleVerifiedSidecarIn, positiveTier)
+import LLMLL.CallGraph (qualifiedCallGraph, undischargedCycleMembers, callerClosure,
+                        unprovedEdgesIn, defMainRefs, defsOf)
+import LLMLL.TrustReport (downgradeStaleVerifiedSidecarIn, positiveTier, collectDeclaredRequires)
 import LLMLL.EvidenceKey (moduleKeyEnv)
 
 prefixOf :: ModulePath -> Text
@@ -82,6 +86,61 @@ importProvedFns cache = Set.unions
       , Just er <- [csPost cs]
       , positiveTier (erDisplayLevel er) ]
   | (p, m) <- Map.toList cache ]
+
+-- | AOC-B1 (XMOD-STRICT-CALLPRE-1): functions of the cached modules that have
+-- a body VC, qualified: the staleness-gated sidecar record has a post, is
+-- body-faithful and sits at a positive tier. A body VC checks the pre of every
+-- direct call it translates, so only such a function's lambda and value edges
+-- stay unchecked ('importUncheckedCallPres').
+--
+-- B3 compatibility (NOPOST-BODY-VC-1). This is one of the two predicates B1
+-- reads "has a body VC" through; the other is the entry's 'erBodyFaithfulFns'.
+-- The sidecar has no entry for a no-post function today, so an imported no-post
+-- function is treated as having no body VC and every one of its pre-carrying
+-- edges is listed. That fails closed. When B3 gives a no-post function a body
+-- VC it must record a body-VC flag for it in the sidecar, and this predicate
+-- must read that flag; nothing else in B1 changes.
+importBodyVCFns :: ModuleCache -> Set Name
+importBodyVCFns cache = Set.unions
+  [ Set.fromList
+      [ prefixOf p <> f
+      | (f, cs) <- Map.toList (validated cache m)
+      , Just er <- [csPost cs]
+      , erBodyFaithful er
+      , positiveTier (erDisplayLevel er) ]
+  | (p, m) <- Map.toList cache ]
+
+-- | AOC-B1 (XMOD-STRICT-CALLPRE-1): the unchecked call-pre edges inside the
+-- imported functions the entry reaches, qualified (@lib.wrapi -> lib.need@).
+-- A function in 'importBodyVCFns' contributes its lambda and value edges
+-- ('unprovedEdgesIn'); any other contributes every edge of the call graph,
+-- self-edges included. An edge is kept when its callee declares a pre and its
+-- caller is reachable over 'qualifiedCallGraph' from an entry function or from
+-- a @def-main@ reference ('defMainRefs'). Order: module path, then statement
+-- order, then graph order.
+importUncheckedCallPres :: ModuleCache -> [Statement] -> [(Name, Name)]
+importUncheckedCallPres cache entryStmts =
+  [ (qf, c)
+  | (p, m) <- Map.toList cache
+  , let pre      = prefixOf p
+        stmts    = meStatements m
+        unproved = unprovedEdgesIn cache pre stmts
+  , qf <- nub [ pre <> f | (f, _, _) <- defsOf stmts ]
+  , Set.member qf reached
+  , c <- if Set.member qf bodyVC
+           then Map.findWithDefault [] qf unproved
+           else Map.findWithDefault [] qf graph
+  , Map.member c reqs ]
+  where
+    graph  = qualifiedCallGraph cache entryStmts
+    reqs   = collectDeclaredRequires cache entryStmts
+    bodyVC = importBodyVCFns cache
+    roots  = [ f | (f, _, _) <- defsOf entryStmts ] ++ defMainRefs cache entryStmts
+    reached = go Set.empty roots
+    go seen [] = seen
+    go seen (n : ns)
+      | Set.member n seen = go seen ns
+      | otherwise = go (Set.insert n seen) (Map.findWithDefault [] n graph ++ ns)
 
 -- HASH-PRE-ASYM: checked against the module's own 'KeyEnv' (its transitive
 -- imports, its recorded return types), the view its records were written with.

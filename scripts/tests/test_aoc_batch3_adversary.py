@@ -119,7 +119,7 @@ def test_f3_def_main_unchecked_call_pre(tmp_path):
 
 
 # F4: a no-post function's self-call breaks its own pre; default headline is the check mark.
-@pytest.mark.xfail(strict=True, reason="F4: uncheckedCallPres drops self-calls, so the headline is a check mark")
+# SELFCALL-HEADLINE-1 (AoC B1 step 2) fixed this: the self-edge is listed.
 def test_f4_self_call_pre_is_not_a_check_mark(tmp_path):
     _w(tmp_path, "a1.llmll",
        "(def need [n: int] -> int (pre (>= n 0)) (post (>= result 0)) n)\n"

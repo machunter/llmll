@@ -24941,6 +24941,57 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
       uncheckedCallPres Map.empty ss ["pos-le", "min2-by", "via-lambda", "via-value"]
         `shouldBe` [("via-lambda", "pos-le"), ("via-value", "pos-le")]
 
+    describe "AOC-B1 uncheckedCallPres (self, def-main, imports)" $ do
+      it "B1-U1 a self-call from a caller with no body VC is listed (SELFCALL-HEADLINE-1)" $ do
+        let ss = parsedOk $ unlines
+              [ "(def need [n: int] -> int (pre (>= n 0)) (post (>= result 0)) n)"
+              , "(def-shell rec [s: string] -> int (pre (> (string-length s) 0)) (if (= (string-length s) 1) 1 (rec \"\")))" ]
+        uncheckedCallPres Map.empty ss ["need"] `shouldBe` [("rec", "rec")]
+
+      it "B1-U2 a body-faithful caller's direct self-call is not listed (its body VC checks it)" $ do
+        let ss = parsedOk
+              "(def-shell down [n: int] -> int (pre (>= n 0)) (post (>= result 0)) (decreases n) (if (= n 0) 0 (down (- n 1))))"
+        uncheckedCallPres Map.empty ss ["down"] `shouldBe` []
+
+      it "B1-U3 a body-faithful caller passing itself as a value is listed" $ do
+        let ss = parsedOk $ unlines
+              [ "(def-shell min2-by [le: (fn [int int] -> bool) a: int b: int] -> int (post (or (= result a) (= result b))) (if (le a b) a b))"
+              , "(def-shell walk [x: int y: int] -> bool (pre (> x 0)) (post true) (= 0 (min2-by walk x y)))" ]
+        uncheckedCallPres Map.empty ss ["min2-by", "walk"] `shouldBe` [("walk", "walk")]
+
+      it "B1-U4 def-main calls and named slots into pre-carrying functions are listed (MAIN-CALLPRE-1)" $ do
+        let ss = parsedOk $ unlines
+              [ "(import wasi.io (capability stdout))"
+              , "(def need [n: int] -> int (pre (>= n 0)) (post (>= result 0)) n)"
+              , "(def-shell st [s: int r: Response] -> (int, Command) (pre (>= s 0)) (pair (+ s 1) (wasi.io.stdout \"|\")))"
+              , "(def-shell fin [s: int] -> bool (post true) (>= s 1))"
+              , "(def-main :mode cli :init (pair (need (- 0 5)) (wasi.io.stdout \"x\")) :step st :done? fin)" ]
+        FSCG.defMainRefs Map.empty ss `shouldBe` ["need", "st", "fin"]
+        uncheckedCallPres Map.empty ss ["need", "fin"]
+          `shouldBe` [("def-main", "need"), ("def-main", "st")]
+
+      it "B1-U5 importUncheckedCallPres lists a reached import's edges, never an unreached one" $ do
+        let lib = parsedOk $ unlines
+              [ "(def need [n: int] -> int (pre (>= n 0)) (post (>= result 0)) n)"
+              , "(def-shell wrapi [n: int] -> int (need (- 0 (+ 1 n))))"
+              , "(def-shell other [n: int] -> int (need (- 0 n)))" ]
+            libEnv = ModuleEnv { meExports = DM.empty, meStatements = lib, meInterfaces = DM.empty
+                               , meAliasMap = DM.empty, mePath = ["lib"], meContractStatus = DM.empty
+                               , meContracts = DM.empty, meRetTypes = DM.empty
+                               , meBuiltinAxioms = Nothing, meGenericSites = DM.empty }
+            cache = DM.fromList [(["lib"], libEnv)]
+            entry = parsedOk "(import lib)\n(def-shell top [n: int] -> int (post true) (+ n (lib.wrapi 3)))"
+        PG.importUncheckedCallPres cache entry `shouldBe` [("lib.wrapi", "lib.need")]
+        PG.importUncheckedCallPres DM.empty entry `shouldBe` []
+
+      it "B1-U6 an import with no sidecar has no body VC (fails closed until B3)" $ do
+        let lib = parsedOk "(def need [n: int] -> int (pre (>= n 0)) (post (>= result 0)) n)"
+            libEnv = ModuleEnv { meExports = DM.empty, meStatements = lib, meInterfaces = DM.empty
+                               , meAliasMap = DM.empty, mePath = ["lib"], meContractStatus = DM.empty
+                               , meContracts = DM.empty, meRetTypes = DM.empty
+                               , meBuiltinAxioms = Nothing, meGenericSites = DM.empty }
+        PG.importBodyVCFns (DM.fromList [(["lib"], libEnv)]) `shouldBe` Set.empty
+
     it "FP-W10 a def calling a function-typed parameter is still refused (R6), naming a parameter" $
       [ diagMessage d | d <- reportDiagnostics (typeCheck GrammarCoreInversion emptyEnv (parsedOk
           "(def min2-by [le: (fn [int int] -> bool) a: int b: int] -> int (post (or (= result a) (= result b))) (if (le a b) a b))"))
