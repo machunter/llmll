@@ -188,3 +188,34 @@ def test_control_names_parse(tmp_path: Path, control: str) -> None:
     p = _llmll(tmp_path, "--json", "check", "m.llmll")
     assert p.returncode == 0, p.stdout[-2000:]
     assert _kind(p) != "invalid-name", p.stdout[-2000:]
+
+
+# The S-expression parser attaches a hint to an invalid-name refusal; the
+# reserved-name refusal gets its own, and the dot refusal keeps the dot hint.
+# (The JSON-AST parser attaches no hint to invalid-name.)
+BV_HINT = "rename the binder; a name that starts with _bv followed by _, -, ? or . is reserved for the verifier"
+DOT_HINT = "rename the binder without a dot; refer to another module's function as module.name"
+
+
+def _suggestion(p: subprocess.CompletedProcess) -> str | None:
+    lines = [ln for ln in p.stdout.splitlines() if ln.strip()]
+    try:
+        return json.loads(lines[-1]).get("suggestion")
+    except (IndexError, json.JSONDecodeError):
+        return None
+
+
+def test_reserved_name_refusal_has_its_own_hint(tmp_path: Path) -> None:
+    (tmp_path / "c.llmll").write_text(C1["c1_col"], encoding="utf-8")
+    p = _llmll(tmp_path, "--json", "verify", "c.llmll")
+    assert p.returncode == 1, p.stdout[-2000:]
+    assert _kind(p) == "invalid-name", p.stdout[-2000:]
+    assert _suggestion(p) == BV_HINT, p.stdout[-2000:]
+
+
+def test_dot_refusal_keeps_the_dot_hint(tmp_path: Path) -> None:
+    (tmp_path / "d.llmll").write_text("(def f [a.b: int] -> int (pre (>= a.b 1)) 0)\n", encoding="utf-8")
+    p = _llmll(tmp_path, "--json", "verify", "d.llmll")
+    assert p.returncode == 1, p.stdout[-2000:]
+    assert _kind(p) == "invalid-name", p.stdout[-2000:]
+    assert _suggestion(p) == DOT_HINT, p.stdout[-2000:]

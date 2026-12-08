@@ -29221,6 +29221,16 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
       case parseStatements GrammarCoreInversion "test" "(def f [_bv_y_0: int] -> int (post (= _bv_y_0 1)) (let [(y 1)] 0))" of
         Left err -> show err `shouldSatisfy` isInfixOf "invalid-name: parameter name '_bv_y_0' spells an internal verifier name"
         Right _  -> expectationFailure "a parameter spelled _bv_y_0 parsed"
+    it "FNC-8d: the _bv_y_0 refusal carries the reserved-name hint, not the dot hint (BV-NAME-RESERVE-1)" $
+      case parseStatements GrammarCoreInversion "test" "(def f [_bv_y_0: int] -> int (post (= _bv_y_0 1)) (let [(y 1)] 0))" of
+        Left err -> diagSuggestion (megaparsecToDiagnostic "test" err)
+          `shouldBe` Just "rename the binder; a name that starts with _bv followed by _, -, ? or . is reserved for the verifier"
+        Right _  -> expectationFailure "a parameter spelled _bv_y_0 parsed"
+    it "FNC-8e: the a.b refusal keeps the dot hint (AST-NAME-DOT-1, BV-NAME-RESERVE-1)" $
+      case parseStatements GrammarCoreInversion "test" "(def f [a.b: int a_b: int] -> int (pre (>= a.b 1)) (post (>= a_b 1)) 0)" of
+        Left err -> diagSuggestion (megaparsecToDiagnostic "test" err)
+          `shouldBe` Just "rename the binder without a dot; refer to another module's function as module.name"
+        Right _  -> expectationFailure "a dotted parameter parsed"
 
   -- -----------------------------------------------------------------------
   -- AST-NAME-DOT-1 (decided 2026-12-01 with DIV-POST-WD-EVIDENCE-1 adversary

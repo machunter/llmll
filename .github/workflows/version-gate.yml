@@ -804,7 +804,8 @@ jobs:
       # introduced name whose .fq spelling starts with _bv_ (the verifier's
       # fresh binders), at every binder site of the AST-NAME-DOT-1 dot rule;
       # the spellings _bv-q-0 and _bv?q, a top-level _bv_f_0 and the four
-      # round-3 c1 witnesses end to end; _bvx, bv_q_0, x_bv_q and _b parse.
+      # round-3 c1 witnesses end to end; _bvx, bv_q_0, x_bv_q and _b parse;
+      # the _bv_ refusal and the dot refusal each carry their own hint.
       - name: Run BV-NAME-RESERVE-1 cells (pytest, needs the solver)
         run: |
           set -euo pipefail
@@ -814,8 +815,8 @@ jobs:
           if grep -q SKIPPED "$RUNNER_TEMP/bv-name-reserve-1.log"; then
             echo "a BV-NAME-RESERVE-1 cell skipped; LLMLL_BIN must be set here"; exit 1
           fi
-          grep -q ' 51 passed' "$RUNNER_TEMP/bv-name-reserve-1.log" \
-            || { echo "BV-NAME-RESERVE-1: expected 51 passed cells"; exit 1; }
+          grep -q ' 53 passed' "$RUNNER_TEMP/bv-name-reserve-1.log" \
+            || { echo "BV-NAME-RESERVE-1: expected 53 passed cells"; exit 1; }
 
       # SCRUT-UNLINKED-REFUTE-1: a match on a let-bound sum value links its tag
       # to the value (is$ testers; the let binder is sorted at its datatype).

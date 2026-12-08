@@ -1133,11 +1133,22 @@ megaparsecToDiagnostic fp bundle =
       isTypeParamsRefused = any (hasFailPrefix "type-params-not-supported:") (NE.toList (bundleErrors bundle))
       -- AST-NAME-DOT-1: a dot in a binder name (Syntax.dottedBinderMessage).
       isInvalidName = any (hasFailPrefix "invalid-name:") (NE.toList (bundleErrors bundle))
+      -- BV-NAME-RESERVE-1: the reserved-name refusal
+      -- (Syntax.reservedInternalBinderMessage) is an invalid-name error too,
+      -- but the dot hint does not fit it.
+      isReservedName = any hasReservedFail (NE.toList (bundleErrors bundle))
+      hasReservedFail (FancyError _ fs) =
+        any (\f -> case f of
+                     ErrorFail m -> "invalid-name:" `T.isPrefixOf` T.pack m
+                                    && "spells an internal verifier name" `T.isInfixOf` T.pack m
+                     _           -> False) (Set.toList fs)
+      hasReservedFail _ = False
       suggestion
         | isHttpRetired = Nothing
         | isFloatRange  = Just "write a float literal whose value is finite and, unless it is zero, at least about 4.9e-324 in magnitude"
         | isBytesRange  = Just "declare a bytes[n] length between 0 and 9223372036854775807"
         | isTypeParamsRefused = Just "declare the type parameters on a def-shell: (def-shell f :type-params [a] [x: a] -> a x)"
+        | isReservedName = Just "rename the binder; a name that starts with _bv followed by _, -, ? or . is reserved for the verifier"
         | isInvalidName = Just "rename the binder without a dot; refer to another module's function as module.name"
         | otherwise     = Just "use def, def-shell, type, import, or check at the top level"
       kind
