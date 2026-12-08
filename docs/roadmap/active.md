@@ -2132,6 +2132,20 @@
 
 **MEASURE:** Reproduce both on a released binary, and find how often a let-bound string argument occurs in the tracked tree and the netpbm and Y4M examples. Then decide whether to admit the let-bound case and correct the label.
 
+
+### STRING-TRIM-SPEC-1
+
+**STRING-TRIM-SPEC-1** (`string-trim` strips every Unicode space at run time, but `LLMLL.md` lists four characters) `[CT][SPEC]`
+
+**Group:** G7 (P3) — WASI and builtin surface · **Marker:** DECIDE · **Filed:** 2026-12-08
+
+#### Status
+
+**OPEN.** Filed 2026-12-08 from the professor review of the AoC batch designs ([`../design/aoc-designs-review.md`](../design/aoc-designs-review.md)). `LLMLL.md` §13 says `string-trim` strips "`Space`, `\t`, `\n`, `\r`". Both runtimes define `string_trim = reverse . dropWhile isSpace . reverse . dropWhile isSpace` (`compiler/src/LLMLL/RuntimePure.hs:173`, `compiler/src/LLMLL/CodegenHs.hs:991`), and Haskell's `isSpace` is also true of `\v`, `\f` and Unicode spaces such as U+00A0. The two runtimes agree with each other, so `llmll test` and the built program match; the spec is what differs. The B5 length lemma for `string-trim` (a bound, `<=`) holds under either reading.
+
+#### Next action
+
+**DECIDE:** Whether the spec widens to Haskell `isSpace` (what both runtimes do) or the runtimes narrow to the four listed characters. Widening the spec is the smaller change and moves no program.
 ### AOC-HELPERS-1
 
 **AOC-HELPERS-1** (`string-join`, `string-index`, `list-all` and `list-nth-or` do not exist) `[CT][SPEC]`
