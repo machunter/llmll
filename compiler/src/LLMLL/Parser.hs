@@ -19,7 +19,7 @@ module LLMLL.Parser
 import Data.Text (Text)
 import qualified Data.Text as T
 import Data.Void (Void)
-import Control.Monad (when)
+import Control.Monad (forM_, when)
 import Text.Megaparsec hiding (ParseError)
 import Text.Megaparsec.Char
 import qualified Text.Megaparsec.Char.Lexer as L
@@ -1221,14 +1221,21 @@ pIdent = lexeme' $ do
 -- The refusal is REGISTERED as a delayed parse error (the FLOAT-LIT-1
 -- mechanism), so an enclosing 'try' or 'many' cannot swallow it into an
 -- unrelated "expecting" message; parsing continues with the name as read.
+--
+-- BV-NAME-RESERVE-1: nor may it spell an internal verifier binder
+-- ('LLMLL.Syntax.isReservedInternalName'), refused the same way.
 pBinderIdent :: Text -> Parser Name
 pBinderIdent what = do
   o <- getOffset
   n <- pIdent
-  when ("." `T.isInfixOf` n) $ do
+  let refusal
+        | "." `T.isInfixOf` n       = Just (dottedBinderMessage what n)
+        | isReservedInternalName n  = Just (reservedInternalBinderMessage what n)
+        | otherwise                 = Nothing
+  forM_ refusal $ \msg -> do
     end <- getOffset
     setOffset o
-    registerFancyFailure (Set.singleton (ErrorFail (T.unpack (dottedBinderMessage what n))))
+    registerFancyFailure (Set.singleton (ErrorFail (T.unpack msg)))
     setOffset end
   pure n
 

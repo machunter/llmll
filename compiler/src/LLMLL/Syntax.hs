@@ -25,6 +25,8 @@ module LLMLL.Syntax
   , bindTypeParams
   , typeParamsNotSupportedMessage
   , dottedBinderMessage
+  , isReservedInternalName
+  , reservedInternalBinderMessage
   , unknownTypeVarMessage
   , bytesLengthInRange
   , bytesLengthRangeMessage
@@ -245,6 +247,25 @@ dottedBinderMessage what name =
   <> " separates a module path from a name; a dot is legal only in a module"
   <> " name and in a qualified reference. Rename it (for example '"
   <> T.replace "." "-" name <> "')"
+
+-- | BV-NAME-RESERVE-1 (AoC batch 4 adversary round 3, C1): the verifier
+-- spells every internal binder @_bv_<base>_<n>@ ('LLMLL.FixpointEmit.freshName'),
+-- and the @.fq@ printer maps @-@ and @?@ to @_@. A program binder whose @.fq@
+-- spelling starts with @_bv_@ could therefore equal a fresh binder and share
+-- its facts (a parameter @_bv_y_0@ shared the tag skolem of a let binder, a
+-- false @verified@). Such a name starts with @_bv@ and its fourth character
+-- is @_@, @-@, @?@ or @.@. Shared by both front ends, beside the dot rule.
+isReservedInternalName :: Name -> Bool
+isReservedInternalName n = case T.unpack (T.take 4 n) of
+  ['_', 'b', 'v', c] -> c `elem` ("_-?." :: String)
+  _                  -> False
+
+-- | BV-NAME-RESERVE-1: the refusal of a name 'isReservedInternalName' holds.
+-- It begins with the diagnostic kind; @what@ is the binder's role.
+reservedInternalBinderMessage :: Text -> Name -> Text
+reservedInternalBinderMessage what name =
+  "invalid-name: " <> what <> " name '" <> name <> "' spells an internal"
+  <> " verifier name (_bv_…); rename it (for example '" <> T.drop 1 name <> "')"
 
 -- | GENERICS-1: the refusal of a @:type-params@ clause outside @def-shell@.
 -- Shared by both front ends; it begins with the diagnostic kind. @form@ is

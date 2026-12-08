@@ -457,8 +457,15 @@ reservedCallerObligationsKey = "caller_obligations"
 -- so an empty payload type on one constructor made every hypothesis set false.
 -- Either made a body post vacuous, and v0.44.1 to v0.45.0 sidecars ("12") can
 -- record that false `verified`, so every one is rechecked.
+--
+-- "14" (BV-NAME-RESERVE-1, AoC batch 4 adversary round 3, C1): a program
+-- binder that spelled an internal verifier name (a parameter @_bv_y_0@)
+-- shared the tag skolem of the verifier's own let binder of that name, which
+-- made a body post vacuous. Both parsers now refuse such names, and v0.45.1
+-- sidecars ("13") can record that false `verified`, so every one is
+-- rechecked.
 checkerSoundnessVersion :: Text
-checkerSoundnessVersion = "13"
+checkerSoundnessVersion = "14"
 
 -- | SAFE-ARG: reserved top-level sidecar key carrying 'checkerSoundnessVersion'.
 reservedCheckerSoundnessKey :: Text

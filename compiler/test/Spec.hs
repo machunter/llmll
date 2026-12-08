@@ -136,6 +136,7 @@ import LLMLL.FixpointEmit (scopedContractEnv, localBinderNames, sigmaAutoPred)
 import LLMLL.FixpointEmit (addCongruence, congruenceFact, conjoinAll)
 import LLMLL.FixpointEmit (abstractedBuiltins, exactBitBuiltins, BitExact(..), bitExact, bitExactTerm, wdSiteText, wdGoalInContext, bytesCallNames, bytesParamSorts)
 import LLMLL.FixpointEmit (sccMembership)
+import LLMLL.FixpointEmit (bodyToPredFromRS)
 import Data.Graph (SCC(..))
 import LLMLL.Checkout (bitCharFuncEntries)
 import LLMLL.AbstractionVerdict (abstractionRepair)
@@ -10303,9 +10304,27 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
         er <- emitA2 (ctlTT ++ "(def st [c: Ctl] -> int (post (>= result 0)) (match c ((Boot p) (if (< (first p) 0) 0 (first p))) ((Done x) (if (< x 0) 0 x))))")
         erBodyFallback er `shouldSatisfy` elem "st"
 
-      it "MSB-10 a let-bound constructor value is not given a free tag: it falls back, never REFUTED" $ do
+      -- SCRUT-UNLINKED-REFUTE-1: the let binder is sorted at Ctl and the match
+      -- tag is linked to it by the is$ testers, so the match proves; it is
+      -- never REFUTED (it used to fall back).
+      it "MSB-10 a let-bound constructor value is linked, not given a free tag: body-faithful and SAFE, never REFUTED" $ do
         er <- emitA2 (ctlT ++ "(def st [x: int] -> int (post (= result 1)) (let [[k (Done x)]] (match k ((Boot b) 0) ((Done y) 1))))")
-        erBodyFallback er `shouldSatisfy` elem "st"
+        erBodyFallback er `shouldSatisfy` not . elem "st"
+        erBodyFaithfulFns er `shouldSatisfy` elem "st"
+        m <- solveFq er
+        case m of
+          Nothing  -> pendingWith "solver not installed"
+          Just out -> do
+            out `shouldSatisfy` T.isInfixOf "\"tag\":\"Safe\""
+            out `shouldSatisfy` not . T.isInfixOf "\"tag\":\"Unsafe\""
+
+      it "MSB-10b its twin with a post the reached arm violates is REFUTED" $ do
+        er <- emitA2 (ctlT ++ "(def st [x: int] -> int (post (= result 0)) (let [[k (Done x)]] (match k ((Boot b) 0) ((Done y) 1))))")
+        erBodyFaithfulFns er `shouldSatisfy` elem "st"
+        m <- solveFq er
+        case m of
+          Nothing  -> pendingWith "solver not installed"
+          Just out -> out `shouldSatisfy` T.isInfixOf "\"tag\":\"Unsafe\""
 
       it "MSB-11 an unused sealed Json payload is a leaf, not a recursion: the match proves" $
         -- The drv-status shape: Ctl carries Json in arms that ignore it. Only a
@@ -12572,6 +12591,55 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
                 nonExh = filter (\d -> diagKind d == Just "non-exhaustive-match")
                                 (reportDiagnostics report)
             nonExh `shouldSatisfy` not . null
+
+      -- SCRUT-UNLINKED-REFUTE-1: a let-bound constructor is sorted at its
+      -- datatype, and the match links its tag to it with the is$ testers.
+      it "SUR-1: a match on a let-bound constructor declares the binder at Bt and links its tag with is$ testers" $ do
+        er <- emitSrc (T.unlines
+          [ "(type Bt (| Ap int) (| Mu int) (| Oc))"
+          , "(def-shell f [n: int] -> int (post (>= result 0))"
+          , "  (let [[y (Oc)]] (match y ((Oc) 0) (_ (- 0 1)))))" ])
+        let txt = erFQText er
+        txt `shouldSatisfy` T.isInfixOf "_bv_y_0 : { v : Bt | "
+        txt `shouldSatisfy` T.isInfixOf "(is$ctor_oc _bv_y_0)"
+        txt `shouldSatisfy` T.isInfixOf "(is$ctor_ap _bv_y_0)"
+        txt `shouldSatisfy` not . T.isInfixOf "is_ctor"
+        -- the facts ride a path-local bool binder, not the tag binder
+        txt `shouldSatisfy` T.isInfixOf " _bv_tagfact_"
+        [ l | l <- T.lines txt, " _bv_y_0_tag : " `T.isInfixOf` l, "is$" `T.isInfixOf` l ] `shouldBe` []
+        erBodyFaithfulFns er `shouldSatisfy` elem "f"
+
+      it "SUR-2: a match on a seeded sum parameter emits no is$ tester (no value binder)" $ do
+        er <- emitSrc (T.unlines
+          [ "(type Bt (| Ap int) (| Mu int) (| Oc))"
+          , "(def-shell f [x: Bt] -> int (post (>= result 0)) (match x ((Oc) 0) (_ 1)))"
+          , "(def-shell g [x: Bt] -> int (post (>= result 0)) (match x ((Ap a) 0) ((Mu b) 2) ((Oc) 1)))" ])
+        erFQText er `shouldSatisfy` not . T.isInfixOf "is$"
+        erBodyFaithfulFns er `shouldSatisfy` (\fs -> "f" `elem` fs && "g" `elem` fs)
+
+      it "SUR-3: an n-ary match on a scrutinee neither seeded nor data-sorted keeps the range-only tag (no is$ fact)" $ do
+        let body = EMatch (EVar "y")
+                     [ (PConstructor "Oc" [], ELit (LitInt 0))
+                     , (PWildcard, ELit (LitInt 1)) ]
+            declTags = Map.fromList [ (c, Map.fromList [("Ap", 0), ("Mu", 1), ("Oc", 2)]) | c <- ["Ap", "Mu", "Oc"] ]
+            (_, result) = bodyToPredFromRS 0 Map.empty Map.empty Map.empty Map.empty
+                            (Map.empty, Map.empty, declTags, Map.empty) Set.empty Map.empty Set.empty body
+        case result of
+          Nothing -> expectationFailure "expected the range-only translation, got a fallback"
+          Just vc -> do
+            T.pack (show vc) `shouldSatisfy` not . T.isInfixOf "is$"
+            T.pack (show vc) `shouldSatisfy` not . T.isInfixOf "LetFact"
+
+      -- SCRUT-UNLINKED-REFUTE-1 (G1): the is$ testers are the datatype's own
+      -- (ctorNames), never swept up as measure constants.
+      it "G1: the h1_letoc .fq declares no is$ tester as a constant" $ do
+        er <- emitSrc (T.unlines
+          [ "(type Bt (| Ap int) (| Mu int) (| Oc))"
+          , "(def-shell f [n: int] -> int (post (>= result 0))"
+          , "  (let [[y (Oc)]] (match y ((Oc) 0) (_ (- 0 1)))))" ])
+        let txt = erFQText er
+        txt `shouldSatisfy` T.isInfixOf "(is$ctor_oc _bv_y_0)"
+        [ l | l <- T.lines txt, "constant is$" `T.isPrefixOf` l ] `shouldBe` []
 
       -- MATCH-WIDEN-2 Commit B: sequential matches in one body. A let-bound
       -- multi-path match RHS is threaded into the body (§S4) instead of falling
@@ -22784,10 +22852,10 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
       -- AND-GUARD-PRE-1 to "6", CLAUSE-WELLDEF-1 to "7", FQ-NAME-COLLIDE-1 to
       -- "8" (AGP-9), BYTES-MAKE-ALIAS-1 to "9", DIV-VAR-1 step 5 to "10",
       -- DIV-POST-WD-EVIDENCE-1 to "11", DESCENT-SCC-1 step 2b to "12",
-      -- SCRUT-SHADOW-TAG-1 / PAYLOAD-REFINE-GUARD-1 to "13" (pinned by T-V24);
-      -- FS-13 pins "3" as discarded.
-      it "RF-P4 checker_soundness_version is \"13\" (SCRUT-SHADOW-TAG-1, PAYLOAD-REFINE-GUARD-1): a sidecar stamped \"1\" or \"2\" is discarded" $ do
-        checkerSoundnessVersion `shouldBe` "13"
+      -- SCRUT-SHADOW-TAG-1 / PAYLOAD-REFINE-GUARD-1 to "13", BV-NAME-RESERVE-1
+      -- to "14" (pinned by T-V24); FS-13 pins "3" as discarded.
+      it "RF-P4 checker_soundness_version is \"14\" (BV-NAME-RESERVE-1): a sidecar stamped \"1\" or \"2\" is discarded" $ do
+        checkerSoundnessVersion `shouldBe` "14"
         sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "2")]) `shouldBe` True
         sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "1")]) `shouldBe` True
 
@@ -28062,8 +28130,8 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
     -- CLAUSE-WELLDEF-1 moved the stamp past "6" (CW-S1 pins "6" as discarded);
     -- FQ-NAME-COLLIDE-1 moved it past "7", BYTES-MAKE-ALIAS-1 past "8", DIV-VAR-1
     -- step 5 past "9", DIV-POST-WD-EVIDENCE-1 past "10", DESCENT-SCC-1 step 2b
-    -- past "11", SCRUT-SHADOW-TAG-1 / PAYLOAD-REFINE-GUARD-1 past "12" (T-V24
-    -- pins "13").
+    -- past "11", SCRUT-SHADOW-TAG-1 / PAYLOAD-REFINE-GUARD-1 past "12",
+    -- BV-NAME-RESERVE-1 past "13" (T-V24 pins "14").
     it "AGP-9 a sidecar stamped \"5\" or \"7\" is discarded" $ do
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "5")]) `shouldBe` True
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "7")]) `shouldBe` True
@@ -28593,7 +28661,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
 
     it "A4 the writer emits the epoch member" $ do
       let js = BLC.unpack (encode liveComposedVersions)
-      js `shouldSatisfy` isInfixOf "\"checker_soundness_version\":\"13\""
+      js `shouldSatisfy` isInfixOf "\"checker_soundness_version\":\"14\""
 
     it "A5 proof_artifact_version is 0.4.0 (BYTES-TABULATE-1)" $
       proofArtifactVersion `shouldBe` "0.4.0"
@@ -29121,7 +29189,6 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
             , ("f", "(def f [a-b: string a_b: string] -> int (pre (>= (string-length a-b) 1)) (post (>= (string-length a_b) 1)) 0)")
             , ("f", "(type Box (| B int) (| C int))\n(def f [s: Box s_tag: int] -> int (post (or (= s_tag 0) (= s_tag 1))) (match s ((B q) 0) ((C q) 0)))")
             , ("f", "(def f [m: map[int,int] m_has: bytes[4]] -> int (pre (map-has m 1)) (post (= (bytes-get m_has 1) 1)) 0)")
-            , ("f", "(def f [_bv_y_0: int] -> int (post (= _bv_y_0 1)) (let [(y 1)] 0))")
             , ("f", "(type PosInt (where [n: int] (> n 0)))\n(def f [result: PosInt] -> int (post (= result 99)) 0)")
             , ("f", "(def f [strlit_000061: string] -> string (post (= result strlit_000061)) \"a\")")
             , ("f", "(type S (| N) (| P int))\n(def f [ctor_n: S] -> S (post (= result ctor_n)) N)")
@@ -29160,6 +29227,20 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
     it "FNC-8b: the dotted a.b witness no longer reaches the emitter; the parser refuses it (AST-NAME-DOT-1)" $ do
       case parseStatements GrammarCoreInversion "test" "(def f [a.b: int a_b: int] -> int (pre (>= a.b 1)) (post (>= a_b 1)) 0)" of
         Left err -> show err `shouldSatisfy` isInfixOf "invalid-name: parameter name 'a.b'"
+        Right _  -> expectationFailure "a dotted parameter parsed"
+    it "FNC-8c: the _bv_y_0 witness no longer reaches the emitter; the parser refuses it (BV-NAME-RESERVE-1)" $ do
+      case parseStatements GrammarCoreInversion "test" "(def f [_bv_y_0: int] -> int (post (= _bv_y_0 1)) (let [(y 1)] 0))" of
+        Left err -> show err `shouldSatisfy` isInfixOf "invalid-name: parameter name '_bv_y_0' spells an internal verifier name"
+        Right _  -> expectationFailure "a parameter spelled _bv_y_0 parsed"
+    it "FNC-8d: the _bv_y_0 refusal carries the reserved-name hint, not the dot hint (BV-NAME-RESERVE-1)" $
+      case parseStatements GrammarCoreInversion "test" "(def f [_bv_y_0: int] -> int (post (= _bv_y_0 1)) (let [(y 1)] 0))" of
+        Left err -> diagSuggestion (megaparsecToDiagnostic "test" err)
+          `shouldBe` Just "rename the binder; a name that starts with _bv followed by _, -, ? or . is reserved for the verifier"
+        Right _  -> expectationFailure "a parameter spelled _bv_y_0 parsed"
+    it "FNC-8e: the a.b refusal keeps the dot hint (AST-NAME-DOT-1, BV-NAME-RESERVE-1)" $
+      case parseStatements GrammarCoreInversion "test" "(def f [a.b: int a_b: int] -> int (pre (>= a.b 1)) (post (>= a_b 1)) 0)" of
+        Left err -> diagSuggestion (megaparsecToDiagnostic "test" err)
+          `shouldBe` Just "rename the binder without a dot; refer to another module's function as module.name"
         Right _  -> expectationFailure "a dotted parameter parsed"
 
   -- -----------------------------------------------------------------------
@@ -29228,6 +29309,10 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
       let call = "{\"kind\":\"app\",\"fn\":\"cq.cq\",\"args\":[" <> var "x" <> "]}"
       either (expectationFailure . show) (const (pure ())) (parseJ (shellJ "f" (intParam "x") call))
       either (expectationFailure . show) (const (pure ())) (parseJ (shellJ "cq-cq" (intParam "x") (var "x")))
+    it "ND-6: the JSON-AST parser refuses a parameter spelled _bv_y_0 with kind invalid-name (BV-NAME-RESERVE-1)" $
+      case parseJ (shellJ "f" (intParam "_bv_y_0") (var "_bv_y_0")) of
+        Left d  -> (diagKind d, T.isInfixOf "spells an internal verifier name" (diagMessage d)) `shouldBe` (Just "invalid-name", True)
+        Right _ -> expectationFailure "a parameter spelled _bv_y_0 parsed"
 
   -- -----------------------------------------------------------------------
   -- FQ-OUT-SPECIAL-1: the solver reads only a private temp file, and a verdict
@@ -30490,10 +30575,11 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "10")]) `shouldBe` True
     it "T-V23 a sidecar stamped \"11\" (v0.44.0) is discarded (DESCENT-SCC-1 step 2b)" $
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "11")]) `shouldBe` True
-    it "T-V24 checker_soundness_version is \"13\" (SCRUT-SHADOW-TAG-1, PAYLOAD-REFINE-GUARD-1): a sidecar stamped \"12\" (v0.44.1 to v0.45.0) is discarded" $ do
-      checkerSoundnessVersion `shouldBe` "13"
+    it "T-V24 checker_soundness_version is \"14\" (BV-NAME-RESERVE-1): a sidecar stamped \"12\" (v0.44.1 to v0.45.0) or \"13\" (v0.45.1) is discarded" $ do
+      checkerSoundnessVersion `shouldBe` "14"
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "12")]) `shouldBe` True
-      sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "13")]) `shouldBe` False
+      sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "13")]) `shouldBe` True
+      sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "14")]) `shouldBe` False
 
   -- -----------------------------------------------------------------------
   -- BYTE-IO step 3, S6 (BYTES-READ-1): the sixth Response arm, RBytes. It sits
