@@ -41,6 +41,9 @@ legacy-grammar `letrec`. `checker_soundness_version` (14), `trust_report_version
   now pass.
 - **Docs:** the `docs/getting-started.md` response-fact transcript showed `✅` beside an unchecked
   call-pre since v0.44.2; it now shows the real headline.
+- **Also shipped:** the RFC self-test (`scripts/rfc_to_implementation.py`) writes its trust report
+  to a private temp folder that follows `TMPDIR` (`c0dca830`, `TMPDIR-HONOUR-1`); it wrote a fixed
+  `/tmp/rfc-selftest-tr.json` that concurrent runs shared.
 - **Tests:** hspec 3648 → 3661, pytest 1371 → 1397 passed, 5 → 1 xfailed (10 skipped).
 
 ### Roadmap
