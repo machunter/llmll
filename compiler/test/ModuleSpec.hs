@@ -50,7 +50,7 @@ import LLMLL.EvidenceKey (evidenceKey, moduleKeyEnv)  -- HASH-PRE-ASYM
 import LLMLL.ProgramGraph (qualifiedCallGraph, undischargedCycleMembers, cachedDischargedFns, withImportDischarge, importUnprovedFns, importProvedFns, callerClosure)
 import LLMLL.CallGraph (resolveIn)
 import qualified Data.Set as Set
-import LLMLL.FixpointEmit (emitFixpointWith, emitFixpointWithCache, EmitOptions(..), EmitResult(..), buildContractEnv, cacheAwareAliasMap, cacheAwareContractEnv, FallbackCause(..), renderFallbackCause, arrayTheorySyms)
+import LLMLL.FixpointEmit (emitFixpointWith, emitFixpointWithCache, EmitOptions(..), EmitResult(..), buildContractEnv, cacheAwareAliasMap, cacheAwareContractEnv, FallbackCause(..), renderFallbackCause, arrayTheorySyms, qualCtorMap, resolveQualCtors)
 import LLMLL.FixpointIR (fqFreeSymbols, fqCtorSymCollisions, CtorSymSource(..), CtorSymRole(..), FQFile(..), emptyFQFile, FQConstraint(..), FQBind(..), FQReft(..), FQPred(..), FQBinOp(..), FQSort(..), FQConstant(..), FQDataDecl(..))
 import LLMLL.ObligationAssembly (assembleConsumedGuarantees, recursiveNames, importedContractedFns)
 import Data.Aeson (Value(..))
@@ -1649,6 +1649,32 @@ moduleSpec = describe "Module System" $ do
       fqCtorSymCollisions ds `shouldBe`
         [ ("B_t", [ CtorSymSource "B-t" "B-t" CtorSymTypeName
                   , CtorSymSource "B_t" "B_t" CtorSymTypeName ]) ]
+
+    -- XMOD-CTOR-POST-1 part 2 (AoC B2b step 4, D5): a qualified constructor
+    -- value `m.C` of a sum declared in cached module `m` resolves to `C`.
+    it "B2B-X-6: a qualified and an opened constructor value translate alike" $ do
+      erQ <- emitX [xLib2] "(def-shell f [n: int] -> Bt (post (= result (lib2.Mu n))) (lib2.Mu n))"
+      erO <- emitX [xLib2] "(def-shell f [n: int] -> Bt (post (= result (lib2.Mu n))) (Mu n))"
+      mapM_ (\er -> do
+               erFQText er `shouldSatisfy` T.isInfixOf "rhs { result : Bt | result = (ctor_mu n) }"
+               erFQText er `shouldNotSatisfy` T.isInfixOf "lib2"
+               erBodyFaithfulFns er `shouldBe` ["f"]) [erQ, erO]
+
+    it "B2B-X-7: only a constructor of that module, and not a bound name, is rewritten" $ do
+      let qm = qualCtorMap (mkCache [xLib2])
+          muN = EApp "lib2.Mu" [EVar "n"]
+      Map.lookup "lib2.Zz" qm `shouldBe` Nothing
+      Map.lookup "lib2.mk" qm `shouldBe` Nothing
+      resolveQualCtors qm Set.empty (EApp "lib2.Zz" [EVar "n"]) `shouldBe` EApp "lib2.Zz" [EVar "n"]
+      resolveQualCtors qm Set.empty (EVar "lib2.Zz") `shouldBe` EVar "lib2.Zz"
+      resolveQualCtors qm Set.empty (EApp "lib2.mk" [EVar "n"]) `shouldBe` EApp "lib2.mk" [EVar "n"]
+      resolveQualCtors qm Set.empty muN `shouldBe` EApp "Mu" [EVar "n"]
+      resolveQualCtors qm Set.empty (EVar "lib2.Oc") `shouldBe` EVar "Oc"
+      -- The binder guard: with `Mu` bound, `lib2.Mu` is left alone, as is a
+      -- `let`-bound `Oc` for `lib2.Oc`.
+      resolveQualCtors qm (Set.singleton "Mu") muN `shouldBe` muN
+      resolveQualCtors qm Set.empty (ELet [(PVar "Oc", Nothing, EVar "n")] (EVar "lib2.Oc"))
+        `shouldBe` ELet [(PVar "Oc", Nothing, EVar "n")] (EVar "lib2.Oc")
 
   describe "FQ-FREEVAR-GUARD-1: an emitted constraint names only what its environment declares" $ do
     let ffgRoot = "test/fixtures/fq-freevar-guard"

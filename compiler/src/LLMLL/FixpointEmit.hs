@@ -172,6 +172,9 @@ module LLMLL.FixpointEmit
     -- * UPPER-BINDER-VERIFY-1 (D8): constructor references (exported for testing)
   , markCtorRefs
   , markBodyCtorRefs
+    -- * XMOD-CTOR-POST-1 (D5): qualified constructor values (exported for testing)
+  , qualCtorMap
+  , resolveQualCtors
     -- * INT-1 (v0.10.8): overflow taint scan
   , bodyHasOverflowArith
   ) where
@@ -1258,7 +1261,11 @@ emitFixpointWithCache opts0 srcFile cache retTypes stmts = do
   forM_ importedDecls addData
 
   -- Process each statement
-  forM_ (zip [0..] stmts) $ \(idx, stmt) ->
+  -- XMOD-CTOR-POST-1 (D5): a definition's contract and body reach translation
+  -- with each qualified constructor value `m.C` of an imported sum resolved to
+  -- `C` ('resolveQualStmt'); a file that names none is unchanged.
+  let qualCtors = qualCtorMap cache
+  forM_ (zip [0..] (map (resolveQualStmt qualCtors) stmts)) $ \(idx, stmt) ->
     case stmt of
       STypeDef name body ->
         -- Emit ADT sorts for TSumType members
@@ -9164,6 +9171,77 @@ markCtorRefsIn ctors = go
     patNameSet (PVar x)            = Set.singleton x
     patNameSet (PConstructor _ ps) = Set.unions (map patNameSet ps)
     patNameSet _                   = Set.empty
+
+-- | XMOD-CTOR-POST-1 (AoC B2b, D5): the qualified spelling @m.C@ of each
+-- constructor @C@ of a sum declared in a cached module @m@ (its own
+-- 'meStatements'), mapped to @C@. A qualified name that is not a constructor
+-- of that module is not a key, so it is never rewritten.
+qualCtorMap :: ModuleCache -> Map Name Name
+qualCtorMap cache = Map.fromList
+  [ (T.intercalate "." (mePath m) <> "." <> c, c)
+  | m <- Map.elems cache
+  , STypeDef _ (TSumType cs) <- meStatements m
+  , (c, _) <- cs ]
+
+-- | XMOD-CTOR-POST-1 (D5): a qualified constructor value @m.C@ (an 'EVar' or
+-- an 'EApp' head) of an imported sum becomes @C@, so the later passes
+-- ('desugarCtorValues', 'markCtorRefs') read it as the bare constructor the
+-- importer's @.fq@ declares (step 3). @qmap@ is 'qualCtorMap'. @bound@ is the
+-- owning function's parameters; the walk adds every @let@, @match@, lambda
+-- and @do@ binder it passes, and a qualified name whose bare @C@ is bound in
+-- scope is left as is (fail-safe, as before). Patterns are not rewritten
+-- (QUAL-CTOR-PAT-1).
+resolveQualCtors :: Map Name Name -> Set.Set Name -> Expr -> Expr
+resolveQualCtors qmap
+  | Map.null qmap = \_ e -> e
+  | otherwise     = go
+  where
+    res bound q = case Map.lookup q qmap of
+      Just c | c `Set.notMember` bound -> c
+      _                                -> q
+    go bound e = case e of
+      EVar v         -> EVar (res bound v)
+      EApp f as      -> EApp (res bound f) (map (go bound) as)
+      EOp f as       -> EOp f (map (go bound) as)
+      EPair a b      -> EPair (go bound a) (go bound b)
+      EAwait a       -> EAwait (go bound a)
+      EIf c t f      -> EIf (go bound c) (go bound t) (go bound f)
+      ELambda ps b   -> ELambda ps (go (Set.union (Set.fromList (map fst ps)) bound) b)
+      -- Sequential: a binding's right-hand side sees the binders before it.
+      ELet bs b      ->
+        let step (bd, acc) (p, mt, rhs) = (Set.union (patNames p) bd, (p, mt, go bd rhs) : acc)
+            (bd', rbs) = foldl' step (bound, []) bs
+        in ELet (reverse rbs) (go bd' b)
+      EMatch s arms  -> EMatch (go bound s)
+                          [ (p, go (Set.union (patNames p) bound) x) | (p, x) <- arms ]
+      EDo steps      ->
+        let step (bd, acc) st =
+              ( maybe bd (`Set.insert` bd) (dsName st)
+              , st { dsExpr = go bd (dsExpr st) } : acc )
+            (_, rsteps) = foldl' step (bound, []) steps
+        in EDo (reverse rsteps)
+      _              -> e
+    patNames (PVar x)            = Set.singleton x
+    patNames (PConstructor _ ps) = Set.unions (map patNames ps)
+    patNames _                   = Set.empty
+
+-- | 'resolveQualCtors' over a definition's contract and body, with its
+-- parameters bound. Measures and every other statement are unchanged.
+resolveQualStmt :: Map Name Name -> Statement -> Statement
+resolveQualStmt qmap st
+  | Map.null qmap = st
+  | otherwise = case st of
+      SDefLogic n ps r c b      -> SDefLogic n ps r (rc ps c) (rb ps b)
+      SLetrec n ps r c d b      -> SLetrec n ps r (rc ps c) d b
+      SDef n ps r c b           -> SDef n ps r (rc ps c) (rb ps b)
+      SDefShell n ps r c b d tp -> SDefShell n ps r (rc ps c) (rb ps b) d tp
+      SDefInvariant n ps r c b  -> SDefInvariant n ps r (rc ps c) (rb ps b)
+      _                         -> st
+  where
+    bnd ps = Set.fromList (map fst ps)
+    rb ps = resolveQualCtors qmap (bnd ps)
+    rc ps c = c { contractPre  = rb ps <$> contractPre c
+                , contractPost = rb ps <$> contractPost c }
 
 -- | 'markCtorRefs' over both clauses of a contract, with @bound@ the owning
 -- function's parameters.

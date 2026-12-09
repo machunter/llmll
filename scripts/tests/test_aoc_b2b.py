@@ -25,6 +25,12 @@ as one more image (D4): a collision drops and routes (W-FQ-NAME-COLLIDE),
 never unifies. PARITY: a program with its libraries inlined gets the same
 verdict.
 
+Step 4, XMOD-CTOR-POST-1 (part 2, D5): a qualified constructor value `m.C`
+(`sums.NoProblem`, `(lib2.Mu n)`) of a sum declared in a cached module `m`
+fell back (`var`, `app:lib2.Mu`). In a definition's contract and body it now
+resolves to `C` before translation, unless a binder named `C` is in scope.
+Patterns are not rewritten (QUAL-CTOR-PAT-1).
+
 Expectation kinds (plan "Test harness"):
 - SAFE: exit 0, "— SAFE", none of NOT_IN_SAFE.
 - REFUTED: exit 1, "— REFUTED", no SOLVER ERROR.
@@ -136,6 +142,10 @@ X_NULLARY = OPEN("sums") + "(def classify [x: int] -> Problem (post (= result No
 X_PAYLOAD = OPEN("sums") + "(def classify [x: int] -> Problem (post (= result (BadSample x))) (BadSample x))"
 X_NESTED = OPEN("nest") + "(def-shell g [n: int] -> Out (post (= result (O1 (I1 n)))) (O1 (I1 n)))"
 X_ENUM = OPEN("col") + "(def-shell g [n: int] -> Color (post (= result Red)) Red)"
+X_QUAL_NULLARY = ("(import sums)\n(def-shell classify [x: int] -> sums.Problem "
+                  "(post (= result sums.NoProblem)) sums.NoProblem)")
+X_QUAL_PAYLOAD = "(import lib2)\n(def-shell f [n: int] -> lib2.Bt (post (= result (lib2.Mu n))) (lib2.Mu n))"
+X_OPEN_QUAL = OPEN("lib2") + "(def-shell f [n: int] -> Bt (post (= result (lib2.Mu n))) (Mu n))"
 CX_CASE = OPEN("la") + OPEN("le") + "(def-shell g [e: Et] -> At (post (= result Oc)) Oc)\n"
 CX_DASH = OPEN("lc") + OPEN("ld") + "(def-shell g [d: Dt] -> Ct (post (= result Kk)) Kk)\n"
 CX_LOCAL_SEL = (OPEN("lh") + "(type Qt (| Ha_0) (| Qb int))\n"
@@ -246,6 +256,16 @@ CELLS = {
     "cx_unrelated_bad": (OPEN("la") + OPEN("le") + UB, REFUTED, _files("la", "le")),
     "cx_mixed_bad": (CX_CASE + UB, FALLBACK_REFUTED, _files("la", "le")),
     "cx_strict": (CX_CASE + U, STRICT, _files("la", "le")),
+    # step 4: XMOD-CTOR-POST-1 (part 2, D5), qualified constructor values
+    "x_qual_nullary": (X_QUAL_NULLARY, SAFE, _files("sums")),             # [fallback var]
+    "x_qual_nullary_bad": (_edit(X_QUAL_NULLARY, "sums.NoProblem)) sums.NoProblem)",
+                                 "sums.NoProblem)) sums.BadMagic)"), REFUTED, _files("sums")),
+    "x_qual_payload": (X_QUAL_PAYLOAD, SAFE, _files("lib2")),             # [fallback app:lib2.Mu]
+    "x_qual_payload_bad": (_edit(X_QUAL_PAYLOAD, "(lib2.Mu n))) (lib2.Mu n))", "(lib2.Mu n))) (lib2.Mu (+ n 1)))"),
+                           REFUTED, _files("lib2")),
+    "x_open_qual": (X_OPEN_QUAL, SAFE, _files("lib2")),                   # [fallback]
+    "x_open_qual_bad": (_edit(X_OPEN_QUAL, "(lib2.Mu n))) (Mu n))", "(lib2.Mu n))) (Ap n))"), REFUTED,
+                        _files("lib2")),
 }
 
 # Cells run with --strict-verified-core besides the STRICT and NOTVER kinds
@@ -288,7 +308,9 @@ CHECK_TEXT["cx_dup_type"] = "duplicate top-level definition 'At'"
 
 # PARITY: the program with its libraries inlined gets the same verdict.
 PARITY = {"x_nullary", "x_nullary_bad", "x_payload", "x_payload_bad",
-          "x_nested", "x_nested_bad", "x_enum", "x_enum_bad"}
+          "x_nested", "x_nested_bad", "x_enum", "x_enum_bad",
+          "x_qual_nullary", "x_qual_nullary_bad", "x_qual_payload", "x_qual_payload_bad",
+          "x_open_qual", "x_open_qual_bad"}
 
 # PBT: name -> check block, run by `llmll test`.
 PBT = {
