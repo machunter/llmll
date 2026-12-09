@@ -364,6 +364,8 @@
 
 **OPEN.** Filed 2026-10-31 from the Netpbm codec builds ([`examples/netpbm/FRICTION.md`](../../examples/netpbm/FRICTION.md), [`examples/netpbm-swarm/FRICTION.md`](../../examples/netpbm-swarm/FRICTION.md); netpbm F4). Netpbm: `next-int`, `parse-samples`, `decode-body`, `decode-header`, `decode`, `int-args`, `apply-op`, `process` and `step` all report `contract-signature-outside-fragment ... Refused by: guard:signature`, including posts that state only `(not (= e ""))` on the `Error` arm. The swarm's shell sits at 11 of 50 verified, largely on this and `LIST-LEN-AXIOM-1`. It is the documented §5.3.5 boundary (non-`Σ_auto` payloads). Not reproduced separately at filing.
 
+**Evidence 2026-12-09** (Day 7 of the Advent of Code 2026 report, item I39). A recursive shell returning `(map[int,int], int)` is refused at the signature (`contract-signature-outside-fragment`, `guard:signature`), so a memoised recursion that returns its memo and a value has no verified form; agent A defunctionalised it into an int-returning machine with 15 map parameters.
+
 #### Next action
 
 **DECIDE:** Whether a signature with a non-`Σ_auto` component may enter the fragment with that component abstracted (an uninterpreted sort), so a contract over the scalar arm verifies, or the boundary stays and §5.3.5 names it as such.
@@ -656,6 +658,8 @@
 
 **OPEN.** Filed 2026-11-16 from the BYTE-IO step-3 witness W-13 ([`design/byte-io-proposal.md`](../design/byte-io-proposal.md), edge case 16). Measured on a build of `7c1a02fb`: `(def-shell same [b: bytes] -> bytes (post (= result b)) b)` falls back with `body-outside-fragment`, `Refused by: var`, "so its post is assumed and not proved". With a byte operation in the body, `(bytes-set b 0 1)`, the same post falls back with `contract-post-outside-fragment`, `Refused by: guard:whole-structure-eq`, as edge case 16 predicted. The cause is `arrGateActive`, which stays off when no byte operation is named. Both are sound; the reported cause and the caller-assumption wording differ (`FALLBACK-ASSUME-MSG-1`).
 
+**Evidence 2026-12-09** (Day 8 of the Advent of Code 2026 report, item I46; reproduced on v0.46.1). `(def-shell keep [o: bytes] -> bytes (post (= (bytes-length result) (bytes-length o))) o)` falls back with `Refused by: var`. Returning a copy, `(bytes-slice o 0 (bytes-length o))` or `(bytes-concat o (bytes-make 0 0))`, verifies, and with it a recursive fill that returns bytes verifies body-faithfully, termination included.
+
 #### Next action
 
 **DECIDE:** Whether `guard:whole-structure-eq` fires on the post alone, so the cause does not depend on the body, or edge case 16 is amended to state both outcomes.
@@ -727,6 +731,8 @@
 **OPEN.** Filed 2026-12-02 from an external Advent of Code 2026 report on v0.43.1 (items F1), reproduced on a stack build of `562c5c7b` with liquid-fixpoint 0.9.6.3.7. Witness: `(def f [s: string i: int k: int] -> int (pre (and (<= 0 i) (< i (string-length s)))) (post (> result k)) (let [[c (string-code-at s i)]] (if (= c 114) (- k 1) (- k 2))))`. Both branches break the post for every `c`, yet `verify` reports `abstraction-unsafe` (`Refused by: abstraction:app:string-code-at`) and `SAFE … partial`, exit 0 under default `verify` and `--strict-verify`; `--strict-verified-core` exits 1. Without the `if`, or with `c` unused, the bug is refuted. A broken callee pre in the same function is swallowed the same way. The `CALL-RESULT-MARK-1` cone follows control dependence, so the marked `c` reaches every goal under the guard. Precision, not soundness. Workaround: read in one function and update state in another.
 
 **Evidence 2026-12-03** (Day 3 of the external Advent of Code 2026 report, reproduced on `c019d1b4`): (I6) a second shape, reported and not reproduced: a planted bounds bug in a recursive shell with four calls to an enum-returning `def` (`cell-of`) was reported `abstraction-unsafe (abstraction:app:cell-of)`; moving the decoding into a shell with an exact post gave the refutation.
+
+**Evidence 2026-12-09** (Day 9 of the Advent of Code 2026 report, item I48; reproduced on v0.46.1, 9 s). A function whose only failing obligation is a descent condition (a measure built from a helper result whose post leaves one case open) is reported as an `abstraction-unsafe` fallback on an unrelated callee, not refuted; `--strict-verified-core` still fails it. Message side: `FALLBACK-ATTRIB-2`.
 
 #### Next action
 
@@ -813,6 +819,8 @@
 **OPEN.** Filed 2026-12-02 from an external Advent of Code 2026 report on v0.43.1 (items B5, and a finding of the reproduction), reproduced on a stack build of `562c5c7b` with liquid-fixpoint 0.9.6.3.7. `Refused by: app:map-put` on a let-bound put whose result is passed to a callee with a map parameter; §5.3.3 states that let-bound put/get pipelines and cross-call map assume-guarantee discharge. In a self-recursive shell `map-put` and `list-prepend` also make the body fall back, and a `decreases` over the pure-int measure `(- n i)` is lost with it; there the blame reads `app:+, app:map-put`.
 
 **Evidence 2026-12-06** (Day 5 of the Advent of Code 2026 report, llmll 0.44.2; I22 and I28; measured on `62cc7400` in the AoC batch 4 plan and reproduced on the batch-4 tip `51e5bec1` with liquid-fixpoint 0.9.6.3.7). (I22) `(let [[x (kind b)]] (map-put m k x))` under `(post (map-has result k))`, with `kind` a user function, falls back, `Refused by: app:map-put`, while `(let [[x (+ b 1)]] (map-put m k x))` is body-faithful. A `map-put` of a sum value on `map[int, Button]` falls back as well (`guard:map-clause` with a `map-has` post). (I28) `(map-empty)` or `(map-put m i 1)` as a call argument falls back, `Refused by: app:map-empty` and `app:map-put` (read cause: `translateCallArg`), while `(map-put (map-empty) k x)` as a body verifies. Agents kept sum values as `int` codes in `map[int,int]` and passed empty maps in from the harness.
+
+**Evidence 2026-12-09** (Days 6-7 of the Advent of Code 2026 report, items I31, I32, I33, I41; reproduced on v0.46.1). A `map-put` key with a literal multiple, `(* 4 a)` or `(* 8 v)`, let-bound or not, gives `Refused by: app:map-put`, and `(map-has m (* 2 a))` gives `app:map-has`: `mapKeyTerm`/`scalarIntTerm` admit only a literal, a variable, `+` and `-`. A key or value from a user call in the same body, direct or let-bound, also falls back (`isPureMapTerm` requires call-free terms). A nested writer as a `let` right side, `(let [[pm1 (map-put (map-put pm c0 1) c1 1)]] …)` or the same chain through user writers, gives `Refused by: let`; the same nested term passed directly as an argument verifies, and reuse of the map is not the trigger.
 
 #### Next action
 
@@ -1041,6 +1049,62 @@
 #### Next action
 
 **PLAN:** Pin the three files in a CI step, add an hspec unit cell that calls `fqDropData` on a hand-built `FQFile`, and remove the unreachable edit or say in its comment that it cannot be reached.
+
+### UPPER-BINDER-VERIFY-1
+
+**UPPER-BINDER-VERIFY-1** (a parameter or other binder whose name starts with an uppercase letter is printed as a constructor in the solver file: a call that breaks the callee's `pre` verifies (a false `verified`), and an uppercase name in a `pre`, `post` or `decreases` stops the solver) `[CT]`
+
+**Group:** G1 (P1) — The verdict: soundness and disclosure · **Marker:** PLAN · **Filed:** 2026-12-09
+
+#### Status
+
+**OPEN.** Filed 2026-12-09 from the Advent of Code 2026 report (Days 6-9, `LLMLL-FEEDBACK.md` section L), reproduced on v0.46.1 (`b5747717`) on 2026-12-09; item I35 reported the solver crash, and the triage found the false `verified`. `(def-shell need [L: int] -> int (pre (> L 10)) (post (> result 10)) 11)` with `(def-shell caller [L: int] -> int (pre (> L 10)) (post (> result 10)) (need 0))` is `✅ SAFE` under `--strict-verified-core`, exit 0, on v0.45.1, v0.46.0 and v0.46.1; with `n` for `L` it is REFUTED on the call-site pre; `llmll test` reports `precondition of need violated in caller: L = 0`. The call-pre constraint is `(ctor_l) > 10` on both sides: the argument is never substituted. `exprToPredWD (EVar v)` and `bodyToPredM (EVar v)` print every uppercase-initial name with `fqCtorSym`; `UPPER-BINDER-1` (closed, v0.44.2) fixed codegen only. `(decreases (- L k))` gives `ctor_l - k >= 0 … Operands have different types`, SOLVER ERROR. A `let` binder spelled like a declared constructor also verifies falsely (`(let [[Oct (Ap n)]] Oct)` against `(post (= result Oct))`).
+
+#### Next action
+
+**PLAN:** In progress in AoC batch B2b (loop run `aoc-b2b`, steps 1-2): the verifier reads a name as a constructor only when it is one and no binder shadows it; `check` refuses a value binder named like a constructor in scope (`binder-names-constructor`, user decision 2026-12-09).
+
+### SCRUT-CALL-ENUM-1
+
+**SCRUT-CALL-ENUM-1** (a `match` written directly on an enum call result is refuted, or fails its descent check, even when the callee's post pins the constructor: a false refutation) `[CT]`
+
+**Group:** G1 (P1) — The verdict: soundness and disclosure · **Marker:** PLAN · **Filed:** 2026-12-09
+
+#### Status
+
+**OPEN.** Filed 2026-12-09 from the Advent of Code 2026 report (Days 6-9, `LLMLL-FEEDBACK.md` section L), reproduced on v0.46.1 (`b5747717`) on 2026-12-09; items I36 and I42, the same on v0.45.1 and v0.46.0. I36: `(match (classify b) …)` written on the call is REFUTED with a two-way callee post; the `let`-bound and `=` forms verify. In the `.fq` the arm guards test `_bv_call_classify_1_tag` and the callee post constrains `_bv_call_classify_1`, and nothing links the two. I42: in a recursive machine, `(match (mode-of mc) ((Sub) …) ((Scan) …) ((Inst) …))` fails `descent-condition`; the int dispatch verifies. A second cause: a `let`-bound enum held as an int has no range fact `0 <= m <= 2`, so the last arm (`not the other tags`) admits `m = 3`.
+
+#### Next action
+
+**PLAN:** In progress in AoC batch B2b (step 7): test the call value in the arm guards and give enum call results their tag domain.
+
+### DECREASES-LIT-COMPONENT-1
+
+**DECREASES-LIT-COMPONENT-1** (a literal component in a `decreases` measure stops the solver) `[CT]`
+
+**Group:** G1 (P1) — The verdict: soundness and disclosure · **Marker:** PLAN · **Filed:** 2026-12-09
+
+#### Status
+
+**OPEN.** Filed 2026-12-09 from the Advent of Code 2026 report (Days 6-9, `LLMLL-FEEDBACK.md` section L), reproduced on v0.46.1 (`b5747717`) on 2026-12-09; item I47. `(def-shell f [x: int] -> int (pre (>= x 0)) (post (>= result 0)) (decreases x 0) (if (< x 1) 0 (f (- x 1))))` gives `RHS without single conjunct`, SOLVER ERROR (fails closed); the constraint is `lhs x >= 0 / rhs 0 >= 0`, the component's lower bound. The I24 folding of constant comparisons (`evalClosedFQ`) does not reach the measure emitter. A single function is enough; the report's mutual pair is not needed.
+
+#### Next action
+
+**PLAN:** In progress in AoC batch B2b (step 8): decide constant comparisons in measures, keeping a literal component that does not decrease a descent failure.
+
+### CHECK-FIXED-1
+
+**CHECK-FIXED-1** (a `check` whose property ignores its `for-all` variable runs once per sample, and a guard such as `(= k 0)` meant to run it once is vacuous) `[CT]`
+
+**Group:** G1 (P1) — The verdict: soundness and disclosure · **Marker:** DECIDE · **Filed:** 2026-12-09
+
+#### Status
+
+**OPEN.** Filed 2026-12-09 from the Advent of Code 2026 report (Days 6-9, `LLMLL-FEEDBACK.md` section L), reproduced on v0.46.1 (`b5747717`) on 2026-12-09; item I37. The evaluator runs 100 samples (`nSamples = 100`, `PBT.hs:357`; the report said 1000): fixed-input checks took 50 s to 6 min per agent stage. A check guarded by `(if (= k 0) body true)` with a mutated expected value passed on 2 of 12 seeds (4..15), because `k = 0` is not always sampled, and it records `tested` evidence. Near `PBT-VACUITY-1` and `TEST-FUEL-1` (batch B8b).
+
+#### Next action
+
+**DECIDE:** Decide between a fixed-case `check` form that runs once and a sampler that always draws boundary values (0, 1, -1) first; in both, report how many samples a guarded property exercised.
 
 ## G2 (P1) — Crash-freedom of built programs
 
@@ -1396,6 +1460,8 @@
 
 **Evidence 2026-12-02** (external Advent of Code 2026 report on v0.43.1, reproduced on `562c5c7b`): (A3, G2, F3) New shapes: `(+ 1 (sm r))` over `list-tail` blames `app:+, app:list-tail`; a nested projection in an argument blames `app:+`, or the whole call (`Refused by: app:e1`, where `e1` is the callee and the refused term is its argument `(first (second t))`); a let-bound nested projection blames `let`; a `string-length` guard blames `if`, and with a `string-code-at` read in the body the blame moves to `app:string-code-at`, which is not the term to change.
 
+**Evidence 2026-12-09** (Days 6-9 of the Advent of Code 2026 report, items I31, I44, I48; reproduced on v0.46.1). A `map-has` refusal inside an `and` is blamed on `app:and`. A post with `mod` by a variable and no `/` falls back with `abstraction:nonlinear:/` (the text says "A division is in the failing constraint"). A failed descent obligation in `prop2` (Day 9, a helper post left one case open) is reported as `(abstraction-unsafe) Refused by: abstraction:app:and-bit` with the hint to let-bind equal calls to `and-bit`; following the hint changes nothing. The message should name the failing descent constraint and give the let hint only when two equal calls exist.
+
 #### Next action
 
 **PLAN:** Map labels from desugared terms back to the source form, name the refused type in `guard:signature`, leave admitted callees out of the list, and list body causes alongside contract causes.
@@ -1608,6 +1674,8 @@
 
 **Evidence 2026-12-06** (Day 5 of the Advent of Code 2026 report, llmll 0.44.2; I27; reproduced on the batch-4 tip `51e5bec1`): narrower than the Day 3 note. In `2026/day05/scratch-c/t1.llmll` of the report, the non-recursive `pick`, an `if` that returns a map, is body-faithful, and the recursive `walk` is `Refused by: if`. The AoC batch 4 plan measured an `if` arm that calls a map-returning user function as `Refused by: if` too, while the same call as the whole body is body-faithful.
 
+**Evidence 2026-12-09** (Days 6-8 of the Advent of Code 2026 report, items I34, I39, I46; reproduced on v0.46.1). `(if c g (put1 g k d))` returning a map gives `Refused by: if`, and an `if` choosing between let-bound maps gives `Refused by: let`. A recursive shell returning a map (a memo) falls back however it branches: `if` arms give `Refused by: if`, and a `match` whose arms return maps gives `Refused by: match`, which B4's scope should state it covers. A `bytes` arm `(if c o (put-out o t 65))` gives `Refused by: if`.
+
 #### Next action
 
 **DECIDE:** Whether an `if` that selects between two map variables is in the fragment (§5.3.3). If it is, admit it as the one-`map-put` case is.
@@ -1711,6 +1779,20 @@
 #### Next action
 
 **PLAN:** Extend the hint to name a call in `def-main` and a call inside a reached import, and pin the text in `scripts/tests/test_aoc_b1.py`.
+
+### CHECK-PROP-NAME-1
+
+**CHECK-PROP-NAME-1** (two `check` descriptions that sanitise to one name pass `check` and `test` and then fail `llmll build` with a GHC duplicate declaration) `[CT]`
+
+**Group:** G3 (P2) — One verdict across `check`, `build` and diagnostics · **Marker:** PLAN · **Filed:** 2026-12-09
+
+#### Status
+
+**OPEN.** Filed 2026-12-09 from the Advent of Code 2026 report (Days 6-9, `LLMLL-FEEDBACK.md` section L), reproduced on v0.46.1 (`b5747717`) on 2026-12-09; item I38. The same description in a core module and its harness gives `Multiple declarations of 'prop_published_example_10185_13797'`; inside one module `check "ex 3,6"` and `check "ex 3;6"` both become `prop_ex_3_6`. `CodegenHs.hs` (~2634, ~2636, ~4056) names the property `prop_ <> sanitizeCheckLabel`, with no module prefix and no de-duplication. A sibling of `FFI-XMOD-DUP-1`.
+
+#### Next action
+
+**PLAN:** Prefix generated property names with the module and de-duplicate within a module, or refuse a duplicate sanitised name at `check`; add a two-module and a one-module cell.
 
 ## G4 (P2) — Command, Response and replay
 
@@ -2145,6 +2227,34 @@
 #### Next action
 
 **DECIDE:** Whether map extra arguments are admitted (the generator's `pre` is then a call-site obligation as for `int`), or §13.12 narrows `T1 … Tk`.
+
+### MUL-DISTRIB-1
+
+**MUL-DISTRIB-1** (a post that equals a linear multiple of the body's product, such as `2·result = k·(k-1)`, falls back with `abstraction:nonlinear:*`) `[CT]`
+
+**Group:** G7 (P3) — WASI and builtin surface · **Marker:** MEASURE · **Filed:** 2026-12-09
+
+#### Status
+
+**OPEN.** Filed 2026-12-09 from the Advent of Code 2026 report (Days 6-9, `LLMLL-FEEDBACK.md` section L), reproduced on v0.46.1 (`b5747717`) on 2026-12-09; item I45. `(post (= (+ result result) (* k (- k 1))))` falls back, and so does an even/odd split whose post is a linear multiple of the body's own product; the product facts do not distribute a product over a variable plus a literal (`k*(k-1) = k*k - k`). Day 7's elimination identities verified because they matched the body's products term for term. Near `MUL-SLACK-1`.
+
+#### Next action
+
+**MEASURE:** Measure which product shapes the product facts prove, then decide between distributing over a literal offset and documenting the limit.
+
+### BYTES-ARRAY-DOC-1
+
+**BYTES-ARRAY-DOC-1** (the guide does not say that `bytes` work as a proved bounded table: O(1) `bytes-get`, O(n) `bytes-set`, values 0..255, length posts carried through recursive fills) `[CT]`
+
+**Group:** G7 (P3) — WASI and builtin surface · **Marker:** DOC · **Filed:** 2026-12-09
+
+#### Status
+
+**OPEN.** Filed 2026-12-09 from the Advent of Code 2026 report (Days 6-9, `LLMLL-FEEDBACK.md` section L), reproduced on v0.46.1 (`b5747717`) on 2026-12-09; item I40 (agent B: 7 `Map Integer` lookups per visit at 12.8 s became O(1) `bytes-get` at 2.8 s). Length posts verify across `bytes-set` and `bytes-make`. The report also asks for a proved mutable or persistent int array; that is a design request, not part of this row.
+
+#### Next action
+
+**DOC:** Add a `docs/getting-started.md` paragraph on bytes as a bounded table, with the cost of `bytes-set` and the 0..255 range.
 
 ## G8 (P4) — Instruments over the repository
 
