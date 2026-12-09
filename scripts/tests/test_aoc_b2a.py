@@ -9,6 +9,12 @@ match's branch binders, which every constraint environment declares
 (ARM-CALL-FREEVAR-1), but the call-pre and descent scopes left those names out,
 so the fact was dropped there and a call in a dead arm was refuted.
 
+Step 2, SCRUT-IF-FREEVAR-1: the arm links of a match on a path-local value
+(a let binder or a call result, in one `if` branch or one outer arm) named that
+value from binders every environment declares, so the other paths' constraints
+held a free variable (W-FQ-FREEVAR) and the VC was withdrawn. The links now
+ride the match's own `_bv_tagfact_N` fact.
+
 Expectation kinds:
 - SAFE: exit 0, "— SAFE", and none of the fallback / refutation markers.
 - REFUTED: exit 1, "— REFUTED", and no SOLVER ERROR.
@@ -36,6 +42,7 @@ F = "(def-shell f [n: int] -> int (post (>= result 0)) "
 FS = "(def-shell f [s: Bt] -> int (post (>= result 0)) "
 D = ("(def-shell down [n: int] -> int (pre (>= n 0)) (post (>= result 0)) "
      "(decreases n) ")
+MK = "(def-shell mk [k: int] -> Result[int, int] (post true) (if (> k 0) (ok k) (err 0)))\n"
 
 SAFE, REFUTED = "SAFE", "REFUTED"
 
@@ -48,9 +55,25 @@ CELLS = {
     "da_live_wild": (BT + H + F + "(let [[y (Mu 5)]] (match y ((Oc) 0) (_ (h (- 0 1))))))", REFUTED),
     "da_live_ctor_arm": (BT + H + F + "(let [[y (Oc)]] (match y ((Oc) (h (- 0 1))) (_ 0))))", REFUTED),
     "da_live_desc": (BT + D + "(let [[y (Mu 1)]] (match y ((Oc) 0) (_ (down (+ n 1))))))", REFUTED),
+    # step 2: SCRUT-IF-FREEVAR-1 (before: W-FQ-FREEVAR, f assumed)
+    "if_payload": (BT + F + "(if (> n 0) (let [[y (Mu n)]] (match y ((Mu a) a) (_ (- 0 1)))) 0))", SAFE),
+    "if_mixed": (BT + F + "(if (> n 0) (let [[y (Mu n)]] (match y ((Oc) (- 0 1)) ((Mu a) a) (_ 0))) 0))", SAFE),
+    "if_call": (BT + H + F + "(if (> n 0) (let [[y (Mu n)]] (match y ((Mu a) (h a)) (_ (- 0 1)))) 0))", SAFE),
+    "arm_let_same": (BT + FS + "(match s ((Mu a) (let [[t (Mu a)]] (match t ((Mu b) (if (= a b) 0 (- 0 1))) (_ (- 0 1))))) (_ 0)))", SAFE),
+    "res_if": (MK + F + "(if (> n 0) (let [[r (mk n)]] (match r ((Success a) (if (> a 0) a 0)) ((Error e) 0))) 0))", SAFE),
+    "res_twice": (MK + F + "(if (> n 0) (let [[r (mk n)]] (match r ((Success a) (match r ((Success b) (if (= a b) 0 (- 0 1))) ((Error e) 0))) ((Error e) 0))) 0))", SAFE),
+    "res_twice_bad": (MK + F + "(if (> n 0) (let [[r (mk n)]] (match r ((Success a) (match r ((Success b) (if (= a b) (- 0 1) 0)) ((Error e) 0))) ((Error e) 0))) 0))", REFUTED),
+    "if_payload_bad": (BT + F + "(if (> n 0) (let [[y (Mu n)]] (match y ((Mu a) (- 0 a)) (_ 0))) 0))", REFUTED),
+    "if_mixed_bad": (BT + F + "(if (> n 0) (let [[y (Mu n)]] (match y ((Oc) 0) ((Mu a) (- 0 a)) (_ 0))) 0))", REFUTED),
+    "if_call_bad": (BT + H + F + "(if (> n 0) (let [[y (Mu n)]] (match y ((Mu a) (h (- 0 a))) (_ 0))) 0))", REFUTED),
+    "arm_let_shadow": (BT + FS + "(match s ((Mu a) (let [[s (Mu (+ a 1))]] (match s ((Mu b) (if (= a b) 0 (- 0 1))) (_ 0)))) (_ 0)))", REFUTED),
+    "res_if_bad": (MK + F + "(if (> n 0) (let [[r (mk n)]] (match r ((Success a) (- 0 1)) ((Error e) 0))) 0))", REFUTED),
 }
 
-PBT = {"da_dead_wild", "da_dead_ctor_arm", "da_live_wild", "da_live_ctor_arm"}
+PBT = {"da_dead_wild", "da_dead_ctor_arm", "da_live_wild", "da_live_ctor_arm",
+       "if_payload", "if_mixed", "if_call", "arm_let_same", "res_if", "res_twice",
+       "res_twice_bad", "if_payload_bad", "if_mixed_bad", "if_call_bad",
+       "arm_let_shadow", "res_if_bad"}
 
 NOT_IN_SAFE = ("REFUTED", "W-BODY-FALLBACK", "W-FQ-FREEVAR", "W-FQ-NAME-COLLIDE",
                "assumed, not proved", "call-pre unchecked", "SOLVER ERROR")

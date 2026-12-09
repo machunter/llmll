@@ -7005,20 +7005,32 @@ bodyToPredM env se cenv sccSet (EMatch scrutinee arms)
                            , FQBinPred FQEq (FQVar rv) (FQApp "ok" [FQVar successRenamed]) ]
                     , FQOr [ FQVar guardVar
                            , FQBinPred FQEq (FQVar rv) (FQApp "err" [FQVar errorRenamed]) ] )
-                armLinks = case scrutVC of
-                  CallVC { cvResultVar = rv, cvResultSort = FQDataApp "Result" _ } -> linkTo rv
-                  SimpleVC [] (FQVar rv) | Just (FQDataApp "Result" _) <- scrutResultSort -> linkTo rv
-                  _ -> (FQTrue, FQTrue)
-                matchBinders = [(guardVar, FQBool, FQTrue), (successRenamed, okSort, fst armLinks), (errorRenamed, errSort, snd armLinks)]
+                linkVar = case scrutVC of
+                  CallVC { cvResultVar = rv, cvResultSort = FQDataApp "Result" _ } -> Just rv
+                  SimpleVC [] (FQVar rv) | Just (FQDataApp "Result" _) <- scrutResultSort -> Just rv
+                  _ -> Nothing
+                armLinks = maybe (FQTrue, FQTrue) linkTo linkVar
+                -- SCRUT-IF-FREEVAR-1: the result binder is path-local (a call
+                -- result or a let binder: the `_bv_` prefix, BV-NAME-RESERVE-1),
+                -- while the guard and payload binders are declared in every
+                -- constraint env ('collectBranchBinders'). The links ride a
+                -- 'LetFact' on the match's own path instead, inside the call's
+                -- continuation, where the result binder is declared.
+                pathLocal = maybe False ("_bv_" `T.isPrefixOf`) linkVar
+                onBinders = if pathLocal then (FQTrue, FQTrue) else armLinks
+                matchBinders = [(guardVar, FQBool, FQTrue), (successRenamed, okSort, fst onBinders), (errorRenamed, errSort, snd onBinders)]
+            mFactName <- if pathLocal then Just <$> freshName "tagfact" else return Nothing
+            let withFact vc = maybe vc (\fn -> prependLB (LetFact fn FQBool (FQAnd [fst armLinks, snd armLinks])) vc) mFactName
+                branch = withFact (BranchVC (FQVar guardVar) matchBinders svc evc)
             case scrutVC of
               SimpleVC [] _scrutPred ->
-                return (Just (BranchVC (FQVar guardVar) matchBinders svc evc))
+                return (Just branch)
               CallVC { cvResultVar = rv, cvContinuation = k } | isIdentityCont rv k ->
                 -- The scrutinee is a function call — wrap the branch as CallVC continuation
                 -- The CallVC result is the match scrutinee; branch discriminates its constructor
                 -- LET-CALL-CONT-1: only a BARE call (identity continuation);
                 -- a scrutinee that continues after the call falls through.
-                return (Just (setCallVCContinuation scrutVC (BranchVC (FQVar guardVar) matchBinders svc evc)))
+                return (Just (setCallVCContinuation scrutVC branch))
               _ ->
                 -- Scrutinee produced a complex VC (branch, etc.) — fallback
                 return Nothing
@@ -7128,27 +7140,39 @@ buildOpaqueSumBranch env se cenv sccSet scrutVar tag1 (mp1, b1) (mp2, b2) = do
       linked = case Map.lookup scrutVar se of
         Just (FQDataApp "Result" _) -> Map.notMember scrutVar env && tag1 == 0
         _                           -> False
+      -- SCRUT-IF-FREEVAR-1: as in 'buildOpaqueSumBranchN', a link that names a
+      -- path-local value binder (a let binder or a call result: the `_bv_`
+      -- prefix, BV-NAME-RESERVE-1) leaves the payload binders, which every
+      -- constraint env declares, and rides a 'LetFact' on the match's own
+      -- path. A function-wide (parameter) value binder keeps it on the binder.
+      pathLocal = "_bv_" `T.isPrefixOf` scrutVar
+      linkPred k ctor r = FQOr [ FQNot (FQBinPred FQEq (FQVar tagVar) (FQLit k))
+                               , FQBinPred FQEq (FQVar scrutVar) (FQApp ctor [FQVar r]) ]
       -- PAYLOAD-REFINE-GUARD-1: as in 'buildOpaqueSumBranchN', a payload's
       -- declared refinement holds only on its own arm, `tag /= k ∨ p`.
       guardRef k bs = [ (r, s, if p == FQTrue then p
                                  else FQOr [ FQNot (FQBinPred FQEq (FQVar tagVar) (FQLit (toInteger k))), p ])
                       | (r, s, p) <- bs ]
-      link k ctor bs = [ (r, s, if not linked then p else
-                           let l = FQOr [ FQNot (FQBinPred FQEq (FQVar tagVar) (FQLit k))
-                                        , FQBinPred FQEq (FQVar scrutVar) (FQApp ctor [FQVar r]) ]
+      link k ctor bs = [ (r, s, if not linked || pathLocal then p else
+                           let l = linkPred k ctor r
                            in if p == FQTrue then l else FQAnd [p, l])
                        | (r, s, p) <- bs ]
+      movedLinks k ctor bs = [ linkPred k ctor r | linked, pathLocal, (r, _, _) <- bs ]
   (env1, se1, binders1a) <- bindArm mp1
   let binders1 = link 0 "ok" (guardRef tag1 binders1a)
   mvc1 <- bodyToPredM env1 se1 cenv sccSet b1
   (env2, se2, binders2a) <- bindArm mp2
   let binders2 = link 1 "err" (guardRef (1 - tag1) binders2a)
   mvc2 <- bodyToPredM env2 se2 cenv sccSet b2
+  -- The fresh name is taken after both arms are translated, as in the N builder.
+  let factConj = movedLinks 0 "ok" binders1a ++ movedLinks 1 "err" binders2a
+  mFactName <- if null factConj then return Nothing else Just <$> freshName "tagfact"
+  let withFact vc = maybe vc (\fn -> prependLB (LetFact fn FQBool (FQAnd factConj)) vc) mFactName
   return $ case (mvc1, mvc2) of
     (Just vc1, Just vc2) ->
-      Just (BranchVC guardP
+      Just (withFact (BranchVC guardP
                      ((tagVar, FQInt, rangeF) : binders1 ++ binders2)
-                     vc1 vc2)
+                     vc1 vc2))
     _ -> Nothing
   where
     -- COMP-4 (b): declare a payload at its DECLARED refinement (sound because the
@@ -7189,13 +7213,33 @@ buildOpaqueSumBranchN env se cenv sccSet scrutVar tags arms mWild = do
   -- SUM-VALUE-1: when the scrutinee also has a declared value binder (its
   -- datatype sort is in the SortEnv), link each arm to it: `tag = k ⇒ v = Cₖ p`.
   -- The link is true of every run, so it is sound as a hypothesis, and it is
-  -- guarded by the tag, so two arms never assert contradictory values. A
-  -- payload arm carries it on its payload binder; a nullary arm on the tag
-  -- binder. Without a value binder nothing changes (byte-identical .fq).
+  -- guarded by the tag, so two arms never assert contradictory values.
+  -- Where the link rides depends on where the value binder is declared:
+  --   * a function-wide value binder (a seeded parameter: 'sumValBinds') is
+  --     declared in every constraint env, so a payload arm carries the link on
+  --     its payload binder and a nullary arm on the tag binder (unchanged);
+  --   * SCRUT-IF-FREEVAR-1: a path-local value binder (a let binder or a call
+  --     result) is declared only on its own path, while the tag and payload
+  --     binders are declared in every env ('collectBranchBinders'). A link on
+  --     them named the value binder in the envs of the other paths
+  --     (W-FQ-FREEVAR, VC withdrawn). So the links ride the match's own
+  --     'LetFact' (the `_bv_tagfact_N` binder, beside the tester facts), which
+  --     sits on the path where the value binder is declared.
+  -- Path-local is tested by the `_bv_` prefix: every function-wide binder is
+  -- named after a source parameter, and BV-NAME-RESERVE-1 makes both parsers
+  -- refuse `_bv_` in a source binder, so only emitter-made (let, call result,
+  -- payload) binders carry it.
+  -- Without a value binder nothing changes (byte-identical .fq).
   (_, stm, _, (_, _, _, ctorData), _) <- ask
   let linked = case Map.lookup scrutVar se of
         Just (FQData _) -> Map.notMember scrutVar env
         _               -> False
+      pathLocal = "_bv_" `T.isPrefixOf` scrutVar
+      -- ADV-1 (as for the tester facts below): an imported sum has no @data@
+      -- declaration here, so its constructor symbols do not sort; its links
+      -- stay where they were (on the binders, W-FQ-FREEVAR off the path).
+      -- Imported sums are B2b (XMOD-CTOR-POST-1, SCRUT-IMPORTED-TAG-1).
+      moveLinks = pathLocal && declaredHere
       -- ADV-1: the testers exist only for a datatype the .fq declares. A
       -- value of an imported sum is datatype-sorted but has no @data@
       -- declaration here, so it keeps the range-only tag (as in v0.45.1).
@@ -7218,7 +7262,8 @@ buildOpaqueSumBranchN env se cenv sccSet scrutVar tags arms mWild = do
       -- no run reaches was checked as live (a false refutation). The facts are
       -- one 'LetFact' prepended to the match's own VC, never the tag binder:
       -- the tag binder is declared in every constraint env of the function,
-      -- the value binder only on its own path (W-FQ-FREEVAR otherwise).
+      -- the value binder only on its own path (W-FQ-FREEVAR otherwise). The
+      -- path-local arm links (SCRUT-IF-FREEVAR-1, above) join them there.
       tester c  = FQApp ("is$" <> fqCtorSym c) [FQVar scrutVar]
       testerFacts
         | linked && declaredHere =
@@ -7226,7 +7271,9 @@ buildOpaqueSumBranchN env se cenv sccSet scrutVar tags arms mWild = do
                      , FQOr [tagEq k, FQNot (tester c)] ]
                    | (c, k) <- Map.toList tags ]
         | otherwise = []
-      tagFact = if null nullaryLinks then rangeF else FQAnd (rangeF : nullaryLinks)
+      -- The tag binder keeps the range fact; a nullary link stays on it only
+      -- for a function-wide value binder.
+      tagFact = if null nullaryLinks || moveLinks then rangeF else FQAnd (rangeF : nullaryLinks)
   -- Bind then translate each arm in source order (preserves the freshName counter
   -- order, so n=2 output is byte-identical to the binary builder).
   -- PAYLOAD-REFINE-GUARD-1: every arm's payload binder is declared in every
@@ -7235,26 +7282,32 @@ buildOpaqueSumBranchN env se cenv sccSet scrutVar tags arms mWild = do
   -- link is. Unguarded, an empty payload type on one constructor (`(and (> v 5)
   -- (< v 3))`, `(> v v)`) made every env false and every constraint vacuous. On
   -- its own arm the path guard gives `tag = k`, so the refinement is still usable.
+  -- SCRUT-IF-FREEVAR-1: for a path-local value binder the payload link leaves
+  -- the payload binder (which keeps its guarded refinement) and is returned
+  -- for the match's LetFact instead.
   armVCs <- forM arms $ \(tag, mp, b) -> do
     (env', se', binders0) <- bindArm mp
     let guardRef p = if p == FQTrue then p else FQOr [ FQNot (tagEq tag), p ]
         binders = [ (r, s, maybe (guardRef p)
                                  (\l -> if p == FQTrue then l else FQAnd [guardRef p, l])
-                                 (armLink tag [FQVar r]))
+                                 (if moveLinks then Nothing else armLink tag [FQVar r]))
                   | (r, s, p) <- binders0 ]
+        movedLinks = [ l | moveLinks, (r, _, _) <- binders0, Just l <- [armLink tag [FQVar r]] ]
     mvc <- bodyToPredM env' se' cenv sccSet b
-    return (tag, binders, mvc)
+    return (tag, binders, movedLinks, mvc)
   mWildVC <- traverse (bodyToPredM env se cenv sccSet) mWild
-  mFactName <- if null testerFacts then return Nothing else Just <$> freshName "tagfact"
-  let withFact vc = maybe vc (\fn -> prependLB (LetFact fn FQBool (FQAnd testerFacts)) vc) mFactName
-  let allArmVCs = sequence [ mvc | (_, _, mvc) <- armVCs ]
+  let movedNullary = if moveLinks then nullaryLinks else []
+      factConj     = testerFacts ++ movedNullary ++ concat [ ls | (_, _, ls, _) <- armVCs ]
+  mFactName <- if null factConj then return Nothing else Just <$> freshName "tagfact"
+  let withFact vc = maybe vc (\fn -> prependLB (LetFact fn FQBool (FQAnd factConj)) vc) mFactName
+  let allArmVCs = sequence [ mvc | (_, _, _, mvc) <- armVCs ]
       wildOk    = case mWild of
                     Nothing -> Just Nothing
                     Just _  -> case mWildVC of Just (Just vc) -> Just (Just vc); _ -> Nothing
   case (allArmVCs, wildOk) of
     (Just vcs, Just mwvc) ->
-      let tagged     = zip3 [ t | (t, _, _) <- armVCs ] [ bs | (_, bs, _) <- armVCs ] vcs
-          allBinders = concat [ bs | (_, bs, _) <- armVCs ]
+      let tagged     = zip3 [ t | (t, _, _, _) <- armVCs ] [ bs | (_, bs, _, _) <- armVCs ] vcs
+          allBinders = concat [ bs | (_, bs, _, _) <- armVCs ]
           (branchArms, terminalVC) = case mwvc of
             Just wvc -> (tagged, wvc)                              -- wildcard = terminal else
             Nothing  -> (init tagged, (\(_, _, vc) -> vc) (last tagged))  -- last arm = terminal else

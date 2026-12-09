@@ -12670,6 +12670,55 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
         [ l | l <- T.lines txt, " _bv_y_0_tag : " `T.isInfixOf` l, "is$" `T.isInfixOf` l ] `shouldBe` []
         erBodyFaithfulFns er `shouldSatisfy` elem "f"
 
+      -- SCRUT-IF-FREEVAR-1 (AoC B2a step 2): an arm link that names a
+      -- path-local value binder (a let binder, a call result) rides the
+      -- match's own `_bv_tagfact_N` fact, not the tag or payload binders that
+      -- every constraint env declares. A seeded parameter's links stay put.
+      let b2aBindLines er pfx = [ l | l <- T.lines (erFQText er)
+                                    , ("bind" : _ : nm : _) <- [T.words l]
+                                    , pfx `T.isPrefixOf` nm ]
+          b2aFreevar er = [ d | d <- erDiagnostics er, "W-FQ-FREEVAR" `T.isInfixOf` T.pack (show d) ]
+          b2aSrcBt = "(type Bt (| Ap int) (| Mu int) (| Oc))"
+          b2aMk = "(def-shell mk [k: int] -> Result[int, int] (post true) (if (> k 0) (ok k) (err 0)))"
+      it "B2A-IF-1 SCRUT-IF-FREEVAR-1 a payload link on a let-bound value in one if branch rides the tag fact" $ do
+        er <- emitSrc (T.unlines
+          [ b2aSrcBt
+          , "(def-shell f [n: int] -> int (post (>= result 0))"
+          , "  (if (> n 0) (let [[y (Mu n)]] (match y ((Mu a) a) (_ (- 0 1)))) 0))" ])
+        let payload = b2aBindLines er "_bv_a_"
+        payload `shouldNotBe` []
+        filter (T.isInfixOf "_bv_y_0") payload `shouldBe` []
+        b2aBindLines er "_bv_tagfact_" `shouldSatisfy` any (T.isInfixOf "(ctor_mu _bv_a_")
+        b2aFreevar er `shouldBe` []
+        erBodyFaithfulFns er `shouldSatisfy` elem "f"
+
+      it "B2A-IF-2 SCRUT-IF-FREEVAR-1 a nullary link on a let-bound value leaves the tag binder" $ do
+        er <- emitSrc (T.unlines
+          [ b2aSrcBt
+          , "(def-shell f [n: int] -> int (post (>= result 0))"
+          , "  (if (> n 0) (let [[y (Mu n)]] (match y ((Oc) (- 0 1)) ((Mu a) a) (_ 0))) 0))" ])
+        let tagB = b2aBindLines er "_bv_y_0_tag"
+        tagB `shouldNotBe` []
+        filter (T.isInfixOf "ctor_") tagB `shouldBe` []
+        b2aBindLines er "_bv_tagfact_" `shouldSatisfy` any (T.isInfixOf "_bv_y_0 = (ctor_oc")
+        b2aFreevar er `shouldBe` []
+
+      it "B2A-IF-3 SCRUT-IF-FREEVAR-1 a seeded parameter's payload link stays on its payload binder" $ do
+        er <- emitSrc (T.unlines
+          [ b2aSrcBt
+          , "(def-shell f [s: Bt] -> Bt (post (= result s)) (match s ((Mu a) (Mu a)) (_ s)))" ])
+        b2aBindLines er "_bv_a_" `shouldSatisfy` any (T.isInfixOf "(ctor_mu _bv_a_")
+        erBodyFaithfulFns er `shouldSatisfy` elem "f"
+
+      it "B2A-IF-4 SCRUT-IF-FREEVAR-1 a Result call result matched twice in one if branch: the moved ok link proves the payloads equal" $ do
+        er <- emitSrc (T.unlines
+          [ b2aMk
+          , "(def-shell f [n: int] -> int (post (>= result 0))"
+          , "  (if (> n 0) (let [[r (mk n)]] (match r ((Success a) (match r ((Success b) (if (= a b) 0 (- 0 1))) ((Error e) 0))) ((Error e) 0))) 0))" ])
+        b2aFreevar er `shouldBe` []
+        erBodyFaithfulFns er `shouldSatisfy` elem "f"
+        b2aBindLines er "_bv_tagfact_" `shouldSatisfy` any (T.isInfixOf "(ok _bv_b_")
+
       it "SUR-2: a match on a seeded sum parameter emits no is$ tester (no value binder)" $ do
         er <- emitSrc (T.unlines
           [ "(type Bt (| Ap int) (| Mu int) (| Oc))"
