@@ -2381,7 +2381,11 @@ main = hspec $ do
       map diagMessage (dlDiags "W-DECREASES-UNDISCHARGED" er) `shouldBe` []
 
     it "DL-7: W-FQ-FREEVAR carries its code in the JSON diagnostic" $ do
-      er <- dlEmit "(type Tree (| Leaf) (| Node Result[Tree, string])) (def mk [n: int] -> Tree (post (= result (Node (ok Leaf)))) (Node (ok Leaf)))"
+      -- AOC-B2B step 3: the witness is the FREEVAR-PARAM-1 shape (the binder
+      -- t is not in the constraint environment). The earlier witness,
+      -- (Node (ok Leaf)), named an unprinted nullary constructor; step 1
+      -- prints it, and that program now routes on ctor-carrier-collapse.
+      er <- dlEmit "(type T (| Small int) (| Big int)) (type W (| Wrap T)) (def mk [t: T] -> W (post (= result (Wrap (Big 0)))) (Wrap t))"
       case dlDiags "W-FQ-FREEVAR" er of
         [] -> expectationFailure "expected a W-FQ-FREEVAR witness"
         ds -> map diagCode ds `shouldSatisfy` all (== Just "W-FQ-FREEVAR")

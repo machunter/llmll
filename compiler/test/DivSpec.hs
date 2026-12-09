@@ -788,17 +788,34 @@ divStep2Spec = describe "DIV-VAR-1 step 2: messages, holes and other callers" $ 
     run (FQBinPred FQNeq (FQLit 1) (FQLit 1)) `shouldBe` [1]               -- CNE
 
   -- Adversary R3 (mutant F8): a function the FREEVAR guard routed keeps no
-  -- refute-only copy. k's post names the constructor Leaf, which the
-  -- constraint environment does not declare (the DL-7 witness); its call
-  -- breaks f's pre conjunct a >= 1 before the division by -2. Without the
-  -- exclusion, k keeps the copy 0 >= 1 and is refuted while its twin kc (no
-  -- refused division) is routed whole and is not.
+  -- refute-only copy. k's body names the parameter t, which the constraint
+  -- environment does not declare (the DL-7 witness, FREEVAR-PARAM-1 shape);
+  -- its call breaks f's pre conjunct a >= 1 before the division by -2.
+  -- Without the exclusion, k keeps the copy 0 >= 1 and is refuted while its
+  -- twin kc (no refused division) is routed whole and is not. (AOC-B2B step
+  -- 3: the earlier witness, an unprinted nullary Leaf, is printed since
+  -- step 1; that program is ADV-R3-U3b.)
   it "ADV-R3-U3 a FREEVAR-routed function keeps no refute-only copy" $ do
+    er <- emitSrc $ T.unlines
+      [ "(module m (export f k)"
+      , "  (type T (| Small int) (| Big int))"
+      , "  (type W (| Wrap T))"
+      , "  (def f [a: int x: int y: int] -> int (pre (and (>= a 1) (or (< y 1) (> (/ x y) 0)))) (post (> result 0)) 1)"
+      , "  (def-shell k [t: T] -> W (post (= result (Wrap (Big 0)))) (let [(r (f 0 7 (- 0 2)))] (Wrap t))))" ]
+    any (T.isInfixOf "W-FQ-FREEVAR: 'k'" . diagMessage) (erDiagnostics er) `shouldBe` True
+    erRefuteOnlyIds er `shouldBe` Set.empty
+    "k" `elem` erBodyFallback er `shouldBe` True
+
+  -- AOC-B2B step 3 (operator amendment, block 2): the same exclusion for the
+  -- ADT-CARRIER-COLLAPSE-1 firewall. k builds Node (ok Leaf) of a sum
+  -- recursive through a Result carrier, so it is routed on
+  -- ctor-carrier-collapse; it keeps no refute-only copy of f's broken pre.
+  it "ADV-R3-U3b a ctor-carrier-collapse-routed function keeps no refute-only copy" $ do
     er <- emitSrc $ T.unlines
       [ "(module m (export f k)"
       , "  (type Tree (| Leaf) (| Node Result[Tree, string]))"
       , "  (def f [a: int x: int y: int] -> int (pre (and (>= a 1) (or (< y 1) (> (/ x y) 0)))) (post (> result 0)) 1)"
       , "  (def-shell k [u: int] -> Tree (post (= result (Node (ok Leaf)))) (let [(r (f 0 7 (- 0 2)))] (Node (ok Leaf)))))" ]
-    any (T.isInfixOf "W-FQ-FREEVAR: 'k'" . diagMessage) (erDiagnostics er) `shouldBe` True
+    lookup "k" (erFallbackConstructs er) `shouldBe` Just ["ctor-carrier-collapse"]
     erRefuteOnlyIds er `shouldBe` Set.empty
     "k" `elem` erBodyFallback er `shouldBe` True

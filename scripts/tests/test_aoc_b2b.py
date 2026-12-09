@@ -17,6 +17,14 @@ Step 2, the same row's checker half (QU1, refuse at check): a value binder
 for-all, do or where binder) whose name is a constructor of a user sum in
 scope, import closure included, is the check error binder-names-constructor.
 
+Step 3, XMOD-CTOR-POST-1 (part 1): the importer's .fq had no `data` line for an
+imported sum, so a constructor term of one stopped the solver. The imported
+sums an entry reaches are now declared exactly as local ones (plan D3/Q4), and
+the collision pass runs over the combined declarations with the datatype name
+as one more image (D4): a collision drops and routes (W-FQ-NAME-COLLIDE),
+never unifies. PARITY: a program with its libraries inlined gets the same
+verdict.
+
 Expectation kinds (plan "Test harness"):
 - SAFE: exit 0, "— SAFE", none of NOT_IN_SAFE.
 - REFUTED: exit 1, "— REFUTED", no SOLVER ERROR.
@@ -95,6 +103,48 @@ BX2 = "(type Bx2 (| Bx int) (| Oct))\n"
 ULIB = "(type Bt (| Ap int) (| Oc))\n"
 UB_XCLASH = "(import ula)\n(import ulb)\n(def-shell g [n: int] -> int (post (> result 0)) (ula.f 1))\n"
 
+# Step 3 module prefixes (plan "Test harness", verbatim). A module file is
+# named after its prefix in lowercase.
+SUMS = "(type Problem (| NoProblem) (| BadMagic) (| BadSample int))\n"
+LIB2 = "(type Bt (| Ap int) (| Mu int) (| Oc))\n(def-shell mk [k: int] -> Bt (post true) (Mu k))\n"
+NEST = "(type In (| I1 int) (| I2))\n(type Out (| O1 In) (| O2))\n"
+COL = "(type Color (| Red) (| Green))\n"
+LA = "(type At (| Ap int) (| Oc))\n"
+LB = "(type Bq (| Zz int) (| Oc))\n"
+LB2 = "(type At (| Zz int) (| Qq))\n"
+LE = "(type Et (| OC) (| Pe int))\n"
+LC = "(type Ct (| Mu_a int) (| Kk))\n"
+LD = "(type Dt (| Mu-a int) (| Jj))\n"
+LH = "(type Pt (| Ha int) (| Hb))\n"
+LF = "(type B-t (| Fa int) (| Fb))\n"
+LG = "(type B_t (| Ga int) (| Gb))\n"
+
+
+def OPEN(m):
+    return f"(import {m})\n(open {m})\n"
+
+
+MODS = {"sums": SUMS, "lib2": LIB2, "nest": NEST, "col": COL, "la": LA, "lb": LB,
+        "lb2": LB2, "le": LE, "lc": LC, "ld": LD, "lh": LH, "lf": LF, "lg": LG}
+
+
+def _files(*mods):
+    return {f"{m}.llmll": MODS[m] for m in mods}
+
+
+X_NULLARY = OPEN("sums") + "(def classify [x: int] -> Problem (post (= result NoProblem)) NoProblem)"
+X_PAYLOAD = OPEN("sums") + "(def classify [x: int] -> Problem (post (= result (BadSample x))) (BadSample x))"
+X_NESTED = OPEN("nest") + "(def-shell g [n: int] -> Out (post (= result (O1 (I1 n)))) (O1 (I1 n)))"
+X_ENUM = OPEN("col") + "(def-shell g [n: int] -> Color (post (= result Red)) Red)"
+CX_CASE = OPEN("la") + OPEN("le") + "(def-shell g [e: Et] -> At (post (= result Oc)) Oc)\n"
+CX_DASH = OPEN("lc") + OPEN("ld") + "(def-shell g [d: Dt] -> Ct (post (= result Kk)) Kk)\n"
+CX_LOCAL_SEL = (OPEN("lh") + "(type Qt (| Ha_0) (| Qb int))\n"
+                "(def-shell g [n: int] -> Pt (post (= result Hb)) Hb)\n")
+CX_LOCAL_CASE = (OPEN("la") + "(type Lt (| OC) (| Lq int))\n"
+                 "(def-shell g [n: int] -> At (post (= result Oc)) Oc)\n")
+CX_TYPE_DASH = OPEN("lf") + OPEN("lg") + "(def-shell g [a: B-t] -> B_t (post (= result Gb)) Gb)\n"
+CX_CASE_ONE = OPEN("la") + OPEN("le") + "(def-shell g [n: int] -> At (post (= result Oc)) Oc)"
+
 # name -> (program, expect) or (program, expect, {filename: source}).
 # A program "@fixture:<file>" is copied from fixtures/aoc_b2b; a .ast.json
 # fixture is verified as is.
@@ -160,6 +210,42 @@ CELLS = {
                      CHECK_ERROR),
     "ub_shadow_where": (BTX + "(type Big (where [Oct: int] (> Oct 10)))\n"
                         "(def-shell f [p: Big] -> int (post (> result 10)) p)", CHECK_ERROR),
+    # step 3: XMOD-CTOR-POST-1, imported sums declared in the importer's .fq
+    "x_nullary": (X_NULLARY, SAFE, _files("sums")),                       # [SOLVER ERROR]
+    "x_nullary_bad": (_edit(X_NULLARY, "NoProblem)) NoProblem)", "NoProblem)) BadMagic)"), REFUTED,
+                      _files("sums")),
+    "x_payload": (X_PAYLOAD, SAFE, _files("sums")),                       # [SOLVER ERROR]
+    "x_payload_bad": (_edit(X_PAYLOAD, "(BadSample x))) (BadSample x))", "(BadSample x))) (BadSample (+ x 1)))"),
+                      REFUTED, _files("sums")),
+    "x_nested": (X_NESTED, SAFE, _files("nest")),
+    "x_nested_bad": (_edit(X_NESTED, "(O1 (I1 n)))) (O1 (I1 n)))", "(O1 (I1 n)))) (O1 (I1 (+ n 1))))"),
+                     REFUTED, _files("nest")),
+    "x_enum": (X_ENUM, SAFE, _files("col")),                              # [SAFE]
+    "x_enum_bad": (_edit(X_ENUM, "Red)) Red)", "Red)) Green)"), REFUTED, _files("col")),
+    "x_p6": ("(import lib2)\n" + F + "(let [[y (lib2.mk n)]] (match y ((Oc) 0) ((Mu a) 1) ((Ap a) 2))))",
+             NOCRASH, _files("lib2")),                                    # [SOLVER ERROR]
+    "x_p7": ("(import lib2)\n" + F + "(match (lib2.mk n) ((Mu a) (if (> a 0) a 0)) (_ 1)))",
+             NOCRASH, _files("lib2")),                                    # [SOLVER ERROR]
+    "x_open_call": (OPEN("lib2") + F + "(let [[y (mk n)]] (match y ((Oc) 0) ((Mu a) 1) ((Ap a) 2))))",
+                    NOCRASH, _files("lib2")),                             # [SOLVER ERROR]
+    "cx_dup_ctor": ("(import la)\n(import lb)\n" + U, CHECK_ERROR, _files("la", "lb")),
+    "cx_dup_type": ("(import la)\n(import lb2)\n" + U, CHECK_ERROR, _files("la", "lb2")),
+    "cx_case": (CX_CASE + U, FALLBACK, _files("la", "le")),                # [SOLVER ERROR]
+    "cx_case_wrong": (_edit(CX_CASE, "Oc)) Oc)", "Oc)) (Ap 1))") + U, FALLBACK, _files("la", "le")),
+    "cx_dash": (CX_DASH + U, FALLBACK, _files("lc", "ld")),
+    "cx_dash_wrong": (_edit(CX_DASH, "Kk)) Kk)", "Kk)) (Mu_a 1))") + U, FALLBACK, _files("lc", "ld")),
+    "cx_local_sel": (CX_LOCAL_SEL + U, FALLBACK, _files("lh")),
+    "cx_local_sel_wrong": (_edit(CX_LOCAL_SEL, "Hb)) Hb)", "Hb)) (Ha n))") + U, FALLBACK, _files("lh")),
+    "cx_local_case": (CX_LOCAL_CASE + U, FALLBACK, _files("la")),
+    "cx_local_case_wrong": (_edit(CX_LOCAL_CASE, "Oc)) Oc)", "Oc)) (Ap n))") + U, FALLBACK, _files("la")),
+    "cx_type_dash": (CX_TYPE_DASH + U, FALLBACK, _files("lf", "lg")),     # [SOLVER ERROR]
+    "cx_type_dash_wrong": (_edit(CX_TYPE_DASH, "Gb)) Gb)", "Gb)) (Ga 1))") + U, FALLBACK, _files("lf", "lg")),
+    "cx_case_one": (CX_CASE_ONE, SAFE, _files("la", "le")),
+    "cx_case_one_bad": (_edit(CX_CASE_ONE, "Oc)) Oc)", "Oc)) (Ap n))"), REFUTED, _files("la", "le")),
+    "cx_unrelated": (OPEN("la") + OPEN("le") + U, SAFE, _files("la", "le")),
+    "cx_unrelated_bad": (OPEN("la") + OPEN("le") + UB, REFUTED, _files("la", "le")),
+    "cx_mixed_bad": (CX_CASE + UB, FALLBACK_REFUTED, _files("la", "le")),
+    "cx_strict": (CX_CASE + U, STRICT, _files("la", "le")),
 }
 
 # Cells run with --strict-verified-core besides the STRICT and NOTVER kinds
@@ -177,14 +263,32 @@ TERM_FNS = {"ub_p5": ["cnt"]}
 # FAITHFUL: functions that must be body-faithful (filled by later steps).
 FAITHFUL = {}
 
-# FALLBACK kinds: (fallback_fns, faithful_fns, collide_names) (later steps).
-CX_EXPECT = {}
+# FALLBACK kinds: (fallback_fns, faithful_fns, collide_names).
+CX_EXPECT = {
+    "cx_case": (["g"], ["u"], ["'Oc'", "'OC'"]),
+    "cx_case_wrong": (["g"], ["u"], ["'Oc'", "'OC'"]),
+    "cx_dash": (["g"], ["u"], ["'Mu_a'", "'Mu-a'"]),
+    "cx_dash_wrong": (["g"], ["u"], ["'Mu_a'", "'Mu-a'"]),
+    "cx_local_sel": (["g"], ["u"], ["'Ha_0'", "field 0 of 'Ha'"]),
+    "cx_local_sel_wrong": (["g"], ["u"], ["'Ha_0'", "field 0 of 'Ha'"]),
+    "cx_local_case": (["g"], ["u"], ["'Oc'", "'OC'"]),
+    "cx_local_case_wrong": (["g"], ["u"], ["'Oc'", "'OC'"]),
+    "cx_type_dash": (["g"], ["u"], ["type 'B-t'", "type 'B_t'"]),
+    "cx_type_dash_wrong": (["g"], ["u"], ["type 'B-t'", "type 'B_t'"]),
+    "cx_mixed_bad": (["g"], ["u"], ["'Oc'", "'OC'"]),
+}
 
 # CHECK_ERROR: a substring of the expected check error.
 CHECK_TEXT = {n: "binder 'Oct' has the name of constructor 'Oct'"
               for n in CELLS if n.startswith("ub_shadow_")}
 CHECK_TEXT["ub_shadow_param_enum"] = "binder 'Red' has the name of constructor 'Red'"
 CHECK_TEXT["ub_shadow_import"] = "binder 'Oc' has the name of constructor 'Oc'"
+CHECK_TEXT["cx_dup_ctor"] = "duplicate top-level definition 'Oc'"
+CHECK_TEXT["cx_dup_type"] = "duplicate top-level definition 'At'"
+
+# PARITY: the program with its libraries inlined gets the same verdict.
+PARITY = {"x_nullary", "x_nullary_bad", "x_payload", "x_payload_bad",
+          "x_nested", "x_nested_bad", "x_enum", "x_enum_bad"}
 
 # PBT: name -> check block, run by `llmll test`.
 PBT = {
@@ -333,3 +437,33 @@ def test_b2b_pbt(tmp_path, name):
         assert code == 0, out
     else:
         assert code != 0, out
+
+
+def _inline(name):
+    """The cell's program with its libraries inlined: the import/open lines
+    dropped, the library `type` lines (and `def-shell` lines) prepended, and the
+    `<module>.` prefixes stripped."""
+    program, _, files = _cell(name)
+    lib = "".join(src for src in files.values())
+    body = "".join(ln + "\n" for ln in program.splitlines()
+                   if not ln.startswith("(import ") and not ln.startswith("(open "))
+    out = lib + body
+    for fn in files:
+        out = out.replace(fn[:-len(".llmll")] + ".", "")
+    return out
+
+
+@pytest.mark.parametrize("name", sorted(PARITY))
+def test_b2b_parity(tmp_path, name):
+    _, expect, _ = _cell(name)
+    fname = f"{name}_inline.llmll"
+    (tmp_path / fname).write_text(_inline(name))
+    r = subprocess.run(_bin() + ["verify", fname], cwd=tmp_path,
+                       capture_output=True, text=True, timeout=TIMEOUT_S)
+    out = r.stdout + r.stderr
+    assert "SOLVER ERROR" not in out, out
+    if expect == SAFE:
+        assert r.returncode == 0 and "— SAFE" in out, out
+    else:
+        assert expect == REFUTED, expect
+        assert r.returncode == 1 and "— REFUTED" in out, out

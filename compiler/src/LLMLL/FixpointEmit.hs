@@ -1231,9 +1231,17 @@ emitFixpointWithCache opts0 srcFile cache retTypes stmts = do
   -- CTOR-FIELD-SORT-1: the entry module's sums, and their declarations,
   -- computed before the Pair2/Result checks so a field sort that names Result
   -- gets the Result declaration ('fieldSort'). Emitted in source order below.
+  -- XMOD-CTOR-POST-1 (AoC B2b, D3): the imported sums the entry reaches are
+  -- declared exactly as local ones. 'declaredSums' is the set every field-sort
+  -- reader ('typeSorts', 'fieldSort', 'buildCtorSums') sees; 'localSums' stays
+  -- entry-only for the two match gates (D2: 'localData' and the MatchCtx
+  -- 'buildCtorData'), which step 5 lifts.
   let localSums = Set.fromList [ n | STypeDef n (TSumType _) <- stmts ]
-      localDecls = [ typeSorts aliases localSums name body | STypeDef name body <- stmts ]
-      fieldsNameResult = or [ sortNamesResult s | ds <- localDecls, FQDataDecl _ _ cs <- ds
+      importedSums = reachedImportedSums aliases cache stmts
+      declaredSums = localSums `Set.union` Set.fromList (map fst importedSums)
+      localDecls = [ typeSorts aliases declaredSums name body | STypeDef name body <- stmts ]
+      importedDecls = concat [ typeSorts aliases declaredSums name body | (name, body) <- importedSums ]
+      fieldsNameResult = or [ sortNamesResult s | ds <- localDecls ++ [importedDecls], FQDataDecl _ _ cs <- ds
                                                 , (_, ss) <- cs, s <- ss ]
   when (moduleUsesPairs aliases dataScanStmts) $
     addData (FQDataDecl "Pair2" 2 [("pair2", [FQTyVar 0, FQTyVar 1])])
@@ -1245,23 +1253,27 @@ emitFixpointWithCache opts0 srcFile cache retTypes stmts = do
   when (moduleConstructsResult aliases dataScanStmts || fieldsNameResult) $
     addData (FQDataDecl "Result" 2 [("ok", [FQTyVar 0]), ("err", [FQTyVar 1])])
 
+  -- XMOD-CTOR-POST-1: the reached imported sums, in module-path then statement
+  -- order, before the entry's own. A file that reaches none adds nothing.
+  forM_ importedDecls addData
+
   -- Process each statement
   forM_ (zip [0..] stmts) $ \(idx, stmt) ->
     case stmt of
       STypeDef name body ->
         -- Emit ADT sorts for TSumType members
-        forM_ (typeSorts aliases localSums name body) addData
+        forM_ (typeSorts aliases declaredSums name body) addData
 
       SDefLogic name params mRet contract body ->
         emitFnConstraints opts srcFile freshCid freshBid addBind addConst
           addQuals addSkip addOrigin addBodyFaithful addBodyFallback addDiag
-          addEmittedPre addEmittedPost addCallPre addOverflowTainted addBuiltinAxioms addCallBinders addGroundFacts addBytesArrs addConeRec addDet bodyCounterRef aliases localSums cenv (ownScc name) measureMap respRefs
+          addEmittedPre addEmittedPost addCallPre addOverflowTainted addBuiltinAxioms addCallBinders addGroundFacts addBytesArrs addConeRec addDet bodyCounterRef aliases localSums declaredSums cenv (ownScc name) measureMap respRefs
           name params (effRet retTypes name mRet) contract (Just body) Nothing idx
 
       SLetrec name params mRet contract dec body -> do
         emitFnConstraints opts srcFile freshCid freshBid addBind addConst
           addQuals addSkip addOrigin addBodyFaithful addBodyFallback addDiag
-          addEmittedPre addEmittedPost addCallPre addOverflowTainted addBuiltinAxioms addCallBinders addGroundFacts addBytesArrs addConeRec addDet bodyCounterRef aliases localSums cenv (ownScc name) measureMap respRefs
+          addEmittedPre addEmittedPost addCallPre addOverflowTainted addBuiltinAxioms addCallBinders addGroundFacts addBytesArrs addConeRec addDet bodyCounterRef aliases localSums declaredSums cenv (ownScc name) measureMap respRefs
           name params (effRet retTypes name mRet) contract Nothing (Just dec) idx
         -- STRICT-LETREC-1: a letrec gets no body VC ('mBody' is Nothing above),
         -- so it is never body-faithful. It used to reach neither
@@ -1285,7 +1297,7 @@ emitFixpointWithCache opts0 srcFile cache retTypes stmts = do
       SDef name params mRet contract body ->
         emitFnConstraints opts srcFile freshCid freshBid addBind addConst
           addQuals addSkip addOrigin addBodyFaithful addBodyFallback addDiag
-          addEmittedPre addEmittedPost addCallPre addOverflowTainted addBuiltinAxioms addCallBinders addGroundFacts addBytesArrs addConeRec addDet bodyCounterRef aliases localSums cenv (ownScc name) measureMap respRefs
+          addEmittedPre addEmittedPost addCallPre addOverflowTainted addBuiltinAxioms addCallBinders addGroundFacts addBytesArrs addConeRec addDet bodyCounterRef aliases localSums declaredSums cenv (ownScc name) measureMap respRefs
           name params (effRet retTypes name mRet) contract (Just body) Nothing idx
 
       -- REC-DESCENT (v0.14.25): a def-shell's k=1 measure is threaded as 'mDec'
@@ -1310,14 +1322,14 @@ emitFixpointWithCache opts0 srcFile cache retTypes stmts = do
             <> "' declares a decreases measure but is not self-recursive; no descent obligation is emitted."
         emitFnConstraints opts srcFile freshCid freshBid addBind addConst
           addQuals addSkip addOrigin addBodyFaithful addBodyFallback addDiag
-          addEmittedPre addEmittedPost addCallPre addOverflowTainted addBuiltinAxioms addCallBinders addGroundFacts addBytesArrs addConeRec addDet bodyCounterRef aliases localSums cenv (ownScc name) measureMap respRefs
+          addEmittedPre addEmittedPost addCallPre addOverflowTainted addBuiltinAxioms addCallBinders addGroundFacts addBytesArrs addConeRec addDet bodyCounterRef aliases localSums declaredSums cenv (ownScc name) measureMap respRefs
           name params (effRet retTypes name mRet) contract (Just body) Nothing idx
 
       -- v0.12.1: def-invariant emits constraints identically to SDefLogic.
       SDefInvariant name params mRet contract body ->
         emitFnConstraints opts srcFile freshCid freshBid addBind addConst
           addQuals addSkip addOrigin addBodyFaithful addBodyFallback addDiag
-          addEmittedPre addEmittedPost addCallPre addOverflowTainted addBuiltinAxioms addCallBinders addGroundFacts addBytesArrs addConeRec addDet bodyCounterRef aliases localSums cenv (ownScc name) measureMap respRefs
+          addEmittedPre addEmittedPost addCallPre addOverflowTainted addBuiltinAxioms addCallBinders addGroundFacts addBytesArrs addConeRec addDet bodyCounterRef aliases localSums declaredSums cenv (ownScc name) measureMap respRefs
           name params (effRet retTypes name mRet) contract (Just body) Nothing idx
 
       _ -> pure ()
@@ -1484,6 +1496,36 @@ emitFixpointWithCache opts0 srcFile cache retTypes stmts = do
       dcollOrphans = [ (conId c, ts) | (c, ts) <- dcollCons
                      , isNothing (Map.lookup (conId c) table) ]
       collRouted = collRouted0 `Set.union` Map.keysSet dcollByFn
+      -- ADT-CARRIER-COLLAPSE-1 firewall ('carrierCollapsedCtors'). A
+      -- constraint whose closure (its two refinements and its environment
+      -- binders) applies a constructor or selector whose declared field sort
+      -- is collapsed routes its owning function whole, as the guards above do.
+      -- The cause is 'FallbackBody' with the construct @ctor-carrier-collapse@,
+      -- the construction-side twin of @match-payload-sort@: a designed
+      -- refusal, where v0.46.1 closed this path only through the FREEVAR guard
+      -- on an unprinted nullary constructor. A file that builds no collapsed
+      -- constructor takes the identity path and prints byte-identical .fq.
+      collapseSyms = Set.fromList $ concat
+        [ fqCtorSym c : [ fqCtorSym c <> "_" <> T.pack (show i) | i <- [0 .. k - 1] ]
+        | (c, k) <- carrierCollapsedCtors aliases declaredSums
+                      ([ (n, b) | STypeDef n b <- stmts ] ++ importedSums) ]
+      predCollapse p = Set.intersection collapseSyms (appNames p)
+      bindCollapse b = predCollapse (reftPred (bindReft b))
+      collapseCons
+        | Set.null collapseSyms = []
+        | otherwise =
+            [ (c, syms)
+            | c <- consts
+            , let syms = Set.unions
+                    ( predCollapse (reftPred (conLhs c))
+                    : predCollapse (reftPred (conRhs c))
+                    : [ bindCollapse b | i <- conEnv c, Just b <- [Map.lookup i bindMap0] ] )
+            , not (Set.null syms) ]
+      collapseByFn = Map.fromListWith Set.union
+                       [ (coFunction o, syms)
+                       | (c, syms) <- collapseCons
+                       , Just o <- [Map.lookup (conId c) table] ]
+      collapseRouted = Map.keysSet collapseByFn Set.\\ collRouted
       -- MUL-VAR-1: a constraint over a limit of "Limits" refuses whole. Its
       -- owning function is withdrawn on the same route, with the refusal's
       -- construct (nonlinear:*), as a product was refused before this row.
@@ -1504,6 +1546,7 @@ emitFixpointWithCache opts0 srcFile cache retTypes stmts = do
       -- product does.
       firstNonLinear e = firstNonConstProduct e <|> firstVarDivision e
       routed     = Map.keysSet freeByFn `Set.union` collRouted `Set.union` prodRouted
+                     `Set.union` collapseRouted
       -- A flagged constraint with no origin cannot be attributed to a function,
       -- so it is KEPT and the solver still refuses the file. That is exactly the
       -- behaviour this guard replaces, narrowed to the one case it cannot
@@ -1523,16 +1566,28 @@ emitFixpointWithCache opts0 srcFile cache retTypes stmts = do
         [ cid | cid <- ppRefuteOnly pp
               , Just o <- [Map.lookup cid table]
               , not (coFunction o `Set.member` Map.keysSet freeByFn)
-              , not (coFunction o `Set.member` collRouted) ]
+              , not (coFunction o `Set.member` collRouted)
+              , not (coFunction o `Set.member` collapseRouted) ]
       keptCons   = [ c | c <- consts
                    , not (conId c `Set.member` dcollIds)
                    , conId c `Set.member` refuteOnly
                      || maybe True (not . (`Set.member` routed)) (ownerOf c) ]
       -- FQ-CTOR-SYM-COLLIDE-1: 'fqDropData' is the identity when nothing collides.
-      fqFile     = fqDropData dtouch fqFile0 { fqConstraints = keptCons }
+      -- ADT-CARRIER-COLLAPSE-1: a bind or qualifier that names a collapsed
+      -- constructor is dropped too, unless a kept constraint still holds the
+      -- bind (an unattributed one, which the solver then refuses as before).
+      keptEnv    = Set.fromList (concatMap conEnv keptCons)
+      dropCollapse f
+        | Set.null collapseSyms = f
+        | otherwise = f
+            { fqBinds      = [ b | b <- fqBinds f
+                                 , Set.null (bindCollapse b) || bindId b `Set.member` keptEnv ]
+            , fqQualifiers = [ q | q <- fqQualifiers f, Set.null (predCollapse (qualBody q)) ] }
+      fqFile     = dropCollapse (fqDropData dtouch fqFile0 { fqConstraints = keptCons })
       bfaithful' = [ n | n <- bfaithful, not (n `Set.member` routed) ]
       bfallback' = bfallback
                 ++ [ (n, if n `Set.member` collRouted then FallbackNameCollision
+                         else if n `Set.member` collapseRouted then FallbackBody
                          else maybe FallbackUnboundSymbols (productRefusalCause (n `Set.member` preProductFns)) (Map.lookup n prodByFn))
                    | n <- Set.toList routed, n `notElem` map fst bfallback ]
       -- MUL-VAR-1: the construct of a product refusal, for a function this
@@ -1540,7 +1595,13 @@ emitFixpointWithCache opts0 srcFile cache retTypes stmts = do
       prodConstructs =
         [ (n, nub [ PNF.refConstruct r | (_, r, _) <- rs ])
         | (n, rs) <- Map.toList prodByFn
-        , n `notElem` map fst bfallback, not (n `Set.member` collRouted) ]
+        , n `notElem` map fst bfallback, not (n `Set.member` collRouted)
+        , not (n `Set.member` collapseRouted) ]
+      -- ADT-CARRIER-COLLAPSE-1: the firewall's construct, for a function this
+      -- route moved (one already in fallback keeps its own).
+      collapseConstructs =
+        [ (n, ["ctor-carrier-collapse"])
+        | n <- Set.toList collapseRouted, n `notElem` map fst bfallback ]
       -- DECREASES-LEN-1 (DX): the guard's warnings carry a code in the JSON
       -- diagnostic, as W-BODY-FALLBACK does, so an agent can key on them.
       freeVarDiag t = (mkWarning Nothing t) { diagCode = Just "W-FQ-FREEVAR" }
@@ -1586,6 +1647,11 @@ emitFixpointWithCache opts0 srcFile cache retTypes stmts = do
                <> " function. The file cannot be verified.")
                { diagKind = Just "fq-name-collision" }
            | (cid, tys) <- dcollOrphans ]
+        -- ADT-CARRIER-COLLAPSE-1: one W-BODY-FALLBACK per function the
+        -- firewall moved, naming the construct as a translator refusal does.
+        ++ [ mkBodyFallbackWarning n (renderFallbackCause FallbackBody)
+                                   ["ctor-carrier-collapse"] []
+           | (n, _) <- collapseConstructs ]
         -- MUL-VAR-1 ("Messages"): a function a limit refused gets the
         -- W-BODY-FALLBACK product text, pointed at its first refused
         -- constraint. Before, the route was silent.
@@ -1619,6 +1685,8 @@ emitFixpointWithCache opts0 srcFile cache retTypes stmts = do
       srcText s = case cssRole s of
         CtorSymField i -> "field " <> T.pack (show i) <> " of " <> quoteName (cssCtor s)
                           <> " (type " <> cssType s <> ")"
+        -- XMOD-CTOR-POST-1 (D4): two datatype names that print alike.
+        CtorSymTypeName -> "type " <> quoteName (cssType s)
         _              -> "constructor " <> quoteName (cssCtor s) <> " (type " <> cssType s <> ")"
       -- DECREASES-LEN-1: descent is emitted inside the body VC only, so a
       -- self-recursive def-shell that declares a measure and ends in the
@@ -1708,7 +1776,7 @@ emitFixpointWithCache opts0 srcFile cache retTypes stmts = do
     , erBodyFaithfulFns   = bfaithful'
     , erBodyFallback      = map fst bfallback'
     , erBodyFallbackCauses = bfallback'
-    , erFallbackConstructs = fbConstructs ++ prodConstructs
+    , erFallbackConstructs = fbConstructs ++ prodConstructs ++ collapseConstructs
     , erDiagnostics       = diags ++ guardDiags ++ undischargedDiags
     -- A routed function emitted nothing that survived, so it must leave these
     -- four lists too. `erCallPreFns` prints "call-pre obligations: <fn>", and
@@ -1928,7 +1996,8 @@ emitFnConstraints
   -> (DetPending -> IO ())                 -- IMAGE-LIB-1: record a determinacy VC (built at assembly)
   -> IORef Int             -- body-VC alpha-renaming counter
   -> AliasMap              -- v0.8.0: type alias map for isIntLike
-  -> Set.Set Name          -- CTOR-FIELD-SORT-1: the sums this file declares ('fieldSort')
+  -> Set.Set Name          -- the ENTRY module's sums (D2: 'localData', MatchCtx 'buildCtorData')
+  -> Set.Set Name          -- CTOR-FIELD-SORT-1, XMOD-CTOR-POST-1: the sums this file's .fq declares ('fieldSort')
   -> ContractEnv           -- v0.9.0: contract environment for compositional VC
   -> Set.Set Name          -- DESCENT-SCC-1: the caller's own SCC (empty when acyclic)
   -> Map Name ([Name], [Expr]) -- REC-DESCENT: name → (params, measure tuple)
@@ -1943,7 +2012,7 @@ emitFnConstraints
   -> IO ()
 emitFnConstraints opts srcFile freshCid freshBid addBind addConst0 addQuals
     addSkip addOrigin addBodyFaithful addBodyFallback addDiag
-    addEmittedPre addEmittedPost addCallPre addOverflowTainted addBuiltinAxioms addCallBinders addGroundFacts addBytesArrs addConeRec addDet bodyCounterRef aliases localSums cenvAll sccSet measureMap respRefs
+    addEmittedPre addEmittedPost addCallPre addOverflowTainted addBuiltinAxioms addCallBinders addGroundFacts addBytesArrs addConeRec addDet bodyCounterRef aliases localSums declaredSums cenvAll sccSet measureMap respRefs
     name params mRet contract0 mBody mDec stmtIdx = do
 
   -- FN-SHADOW-1 (fn-param-uf-1-proposal R1): a parameter or local binder
@@ -2631,7 +2700,7 @@ emitFnConstraints opts srcFile freshCid freshBid addBind addConst0 addQuals
             let (newSeed, mBodyVC0) =
                   if isJust mMapRetPair
                     then (seed, Nothing)
-                    else bodyToPredFromRS seed sortEnv refEnv scrutTagMap calleeSorts (buildCtorSums aliases localSums, Map.union (pairParamSorts aliases params) (bytesParamSorts arrParams), buildDeclTags aliases, buildCtorData aliases localSums) provedCallees cenv sccSet
+                    else bodyToPredFromRS seed sortEnv refEnv scrutTagMap calleeSorts (buildCtorSums aliases declaredSums, Map.union (pairParamSorts aliases params) (bytesParamSorts arrParams), buildDeclTags aliases, buildCtorData aliases localSums) provedCallees cenv sccSet
                            (markIntBuiltins (Set.fromList (map fst params) `Set.union` Map.keysSet cenv)
                                             (reifyBytesZeroLen mRet body'))
             writeIORef bodyCounterRef newSeed
@@ -4503,15 +4572,17 @@ typeSorts _ _ _ _ = []
 --     ADT-CARRIER-COLLAPSE-1 pins them as unreachable (ModuleSpec ACR-5 to
 --     ACR-10), and the precise sort would put a recursive datatype into the
 --     @.fq@, which 'admissibleDatatype' forbids;
---   * the sort names a user datatype that this file does not declare (@localSums@,
---     the entry module's sums). An imported sum has no @data@ declaration.
+--   * the sort names a user datatype that this file does not declare (the
+--     set passed in: the entry module's sums and the imported sums the entry
+--     reaches, 'reachedImportedSums'). Any other imported sum has no @data@
+--     declaration in this file's .fq.
 --
 -- 'typeSorts' and 'buildCtorSums' both call this, so the declaration and the
 -- match translator's field map cannot disagree.
 fieldSort :: AliasMap -> Set.Set Name -> Type -> Type -> FQSort
-fieldSort am localSums owner pt
+fieldSort am declared owner pt
   | reachesRecursion am owner = typeToSort pt
-  | all (`Set.member` localSums) (dataNames precise) = precise
+  | all (`Set.member` declared) (dataNames precise) = precise
   | otherwise = typeToSort pt
   where
     precise = typeToSortA am pt
@@ -4579,6 +4650,30 @@ reachesRecursion am = go Set.empty
       TDependent _ a _  -> go path a
       _                 -> False
 
+-- | ADT-CARRIER-COLLAPSE-1 firewall (AoC B2b step 3, operator amendment "step 3
+-- block"): the constructors, with their declared field count, whose declared
+-- fields in this file's .fq are not the sort a term of their payload gets.
+-- 'fieldSort' keeps the alias-unaware 'typeToSort' for an owner that reaches
+-- recursion, so a sum recursive through a TRANSPARENT carrier (`(int, Tree)`,
+-- `Result[Tree, string]`) declares `(Pair2 int int)` or `int` where a built
+-- term carries `Tree`; a sum 'admissibleDatatype' refuses declares no field at
+-- all. Building such a constructor stops the solver ("Cannot unify int with
+-- Tree"), so a constraint that names one routes its function to fallback
+-- (see the assembly in 'emitFixpointWithCache'). An OPAQUE carrier (`list[Tree]`
+-- declares @Lst@, the term's own sort) and a nullary constructor are never in
+-- the set. The sums are the ones this file declares (local and reached
+-- imported, 'declaredSums').
+carrierCollapsedCtors :: AliasMap -> Set.Set Name -> [(Name, Type)] -> [(Name, Int)]
+carrierCollapsedCtors am declared sums =
+  [ (c, length flds)
+  | (name, owner@(TSumType ctors)) <- sums
+  , reachesRecursion am owner
+  , FQDataDecl _ _ dcs <- typeSorts am declared name owner
+  , (c, Just pt) <- ctors
+  , resolveAliasTy am pt /= TUnit
+  , Just flds <- [lookup c dcs]
+  , flds /= [typeToSortA am pt] ]
+
 -- | MATCH-SCRUT-BIND: the 'CtorSums' map. Every sum with at least two
 -- constructors and at least one payload (all-nullary enums are lowered to int
 -- tags by 'desugarCtorValues' first). A payload sort is recorded only when
@@ -4586,7 +4681,8 @@ reachesRecursion am = go Set.empty
 -- constructor declared by two distinct sums is left out.
 --
 -- CTOR-FIELD-SORT-1: the third component is 'fieldSort', the same function
--- 'typeSorts' declares the fields with; @localSums@ is the entry module's sums.
+-- 'typeSorts' declares the fields with; the set is the sums this file's .fq
+-- declares (local or reached imported, XMOD-CTOR-POST-1).
 buildCtorSums :: AliasMap -> Set.Set Name -> CtorSums
 buildCtorSums am localSums =
   let sums    = nub [ ctors | TSumType ctors <- Map.elems am
@@ -5541,12 +5637,14 @@ buildDeclTags am =
 
 -- | SCRUT-UNLINKED-REFUTE-1: source constructor → the name of the datatype
 -- its @data@ declaration prints, for every sum this file declares (the
--- entry module's @localSums@, the sums 'typeSorts' declares). A @let@ binder
+-- entry module's @localSums@; declared in this file's .fq, local or reached
+-- imported, but read here for the local ones only until SCRUT-IMPORTED-TAG-1
+-- lifts it, plan D2). A @let@ binder
 -- whose RHS is a constructor term is sorted at that datatype, so the match
 -- elimination can link its tag to it with the @is$@ testers. An alias of a sum
 -- (@(type Ct Bt)@) declares no datatype; its constructors are the sum's, so
--- they map to the sum's own name. An imported sum has no declaration in this
--- file and is left out.
+-- they map to the sum's own name. An imported sum is left out (D2), even one
+-- this file declares.
 --
 -- ADV-1: the table is read off the declarations 'typeSorts' prints, so its
 -- datatype names ('declaredData') are exactly the @data@ declarations of the
@@ -5561,6 +5659,135 @@ buildCtorData am localSums =
                                , Just body <- [Map.lookup n am]
                                , d <- typeSorts am localSums n body
                                , (c, _) <- ddCtors d ]
+
+-- | XMOD-CTOR-POST-1 (AoC B2b, plan D3/Q4): the imported sums an entry module
+-- REACHES, which its @.fq@ declares exactly as a local sum. Without a @data@
+-- line an imported constructor term had no sort, and the solver stopped.
+--
+-- R0 is the sums declared (@STypeDef n (TSumType _)@) in a cached module and
+-- not in the entry, for which one of these holds:
+--
+--   1. its name, bare or as @<path>.n@, occurs in a type of an entry statement
+--      (parameter, return, @let@ or lambda annotation, entry type or alias
+--      body, @for-all@ binding), resolved through the alias map;
+--   2. one of its constructors, bare or qualified, occurs in an expression or a
+--      pattern of an entry statement;
+--   3. it occurs (through the alias map) in the parameter or return type of an
+--      imported function that an entry statement calls, or one of its
+--      constructors occurs in that function's contract.
+--
+-- R is R0 closed under "a constructor field of a sum in R names an imported
+-- sum". Only reached sums are declared, so an unrelated imported sum cannot
+-- bring a name collision into a file that never uses it. The result is in
+-- ascending module-path order, then each module's statement order; one entry
+-- per name, with the body the alias map holds (the body every other reader
+-- sees).
+reachedImportedSums :: AliasMap -> ModuleCache -> [Statement] -> [(Name, Type)]
+reachedImportedSums am cache stmts =
+  [ c | c@(n, _) <- candidates, n `Set.member` closed ]
+  where
+    mods = sortOn mePath (Map.elems cache)
+    prefixOf m = T.intercalate "." (mePath m)
+    modPrefixes = Set.fromList (map prefixOf mods)
+    entryTypes = Set.fromList [ n | STypeDef n _ <- stmts ]
+    entryFns = Set.fromList (mapMaybe defName' stmts)
+    candidates = nubBy ((==) `on` fst)
+      [ (n, body) | m <- mods, STypeDef n (TSumType _) <- meStatements m
+                  , n `Set.notMember` entryTypes
+                  , Just body@(TSumType _) <- [Map.lookup n am] ]
+    candSet = Set.fromList (map fst candidates)
+    ctorSums = Map.fromListWith Set.union
+      [ (c, Set.singleton n) | (n, TSumType cs) <- candidates, (c, _) <- cs ]
+    -- `lib2.Bt` / `lib2.Mu` name `Bt` / `Mu` when `lib2` is a cached module.
+    unqual x = case T.breakOnEnd "." x of
+      (pre, base) | not (T.null pre), not (T.null base)
+                  , T.dropEnd 1 pre `Set.member` modPrefixes -> base
+      _ -> x
+    -- Rule 1 and 3: the candidate sums a type names, through aliases.
+    sumsOfType :: Set.Set Name -> Type -> Set.Set Name
+    sumsOfType seen t = case t of
+      TCustom raw ->
+        let n = if Map.member raw am then raw else unqual raw
+        in if n `Set.member` seen then Set.empty
+           else if n `Set.member` candSet then Set.singleton n
+           else maybe Set.empty (sumsOfType (Set.insert n seen)) (Map.lookup n am)
+      TList a          -> sumsOfType seen a
+      TMap a b         -> sumsOfType seen a `Set.union` sumsOfType seen b
+      TResult a b      -> sumsOfType seen a `Set.union` sumsOfType seen b
+      TPair a b        -> sumsOfType seen a `Set.union` sumsOfType seen b
+      TFn as r         -> Set.unions (map (sumsOfType seen) (r : as))
+      TPromise a       -> sumsOfType seen a
+      TDependent _ a _ -> sumsOfType seen a
+      TSumType cs      -> Set.unions [ sumsOfType seen pt | (_, Just pt) <- cs ]
+      _                -> Set.empty
+    -- Every sub-expression of an expression, itself included.
+    universe e = e : concatMap universe (subExprs e)
+    exprTypes e = concat
+      [ case x of
+          ELet bs _     -> [ ty | (_, Just ty, _) <- bs ]
+          ELambda ps _  -> map snd ps
+          _             -> []
+      | x <- universe e ]
+    patCtors p = case p of
+      PConstructor c ps -> unqual c : concatMap patCtors ps
+      _                 -> []
+    -- Rule 2: the candidate sums whose constructors an expression names.
+    ctorRefs e = Set.unions
+      [ Map.findWithDefault Set.empty (unqual c) ctorSums
+      | c <- concat
+          [ case x of
+              EVar v       -> [v]
+              EApp f _     -> [f]
+              EMatch _ as  -> concatMap (patCtors . fst) as
+              ELet bs _    -> concat [ patCtors p | (p, _, _) <- bs ]
+              _            -> []
+          | x <- universe e ] ]
+    calls e = [ f | EApp f _ <- universe e ]
+    defName' st = case st of
+      SLetrec n _ _ _ _ _ -> Just n
+      _ -> fmap (\(n, _, _, _, _) -> n) (normalizeDefStmt st)
+    -- A definition's parameter types, return type, clause and body expressions.
+    defParts st = case st of
+      SLetrec _ ps r c d b -> Just (map snd ps, r, clauses c, d : [b])
+      SDefShell _ ps r c b ds _ -> Just (map snd ps, r, clauses c, b : ds)
+      _ -> fmap (\(_, ps, r, c, b) -> (map snd ps, r, clauses c, [b])) (normalizeDefStmt st)
+    clauses c = catMaybes [contractPre c, contractPost c]
+    stmtTypes st = case st of
+      STypeDef _ b -> [b]
+      SCheck p -> map snd (propBindings p) ++ exprTypes (propBody p)
+      SDefInterface _ fns laws ->
+        map snd fns ++ concat [ map snd (propBindings p) ++ exprTypes (propBody p) | p <- laws ]
+      _ -> case defParts st of
+             Just (pts, r, cs, es) -> pts ++ maybeToList r ++ concatMap exprTypes (cs ++ es)
+             Nothing -> []
+    stmtExprs st = case st of
+      SCheck p -> [propBody p]
+      SDefInterface _ _ laws -> map propBody laws
+      SExpr e -> [e]
+      _ -> maybe [] (\(_, _, cs, es) -> cs ++ es) (defParts st)
+    entryExprs = concatMap stmtExprs stmts
+    -- Rule 3: an imported definition an entry call names, bare (an opened
+    -- import, when the entry defines no such name) or qualified.
+    calledHeads = Set.fromList (concatMap calls entryExprs)
+    importedCallees =
+      [ st | m <- mods, st <- meStatements m, Just n <- [defName' st]
+           , (n `Set.member` calledHeads && n `Set.notMember` entryFns)
+             || ((prefixOf m <> "." <> n) `Set.member` calledHeads) ]
+    rule1 = Set.unions (map (sumsOfType Set.empty) (concatMap stmtTypes stmts))
+    rule2 = Set.unions (map ctorRefs entryExprs)
+    rule3 = Set.unions
+      [ Set.unions (map (sumsOfType Set.empty) (pts ++ maybeToList r))
+          `Set.union` Set.unions (map ctorRefs cs)
+      | st <- importedCallees, Just (pts, r, cs, _) <- [defParts st] ]
+    r0 = Set.unions [rule1, rule2, rule3]
+    -- Close under constructor fields.
+    closed = go r0 (Set.toList r0)
+    go acc [] = acc
+    go acc (n : rest) =
+      let new = case Map.lookup n am of
+                  Just body -> sumsOfType Set.empty body `Set.difference` acc
+                  Nothing   -> Set.empty
+      in go (acc `Set.union` new) (Set.toList new ++ rest)
 
 -- | ADV-1: the datatypes the emitted .fq declares with a @data@ declaration
 -- of arity 0 (the sorts 'FQData' names), as 'CtorData' records them.

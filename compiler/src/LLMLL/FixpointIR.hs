@@ -828,6 +828,8 @@ data CtorSymRole
   = CtorSymCtor        -- ^ the constructor itself (@ctor_mu@)
   | CtorSymTester      -- ^ its tester (@is$ctor_mu@)
   | CtorSymField Int   -- ^ the selector of field @i@ (@ctor_mu_0@)
+  | CtorSymTypeName    -- ^ XMOD-CTOR-POST-1 (D4): the datatype name itself
+                       --   (@B-t@ prints @B_t@); its source is (type, type)
   deriving (Show, Eq, Ord)
 
 -- | One source of a printed datatype symbol: the datatype, the constructor's
@@ -847,11 +849,16 @@ data CtorSymSource = CtorSymSource
 -- image is @is$@ before a constructor image, so testers collide exactly when
 -- their constructors do; they are listed for completeness. A file with no
 -- collision returns @[]@. The images come back in ascending order.
+--
+-- XMOD-CTOR-POST-1 (D4): the printed datatype name is an image too
+-- ('CtorSymTypeName', @sanitizeFQId@ of the name), so two sums named @B-t@ and
+-- @B_t@ (one local and one imported, or two imported) are one collision, and
+-- both are dropped rather than declared as one datatype.
 fqCtorSymCollisions :: [FQDataDecl] -> [(Text, [CtorSymSource])]
 fqCtorSymCollisions ds =
     [ (img, Set.toList srcs) | (img, srcs) <- Map.toList byImage, Set.size srcs > 1 ]
   where
-    byImage = Map.fromListWith Set.union
+    byImage = Map.fromListWith Set.union $
       [ (img, Set.singleton src)
       | d <- ds, (c, flds) <- ddCtors d
       , let cs = fqCtorSym c
@@ -860,6 +867,9 @@ fqCtorSymCollisions ds =
                       : ("is$" <> cs, mk CtorSymTester)
                       : [ (cs <> "_" <> T.pack (show i), mk (CtorSymField i))
                         | i <- [0 .. length flds - 1] ] ]
+      ++
+      [ (sanitizeFQId (ddName d), Set.singleton (CtorSymSource (ddName d) (ddName d) CtorSymTypeName))
+      | d <- ds ]
 
 -- | FQ-CTOR-SYM-COLLIDE-1: the datatypes to drop and the symbols they declare.
 data DataTouch = DataTouch

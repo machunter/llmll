@@ -6,11 +6,12 @@
 ;; computed alias-unaware, while a reflected constructor term over that payload
 ;; would carry `Tree`. Two sorts for one type is the `Elaborate fails` class.
 ;;
-;; NOT a live defect, and the reason matters. Nothing reads the collapsed sort
-;; because this function falls back, and it falls back on
-;; `constraint-symbols-unbound` — the `FQ-FREEVAR-GUARD-1` guard, not a firewall.
-;; The collapse is therefore unreachable BY ACCIDENT rather than by design, which
-;; is exactly what this row was filed to record.
+;; NOT a live defect. Nothing reads the collapsed sort because this function
+;; falls back on a designed firewall: W-BODY-FALLBACK, refused by
+;; `ctor-carrier-collapse` (AOC-B2B step 3). Before step 1 of AOC-B2B it fell
+;; back BY ACCIDENT, on `constraint-symbols-unbound` (the `FQ-FREEVAR-GUARD-1`
+;; guard on the unprinted nullary `Leaf`); printing `Leaf` opened the path and
+;; the firewall now closes it by design.
 (export mk)
 (type Tree (| Leaf) (| Node (int, Tree)))
 (def-shell mk [n: int] -> Tree
