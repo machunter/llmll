@@ -1092,6 +1092,20 @@
 
 **PLAN:** In progress in AoC batch B2b (step 8): decide constant comparisons in measures, keeping a literal component that does not decrease a descent failure.
 
+### ADT-CARRIER-SORT-1
+
+**ADT-CARRIER-SORT-1** (a sum recursive through a pair or `Result` carrier gets a collapsed field sort, so a function that builds its recursive arm cannot verify) `[CT]`
+
+**Group:** G1 (P1) — The verdict: soundness and disclosure · **Marker:** PLAN · **Filed:** 2026-12-09
+
+#### Status
+
+**OPEN.** Filed 2026-12-09 from AoC batch B2b step 3. The latent collapse of ADT-CARRIER-COLLAPSE-1 (closed v0.23.14) became reachable when B2b step 1 (UPPER-BINDER-VERIFY-1) stopped printing a nullary constructor as a free symbol: the FQ-FREEVAR-GUARD-1 fallback that kept the collapsed sort unread was an accident, and hspec ACR-7 and ACR-10 were its tripwires. Measured on the step-3 tree: `collapse-pair.llmll` and `build-result.llmll` became body-faithful and the solver stopped with "Cannot unify int with Tree in `ctor_node (pair2 n ctor_leaf)`" (fails closed; no `examples/` file hits it). The user chose a designed firewall for B2b (constructing a carrier-collapsed sum falls back with a named cause, as matching already does on `admissiblePayload`), which restores the v0.46.1 population. This row is the real fix.
+
+#### Next action
+
+**PLAN:** Compute the carrier field sort alias-aware, so `(| Node (int, Tree))` emits `(Pair2 int Tree)` and `(| Node Result[Tree, string])` a sort that carries `Tree`, then remove the B2b step-3 firewall and flip ACR-7 and ACR-10 to body-faithful. Must-fail twins for each carrier; the soundness adversary checks that a reflected constructor term and the field sort agree.
+
 ### CHECK-FIXED-1
 
 **CHECK-FIXED-1** (a `check` whose property ignores its `for-all` variable runs once per sample, and a guard such as `(= k 0)` meant to run it once is vacuous) `[CT]`
