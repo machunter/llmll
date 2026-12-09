@@ -10213,6 +10213,27 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
         erBodyFaithfulFns er `shouldSatisfy` elem "pk"
         acFreevar er `shouldBe` []
 
+      -- SCRUT-DEAD-ARM-PRE-1 (AoC B2a step 1): the match's tester fact
+      -- (`_bv_tagfact_N`, a let fact naming the branch tag binder) is in scope
+      -- at the call-pre and descent constraints of a call in its arms, so a
+      -- call in a dead arm is not refuted.
+      let b2aBt = "(type Bt (| Ap int) (| Mu int) (| Oc)) "
+          b2aTagFact b = "_bv_tagfact_" `T.isPrefixOf` bindName b
+      it "B2A-DA-1 SCRUT-DEAD-ARM-PRE-1 the call-pre env of a call in a dead arm holds the match's tester fact" $ do
+        er <- emitA2 (b2aBt ++ acH2 ++ "(def-shell f [n: int] -> int (post (>= result 0)) (let [[y (Oc)]] (match y ((Oc) 0) (_ (h2 (- 0 1))))))")
+        let cps = acTagged er "call-pre:h2"
+        length cps `shouldBe` 1
+        forM_ cps $ \c -> acBindsIn er c `shouldSatisfy` any b2aTagFact
+        erBodyFaithfulFns er `shouldSatisfy` elem "f"
+        acFreevar er `shouldBe` []
+
+      it "B2A-DA-2 SCRUT-DEAD-ARM-PRE-1 every descent env of a call in a dead arm holds the match's tester fact" $ do
+        er <- emitA2 (b2aBt ++ "(def-shell down [n: int] -> int (pre (>= n 0)) (post (>= result 0)) (decreases n) (let [[y (Oc)]] (match y ((Oc) 0) (_ (down (+ n 1))))))")
+        let ds = acTagged er "descent"
+        ds `shouldNotBe` []
+        forM_ ds $ \c -> acBindsIn er c `shouldSatisfy` any b2aTagFact
+        acFreevar er `shouldBe` []
+
       -- MATCH-POST-1 / SUM-VALUE-1 for Result: `Success`/`Error` patterns name
       -- the declared `ok`/`err` constructors, `is-ok` reflects as the Success
       -- test, a Result param gets a value binder, and the Result datatype is

@@ -2712,6 +2712,11 @@ emitFnConstraints opts srcFile freshCid freshBid addBind addConst0 addQuals
                       ebid <- freshBid
                       addBind (FQBind ebid vn (FQReft "v" vs vp))
                       return ebid) (collectBranchBinders bvc)
+                    -- SCRUT-DEAD-ARM-PRE-1: the names 'extraBindIds' declares. Every
+                    -- call-pre and descent environment declares them (above), so a
+                    -- let fact that names one (a match's '_bv_tagfact_N' tester
+                    -- fact on its tag binder) is in scope there too.
+                    let branchNames = [ vn | (vn, _, _) <- collectBranchBinders bvc ]
                     -- MAP-RET-CALL (F-2): in map-ret mode (map-returning fn whose
                     -- tails are call results — the 1034 guard admitted it), the
                     -- result is pinned COMPONENT-wise; a bare `result` binder is
@@ -2893,12 +2898,17 @@ emitFnConstraints opts srcFile freshCid freshBid addBind addConst0 addQuals
                         -- F-NIW-4b: declare the in-scope let-bound non-call values on
                         -- this path with their defining equality, so a precondition
                         -- referencing one is provable. Filtered to the subset whose RHS
-                        -- is in scope (params ∪ prior results ∪ earlier lbs).
+                        -- is in scope (params ∪ prior results ∪ branch binders ∪
+                        -- earlier lbs). SCRUT-DEAD-ARM-PRE-1: a match's tag and
+                        -- payload binders are declared in this environment
+                        -- (ARM-CALL-FREEVAR-1, 'extraBindIds'), so a let fact naming
+                        -- one (the match's tester fact) is admitted; without it a
+                        -- call in a dead arm was refuted.
                         let priorRVars = [ rv | (rv, _, _) <- ctxCalls ]
                             -- REC-BOOL-LET-1: every binder the env declares,
                             -- the split map components and sum values too, so a
                             -- let over `m$has` (a map-has result) is in scope.
-                            scope0     = Set.fromList (map bindName (paramBinds ++ mapCompBinds ++ sumValBinds) ++ priorRVars)
+                            scope0     = Set.fromList (map bindName (paramBinds ++ mapCompBinds ++ sumValBinds) ++ priorRVars ++ branchNames)
                             usableLbs  = inScopeLbs scope0 (nub pathLbs)
                         lbCtxBindIds <- mapM (\lb -> do
                           bid <- freshBid
@@ -2987,7 +2997,8 @@ emitFnConstraints opts srcFile freshCid freshBid addBind addConst0 addQuals
                                         gMeasSubsts = map (applySubst subst) gMeasPreds
                                         priorRVars  = [ rv | (rv, _, _) <- ctxCalls ]
                                         -- REC-BOOL-LET-1: as at the call-pre site.
-                                        scope0      = Set.fromList (map bindName (paramBinds ++ mapCompBinds ++ sumValBinds) ++ priorRVars)
+                                        -- SCRUT-DEAD-ARM-PRE-1: branch binders too.
+                                        scope0      = Set.fromList (map bindName (paramBinds ++ mapCompBinds ++ sumValBinds) ++ priorRVars ++ branchNames)
                                         usableLbs   = inScopeLbs scope0 (nub pathLbs)
                                     -- LEVER-A2.1: expand map-returning prior-call
                                     -- results into their split components (mirrors
@@ -7670,9 +7681,12 @@ collectBranchBinders (CallVC _ _ _ _ _ _ _ _ cont _ _ _) = collectBranchBinders 
 
 -- | F-NIW-4b: the subset of candidate let-bindings whose RHS free variables are
 -- all already in scope (params ∪ prior-call results ∪ already-included lbs),
--- to a fixpoint and in dependency order. Out-of-scope lbs (e.g. branch-local, or
--- bound after the call) are excluded — admitting them would re-introduce free
--- variables. Sound: an lb is a let-definition equality, a tautology in context.
+-- to a fixpoint and in dependency order. Out-of-scope lbs (e.g. bound after the
+-- call) are excluded — admitting them would re-introduce free variables. Sound:
+-- an lb is a let-definition equality, a tautology in context.
+-- SCRUT-DEAD-ARM-PRE-1: the call-pre and descent callers put the match branch
+-- binders (tag and payload) in the scope: they are declared in every environment
+-- (ARM-CALL-FREEVAR-1), so a let fact that names one is in scope.
 inScopeLbs :: Set.Set Text -> [LetBinding] -> [LetBinding]
 inScopeLbs scope lbs0 =
   let (ok, rest) = partition (\lb -> all (`Set.member` scope) (predVars (lbRhs lb))) lbs0

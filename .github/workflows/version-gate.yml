@@ -749,6 +749,21 @@ jobs:
           grep -q ' 12 passed' "$RUNNER_TEMP/aoc-b1.log" \
             || { echo "AoC B1: expected 12 passed cells"; exit 1; }
 
+      # AoC batch B2a: sum-tag facts, local sums. Step 1, SCRUT-DEAD-ARM-PRE-1:
+      # a call in a dead match arm sees the match's tag fact in its call-pre and
+      # descent constraints. Same skip and count guards as B1.
+      - name: Run AoC B2a cells (pytest, needs the solver)
+        run: |
+          set -euo pipefail
+          SUBJECT="$(cd compiler && stack path --local-install-root)/bin/llmll"
+          LLMLL_BIN="$SUBJECT" python3 -m pytest scripts/tests/test_aoc_b2a.py -v -rs \
+            | tee "$RUNNER_TEMP/aoc-b2a.log"
+          if grep -q SKIPPED "$RUNNER_TEMP/aoc-b2a.log"; then
+            echo "an AoC B2a cell skipped; LLMLL_BIN must be set here"; exit 1
+          fi
+          grep -q ' 10 passed' "$RUNNER_TEMP/aoc-b2a.log" \
+            || { echo "AoC B2a: expected 10 passed cells"; exit 1; }
+
       # AoC 2026 batch 4: POST-SELF-EQ-1 (PS), PBT-XMOD-CTOR-1 (PX),
       # ARM-CALL-FREEVAR-1 (AC). Needs fixpoint and stack on PATH. Same skip
       # and count guards as batch 3.
@@ -838,7 +853,7 @@ jobs:
       # SAFE cells prove body-faithfully, REFUTED cells still refute, an
       # untranslated match still falls back, and llmll test agrees with both.
       # ADV-1: a match on a value of an imported sum is SAFE (no is$ testers
-      # for a datatype the .fq does not declare); ADV-2 is a strict xfail.
+      # for a datatype the .fq does not declare).
       - name: Run SCRUT-UNLINKED-REFUTE-1 cells (pytest, needs the solver)
         run: |
           set -euo pipefail
@@ -848,8 +863,8 @@ jobs:
           if grep -q SKIPPED "$RUNNER_TEMP/scrut-unlinked-refute-1.log"; then
             echo "a SCRUT-UNLINKED-REFUTE-1 cell skipped; LLMLL_BIN must be set here"; exit 1
           fi
-          grep -q ' 45 passed, 1 xfailed' "$RUNNER_TEMP/scrut-unlinked-refute-1.log" \
-            || { echo "SCRUT-UNLINKED-REFUTE-1: expected 45 passed cells and 1 xfailed"; exit 1; }
+          grep -q ' 46 passed' "$RUNNER_TEMP/scrut-unlinked-refute-1.log" \
+            || { echo "SCRUT-UNLINKED-REFUTE-1: expected 46 passed cells"; exit 1; }
 
       # BYTE-IO step 3 (BYTES-UNSIZED-1, BYTES-READ-1, BYTES-WRITE-1): built
       # programs check each pure bytes operation against a Python reference
