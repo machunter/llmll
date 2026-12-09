@@ -464,8 +464,15 @@ reservedCallerObligationsKey = "caller_obligations"
 -- made a body post vacuous. Both parsers now refuse such names, and v0.45.1
 -- sidecars ("13") can record that false `verified`, so every one is
 -- rechecked.
+--
+-- "15" (AoC B2a, user decision 2026-12-08): a "14" sidecar can record
+-- `verified` for a function whose datatype has two constructor or field names
+-- that print as one solver symbol (FQ-CTOR-SYM-COLLIDE-1 now withdraws it).
+-- It can also miss verdicts the batch now proves: a dead match arm
+-- (SCRUT-DEAD-ARM-PRE-1), a re-matched sum parameter (SCRUT-SEEDED-ALIAS-1),
+-- a match in one branch (SCRUT-IF-FREEVAR-1). Every one is rechecked.
 checkerSoundnessVersion :: Text
-checkerSoundnessVersion = "14"
+checkerSoundnessVersion = "15"
 
 -- | SAFE-ARG: reserved top-level sidecar key carrying 'checkerSoundnessVersion'.
 reservedCheckerSoundnessKey :: Text

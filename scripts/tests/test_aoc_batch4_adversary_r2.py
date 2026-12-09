@@ -122,7 +122,7 @@ def test_stamp12_sidecar_downgraded(tmp_path):
     assert p.returncode == 0, out
     sc = tmp_path / "t.llmll.verified.json"
     d = json.loads(sc.read_text())
-    assert d["checker_soundness_version"] == "14"
+    assert d["checker_soundness_version"] == "15"
     d["checker_soundness_version"] = "12"
     sc.write_text(json.dumps(d))
     r, o = _run(tmp_path, "trust-report", "t.llmll")
