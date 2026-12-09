@@ -1,14 +1,14 @@
 ---
 name: container-length-proposal
 title: "CONTAINER-LENGTH (batch B5): length facts for the list and string builtins, and map values that pass through calls"
-status: "Rev 1, DRAFT — professor amendments folded; awaits user settlement. Batch B5 of docs/design/aoc-batching-proposal.md (Rev 0a, order 2, usability first). Opens the sealed-builtin axiom set of LLMLL.md §13.12 once, for length lemmas only (user-approved 2026-12-08). Review: docs/design/aoc-designs-review.md, folded in the appendix."
+status: "Rev 1, SETTLED 2026-12-09 (user-approved) — professor amendments folded. Batch B5 of docs/design/aoc-batching-proposal.md (Rev 0a, order 2, usability first). Opens the sealed-builtin axiom set of LLMLL.md §13.12 once, for length lemmas only (user-approved 2026-12-08). Review: docs/design/aoc-designs-review.md, folded in the appendix."
 date: 2026-12-08
 author: language-team
 rows: "LIST-TAIL-MATCH-1 (G1, DECIDE), LIST-LEN-AXIOM-1 (G1, DECIDE), LIST-SLICE-1 (G7, PLAN; its length facts only), STRING-RESULT-FRAG-1 (G3, DECIDE), TABULATE-MAP-ARG-1 (G7, DECIDE), MAP-PUT-LET-1 (G1, MEASURE), DECREASES-IF-GUARD-1 (G1, MEASURE; the descent half here, the guard half in docs/design/if-term-proposal.md)."
 consumers: [user, professor, compiler-engineer, documentation-lead]
 ---
 
-> **User decisions 2026-12-08.** Opening the §13.12 builtin axiom set for length facts, under this proposal's admission rule (linear, true in both runtimes, no content, disclosed in the trust report, two parity cells each), is APPROVED. The rest awaits the professor review.
+> **User decisions 2026-12-08.** Opening the §13.12 builtin axiom set for length facts, under this proposal's admission rule (linear, true in both runtimes, no content, disclosed in the trust report, two parity cells each), is APPROVED. The rest awaits the professor review. Settlement 2026-12-09: Rev 1 SETTLED as written.
 
 
 # CONTAINER-LENGTH (batch B5): length facts for the list and string builtins, and map values that pass through calls
