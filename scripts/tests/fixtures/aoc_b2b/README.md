@@ -18,3 +18,4 @@ reads the reporter's own tree.
 | `pdec1.llmll` | AoC 2026 report, Day 8, item I47 (reporter repro `scratch-b/pdec1.llmll`) |
 | `up.ast.json` | `up.llmll` through `llmll build --emit` of llmll 0.46.1 (JSON-AST input of I35) |
 | `upok.ast.json` | the `ub_up_ok` program (caller body `(need L)`) through `llmll build --emit` of llmll 0.46.1 |
+| `shadow_let_fv.ast.json` | the `ub_shadow_let_fv` program (a `let` binder `Oct` beside the constructor `Oct`) through `llmll build --emit` of llmll 0.46.1 (JSON-AST input of the QU1 refusal) |

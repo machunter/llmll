@@ -1,0 +1,78 @@
+{
+  "llmll_version": "0.46.1",
+  "schemaVersion": "0.16.0",
+  "statements": [
+    {
+      "body": {
+        "kind": "sum",
+        "variants": [
+          {
+            "constructor": "Ap",
+            "payload": {
+              "kind": "primitive",
+              "name": "int"
+            }
+          },
+          {
+            "constructor": "Oct"
+          }
+        ]
+      },
+      "kind": "type-decl",
+      "name": "Btn"
+    },
+    {
+      "body": {
+        "bindings": [
+          {
+            "expr": {
+              "args": [
+                {
+                  "kind": "var",
+                  "name": "n"
+                }
+              ],
+              "fn": "Ap",
+              "kind": "app"
+            },
+            "name": "Oct"
+          }
+        ],
+        "body": {
+          "kind": "var",
+          "name": "Oct"
+        },
+        "kind": "let"
+      },
+      "kind": "def-shell",
+      "name": "f",
+      "params": [
+        {
+          "name": "n",
+          "param_type": {
+            "kind": "primitive",
+            "name": "int"
+          }
+        }
+      ],
+      "post": {
+        "args": [
+          {
+            "kind": "var",
+            "name": "result"
+          },
+          {
+            "kind": "var",
+            "name": "Oct"
+          }
+        ],
+        "kind": "op",
+        "op": "="
+      },
+      "return_type": {
+        "kind": "named",
+        "name": "Btn"
+      }
+    }
+  ]
+}

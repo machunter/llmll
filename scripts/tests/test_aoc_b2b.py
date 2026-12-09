@@ -12,6 +12,11 @@ over it (a measure, `(= result L)`, a `let` binder `L`) stopped the solver. A
 name is now a constructor only when it is a declared constructor that no
 binder in scope shadows.
 
+Step 2, the same row's checker half (QU1, refuse at check): a value binder
+(parameter, let or destructuring binder, match binder, lambda parameter,
+for-all, do or where binder) whose name is a constructor of a user sum in
+scope, import closure included, is the check error binder-names-constructor.
+
 Expectation kinds (plan "Test harness"):
 - SAFE: exit 0, "— SAFE", none of NOT_IN_SAFE.
 - REFUTED: exit 1, "— REFUTED", no SOLVER ERROR.
@@ -85,6 +90,9 @@ UB_FN = ("(def-shell Twice [n: int] -> int (post (= result (+ n n))) (+ n n))\n"
          "(def-shell u [n: int] -> int (post (= result (+ n n))) (Twice n))\n")
 UB_XLIB = "(def-shell f [Oc: int] -> int (pre (> Oc 0)) (post (> result 0)) Oc)\n"
 UB_XLB = "(type Bq (| Zz int) (| Oc))\n"
+BTX = "(type Btn (| Ap int) (| Oct))\n"
+BX2 = "(type Bx2 (| Bx int) (| Oct))\n"
+ULIB = "(type Bt (| Ap int) (| Oc))\n"
 UB_XCLASH = "(import ula)\n(import ulb)\n(def-shell g [n: int] -> int (post (> result 0)) (ula.f 1))\n"
 
 # name -> (program, expect) or (program, expect, {filename: source}).
@@ -124,6 +132,34 @@ CELLS = {
     "ub_xmod_clash": (UB_XCLASH, SAFE, {"ula.llmll": UB_XLIB, "ulb.llmll": UB_XLB}),  # [REFUTED: false]
     "ub_xmod_clash_bad": (_edit(UB_XCLASH, "(ula.f 1)", "(ula.f 0)"), REFUTED,
                           {"ula.llmll": UB_XLIB, "ulb.llmll": UB_XLB}),
+    # step 2: UPPER-BINDER-VERIFY-1, the checker refusal (QU1); run with `check`
+    "ub_shadow_param_payload": (BTX + "(def-shell f [Oct: int] -> int (post (>= result 0)) (if (>= Oct 0) Oct 0))",
+                                CHECK_ERROR),
+    "ub_shadow_param_enum": ("(type Col (| Red) (| Green))\n"
+                             "(def-shell f [Red: int] -> int (post (>= result 0)) (if (>= Red 0) Red 0))",
+                             CHECK_ERROR),
+    "ub_shadow_param_sum": (BTX + "(def-shell f [Oct: Btn] -> Btn (post (= result Oct)) Oct)", CHECK_ERROR),
+    "ub_shadow_let": (BTX + "(def-shell f [n: int] -> int (post (>= result 0)) (let [[Oct 5]] Oct))",
+                      CHECK_ERROR),
+    "ub_shadow_let_fv": (BTX + "(def-shell f [n: int] -> Btn (post (= result Oct)) (let [[Oct (Ap n)]] Oct))",
+                         CHECK_ERROR),                      # [SAFE: false verified]
+    "ub_shadow_match": (BX2 + "(def-shell f [b: Bx2] -> int (post (>= result 0)) "
+                        "(match b ((Bx Oct) (if (>= Oct 0) Oct 0)) (_ 0)))", CHECK_ERROR),
+    "ub_shadow_forall": (BX2 + "(def-shell f [n: int] -> int (post (>= result 0)) 0)\n"
+                         '(check "c" (for-all [Oct: int] (>= (f Oct) 0)))', CHECK_ERROR),
+    "ub_shadow_import": ("(import ulib)\n(def-shell f [Oc: int] -> int (post (>= result 0)) (if (>= Oc 0) Oc 0))",
+                         CHECK_ERROR, {"ulib.llmll": ULIB}),
+    "ub_shadow_json": ("@fixture:shadow_let_fv.ast.json", CHECK_ERROR),
+    "ub_shadow_lambda": (BTX + "(def-shell f [n: int] -> int (post (>= result 0)) "
+                         "(let [[g (fn [Oct: int] (if (>= Oct 0) Oct 0))]] (g n)))", CHECK_ERROR),
+    "ub_shadow_destr": (BTX + "(def-shell f [n: int] -> int (post (>= result 0)) "
+                        "(let [((pair Oct b) (pair n n))] (if (>= Oct 0) Oct 0)))", CHECK_ERROR),
+    "ub_shadow_do": ("(import wasi.io (capability stdout :deterministic false))\n" + BTX
+                     + "(def-shell f [s: int] -> (int, Command) "
+                     '(do [Oct <- (pair s (wasi.io.stdout "a")) :discard] (pair Oct (wasi.io.stdout "b"))))',
+                     CHECK_ERROR),
+    "ub_shadow_where": (BTX + "(type Big (where [Oct: int] (> Oct 10)))\n"
+                        "(def-shell f [p: Big] -> int (post (> result 10)) p)", CHECK_ERROR),
 }
 
 # Cells run with --strict-verified-core besides the STRICT and NOTVER kinds
@@ -144,8 +180,11 @@ FAITHFUL = {}
 # FALLBACK kinds: (fallback_fns, faithful_fns, collide_names) (later steps).
 CX_EXPECT = {}
 
-# CHECK_ERROR: a substring of the expected check error (later steps).
-CHECK_TEXT = {}
+# CHECK_ERROR: a substring of the expected check error.
+CHECK_TEXT = {n: "binder 'Oct' has the name of constructor 'Oct'"
+              for n in CELLS if n.startswith("ub_shadow_")}
+CHECK_TEXT["ub_shadow_param_enum"] = "binder 'Red' has the name of constructor 'Red'"
+CHECK_TEXT["ub_shadow_import"] = "binder 'Oc' has the name of constructor 'Oc'"
 
 # PBT: name -> check block, run by `llmll test`.
 PBT = {

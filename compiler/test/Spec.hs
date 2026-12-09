@@ -13410,6 +13410,25 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
         txt `shouldSatisfy` T.isInfixOf "lhs { result : Bt | result = (ctor_oc ) }"
         erBodyFaithfulFns er `shouldSatisfy` elem "g"
 
+      -- Step 2 (QU1, refuse at check): the checker half of the same row.
+      it "B2B-UB-4: typeCheck refuses a binder named like a constructor in scope (binder-names-constructor) and accepts [L: int]" $ do
+        let ubKinds src = case parseStatements GrammarCoreInversion "test" src of
+              Left err    -> error ("parse failed: " <> show err)
+              Right stmts -> mapMaybe diagKind (reportDiagnostics (typeCheck GrammarCoreInversion emptyEnv stmts))
+            ubMsgs src = case parseStatements GrammarCoreInversion "test" src of
+              Left err    -> error ("parse failed: " <> show err)
+              Right stmts -> map diagMessage (reportDiagnostics (typeCheck GrammarCoreInversion emptyEnv stmts))
+            refused = T.unlines
+              [ "(type Btn (| Ap int) (| Oct))"
+              , "(def-shell f [Oct: int] -> int (post (>= result 0)) (if (>= Oct 0) Oct 0))" ]
+            accepted = T.unlines
+              [ "(type Btn (| Ap int) (| Oct))"
+              , "(def-shell f [L: int] -> int (post (>= result 0)) (if (>= L 0) L 0))" ]
+        ubKinds refused `shouldBe` ["binder-names-constructor"]
+        ubMsgs refused `shouldSatisfy` any (T.isInfixOf
+          "binder 'Oct' has the name of constructor 'Oct' of type 'Btn'; rename the binder (for example 'oct')")
+        ubKinds accepted `shouldBe` []
+
       it "B2B-UB-5: an uppercase let binder in a body is the let binder _bv_L_k, not ctor_l" $ do
         er <- ubEmit (T.unlines
           [ "(def-shell g [n: int] -> int (post (>= result 0)) (let [[L (+ n 0)]] (if (>= L 0) L 0)))"
@@ -13445,6 +13464,35 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
           `shouldBe` EApp "bound-head%F" [EVar "x"]
         markCtorRefs oc Set.empty (EApp "Ap" [EVar "Oc"])
           `shouldBe` EApp "Ap" [EApp "Oc" []]
+
+    -- Adopted from the step-2 quick adversary (F1, review 3 rule B1): outside
+    -- the exact hspec count.
+    describe "B2B-ADV" $ do
+      it "B2B-ADV-S2-1: a catch-all arm binder named after a constructor is refused over a refined-sum scrutinee" $ do
+        let advKinds src = case parseStatements GrammarCoreInversion "test" src of
+              Left err    -> error ("parse failed: " <> show err)
+              Right stmts -> mapMaybe diagKind (reportDiagnostics (typeCheck GrammarCoreInversion emptyEnv stmts))
+            advMsgs src = case parseStatements GrammarCoreInversion "test" src of
+              Left err    -> error ("parse failed: " <> show err)
+              Right stmts -> map diagMessage (reportDiagnostics (typeCheck GrammarCoreInversion emptyEnv stmts))
+            refined = T.unlines
+              [ "(type Btn (| Ap int) (| Oct))"
+              , "(type Pb (where [b: Btn] true))"
+              , "(def-shell f [x: Pb] -> Btn (post (= result Oct)) (match x (Oct Oct)))" ]
+            otherSum = T.unlines
+              [ "(type Btn (| Ap int) (| Oct))"
+              , "(def-shell g [n: int] -> int (post (>= result 0)) (match n (Oct (if (>= Oct 0) Oct 0))))" ]
+            lowercase = T.unlines
+              [ "(type Btn (| Ap int) (| Oct))"
+              , "(type Pb (where [b: Btn] true))"
+              , "(def-shell f [x: Pb] -> Btn (post (= result Oct)) (match x (oct Oct)))" ]
+        -- own (refined) sum: the MATCH-NULLARY-1 advice, not "rename"
+        advMsgs refined `shouldSatisfy` any (T.isInfixOf "write ((Oct) ...)")
+        advKinds refined `shouldSatisfy` notElem "binder-names-constructor"
+        -- another type's constructor: binder-names-constructor
+        advKinds otherSum `shouldBe` ["binder-names-constructor"]
+        -- a lowercase catch-all stays legal
+        advMsgs lowercase `shouldBe` []
 
   -- -----------------------------------------------------------------------
   -- v0.10 Phase 2: GuardClassifier (Sub-task A)

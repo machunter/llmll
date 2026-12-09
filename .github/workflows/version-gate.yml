@@ -773,7 +773,9 @@ jobs:
       # as a constructor only when it is a declared constructor that no binder
       # in scope shadows; an uppercase parameter or let binder is a variable
       # (up.llmll was a false verified, and arithmetic over it stopped the
-      # solver). Same skip and count guards as B2a.
+      # solver). Step 2 (QU1): a value binder spelled like a constructor in
+      # scope is the check error binder-names-constructor. Same skip and count
+      # guards as B2a.
       - name: Run AoC B2b cells (pytest, needs the solver)
         run: |
           set -euo pipefail
@@ -783,8 +785,8 @@ jobs:
           if grep -q SKIPPED "$RUNNER_TEMP/aoc-b2b.log"; then
             echo "an AoC B2b cell skipped; LLMLL_BIN must be set here"; exit 1
           fi
-          grep -q ' 34 passed' "$RUNNER_TEMP/aoc-b2b.log" \
-            || { echo "AoC B2b: expected 34 passed cells"; exit 1; }
+          grep -q ' 47 passed' "$RUNNER_TEMP/aoc-b2b.log" \
+            || { echo "AoC B2b: expected 47 passed cells"; exit 1; }
 
       # AoC 2026 batch 4: POST-SELF-EQ-1 (PS), PBT-XMOD-CTOR-1 (PX),
       # ARM-CALL-FREEVAR-1 (AC). Needs fixpoint and stack on PATH. Same skip
