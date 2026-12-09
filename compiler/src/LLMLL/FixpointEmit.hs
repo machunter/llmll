@@ -1446,7 +1446,31 @@ emitFixpointWithCache opts0 srcFile cache retTypes stmts = do
                      [ (coFunction o, Set.fromList syms)
                      | (cid, syms) <- collCons
                      , Just o <- [Map.lookup cid table] ]
-      collRouted = Map.keysSet collByFn
+      collRouted0 = Map.keysSet collByFn
+      -- FQ-CTOR-SYM-COLLIDE-1 (plan D5, operator amendment S3). Two
+      -- constructor, tester or selector names that 'fqCtorSym' prints as one
+      -- symbol stop the solver ("already declared", "ambiguous constant") or
+      -- let it read two values as one. The datatypes that hold them
+      -- ('ctorColls'), closed under "a declaration with a field of such a
+      -- type", are dropped from the file with every bind, constant and
+      -- qualifier that names them. Every function with a constraint whose
+      -- closure names one is routed whole, as 'collRouted' is; an
+      -- unattributed one is an error for the file. A file with no collision
+      -- takes the identity path and prints byte-identical .fq.
+      ctorColls  = fqCtorSymCollisions dataDecs
+      dtouch     = dataTouch dataDecs (Set.fromList [ cssType s | (_, ss) <- ctorColls, s <- ss ])
+      dropping   = not (Set.null (dtTypes dtouch))
+      bindMap0   = Map.fromList [ (bindId b, b) | b <- binds ]
+      touchedOf c = if dropping then constraintTouchedTypes dtouch bindMap0 c else Set.empty
+      dcollCons  = [ (c, ts) | c <- consts, let ts = touchedOf c, not (Set.null ts) ]
+      dcollIds   = Set.fromList [ conId c | (c, _) <- dcollCons ]
+      dcollByFn  = Map.fromListWith Set.union
+                     [ (coFunction o, ts)
+                     | (c, ts) <- dcollCons
+                     , Just o <- [Map.lookup (conId c) table] ]
+      dcollOrphans = [ (conId c, ts) | (c, ts) <- dcollCons
+                     , isNothing (Map.lookup (conId c) table) ]
+      collRouted = collRouted0 `Set.union` Map.keysSet dcollByFn
       -- MUL-VAR-1: a constraint over a limit of "Limits" refuses whole. Its
       -- owning function is withdrawn on the same route, with the refusal's
       -- construct (nonlinear:*), as a product was refused before this row.
@@ -1488,9 +1512,11 @@ emitFixpointWithCache opts0 srcFile cache retTypes stmts = do
               , not (coFunction o `Set.member` Map.keysSet freeByFn)
               , not (coFunction o `Set.member` collRouted) ]
       keptCons   = [ c | c <- consts
+                   , not (conId c `Set.member` dcollIds)
                    , conId c `Set.member` refuteOnly
                      || maybe True (not . (`Set.member` routed)) (ownerOf c) ]
-      fqFile     = fqFile0 { fqConstraints = keptCons }
+      -- FQ-CTOR-SYM-COLLIDE-1: 'fqDropData' is the identity when nothing collides.
+      fqFile     = fqDropData dtouch fqFile0 { fqConstraints = keptCons }
       bfaithful' = [ n | n <- bfaithful, not (n `Set.member` routed) ]
       bfallback' = bfallback
                 ++ [ (n, if n `Set.member` collRouted then FallbackNameCollision
@@ -1531,6 +1557,22 @@ emitFixpointWithCache opts0 srcFile cache retTypes stmts = do
                <> " the constraint to a function. The file cannot be verified.")
                { diagKind = Just "fq-name-collision" }
            | (cid, syms) <- collOrphans ]
+        -- FQ-CTOR-SYM-COLLIDE-1: one warning per function routed for a
+        -- dropped datatype, naming the types and the source spellings.
+        ++ [ (mkWarning Nothing $ "W-FQ-NAME-COLLIDE: '" <> n
+               <> "' uses " <> typesText tys <> ", which the solver file cannot declare: "
+               <> collText tys
+               <> ". Its body VC is withdrawn and its post is assumed."
+               <> " Rename one so that no two constructor or field names differ only in"
+               <> " case, '-' or '_'.")
+               { diagCode = Just "W-FQ-NAME-COLLIDE", diagKind = Just "fq-name-collision" }
+           | (n, tys) <- Map.toList dcollByFn ]
+        ++ [ (mkError Nothing $ "fq-name-collision: constraint " <> T.pack (show cid)
+               <> " uses " <> typesText tys <> ", which the solver file cannot declare ("
+               <> collText tys <> "), and no origin attributes the constraint to a"
+               <> " function. The file cannot be verified.")
+               { diagKind = Just "fq-name-collision" }
+           | (cid, tys) <- dcollOrphans ]
         -- MUL-VAR-1 ("Messages"): a function a limit refused gets the
         -- W-BODY-FALLBACK product text, pointed at its first refused
         -- constraint. Before, the route was silent.
@@ -1548,6 +1590,23 @@ emitFixpointWithCache opts0 srcFile cache retTypes stmts = do
                { diagCode = Just "W-FQ-PRODUCT-ORPHAN" }
            | (cid, r) <- ppOrphans pp ]
       quoteName t = "'" <> t <> "'"
+      -- FQ-CTOR-SYM-COLLIDE-1: message parts. A type that is dropped only
+      -- because a field names a colliding type is reported with every
+      -- collision, since it holds one of them.
+      typesText tys = (if Set.size tys == 1 then "type " else "types ")
+                      <> T.intercalate ", " (Set.toList tys)
+      collText tys =
+        let shown = [ (img, ss) | (img, ss) <- ctorColls
+                                , not ("is$" `T.isPrefixOf` img) ]
+            mine  = [ x | x@(_, ss) <- shown, any ((`Set.member` tys) . cssType) ss ]
+        in T.intercalate "; "
+             [ T.intercalate " and " (map srcText ss)
+                 <> " reach the solver as one symbol (" <> img <> ")"
+             | (img, ss) <- if null mine then shown else mine ]
+      srcText s = case cssRole s of
+        CtorSymField i -> "field " <> T.pack (show i) <> " of " <> quoteName (cssCtor s)
+                          <> " (type " <> cssType s <> ")"
+        _              -> "constructor " <> quoteName (cssCtor s) <> " (type " <> cssType s <> ")"
       -- DECREASES-LEN-1: descent is emitted inside the body VC only, so a
       -- self-recursive def-shell that declares a measure and ends in the
       -- fallback set (any cause, including the FREEVAR routing just above) had
@@ -1680,7 +1739,18 @@ emitFixpointWithCache opts0 srcFile cache retTypes stmts = do
       -- so its determinacy VC is dropped with it.
     , erDeterminacy        =
         if emitDeterminacy opts
-          then Just (buildDeterminacyFile fqFile0 binds0 nextBid (Set.fromList bfaithful') dets)
+          -- FQ-CTOR-SYM-COLLIDE-1: from the file with the colliding
+          -- datatypes dropped. A function they touch is routed, so it is not
+          -- body-faithful and has no VC here; a VC whose environment still
+          -- names a dropped bind is left out, fail-closed.
+          then if not dropping
+            then Just (buildDeterminacyFile fqFile0 binds0 nextBid (Set.fromList bfaithful') dets)
+            else
+              let detFile  = fqDropData dtouch fqFile0
+                  keptBids = Set.fromList (map bindId (fqBinds detFile))
+                  detBinds = [ b | b <- binds0, bindId b `Set.member` keptBids ]
+                  dets'    = [ d | d <- dets, all (`Set.member` keptBids) (dpEnv d) ]
+              in Just (buildDeterminacyFile detFile detBinds nextBid (Set.fromList bfaithful') dets')
           else Nothing
     }
 

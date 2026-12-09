@@ -33,7 +33,7 @@ import LLMLL.ObligationMining (mineObligations, formatObligations, formatObligat
 import LLMLL.DiagnosticFQ (ConstraintOrigin(..), FQVerifyResult(..), parseFQResult, parseFQResultJSON, parseFQOutcome, fqPathFor, runDirFor, resolveTempRoot, fqResultToReport, fqResultToReportWD, WdReportCtx(..), WdFailKind(..), emptyWdReportCtx, isWdClause, runFQSolver, resourceStopText, resourceStopValue, parseFQNumCstr, decideSolved, solveFQText)
 import LLMLL.SolverGuard (SolverLimits(..), defaultSolverLimits, setSolverLimits, renderLimits, parseLimits, StopKind(..), ResourceStop(..), runSolverGuarded, sumGroupRssKb, QualSyntax(..), decideQualSyntax)
 import LLMLL.FixpointEmit (bodyToPredFrom, BodyVC(..), LetBinding(..), SortEnv, flattenBodyVC, countPathsBounded, EmitResult(..), FallbackCause(..), renderFallbackCause, emitFixpoint, emitFixpointWith, emitFixpointWithCache, EmitOptions(..), defaultEmitOptions, exprToPred, strlitConst, strlitLen, ContractEnv, buildContractEnv, applySubst, isConstructorDependent, collectCallPreObligations, buildAliasMap, isIntLike, bodyHasOverflowArith, augmentContractPost, desugarCtorValues, buildCtorTagMap, pathBranchSides, collectBranchBinders, bodyToPredFromR, cacheAwareContractEnv, renderCallSite, BuiltinAxiom(..), payloadRefinement, payloadArms, admissibleDatatype, sortableComponent, resultReturnUnsafe, typeToSortA, typeToSort, typeSorts, fieldSort, buildCtorSums, sealedAxiomBuiltins, buildSortEnv, contractSigGuardsBlock, contractArrGuardsBlock, contractMentionsArrOp, exprMentionsArrOp, hasHole, refusedConstructs, buildKeyEnv, injectRangeFactsLabeled, envMeasureTerms, pairParamSorts, bodyRefusalLabels, aNormalizeBody, evalClosedFQ, exprToPredWD, WDObl(..), PartialOp(..), partialPre, bytesSetSpec, mapRetChain, MapRetTree(..), MapRetStep(..), selfEqReft, arrayTheorySyms, abstractedBuiltins, exactSealedBuiltins, flattenBodyVCTagged, collectLenDefs)
-import LLMLL.FixpointIR (FQPred(..), FQBinOp(..), FQSort(..), FQDataDecl(..), emitPred, emitDisclosure, emitFQFile, FQFile(..), FQQualifier(..), emptyFQFile, qualifiersToBraces, FQConstant(..), fqCtorSym, emitSort, FQConstraint(..), FQReft(..), FQBind(..), fqNameCollisions, fqFreeSymbols)
+import LLMLL.FixpointIR (FQPred(..), FQBinOp(..), FQSort(..), FQDataDecl(..), emitPred, emitDisclosure, emitFQFile, FQFile(..), FQQualifier(..), emptyFQFile, qualifiersToBraces, FQConstant(..), fqCtorSym, emitSort, FQConstraint(..), FQReft(..), FQBind(..), fqNameCollisions, fqFreeSymbols, fqCtorSymCollisions, CtorSymSource(..), CtorSymRole(..))
 import LLMLL.Feasibility (feasibilityOf, FeasVerdict(..), renderWitness, fqPredToSMT, minimizeWitness, buildQuery, Query(..), scriptOf, scriptOfOpt)
 import LLMLL.RefineReuse (ReuseSuggestion(..), reuseRetrieval, signatureCompatible, canonicalContractKey, buildSubsumptionFQ)
 import LLMLL.Diagnostic (reportPhase, reportSuccess, reportDiagnostics, formatReportJson, diagKind, diagCode, diagMessage, diagPointer, diagSeverity, diagHoleSensitive, Severity(..), Diagnostic(..), DiagnosticReport(..), mkError, PatchOpInfo(..), rebaseToPatch, mkTrustGapWarning, mkTrustGapDeclaredWarning, mkReuseWarning, megaparsecToDiagnostic, decodeSourceUtf8, firstInvalidUtf8Offset, writeFileUtf8, formatParseDiagSExp, mkBodyFallbackWarning)
@@ -29516,6 +29516,57 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
         Left err -> diagSuggestion (megaparsecToDiagnostic "test" err)
           `shouldBe` Just "rename the binder without a dot; refer to another module's function as module.name"
         Right _  -> expectationFailure "a dotted parameter parsed"
+
+    -- FQ-CTOR-SYM-COLLIDE-1 (AoC B2a step 4): constructor, tester and
+    -- selector names that 'fqCtorSym' prints as one symbol. The datatypes are
+    -- dropped from the file and every function that touches them falls back.
+    let csImg img = lookup img . fqCtorSymCollisions
+        csSrcs img ds = maybe [] (map (\s -> (cssType s, cssCtor s, cssRole s))) (csImg img ds)
+        emitCsDet src = case parseStatements GrammarCoreInversion "test" src of
+          Left err    -> error ("parse failed: " <> show err)
+          Right stmts -> emitFixpointWith (EmitOptions True Nothing Set.empty True) "test.llmll" stmts
+        csTD = "(type T (| Mu-a int) (| Mu_a int) (| Cc))\n"
+        csU  = "(def-shell u [n: int] -> int (post (>= result n)) (+ n 0))\n"
+        csF  = "(def-shell f [n: int] -> int (post (>= result 0)) (let [[y (Mu_a 1)]] (match y ((Mu-a a) (- 0 1)) (_ 0))))\n"
+        sortNames s = case s of
+          FQData n        -> [n]
+          FQDataApp n as' -> n : concatMap sortNames as'
+          FQArr k v       -> sortNames k ++ sortNames v
+          _               -> []
+    it "B2A-CS-1 FQ-CTOR-SYM-COLLIDE-1 Mu-a and Mu_a in one type give one image ctor_mu_a with two sources" $ do
+      let ds = [FQDataDecl "T" 0 [("Mu-a", [FQInt]), ("Mu_a", [FQInt]), ("Cc", [])]]
+      csSrcs "ctor_mu_a" ds `shouldBe` [("T", "Mu-a", CtorSymCtor), ("T", "Mu_a", CtorSymCtor)]
+      csSrcs "ctor_mu_a_0" ds `shouldBe` [("T", "Mu-a", CtorSymField 0), ("T", "Mu_a", CtorSymField 0)]
+    it "B2A-CS-2 FQ-CTOR-SYM-COLLIDE-1 Oc in T1 and OC in T2 give ctor_oc" $ do
+      let ds = [ FQDataDecl "T1" 0 [("Oc", []), ("Pa", [FQInt])]
+               , FQDataDecl "T2" 0 [("OC", []), ("Qb", [FQInt])] ]
+      csSrcs "ctor_oc" ds `shouldBe` [("T1", "Oc", CtorSymCtor), ("T2", "OC", CtorSymCtor)]
+    it "B2A-CS-3 FQ-CTOR-SYM-COLLIDE-1 a constructor Ab_0 and field 0 of Ab give ctor_ab_0" $ do
+      let ds = [FQDataDecl "Ab" 0 [("Ab_0", []), ("Ab", [FQInt])]]
+      csSrcs "ctor_ab_0" ds `shouldBe` [("Ab", "Ab", CtorSymField 0), ("Ab", "Ab_0", CtorSymCtor)]
+    it "B2A-CS-4 FQ-CTOR-SYM-COLLIDE-1 distinct corpus-style names report nothing" $ do
+      let ds = [ FQDataDecl "Pkt" 0 [("DataPkt", [FQInt]), ("Denied", []), ("Not-Ready", [])]
+               , FQDataDecl "O" 0 [("Oc", [])] ]
+      fqCtorSymCollisions ds `shouldBe` []
+    it "B2A-CS-5 FQ-CTOR-SYM-COLLIDE-1 a colliding type is dropped from the file and the determinacy file; its user falls back" $ do
+      er <- emitCsDet (csTD <> csU <> csF)
+      let fq = erFQFile er
+      map ddName (fqDataDecls fq) `shouldNotSatisfy` elem "T"
+      [ bindName b | b <- fqBinds fq, "T" `elem` sortNames (reftSort (bindReft b)) ] `shouldBe` []
+      erFQText er `shouldNotSatisfy` T.isInfixOf "ctor_mu_a"
+      erBodyFallback er `shouldSatisfy` elem "f"
+      lookup "f" (erBodyFallbackCauses er) `shouldBe` Just FallbackNameCollision
+      erBodyFaithfulFns er `shouldSatisfy` elem "u"
+      case erDeterminacy er of
+        Just (df, _) -> map ddName (fqDataDecls df) `shouldNotSatisfy` elem "T"
+        Nothing      -> expectationFailure "no determinacy file for a body-faithful int function"
+    it "B2A-CS-6 FQ-CTOR-SYM-COLLIDE-1 a parameter of a colliding type routes its function and leaves no bind at that sort" $ do
+      er <- emitSrcN ("(type T1 (| Oc) (| Pa int))\n(type T2 (| OC) (| Qb int))\n"
+                      <> "(def-shell g [x: T2] -> T2 (post (= result x)) x)\n" <> csU)
+      lookup "g" (erBodyFallbackCauses er) `shouldBe` Just FallbackNameCollision
+      erBodyFaithfulFns er `shouldSatisfy` elem "u"
+      erBodyFaithfulFns er `shouldNotSatisfy` elem "g"
+      [ bindName b | b <- fqBinds (erFQFile er), "T2" `elem` sortNames (reftSort (bindReft b)) ] `shouldBe` []
 
   -- -----------------------------------------------------------------------
   -- AST-NAME-DOT-1 (decided 2026-12-01 with DIV-POST-WD-EVIDENCE-1 adversary
