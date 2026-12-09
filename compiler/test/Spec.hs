@@ -10093,6 +10093,35 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
         erBodyFaithfulFns er `shouldSatisfy` elem "gi"
         erFQText er `shouldNotSatisfy` T.isInfixOf "{ v : T |"
 
+      -- SCRUT-SEEDED-ALIAS-1 (AoC B2a step 3): a payload-sum param that two
+      -- matches scrutinize (directly or through a let alias) gets the
+      -- SUM-VALUE-1 value binder, so both payloads link to one value. The
+      -- alias is its own binder `_bv_y_N = s`; its inner link rides the inner
+      -- match's tag fact (step 2). One match, or a match on a shadow, adds none.
+      let saBinds er pfx = [ l | l <- T.lines (erFQText er)
+                               , ("bind" : _ : nm : _) <- [T.words l]
+                               , pfx `T.isPrefixOf` nm ]
+          saNamed er nm = [ l | l <- T.lines (erFQText er)
+                              , ("bind" : _ : n : _) <- [T.words l], n == nm ]
+          saBt = "(type Bt (| Ap int) (| Mu int) (| Oc)) "
+      it "B2A-SA-1 SCRUT-SEEDED-ALIAS-1 a param matched twice through an alias gets a value binder; the alias links to it" $ do
+        er <- emitA2 (saBt ++ "(def-shell f [s: Bt] -> int (post (>= result 0)) (match s ((Mu a) (let [[y s]] (match y ((Mu b) (if (= a b) 0 (- 0 1))) (_ (- 0 1))))) (_ 0)))")
+        saNamed er "s" `shouldSatisfy` any (T.isInfixOf "{ v : Bt | true }")
+        saBinds er "_bv_a_" `shouldSatisfy` any (T.isInfixOf "s = (ctor_mu")
+        saBinds er "_bv_y_" `shouldSatisfy` any (T.isInfixOf "v = s")
+        saBinds er "_bv_tagfact_" `shouldSatisfy` any (T.isInfixOf "= (ctor_mu _bv_b_")
+        [ d | d <- erDiagnostics er, "W-FQ-FREEVAR" `T.isInfixOf` T.pack (show d) ] `shouldBe` []
+        erBodyFaithfulFns er `shouldSatisfy` elem "f"
+
+      it "B2A-SA-2 SCRUT-SEEDED-ALIAS-1 a param matched once declares no value binder and no tester" $ do
+        er <- emitA2 (saBt ++ "(def-shell f [s: Bt] -> int (post (>= result 0)) (match s ((Mu a) 0) (_ 1)))")
+        saNamed er "s" `shouldBe` []
+        erFQText er `shouldNotSatisfy` T.isInfixOf "is$"
+
+      it "B2A-SA-3 SCRUT-SEEDED-ALIAS-1 a match on a let shadow of the param does not count" $ do
+        er <- emitA2 (saBt ++ "(def-shell f [s: Bt] -> int (post (>= result 0)) (match s ((Mu a) (let [[s (Mu (+ a 1))]] (match s ((Mu b) (if (= a b) 0 (- 0 1))) (_ 0)))) (_ 0)))")
+        saNamed er "s" `shouldBe` []
+
       -- MATCH-POST-1: a `match` on result or a datatype-sorted param in a
       -- contract clause reflects as first-match implications over constructor
       -- equality. Before, the post was refused (`match`) and a wrong body was SAFE.

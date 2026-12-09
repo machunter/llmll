@@ -752,7 +752,9 @@ jobs:
       # AoC batch B2a: sum-tag facts, local sums. Step 1, SCRUT-DEAD-ARM-PRE-1:
       # a call in a dead match arm sees the match's tag fact in its call-pre and
       # descent constraints. Step 2, SCRUT-IF-FREEVAR-1: a match on a path-local
-      # value keeps its arm links on its own path. Same skip and count guards as B1.
+      # value keeps its arm links on its own path. Step 3, SCRUT-SEEDED-ALIAS-1:
+      # a sum parameter matched twice gets a value binder. Same skip and count
+      # guards as B1.
       - name: Run AoC B2a cells (pytest, needs the solver)
         run: |
           set -euo pipefail
@@ -762,8 +764,8 @@ jobs:
           if grep -q SKIPPED "$RUNNER_TEMP/aoc-b2a.log"; then
             echo "an AoC B2a cell skipped; LLMLL_BIN must be set here"; exit 1
           fi
-          grep -q ' 34 passed' "$RUNNER_TEMP/aoc-b2a.log" \
-            || { echo "AoC B2a: expected 34 passed cells"; exit 1; }
+          grep -q ' 57 passed' "$RUNNER_TEMP/aoc-b2a.log" \
+            || { echo "AoC B2a: expected 57 passed cells"; exit 1; }
 
       # AoC 2026 batch 4: POST-SELF-EQ-1 (PS), PBT-XMOD-CTOR-1 (PX),
       # ARM-CALL-FREEVAR-1 (AC). Needs fixpoint and stack on PATH. Same skip

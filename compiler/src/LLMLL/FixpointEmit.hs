@@ -2074,9 +2074,10 @@ emitFnConstraints opts srcFile freshCid freshBid addBind addConst0 addQuals
                    , sortableComponent aliases b ]
       -- SUM-VALUE-1: a payload-sum param with an admissible native datatype
       -- sort, named by a contract clause or returned as a body leaf. Only
-      -- these get a value binder, so a function that only matches on the
-      -- param keeps its .fq byte-identical. A param passed to a callee whose
-      -- contract names that argument needs one too ('sumCallArgVars').
+      -- these get a value binder, so a function that matches on the param
+      -- once keeps its .fq byte-identical. A param passed to a callee whose
+      -- contract names that argument needs one too ('sumCallArgVars'), and so
+      -- does a param matched twice ('rematchedSumParams', below).
       -- CALLEE-DATA-SORT-1: the datatype return sort of each contracted callee.
       -- PAIR-ALIAS-PARAM-1: a callee returning a pair alias takes the Pair2
       -- sort too; the alias-unaware 'calleeRetSort' fallback made it int.
@@ -2087,12 +2088,30 @@ emitFnConstraints opts srcFile freshCid freshBid addBind addConst0 addQuals
                       , TPair a b <- [resolveAliasTy aliases rt]
                       , sortableComponent aliases a
                       , sortableComponent aliases b ]
+      --
+      -- SCRUT-SEEDED-ALIAS-1: a payload-sum param that two or more matches
+      -- scrutinize (directly or through a let alias chain) needs one too.
+      -- Without a value binder both matches discriminate the one tag binder
+      -- but their payload binders are two unrelated skolems, so the second
+      -- match cannot learn that its payload equals the first's. With it, each
+      -- match links its payload to the one value (tag = k => v = C_k p), and
+      -- constructor injectivity makes the payloads equal. Only a datatype
+      -- this module's .fq declares is admitted (the ADV-1 'declaredData'
+      -- test): an imported sum has no data declaration here, so its
+      -- constructor would be swept up as a constant and the solver would
+      -- stop on a sort error (B2b). A param matched at most once keeps its
+      -- .fq byte-identical.
+      localData = declaredData (buildCtorData aliases localSums)
+      declaredHereSort (FQData d) = d `Set.member` localData
+      declaredHereSort _          = False
+      rematched = maybe Set.empty rematchedSumParams mBody
       sumValParams = [ (n, s) | (n, t) <- params
                      , Just s <- [sumValueSort aliases t]
                      , any (maybe False (exprMentionsVar n))
                            [contractPre contract, contractPost contract]
                        || n `Set.member` maybe Set.empty
-                            (\b -> tailVars b `Set.union` sumCallArgVars cenv b) mBody ]
+                            (\b -> tailVars b `Set.union` sumCallArgVars cenv b) mBody
+                       || (n `Set.member` rematched && declaredHereSort s) ]
   -- v0.8.0: Fix dead early-exit — check condition and exit early if nothing to verify.
   let hasContract = isJust (contractPre contract) || isJust (contractPost contract)
       hasIntParams = not (null intParams)
@@ -2129,7 +2148,8 @@ emitFnConstraints opts srcFile freshCid freshBid addBind addConst0 addQuals
         addBind b
         return b
     -- SUM-VALUE-1: a payload-sum param a clause names as a value, or the body
-    -- returns as a leaf, binds at its native datatype sort. Unconstrained: the
+    -- returns as a leaf, or (SCRUT-SEEDED-ALIAS-1) two matches scrutinize,
+    -- binds at its native datatype sort. Unconstrained: the
     -- opaque-sum match elimination links it to each arm (tag = k ⇒ v = Cₖ pₖ).
     sumValBinds <- forM sumValParams $ \(n, s) -> do
       bid <- freshBid
@@ -7934,6 +7954,56 @@ tailVars e = case e of
   ELet _ body   -> tailVars body
   EMatch _ arms -> Set.unions (map (tailVars . snd) arms)
   _             -> Set.empty
+
+-- | SCRUT-SEEDED-ALIAS-1: the free variables of a body that two or more
+-- @match@ expressions scrutinize. A scrutinee counts for a free variable @n@
+-- when it is @EVar n@ with @n@ unbound at that point, or @EVar y@ where @y@
+-- is a let alias chain of that free @n@ (@(let [[y n]] …)@, @(let [[z y]] …)@).
+-- Only the outermost (free) binding of a name counts: a @let@ binder, a match
+-- pattern variable, a lambda parameter or a do-step name that rebinds @n@ or
+-- an alias hides it for its scope, so a match on the shadow is not counted.
+-- @let@ bindings are walked in order, each right side in the scope of the
+-- earlier ones. The caller intersects the result with its payload-sum params.
+rematchedSumParams :: Expr -> Set.Set Name
+rematchedSumParams body =
+  Map.keysSet (Map.filter (>= (2 :: Int)) (Map.fromListWith (+) [ (n, 1) | n <- go Map.empty body ]))
+  where
+    -- env: a locally bound name maps to the free root it aliases, or to
+    -- Nothing when it is not an alias of a free variable (a shadow).
+    root env v = Map.findWithDefault (Just v) v env
+    shadow env vs = foldr (\v -> Map.insert v Nothing) env vs
+    go :: Map.Map Name (Maybe Name) -> Expr -> [Name]
+    go env e = case e of
+      EMatch s arms ->
+        let here = case s of
+                     EVar v | Just n <- root env v -> [n]
+                     _                             -> []
+        in here ++ go env s ++ concat [ go (shadow env (patVars p)) a | (p, a) <- arms ]
+      ELet bs b ->
+        let step (acc, env') (p, _, r) =
+              let found = go env' r
+                  env'' = case (p, r) of
+                    (PVar y, EVar x) -> Map.insert y (root env' x) env'
+                    _                -> shadow env' (patVars p)
+              in (acc ++ found, env'')
+            (fs, envB) = foldl step ([], env) bs
+        in fs ++ go envB b
+      EApp _ as   -> concatMap (go env) as
+      EOp _ as    -> concatMap (go env) as
+      EIf c t f   -> concatMap (go env) [c, t, f]
+      EPair a b   -> go env a ++ go env b
+      ELambda ps b -> go (shadow env (map fst ps)) b
+      EAwait a    -> go env a
+      EDo steps   ->
+        let step (acc, env') st =
+              ( acc ++ go env' (dsExpr st)
+              , maybe env' (\v -> shadow env' [v]) (dsName st) )
+        in fst (foldl step ([], env) steps)
+      _           -> []
+    patVars p = case p of
+      PVar v            -> [v]
+      PConstructor _ ps -> concatMap patVars ps
+      _                 -> []
 
 strEqOperandVars :: Expr -> Set.Set Name
 strEqOperandVars e = case e of

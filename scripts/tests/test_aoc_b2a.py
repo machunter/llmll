@@ -15,6 +15,13 @@ value from binders every environment declares, so the other paths' constraints
 held a free variable (W-FQ-FREEVAR) and the VC was withdrawn. The links now
 ride the match's own `_bv_tagfact_N` fact.
 
+Step 3, SCRUT-SEEDED-ALIAS-1: a sum parameter matched twice (directly or
+through a let alias) had no value binder, so the two matches' payload binders
+were unrelated skolems and a body that relies on their equality was refuted.
+A rematched parameter of a datatype declared in this module now gets the
+SUM-VALUE-1 value binder; constructor injectivity makes the payloads equal.
+`sa_xmod` (an imported sum) is the B2b residue and stays REFUTED.
+
 Expectation kinds:
 - SAFE: exit 0, "— SAFE", and none of the fallback / refutation markers.
 - REFUTED: exit 1, "— REFUTED", and no SOLVER ERROR.
@@ -42,6 +49,8 @@ F = "(def-shell f [n: int] -> int (post (>= result 0)) "
 FS = "(def-shell f [s: Bt] -> int (post (>= result 0)) "
 D = ("(def-shell down [n: int] -> int (pre (>= n 0)) (post (>= result 0)) "
      "(decreases n) ")
+LIB2 = ("(type Bt (| Ap int) (| Mu int) (| Oc))\n"
+        "(def-shell mk [k: int] -> Bt (post true) (Mu k))\n")
 MK = "(def-shell mk [k: int] -> Result[int, int] (post true) (if (> k 0) (ok k) (err 0)))\n"
 
 SAFE, REFUTED = "SAFE", "REFUTED"
@@ -68,12 +77,31 @@ CELLS = {
     "if_call_bad": (BT + H + F + "(if (> n 0) (let [[y (Mu n)]] (match y ((Mu a) (h (- 0 a))) (_ 0))) 0))", REFUTED),
     "arm_let_shadow": (BT + FS + "(match s ((Mu a) (let [[s (Mu (+ a 1))]] (match s ((Mu b) (if (= a b) 0 (- 0 1))) (_ 0)))) (_ 0)))", REFUTED),
     "res_if_bad": (MK + F + "(if (> n 0) (let [[r (mk n)]] (match r ((Success a) (- 0 1)) ((Error e) 0))) 0))", REFUTED),
+    # step 3: SCRUT-SEEDED-ALIAS-1 (before: all REFUTED)
+    "sa_alias": (BT + FS + "(match s ((Mu a) (let [[y s]] (match y ((Mu b) (if (= a b) 0 (- 0 1))) (_ (- 0 1))))) (_ 0)))", SAFE),
+    "sa_direct": (BT + FS + "(match s ((Mu a) (match s ((Mu b) (if (= a b) 0 (- 0 1))) (_ (- 0 1)))) (_ 0)))", SAFE),
+    "sa_alias_outer": (BT + FS + "(let [[y s]] (match y ((Mu a) (match s ((Mu b) (if (= a b) 0 (- 0 1))) (_ (- 0 1)))) (_ 0))))", SAFE),
+    "sa_seq": (BT + FS + "(let [[x (match s ((Mu a) a) (_ 0))]] (match s ((Mu b) (if (= x b) 0 (- 0 1))) (_ 0))))", SAFE),
+    "sa_call": (BT + H + FS + "(match s ((Mu a) (let [[y s]] (match y ((Mu b) (if (= a b) 0 (h (- 0 1)))) (_ 0)))) (_ 0)))", SAFE),
+    "sa_flip": (BT + FS + "(match s ((Mu a) (let [[y s]] (match y ((Mu b) (if (= a b) (- 0 1) 0)) (_ 0)))) (_ 0)))", REFUTED),
+    "sa_two_params": (BT + "(def-shell f [s: Bt t: Bt] -> int (post (>= result 0)) (match s ((Mu a) (match t ((Mu b) (if (= a b) 0 (- 0 1))) (_ 0))) (_ 0)))", REFUTED),
+    "sa_call_bad": (BT + H + FS + "(match s ((Mu a) (let [[y s]] (match y ((Mu b) (if (= a b) (h (- 0 1)) 0)) (_ 0)))) (_ 0)))", REFUTED),
+    "sa_seq_bad": (BT + FS + "(let [[x (match s ((Mu a) a) (_ 0))]] (match s ((Mu b) (if (= x b) (- 0 1) 0)) (_ 0))))", REFUTED),
+    "sa_direct_flip": (BT + FS + "(match s ((Mu a) (match s ((Mu b) (if (= a b) (- 0 1) 0)) (_ (- 0 1)))) (_ 0)))", REFUTED),
+    "sa_alias_outer_flip": (BT + FS + "(let [[y s]] (match y ((Mu a) (match s ((Mu b) (if (= a b) (- 0 1) 0)) (_ (- 0 1)))) (_ 0))))", REFUTED),
+    # B2b residue (SCRUT-IMPORTED-TAG-1 family): an imported sum keeps its
+    # pre-step placement; a value binder here would be a SOLVER ERROR (plan M3c).
+    "sa_xmod": ("(import lib2)\n(def-shell f [s: lib2.Bt] -> int (post (>= result 0)) (match s ((Mu a) (match s ((Mu b) (if (= a b) 0 (- 0 1))) (_ 0))) (_ 0)))\n",
+                REFUTED, {"lib2.llmll": LIB2}),
 }
 
 PBT = {"da_dead_wild", "da_dead_ctor_arm", "da_live_wild", "da_live_ctor_arm",
        "if_payload", "if_mixed", "if_call", "arm_let_same", "res_if", "res_twice",
        "res_twice_bad", "if_payload_bad", "if_mixed_bad", "if_call_bad",
-       "arm_let_shadow", "res_if_bad"}
+       "arm_let_shadow", "res_if_bad",
+       "sa_alias", "sa_direct", "sa_alias_outer", "sa_seq", "sa_call", "sa_flip",
+       "sa_two_params", "sa_call_bad", "sa_seq_bad", "sa_direct_flip",
+       "sa_alias_outer_flip"}
 
 NOT_IN_SAFE = ("REFUTED", "W-BODY-FALLBACK", "W-FQ-FREEVAR", "W-FQ-NAME-COLLIDE",
                "assumed, not proved", "call-pre unchecked", "SOLVER ERROR")
