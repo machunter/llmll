@@ -1,0 +1,31 @@
+(type Mode (| Sub) (| Scan) (| Inst))
+(def mode-of [mc: int] -> Mode
+  (post (and (and (=> (= mc 0) (= result Sub)) (=> (not (= mc 0)) (not (= result Sub))))
+             (and (=> (= mc 2) (= result Inst)) (=> (not (= mc 2)) (not (= result Inst))))))
+  (if (= mc 0) Sub (if (= mc 2) Inst Scan)))
+(def-shell run1 [mc: int n: int] -> int
+  (pre (and (and (>= mc 0) (<= mc 2)) (>= n 0)))
+  (post (>= result 0))
+  (decreases (+ (+ n n) mc))
+  (if (= n 0) 0
+    (match (mode-of mc)
+      ((Sub) (run1 1 (- n 1)))
+      ((Scan) (run1 0 n))
+      ((Inst) (run1 1 n)))))
+(def-shell run2 [mc: int n: int] -> int
+  (pre (and (and (>= mc 0) (<= mc 2)) (>= n 0)))
+  (post (>= result 0))
+  (decreases (+ (+ n n) mc))
+  (if (= n 0) 0
+    (if (= mc 0) (run2 1 (- n 1))
+      (if (= mc 2) (run2 1 n) (run2 0 n)))))
+(def-shell run3 [mc: int n: int] -> int
+  (pre (and (and (>= mc 0) (<= mc 2)) (>= n 0)))
+  (post (>= result 0))
+  (decreases (+ (+ n n) mc))
+  (if (= n 0) 0
+    (let [[m (mode-of mc)]]
+    (match m
+      ((Sub) (run3 1 (- n 1)))
+      ((Scan) (run3 0 n))
+      ((Inst) (run3 1 n))))))

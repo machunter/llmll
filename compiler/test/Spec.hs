@@ -136,6 +136,8 @@ import LLMLL.FixpointEmit (scopedContractEnv, localBinderNames, sigmaAutoPred)
 import LLMLL.FixpointEmit (addCongruence, congruenceFact, conjoinAll)
 import LLMLL.FixpointEmit (abstractedBuiltins, exactBitBuiltins, BitExact(..), bitExact, bitExactTerm, wdSiteText, wdGoalInContext, bytesCallNames, bytesParamSorts)
 import LLMLL.FixpointEmit (sccMembership)
+import LLMLL.FixpointEmit (markCtorRefs)                   -- UPPER-BINDER-VERIFY-1
+import LLMLL.TypeAdmissibility (isCtorRef)                 -- UPPER-BINDER-VERIFY-1
 import LLMLL.FixpointEmit (bodyToPredFromRS)
 import Data.Graph (SCC(..))
 import LLMLL.Checkout (bitCharFuncEntries)
@@ -13362,6 +13364,87 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
           <> "(match c ((Red) Green) ((Green) Yellow) ((Yellow) Red)))" )
         erBodyFaithfulFns er `shouldSatisfy` elem "nextlight"
         erBodyFallback er    `shouldSatisfy` not . elem "nextlight"
+
+    -- UPPER-BINDER-VERIFY-1 (AoC B2b step 1, plan D8): the verifier reads a
+    -- name as a constructor only when it is a declared constructor that no
+    -- binder in scope shadows. Before, every uppercase name printed as the
+    -- global constant ctor_<name>: up.llmll's call pre was "proved" by the
+    -- caller's own pre, and arithmetic over ctor_l stopped the solver.
+    describe "B2B-UB: uppercase names in the verifier" $ do
+      let ubEmit src = case parseStatements GrammarCoreInversion "test" src of
+            Left err    -> error ("parse failed: " <> show err)
+            Right stmts -> emitFixpointWith (EmitOptions True Nothing Set.empty False) "test.llmll" stmts
+          ubLines er = T.lines (erFQText er)
+          -- the rhs line of each constraint that follows a given lhs line
+          rhsAfter er lhs = [ r | (l, r) <- zip (ubLines er) (drop 1 (ubLines er))
+                                , T.strip l == lhs ]
+
+      it "B2B-UB-1: up.llmll's call pre is instantiated at the argument (closed false), and no ctor_l is printed" $ do
+        er <- ubEmit (T.unlines
+          [ "(def-shell need [L: int] -> int (pre (> L 10)) (post (> result 10)) 11)"
+          , "(def-shell caller [L: int] -> int (pre (> L 10)) (post (> result 10)) (need 0))" ])
+        let txt = erFQText er
+        -- the substituted goal 0 > 10 is closed, so it is emitted as false
+        rhsAfter er "lhs { v : int | L > 10 }" `shouldBe` ["  rhs { v : int | false }"]
+        txt `shouldSatisfy` not . T.isInfixOf "ctor_l"
+        txt `shouldSatisfy` T.isInfixOf "bind 0 L : { v : int | true }"
+
+      it "B2B-UB-2: an uppercase parameter in decreases and pre prints as the variable (day06_b_p5)" $ do
+        er <- ubEmit (T.unlines
+          [ "(def-shell cnt [L: int k: int] -> int"
+          , "  (pre (and (>= k 0) (<= k L)))"
+          , "  (post (>= result 0))"
+          , "  (decreases (- L k))"
+          , "  (if (>= k L) 0 (+ 1 (cnt L (+ k 1)))))" ])
+        let txt = erFQText er
+        rhsAfter er "lhs { v : int | k >= 0 && k <= L }" `shouldBe` ["  rhs { v : int | (L - k) >= 0 }"]
+        txt `shouldSatisfy` T.isInfixOf "(L - (k + 1)) < (L - k)"
+        txt `shouldSatisfy` not . T.isInfixOf "ctor_l"
+
+      it "B2B-UB-3: a nullary constructor of a mixed sum in a post still prints ctor_oc" $ do
+        er <- ubEmit (T.unlines
+          [ "(type Bt (| Ap int) (| Oc))"
+          , "(def-shell g [n: int] -> Bt (post (= result Oc)) Oc)" ])
+        let txt = erFQText er
+        txt `shouldSatisfy` T.isInfixOf "rhs { result : Bt | result = (ctor_oc ) }"
+        txt `shouldSatisfy` T.isInfixOf "lhs { result : Bt | result = (ctor_oc ) }"
+        erBodyFaithfulFns er `shouldSatisfy` elem "g"
+
+      it "B2B-UB-5: an uppercase let binder in a body is the let binder _bv_L_k, not ctor_l" $ do
+        er <- ubEmit (T.unlines
+          [ "(def-shell g [n: int] -> int (post (>= result 0)) (let [[L (+ n 0)]] (if (>= L 0) L 0)))"
+          , "(def-shell h [n: int] -> int (pre (>= n 1)) (post (>= result 1)) (let [[L n]] L))" ])
+        let txt = erFQText er
+        txt `shouldSatisfy` T.isInfixOf "result = _bv_L_0"
+        txt `shouldSatisfy` T.isInfixOf "result = _bv_L_1"
+        txt `shouldSatisfy` not . T.isInfixOf "ctor_l"
+        erBodyFaithfulFns er `shouldSatisfy` (\fs -> "g" `elem` fs && "h" `elem` fs)
+
+      it "B2B-UB-6: isCtorRef and markCtorRefs: a constructor only when declared and not bound" $ do
+        let oc = Set.fromList ["Oc"]
+        isCtorRef oc oc "Oc" `shouldBe` False
+        isCtorRef oc Set.empty "Oc" `shouldBe` True
+        isCtorRef Set.empty Set.empty "L" `shouldBe` False
+        -- a constructor reference becomes (Oc); a parameter L stays a variable
+        markCtorRefs oc (Set.fromList ["L"]) (EOp "=" [EVar "L", EVar "Oc"])
+          `shouldBe` EOp "=" [EVar "L", EApp "Oc" []]
+        -- an undeclared uppercase name is a variable, not a constructor
+        markCtorRefs oc Set.empty (EVar "L") `shouldBe` EVar "L"
+        -- a parameter named like the constructor shadows it
+        markCtorRefs oc oc (EVar "Oc") `shouldBe` EVar "Oc"
+        -- a let binder shadows it in the body, not in its own right-hand side
+        markCtorRefs oc Set.empty (ELet [(PVar "Oc", Nothing, EVar "Oc")] (EVar "Oc"))
+          `shouldBe` ELet [(PVar "Oc", Nothing, EApp "Oc" [])] (EVar "Oc")
+        -- a match payload binder shadows it in its arm only
+        markCtorRefs oc Set.empty (EMatch (EVar "b") [ (PConstructor "Bx" [PVar "Oc"], EVar "Oc")
+                                                     , (PWildcard, EVar "Oc") ])
+          `shouldBe` EMatch (EVar "b") [ (PConstructor "Bx" [PVar "Oc"], EVar "Oc")
+                                       , (PWildcard, EApp "Oc" []) ]
+        -- a bound uppercase application head is not read as a constructor
+        markCtorRefs oc (Set.fromList ["F"]) (EApp "F" [EVar "x"])
+          `shouldBe` EApp "bound-head%F" [EVar "x"]
+        markCtorRefs oc Set.empty (EApp "Ap" [EVar "Oc"])
+          `shouldBe` EApp "Ap" [EApp "Oc" []]
 
   -- -----------------------------------------------------------------------
   -- v0.10 Phase 2: GuardClassifier (Sub-task A)

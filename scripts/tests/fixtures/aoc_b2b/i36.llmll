@@ -1,0 +1,20 @@
+(type Cls (| DigitByte) (| Other))
+(def classify [b: int] -> Cls
+  (post (=> (and (>= b 48) (<= b 57)) (= result DigitByte)))
+  (if (and (>= b 48) (<= b 57)) DigitByte Other))
+(def classify2 [b: int] -> Cls
+  (post (and (=> (and (>= b 48) (<= b 57)) (= result DigitByte))
+             (=> (not (and (>= b 48) (<= b 57))) (not (= result DigitByte)))))
+  (if (and (>= b 48) (<= b 57)) DigitByte Other))
+(def-shell digit? [b: int] -> bool
+  (post (=> (and (>= b 48) (<= b 57)) result))
+  (match (classify b) ((DigitByte) true) ((Other) false)))
+(def-shell digit2? [b: int] -> bool
+  (post (=> (and (>= b 48) (<= b 57)) result))
+  (match (classify2 b) ((DigitByte) true) ((Other) false)))
+(def-shell digit3? [b: int] -> bool
+  (post (=> (and (>= b 48) (<= b 57)) result))
+  (= (classify b) DigitByte))
+(def-shell digit4? [b: int] -> bool
+  (post (=> (and (>= b 48) (<= b 57)) result))
+  (let [[c (classify b)]] (match c ((DigitByte) true) ((Other) false))))

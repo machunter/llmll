@@ -1,0 +1,5 @@
+(def-shell f [x: int] -> int
+  (pre (>= x 0))
+  (post (>= result 0))
+  (decreases x 0)
+  (if (< x 1) 0 (f (- x 1))))

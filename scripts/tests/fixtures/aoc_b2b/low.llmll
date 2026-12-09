@@ -1,0 +1,2 @@
+(def-shell need [n: int] -> int (pre (> n 10)) (post (> result 10)) 11)
+(def-shell caller [n: int] -> int (pre (> n 10)) (post (> result 10)) (need 0))

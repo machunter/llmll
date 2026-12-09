@@ -169,6 +169,9 @@ module LLMLL.FixpointEmit
     -- * COMP-3b-general Phase 1 (exported for testing)
   , desugarCtorValues
   , buildCtorTagMap
+    -- * UPPER-BINDER-VERIFY-1 (D8): constructor references (exported for testing)
+  , markCtorRefs
+  , markBodyCtorRefs
     -- * INT-1 (v0.10.8): overflow taint scan
   , bodyHasOverflowArith
   ) where
@@ -1071,14 +1074,21 @@ emitFixpointWithCache opts0 srcFile cache retTypes stmts = do
   -- scoping mistake can only cost a proof. 'cacheAwareContractEnv' stays unmarked,
   -- because the checkout brief renders it.
   -- HASH-PRE-ASYM: 'keCenv' already carries 'effRet'; only the mark is added here.
-  let cenv0 = keCenv ke
+  -- UPPER-BINDER-VERIFY-1 (D8): each stored contract is marked for constructor
+  -- references with the CALLEE's parameters bound, before any call site
+  -- substitutes arguments for them; each measure with its own function's
+  -- parameters (the descent loop reads a callee's measure from this map too).
+  let ctorSet = aliasCtorNames aliases
+      cenv0 = keCenv ke
       cenv = Map.map
                (\(ps, c, mr) ->
                   ( ps
-                  , markContractIntBuiltins (Set.fromList (map fst ps) `Set.union` Map.keysSet cenv0) c
+                  , markContractIntBuiltins (Set.fromList (map fst ps) `Set.union` Map.keysSet cenv0)
+                      (markContractCtorRefs ctorSet (Set.fromList (map fst ps)) c)
                   , mr ))
                cenv0
-      measureMap = keMeasureMap ke   -- REC-DESCENT: name → (params, k=1 measure)
+      measureMap = Map.map (\(ps, es) -> (ps, map (markCtorRefs ctorSet (Set.fromList ps)) es))
+                           (keMeasureMap ke)   -- REC-DESCENT: name → (params, k=1 measure)
       callGraph = keCallGraph ke
       sccs = stronglyConnComp
         [(name, name, deps) | (name, deps) <- Map.toList callGraph]
@@ -1098,7 +1108,8 @@ emitFixpointWithCache opts0 srcFile cache retTypes stmts = do
   -- no refinement, no premise, no warning. Entry-module statements only, as the
   -- entry-module rule requires (§5.2); 'aliases' already merges builtinAliases.
   let respPlan = respFactPlanOrEmpty (analyzeRespFacts aliases stmts)
-      respRefs = keRespRefs ke
+      respRefs = Map.map (Map.map (\(xb, p) -> (xb, markCtorRefs ctorSet (Set.singleton xb) p)))
+                         (keRespRefs ke)
   ctrRef    <- newIORef (0 :: Int)  -- constraint ID counter
   bindRef   <- newIORef (0 :: Int)  -- binder ID counter
   tableRef  <- newIORef (Map.empty :: ConstraintTable)
@@ -1327,7 +1338,9 @@ emitFixpointWithCache opts0 srcFile cache retTypes stmts = do
             $ \(di, params, contract) -> do
         let fact      = psFact ps
             ctorTags  = buildCtorTagMap aliases
-            dsE       = desugarCtorValues ctorTags (Set.fromList (map fst params))
+            -- UPPER-BINDER-VERIFY-1 (D8): marked with the def's parameters.
+            dsE       = markCtorRefs ctorSet (Set.fromList (map fst params))
+                          . desugarCtorValues ctorTags (Set.fromList (map fst params))
             scalarPs  = [ (n, t) | (n, t) <- params, isScalarLike aliases t ]
             preUsable e = not (any (\(n, t) -> not (isScalarLike aliases t) && exprMentionsVar n e) params)
             mPre = case contractPre (augmentContractPre aliases params contract) of
@@ -2000,7 +2013,14 @@ emitFnConstraints opts srcFile freshCid freshBid addBind addConst0 addQuals
         , TSumType ctors <- [resolveAliasTy aliases t]
         , length ctors >= 2    -- MATCH-WIDEN-2: n-ary (was ==2); mixed sums only (any payload)
         , any (isJust . snd) ctors ]
-      dsAll e     = desugarScrutCtor scrutTagMap (dsExpr e)
+      -- UPPER-BINDER-VERIFY-1 (D8): constructor references are marked last,
+      -- with this function's parameters bound; 'desugarScrutCtor' still reads
+      -- the bare `(= v Ctor)` form it rewrites.
+      ctorSet     = aliasCtorNames aliases
+      paramSet    = Set.fromList (map fst params)
+      dsAll e     = markCtorRefs ctorSet paramSet (desugarScrutCtor scrutTagMap (dsExpr e))
+      -- The body form ('markBodyCtorRefs'): what 'bodyToPredM' reads.
+      markBody b  = markBodyCtorRefs ctorSet paramSet (dsExpr b)
       contractQ   = contractAug { contractPre  = dsAll <$> contractPre contractAug
                                 , contractPost = dsAll <$> contractPost contractAug }
       -- MINMAX-FRAG-1 residue: mark `min`, `max` and `abs` in the contract with the
@@ -2108,7 +2128,8 @@ emitFnConstraints opts srcFile freshCid freshBid addBind addConst0 addQuals
         , Set.filter isStrParam $ Set.unions
             [ maybe Set.empty ctorArgVars (contractPre contract)
             , maybe Set.empty ctorArgVars (contractPost contract)
-            , maybe Set.empty ctorArgVars mBody
+            -- UPPER-BINDER-VERIFY-1: over the body the reflection reads.
+            , maybe Set.empty (ctorArgVars . markBody) mBody
             -- TAIL-VAR-1: a string param returned as a result leaf, `s` or
             -- `(if c s "x")`, needs the carrier too, for the same reason.
             , maybe Set.empty tailVars mBody
@@ -2296,7 +2317,9 @@ emitFnConstraints opts srcFile freshCid freshBid addBind addConst0 addQuals
     -- unchanged (a single ≥0, same constraint-id order → byte-identical .fq).
     let wfMeasures = case Map.lookup name measureMap of
                        Just (_, decs) -> decs             -- def-shell: full tuple
-                       Nothing        -> maybe [] pure mDec  -- letrec: single measure
+                       -- letrec: single measure (UPPER-BINDER-VERIFY-1: marked
+                       -- with the parameters, as 'measureMap' is)
+                       Nothing        -> maybe [] (pure . markCtorRefs ctorSet paramSet) mDec
         mWfPre = contractPre contract >>= exprToPred
     forM_ wfMeasures $ \decE ->
       case measureToPred decE of
@@ -2444,7 +2467,9 @@ emitFnConstraints opts srcFile freshCid freshBid addBind addConst0 addQuals
             unless (hasHole body) $
               forM_ (wdObls (contractPre contract)) (emitWd "wd-pre" envIds wdPreHyps)
             -- Build SortEnv from int-typed parameters
-            let body' = dsExpr body  -- COMP-3b-general: desugar enum match + ctor values
+            -- COMP-3b-general: desugar enum match + ctor values. UPPER-BINDER-VERIFY-1
+            -- (D8): then mark constructor references ('markBodyCtorRefs').
+            let body' = markBody body
             -- COMP-3b-general (opaque-sum elimination): a Result-typed *variable*
             -- scrutinee (param or let-bound) is opaque to the int-only SortEnv, so
             -- the generic EMatch path cannot resolve its arm payload sorts. Seed the
@@ -2523,7 +2548,7 @@ emitFnConstraints opts srcFile freshCid freshBid addBind addConst0 addQuals
                   , v `Set.member` maybe Set.empty
                       (\b -> mapPutValVars b `Set.union` mapKeyVars b
                                `Set.union` strEqOperandVars b
-                               `Set.union` ctorArgVars b
+                               `Set.union` ctorArgVars (markBody b)
                                `Set.union` tailVars b) mBody ]
                 sortEnv = foldr (uncurry Map.insert) sortEnv0 (resultKeys ++ adtKeys ++ tagKeys ++ mapKeys ++ strParamKeys ++ sumValParams)
                 -- COMP-4 (b): parallel refinement env — each refined-payload
@@ -4906,13 +4931,13 @@ varDivTerm op = FQBinArith (if op == "/" then FQDiv else FQMod)
 -- admitted form therefore cannot get a term without its obligation rule.
 -- The context never changes the term or whether the clause translates.
 exprToPredWD :: [FQPred] -> Expr -> Maybe (FQPred, [WDObl])
--- MATCH-WIDEN Slice 1: a bare nullary constructor of a mixed/payload sum reflects
--- as the FQData nullary term (mirrors the payload EApp path). Safe because
--- all-nullary-enum ctors are int-tag-desugared (desugarCtorValues) before here, so an
--- uppercase EVar reaching exprToPred is a mixed-sum nullary constructor, not a variable.
-exprToPredWD _ (EVar v)
-  | not (T.null v), isUpper (T.head v) = Just (FQApp (fqCtorSym v) [], [])
-  | otherwise                          = Just (FQVar v, [])
+-- UPPER-BINDER-VERIFY-1 (D8): every EVar is a variable. A bare nullary
+-- constructor of a mixed/payload sum (MATCH-WIDEN Slice 1) reaches here as
+-- @EApp c []@, which 'markCtorRefs' writes for a constructor name that no
+-- binder in scope shadows, and the constructor clause below prints it as the
+-- FQData nullary term. All-nullary-enum constructors are int tags already
+-- ('desugarCtorValues'). A name's spelling decides nothing.
+exprToPredWD _ (EVar v) = Just (FQVar v, [])
 exprToPredWD _ (ELit (LitInt n)) = Just (FQLit n, [])
 exprToPredWD _ (ELit (LitBool True))  = Just (FQTrue, [])
 exprToPredWD _ (ELit (LitBool False)) = Just (FQFalse, [])
@@ -5233,7 +5258,9 @@ subExprs (EHole _)        = []
 -- every other application is named by its callee, which is what a reader needs
 -- to decide whether the vocabulary is worth widening.
 constructLabel :: Expr -> Text
-constructLabel (EApp op args)  = appLabel op args
+constructLabel (EApp op args)
+  | Just h <- T.stripPrefix boundHeadTag op = appLabel h args  -- UPPER-BINDER-VERIFY-1
+  | otherwise                               = appLabel op args
 constructLabel (EOp op args)   = appLabel op args
 constructLabel (EIf _ _ _)     = "if"
 constructLabel (ELet _ _)      = "let"
@@ -5868,12 +5895,11 @@ bodyToPredM _ _ _ _ (ELit (LitBool False)) = return (Just (SimpleVC [] FQFalse))
 bodyToPredM _ _ _ _ (ELit (LitString s)) =
   return (Just (SimpleVC [] (FQApp (strlitConst s) [])))
 
--- MATCH-WIDEN Slice 1: a bare nullary constructor of a mixed/payload sum (NOT
--- int-tag-desugared, since buildCtorTagMap excludes non-all-nullary sums) reflects
--- as the FQData nullary constructor term, mirroring the payload EApp path below.
-bodyToPredM _ _ _ _ (EVar v)
-  | not (T.null v), isUpper (T.head v) =
-      return (Just (SimpleVC [] (FQApp (fqCtorSym v) [])))
+-- UPPER-BINDER-VERIFY-1 (D8): every EVar is a variable, looked up in the
+-- renaming env (a let or pattern binder) and the sort env (a parameter). A bare
+-- nullary constructor of a mixed/payload sum (MATCH-WIDEN Slice 1, NOT
+-- int-tag-desugared, since buildCtorTagMap excludes non-all-nullary sums) arrives
+-- as @EApp c []@ from 'markBodyCtorRefs' and takes the constructor arm below.
 
 -- Variables: look up renamed name, check sort env
 bodyToPredM env sortEnv _ _ (EVar v) = do
@@ -7965,6 +7991,12 @@ mapPutValVars e = case e of
 -- | The head rule 'exprToPred' and 'bodyToPredM' use for a user constructor
 -- application: an uppercase head. Shared so the STR-PAYLOAD-CTOR-1 walker
 -- below declares exactly the binders the reflection names.
+--
+-- UPPER-BINDER-VERIFY-1 (D8): the printers see only 'markCtorRefs' output, in
+-- which an uppercase head bound in scope carries 'boundHeadTag' (lowercase
+-- first), so an uppercase head here is a constructor, or a top-level function
+-- that is not a callee of the clause or body (a body call to it takes the
+-- callee arm first).
 isUpperCtorHead :: Text -> Bool
 isUpperCtorHead h = not (T.null h) && isUpper (T.head h)
 
@@ -8409,9 +8441,14 @@ resolveAllRefinements am t = case t of
 -- descends a refinement-aliased payload type (PositiveInt → n>0); the Result/
 -- TSumType wrapper is peeled by the caller (the driver works per payload arm).
 payloadRefinement :: AliasMap -> Type -> Maybe (Name, Expr)
+-- UPPER-BINDER-VERIFY-1 (D8): the predicate is marked for constructor
+-- references with its binder bound, so every reader (the refinement env, the
+-- payload-subtyping obligation) prints a constructor as one and the binder as
+-- the variable its 'renameVar' turns into.
 payloadRefinement am t = case resolveAllRefinements am t of
   []             -> Nothing
-  ps@((x0, _):_) -> Just (x0, foldr1 (\a b -> EApp "and" [a, b]) [ renameVar x x0 p | (x, p) <- ps ])
+  ps@((x0, _):_) -> Just (x0, markCtorRefs (aliasCtorNames am) (Set.singleton x0)
+                                (foldr1 (\a b -> EApp "and" [a, b]) [ renameVar x x0 p | (x, p) <- ps ]))
 
 -- | COMP-4 (b): the per-arm payload TYPES of a two-arm sum type, each tagged
 -- with the "$<arm>" key suffix the driver/refEnv key by. Result → $ok/$err; a
@@ -8830,6 +8867,83 @@ exprBinders e = case e of
     patNames (PVar x)            = Set.singleton x
     patNames (PConstructor _ ps) = Set.unions (map patNames ps)
     patNames _                   = Set.empty
+
+-- | UPPER-BINDER-VERIFY-1 (D8; operator amendment S2): the one scoped pre-pass
+-- that decides which names are constructors. A reference @EVar c@ whose name
+-- is a constructor (@ctors@, the alias map's constructor names) and is not
+-- bound in scope becomes @EApp c []@, which the printers already print as
+-- the constructor symbol @ctor_c@, so the @.fq@ is byte-identical wherever no
+-- binder takes a constructor's name. Every 'EVar' left is a variable, and
+-- 'exprToPredWD' and 'bodyToPredM' print it as one. Before this, both
+-- printers read every uppercase 'EVar' as a constructor: a parameter @L@
+-- printed as the global constant @ctor_l@, a call site's substitution missed
+-- it, and the caller's own pre "proved" the callee's (a false SAFE).
+--
+-- @bound@ is the owning function's parameters where a contract, measure or
+-- refinement enters translation (the callee's parameters at a call site, the
+-- refinement binder for a refinement), and the walk adds every @let@,
+-- @match@, lambda and @do@ binder it passes. An uppercase APPLICATION head
+-- that is bound in scope is a function value, not a constructor; it is
+-- renamed with 'boundHeadTag', so the constructor clause no longer reads it
+-- and the clause refuses as a call through a variable does.
+markCtorRefs :: Set.Set Name -> Set.Set Name -> Expr -> Expr
+markCtorRefs ctors bound = markCtorRefsIn ctors bound bound
+
+-- | 'markCtorRefs' for a function body: the parameters are variables, but a
+-- parameter applied as a head keeps its name, because a function-typed
+-- parameter is a callee there ('fnParamCallees', FN-PARAM-UF-1). Local
+-- binders applied as heads are renamed as in a clause.
+markBodyCtorRefs :: Set.Set Name -> Set.Set Name -> Expr -> Expr
+markBodyCtorRefs ctors params = markCtorRefsIn ctors params Set.empty
+
+-- | UPPER-BINDER-VERIFY-1: the prefix of an uppercase application head that
+-- names a binder in scope. `%` cannot appear in a user name.
+boundHeadTag :: Text
+boundHeadTag = "bound-head%"
+
+markCtorRefsIn :: Set.Set Name -> Set.Set Name -> Set.Set Name -> Expr -> Expr
+markCtorRefsIn ctors = go
+  where
+    go bound heads e = case e of
+      EVar v | isCtorRef ctors bound v -> EApp v []
+      EApp f as      -> EApp (headOf heads f) (map (go bound heads) as)
+      EOp f as       -> EOp f (map (go bound heads) as)
+      EPair a b      -> EPair (go bound heads a) (go bound heads b)
+      EAwait a       -> EAwait (go bound heads a)
+      EIf c t f      -> EIf (go bound heads c) (go bound heads t) (go bound heads f)
+      ELambda ps b   -> let ns = Set.fromList (map fst ps)
+                        in ELambda ps (go (Set.union ns bound) (Set.union ns heads) b)
+      -- Sequential: a binding's right-hand side sees the binders before it.
+      ELet bs b      ->
+        let step (bd, hd, acc) (p, mt, rhs) =
+              let ns = patNameSet p
+              in (Set.union ns bd, Set.union ns hd, (p, mt, go bd hd rhs) : acc)
+            (bd', hd', rbs) = foldl' step (bound, heads, []) bs
+        in ELet (reverse rbs) (go bd' hd' b)
+      EMatch s arms  -> EMatch (go bound heads s)
+                          [ (p, go (Set.union ns bound) (Set.union ns heads) x)
+                          | (p, x) <- arms, let ns = patNameSet p ]
+      EDo steps      ->
+        let step (bd, hd, acc) st =
+              let st' = st { dsExpr = go bd hd (dsExpr st) }
+                  ns  = maybe Set.empty Set.singleton (dsName st)
+              in (Set.union ns bd, Set.union ns hd, st' : acc)
+            (_, _, rsteps) = foldl' step (bound, heads, []) steps
+        in EDo (reverse rsteps)
+      _              -> e
+    headOf heads f
+      | isUpperCtorHead f, f `Set.member` heads = boundHeadTag <> f
+      | otherwise                               = f
+    patNameSet (PVar x)            = Set.singleton x
+    patNameSet (PConstructor _ ps) = Set.unions (map patNameSet ps)
+    patNameSet _                   = Set.empty
+
+-- | 'markCtorRefs' over both clauses of a contract, with @bound@ the owning
+-- function's parameters.
+markContractCtorRefs :: Set.Set Name -> Set.Set Name -> Contract -> Contract
+markContractCtorRefs ctors bound c =
+  c { contractPre  = markCtorRefs ctors bound <$> contractPre c
+    , contractPost = markCtorRefs ctors bound <$> contractPost c }
 
 -- | MINMAX-FRAG-1: the `if` definition of an int builtin over translated operands.
 -- MINMAX-GUARD-1: the min/max/abs terms live in LLMLL.GuardClassifier

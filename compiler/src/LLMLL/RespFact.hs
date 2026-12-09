@@ -93,10 +93,9 @@ import Data.Set (Set)
 import qualified Data.Set as Set
 import Data.Maybe (mapMaybe, fromMaybe)
 import Data.List (foldl', nub)
-import Data.Char (isUpper)
 
 import LLMLL.Syntax
-import LLMLL.TypeAdmissibility (AliasMap, builtinAliases, resolveAliasTy, nullaryEnumArity, isScalarLike)
+import LLMLL.TypeAdmissibility (AliasMap, builtinAliases, resolveAliasTy, nullaryEnumArity, isScalarLike, aliasCtorNames, isCtorRef)
 import LLMLL.HoleAnalysis (buildCallGraph)
 
 -- ---------------------------------------------------------------------------
@@ -218,9 +217,6 @@ isResponseTy am ty = case Map.lookup "Response" builtinAliases of
   Just r  -> resolveAliasTy am ty == r
   Nothing -> False
 
--- | Uppercase-initial name: the surface convention for a constructor.
-isCtorSpelled :: Name -> Bool
-isCtorSpelled c = not (T.null c) && isUpper (T.head c)
 
 -- | The command builtins: every @wasi.*@ builtin returns @Command@
 -- ('LLMLL.TypeCheck.builtinEnv' §13.9). @seq-commands@ is handled as a form,
@@ -286,19 +282,25 @@ conjuncts (EOp  "and" as) = concatMap conjuncts as
 conjuncts (EApp "and" as) = concatMap conjuncts as
 conjuncts e               = [e]
 
--- | @(= x C)@ or @(= C x)@ with @C@ spelled as a constructor, bare or as @(C)@.
-tagEquality :: Expr -> Maybe (Name, Name)
-tagEquality e = case e of
+-- | @(= x C)@ or @(= C x)@ with @C@ a constructor, bare or as @(C)@.
+--
+-- UPPER-BINDER-VERIFY-1 (D8): @C@ is a constructor when it is one of @ctors@
+-- (the alias map's constructor names) and not a parameter of the def
+-- (@bound@); @x@ is a variable when it is not such a constructor. The
+-- spelling decides neither: an uppercase parameter is a variable.
+tagEquality :: Set Name -> Set Name -> Expr -> Maybe (Name, Name)
+tagEquality ctors bound e = case e of
   EOp  "=" [a, b] -> pick a b
   EApp "=" [a, b] -> pick a b
   _               -> Nothing
   where
+    isCtor = isCtorRef ctors bound
     pick a b = case (ctorOf b, ctorOf a) of
-      (Just t, _) | EVar x <- a, not (isCtorSpelled x) -> Just (x, t)
-      (_, Just t) | EVar x <- b, not (isCtorSpelled x) -> Just (x, t)
+      (Just t, _) | EVar x <- a, not (isCtor x) -> Just (x, t)
+      (_, Just t) | EVar x <- b, not (isCtor x) -> Just (x, t)
       _ -> Nothing
-    ctorOf (EVar c)    | isCtorSpelled c = Just c
-    ctorOf (EApp c []) | isCtorSpelled c = Just c
+    ctorOf (EVar c)    | isCtor c = Just c
+    ctorOf (EApp c []) | isCtor c = Just c
     ctorOf _ = Nothing
 
 -- | §5.1: a def holds a fact request when its @pre@ has a conjunct @(= p T)@
@@ -313,7 +315,7 @@ factRequests am stmts =
   , not (null respPs)
   , Just pre <- [contractPre c]
   , conj <- conjuncts pre
-  , Just (p, t) <- [tagEquality conj]
+  , Just (p, t) <- [tagEquality (aliasCtorNames am) (Set.fromList (map fst ps)) conj]
   , Just pty <- [lookup p ps]
   , Just (tyName, ctors) <- [sumTypeOf am pty]
   , t `elem` map fst ctors ]
@@ -694,7 +696,11 @@ deliveredParams am tagTys stmts = go (Map.map (const Nothing) tracked)
       EApp "second" _ -> "a projection of a value that is not the delivered state"
       EApp "first" _  -> "a projection other than second of the state is not a delivered tag"
       EApp f _
-        | f `Set.member` ctors || isCtorSpelled f -> "a constructed value is not delivered"
+        -- UPPER-BINDER-VERIFY-1 (D8): a constructor is a declared one (the
+        -- module's own, or a builtin such as Response's RCode, which the alias
+        -- map holds) that no binder shadows; any other head is a call.
+        | f `Set.member` ctors || f `Set.member` aliasCtorNames am
+        , Set.notMember f (spShadow sc) -> "a constructed value is not delivered"
         | otherwise -> "a call result is not delivered"
       ELit _  -> "a literal is not delivered"
       _ -> "the form is not in the delivery grammar for a " <> kindName k
