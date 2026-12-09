@@ -1236,9 +1236,9 @@ emitFixpointWithCache opts0 srcFile cache retTypes stmts = do
   -- gets the Result declaration ('fieldSort'). Emitted in source order below.
   -- XMOD-CTOR-POST-1 (AoC B2b, D3): the imported sums the entry reaches are
   -- declared exactly as local ones. 'declaredSums' is the set every field-sort
-  -- reader ('typeSorts', 'fieldSort', 'buildCtorSums') sees; 'localSums' stays
-  -- entry-only for the two match gates (D2: 'localData' and the MatchCtx
-  -- 'buildCtorData'), which step 5 lifts.
+  -- reader ('typeSorts', 'fieldSort', 'buildCtorSums') sees, and, since
+  -- SCRUT-IMPORTED-TAG-1, the two match gates too ('localData' and the
+  -- MatchCtx 'buildCtorData': tester facts, moved links, SEEDED-ALIAS).
   let localSums = Set.fromList [ n | STypeDef n (TSumType _) <- stmts ]
       importedSums = reachedImportedSums aliases cache stmts
       declaredSums = localSums `Set.union` Set.fromList (map fst importedSums)
@@ -2003,7 +2003,7 @@ emitFnConstraints
   -> (DetPending -> IO ())                 -- IMAGE-LIB-1: record a determinacy VC (built at assembly)
   -> IORef Int             -- body-VC alpha-renaming counter
   -> AliasMap              -- v0.8.0: type alias map for isIntLike
-  -> Set.Set Name          -- the ENTRY module's sums (D2: 'localData', MatchCtx 'buildCtorData')
+  -> Set.Set Name          -- the ENTRY module's sums (unread since SCRUT-IMPORTED-TAG-1)
   -> Set.Set Name          -- CTOR-FIELD-SORT-1, XMOD-CTOR-POST-1: the sums this file's .fq declares ('fieldSort')
   -> ContractEnv           -- v0.9.0: contract environment for compositional VC
   -> Set.Set Name          -- DESCENT-SCC-1: the caller's own SCC (empty when acyclic)
@@ -2019,7 +2019,7 @@ emitFnConstraints
   -> IO ()
 emitFnConstraints opts srcFile freshCid freshBid addBind addConst0 addQuals
     addSkip addOrigin addBodyFaithful addBodyFallback addDiag
-    addEmittedPre addEmittedPost addCallPre addOverflowTainted addBuiltinAxioms addCallBinders addGroundFacts addBytesArrs addConeRec addDet bodyCounterRef aliases localSums declaredSums cenvAll sccSet measureMap respRefs
+    addEmittedPre addEmittedPost addCallPre addOverflowTainted addBuiltinAxioms addCallBinders addGroundFacts addBytesArrs addConeRec addDet bodyCounterRef aliases _localSums declaredSums cenvAll sccSet measureMap respRefs
     name params mRet contract0 mBody mDec stmtIdx = do
 
   -- FN-SHADOW-1 (fn-param-uf-1-proposal R1): a parameter or local binder
@@ -2264,11 +2264,12 @@ emitFnConstraints opts srcFile freshCid freshBid addBind addConst0 addQuals
       -- match links its payload to the one value (tag = k => v = C_k p), and
       -- constructor injectivity makes the payloads equal. Only a datatype
       -- this module's .fq declares is admitted (the ADV-1 'declaredData'
-      -- test): an imported sum has no data declaration here, so its
-      -- constructor would be swept up as a constant and the solver would
-      -- stop on a sort error (B2b). A param matched at most once keeps its
-      -- .fq byte-identical.
-      localData = declaredData (buildCtorData aliases localSums)
+      -- test): a local sum or a reached imported one ('declaredSums',
+      -- SCRUT-IMPORTED-TAG-1). A sum the .fq does not declare has no data
+      -- line, so its constructor would be swept up as a constant and the
+      -- solver would stop on a sort error. A param matched at most once
+      -- keeps its .fq byte-identical.
+      localData = declaredData (buildCtorData aliases declaredSums)
       declaredHereSort (FQData d) = d `Set.member` localData
       declaredHereSort _          = False
       rematched = maybe Set.empty rematchedSumParams mBody
@@ -2707,7 +2708,7 @@ emitFnConstraints opts srcFile freshCid freshBid addBind addConst0 addQuals
             let (newSeed, mBodyVC0) =
                   if isJust mMapRetPair
                     then (seed, Nothing)
-                    else bodyToPredFromRS seed sortEnv refEnv scrutTagMap calleeSorts (buildCtorSums aliases declaredSums, Map.union (pairParamSorts aliases params) (bytesParamSorts arrParams), buildDeclTags aliases, buildCtorData aliases localSums) provedCallees cenv sccSet
+                    else bodyToPredFromRS seed sortEnv refEnv scrutTagMap calleeSorts (buildCtorSums aliases declaredSums, Map.union (pairParamSorts aliases params) (bytesParamSorts arrParams), buildDeclTags aliases, buildCtorData aliases declaredSums) provedCallees cenv sccSet
                            (markIntBuiltins (Set.fromList (map fst params) `Set.union` Map.keysSet cenv)
                                             (reifyBytesZeroLen mRet body'))
             writeIORef bodyCounterRef newSeed
@@ -5644,14 +5645,13 @@ buildDeclTags am =
 
 -- | SCRUT-UNLINKED-REFUTE-1: source constructor → the name of the datatype
 -- its @data@ declaration prints, for every sum this file declares (the
--- entry module's @localSums@; declared in this file's .fq, local or reached
--- imported, but read here for the local ones only until SCRUT-IMPORTED-TAG-1
--- lifts it, plan D2). A @let@ binder
+-- @declaredSums@: the local ones and the reached imported ones, all declared
+-- in this file's .fq; SCRUT-IMPORTED-TAG-1, plan D2). A @let@ binder
 -- whose RHS is a constructor term is sorted at that datatype, so the match
 -- elimination can link its tag to it with the @is$@ testers. An alias of a sum
 -- (@(type Ct Bt)@) declares no datatype; its constructors are the sum's, so
--- they map to the sum's own name. An imported sum is left out (D2), even one
--- this file declares.
+-- they map to the sum's own name. An imported sum this file does not reach
+-- (and so does not declare) is left out.
 --
 -- ADV-1: the table is read off the declarations 'typeSorts' prints, so its
 -- datatype names ('declaredData') are exactly the @data@ declarations of the
@@ -7585,14 +7585,18 @@ buildOpaqueSumBranchN env se cenv sccSet scrutVar tags arms mWild = do
         Just (FQData _) -> Map.notMember scrutVar env
         _               -> False
       pathLocal = "_bv_" `T.isPrefixOf` scrutVar
-      -- ADV-1 (as for the tester facts below): an imported sum has no @data@
-      -- declaration here, so its constructor symbols do not sort; its links
-      -- stay where they were (on the binders, W-FQ-FREEVAR off the path).
-      -- Imported sums are B2b (XMOD-CTOR-POST-1, SCRUT-IMPORTED-TAG-1).
+      -- ADV-1 (as for the tester facts below): only a sum this .fq declares
+      -- has constructor symbols that sort, so only its links move. That is a
+      -- local sum or a reached imported one (SCRUT-IMPORTED-TAG-1, plan D2:
+      -- 'declaredSums'). A sum without a @data@ line keeps its links where
+      -- they were (on the binders, W-FQ-FREEVAR off the path). A declared
+      -- sum that a collision drops (FQ-CTOR-SYM-COLLIDE-1) is still in this
+      -- table, but every constraint naming its symbols, the testers and
+      -- links here included, routes its function whole ('dataTouch').
       moveLinks = pathLocal && declaredHere
-      -- ADV-1: the testers exist only for a datatype the .fq declares. A
-      -- value of an imported sum is datatype-sorted but has no @data@
-      -- declaration here, so it keeps the range-only tag (as in v0.45.1).
+      -- ADV-1: the testers exist only for a datatype the .fq declares, local
+      -- or reached imported. A value of a sum outside it is datatype-sorted
+      -- but has no @data@ declaration here, so it keeps the range-only tag.
       declaredHere = case Map.lookup scrutVar se of
         Just (FQData d) -> d `Set.member` declaredData ctorData
         _               -> False

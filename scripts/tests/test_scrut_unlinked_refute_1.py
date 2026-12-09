@@ -124,11 +124,12 @@ def test_pbt_fails_every_refuted_cell(tmp_path, name):
     assert code != 0 and "1 properties" in out, out
 
 
-# ADV-1: a match on a value of a sum declared in an IMPORTED module. The value
-# is datatype-sorted, but this file's .fq has no `data` declaration for the
-# sum, so the is$ testers would be swept up as measure constants and crash the
-# solver ("Cannot unify Str with Bt"). The match keeps the range-only tag, as
-# in v0.45.1, which proves every cell below SAFE.
+# ADV-1: a match on a value of a sum declared in an IMPORTED module. On v0.46.1
+# this file's .fq had no `data` declaration for the sum, so the is$ testers
+# would have been swept up as measure constants and crashed the solver; the
+# match kept the range-only tag. B2b (XMOD-CTOR-POST-1, SCRUT-IMPORTED-TAG-1)
+# declares the reached imported sum, so it now has its `data` declaration and
+# its is$ testers. Every cell below stays SAFE.
 LIB2 = BT + MK
 LIB3 = BT + "(type Ct Bt)\n(def-shell mk [k: int] -> Ct (post true) (Mu k))\n"
 

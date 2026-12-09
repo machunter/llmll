@@ -1676,6 +1676,30 @@ moduleSpec = describe "Module System" $ do
       resolveQualCtors qm Set.empty (ELet [(PVar "Oc", Nothing, EVar "n")] (EVar "lib2.Oc"))
         `shouldBe` ELet [(PVar "Oc", Nothing, EVar "n")] (EVar "lib2.Oc")
 
+    -- SCRUT-IMPORTED-TAG-1 (AoC B2b step 5): a match on a value of a reached
+    -- imported sum gets the is$ tester facts and the path-local links, as a
+    -- local sum does (B2A-IF-1, SUR-1). Kept beside B2B-X for its cache.
+    let itBindLines er pfx = [ l | l <- T.lines (erFQText er)
+                                 , ("bind" : _ : nm : _) <- [T.words l]
+                                 , pfx `T.isPrefixOf` nm ]
+        itFreevar er = [ d | d <- erDiagnostics er, "W-FQ-FREEVAR" `T.isInfixOf` T.pack (show d) ]
+    it "B2B-IT-1: a match on a let-bound imported constructor links its tag with is$ testers" $ do
+      er <- emitX [xLib2] ("(def-shell f [n: int] -> int (post (>= result 0)) "
+                           ++ "(let [[y (Mu 2)]] (match y ((Oc) (- 0 1)) (_ 0))))")
+      let facts = itBindLines er "_bv_tagfact_"
+      facts `shouldSatisfy` any (T.isInfixOf "is$ctor_oc")
+      facts `shouldSatisfy` any (T.isInfixOf "is$ctor_mu")
+      erBodyFaithfulFns er `shouldBe` ["f"]
+
+    it "B2B-IT-2: a payload link on an imported let-bound value in one if branch rides the tag fact" $ do
+      er <- emitX [xLib2] ("(def-shell f [n: int] -> int (post (>= result 0)) "
+                           ++ "(if (> n 0) (let [[y (Mu n)]] (match y ((Mu a) a) (_ (- 0 1)))) 0))")
+      let facts = itBindLines er "_bv_tagfact_"
+      facts `shouldSatisfy` any (\l -> "_bv_y_" `T.isInfixOf` l && "(ctor_mu _bv_a_" `T.isInfixOf` l)
+      filter (T.isInfixOf "_bv_y_") (itBindLines er "_bv_a_") `shouldBe` []
+      itFreevar er `shouldBe` []
+      erBodyFaithfulFns er `shouldBe` ["f"]
+
   describe "FQ-FREEVAR-GUARD-1: an emitted constraint names only what its environment declares" $ do
     let ffgRoot = "test/fixtures/fq-freevar-guard"
         emitFfg entry = do

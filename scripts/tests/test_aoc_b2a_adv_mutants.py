@@ -1,10 +1,13 @@
 """AoC B2a adversary (step 5): cells for mutants that survive test_aoc_b2a.py.
 
 - M14 (moveLinks = pathLocal, the ADV-1 `declaredHere` test dropped): a match on
-  an IMPORTED sum's call result inside one `if` branch. Today its links stay on
-  the binders (W-FQ-FREEVAR, f assumed, exit 0). With the mutant they move into
-  the LetFact with the imported constructor, which has no data declaration
-  here, and the solver stops (SOLVER ERROR).
+  an IMPORTED sum's call result inside one `if` branch. On v0.46.1 its links
+  stayed on the binders (W-FQ-FREEVAR, f assumed, exit 0). B2b
+  SCRUT-IMPORTED-TAG-1 declares the reached imported sum, so the links move
+  into the match's LetFact and f is proved: M14's shape is now the intended
+  result. The twin `test_b2b_adv_collided_import_if_branch_falls_back` keeps
+  ADV-1's point: a sum a collision drops must not have its links moved (that
+  is a SOLVER ERROR); its function is routed whole instead.
 - M17 (rematchedSumParams ignores a match-pattern shadow): a pattern variable
   `s` that shadows the parameter `s` makes the inner match count as a second
   match on the parameter, so `s` gains a value binder (the "matched at most
@@ -49,7 +52,28 @@ def test_b2a_adv_xmod_if_branch_no_solver_error(tmp_path):
     code, out, _ = _verify(tmp_path, src, {"lib.llmll": LIB})
     assert "SOLVER ERROR" not in out, out
     assert code == 0, out
-    assert "assumed, not proved: f" in out, out
+    assert "— SAFE" in out, out
+    assert "W-FQ-FREEVAR" not in out, out
+    assert not any("assumed, not proved" in ln and "f" in
+                   [x.strip() for x in ln.rsplit(":", 1)[-1].split(",")]
+                   for ln in out.splitlines()), out
+
+
+def test_b2b_adv_collided_import_if_branch_falls_back(tmp_path):
+    la = ("(type At (| Ap int) (| Oc))\n"
+          "(def-shell mk2 [k: int] -> At (post true) (Ap k))\n")
+    le = "(type Et (| OC) (| Pe int))\n"
+    src = ("(import la)\n(import le)\n(open la)\n(open le)\n"
+           "(def-shell f [n: int] -> int (post (>= result 0)) "
+           "(if (> n 0) (let [[x (mk2 n)]] (match x ((Ap a) (if (> a 0) a 0)) (_ 0))) 0))\n"
+           "(def-shell g [e: Et] -> int (post true) 0)\n")
+    code, out, _ = _verify(tmp_path, src, {"la.llmll": la, "le.llmll": le})
+    assert "SOLVER ERROR" not in out, out
+    assert code == 0, out
+    assert any("assumed, not proved" in ln and "f" in
+               [x.strip() for x in ln.rsplit(":", 1)[-1].split(",")]
+               for ln in out.splitlines()), out
+    assert "W-FQ-NAME-COLLIDE" in out, out
 
 
 def _param_binds(fq, name):

@@ -31,6 +31,13 @@ fell back (`var`, `app:lib2.Mu`). In a definition's contract and body it now
 resolves to `C` before translation, unless a binder named `C` is in scope.
 Patterns are not rewritten (QUAL-CTOR-PAT-1).
 
+Step 5, SCRUT-IMPORTED-TAG-1: a match on a value of an imported sum kept the
+range-only tag: no is$ tester facts and no path-local links (ADV-1 read only
+the entry's own sums). A dead arm was checked as live (`it_tag` REFUTED), and a
+match on an imported call result stopped the solver. The sums the .fq declares
+(local or reached imported, D2) now get the tester facts, the moved links and
+the SEEDED-ALIAS value binder. A sum a collision drops stays routed whole.
+
 Expectation kinds (plan "Test harness"):
 - SAFE: exit 0, "— SAFE", none of NOT_IN_SAFE.
 - REFUTED: exit 1, "— REFUTED", no SOLVER ERROR.
@@ -155,6 +162,13 @@ CX_LOCAL_CASE = (OPEN("la") + "(type Lt (| OC) (| Lq int))\n"
 CX_TYPE_DASH = OPEN("lf") + OPEN("lg") + "(def-shell g [a: B-t] -> B_t (post (= result Gb)) Gb)\n"
 CX_CASE_ONE = OPEN("la") + OPEN("le") + "(def-shell g [n: int] -> At (post (= result Oc)) Oc)"
 
+# Step 5 programs (plan step 5 witnesses, verbatim).
+IT_TAG = OPEN("lib2") + F + "(let [[y (Mu 2)]] (match y ((Oc) (- 0 1)) (_ 0))))"
+IT_CALL_LET = "(import lib2)\n" + F + "(let [[y (lib2.mk n)]] (match y ((Oc) 0) ((Mu a) 1) ((Ap a) 2))))"
+IT_CALL_DIRECT = "(import lib2)\n" + F + "(match (lib2.mk n) ((Mu a) (if (> a 0) a 0)) (_ 1)))"
+IT_OPEN_CALL = OPEN("lib2") + F + "(let [[y (mk n)]] (match y ((Oc) 0) ((Mu a) 1) ((Ap a) 2))))"
+IT_QUAL_LET = "(import lib2)\n" + F + "(let [[y (lib2.Mu 2)]] (match y ((Oc) (- 0 1)) (_ 0))))"
+
 # name -> (program, expect) or (program, expect, {filename: source}).
 # A program "@fixture:<file>" is copied from fixtures/aoc_b2b; a .ast.json
 # fixture is verified as is.
@@ -266,6 +280,31 @@ CELLS = {
     "x_open_qual": (X_OPEN_QUAL, SAFE, _files("lib2")),                   # [fallback]
     "x_open_qual_bad": (_edit(X_OPEN_QUAL, "(lib2.Mu n))) (Mu n))", "(lib2.Mu n))) (Ap n))"), REFUTED,
                         _files("lib2")),
+    # step 5: SCRUT-IMPORTED-TAG-1 (brackets in the plan give v0.46.1)
+    "it_tag": (IT_TAG, SAFE, _files("lib2")),                             # [REFUTED]
+    "it_tag_bad": (OPEN("lib2") + F + "(let [[y (Mu 2)]] (match y ((Mu a) (- 0 1)) (_ 0))))", REFUTED,
+                   _files("lib2")),                                       # [fallback let]
+    "it_call_let": (IT_CALL_LET, SAFE, _files("lib2")),                   # [SOLVER ERROR] (p6)
+    "it_call_let_bad": (_edit(IT_CALL_LET, "((Mu a) 1)", "((Mu a) (- 0 1))"), REFUTED, _files("lib2")),
+    "it_call_direct": (IT_CALL_DIRECT, SAFE, _files("lib2")),             # [SOLVER ERROR] (p7)
+    "it_call_direct_bad": (_edit(IT_CALL_DIRECT, "((Mu a) (if (> a 0) a 0))", "((Mu a) a)"), REFUTED,
+                           _files("lib2")),
+    "it_open_call": (IT_OPEN_CALL, SAFE, _files("lib2")),                 # [SOLVER ERROR]
+    "it_open_call_bad": (_edit(IT_OPEN_CALL, "((Mu a) 1)", "((Mu a) (- 0 1))"), REFUTED, _files("lib2")),
+    "it_if": (OPEN("lib2") + F + "(if (> n 0) (let [[y (Mu n)]] (match y ((Mu a) a) (_ (- 0 1)))) 0))", SAFE,
+              _files("lib2")),
+    "it_if_bad": (OPEN("lib2") + F + "(if (> n 0) (let [[y (Mu n)]] (match y ((Mu a) (- 0 a)) (_ 0))) 0))",
+                  REFUTED, _files("lib2")),
+    "it_dead_pre": (OPEN("lib2") + H + F + "(let [[y (Oc)]] (match y ((Oc) 0) (_ (h (- 0 1))))))", SAFE,
+                    _files("lib2")),
+    "it_live_pre": (OPEN("lib2") + H + F + "(let [[y (Mu 5)]] (match y ((Oc) 0) (_ (h (- 0 1))))))", REFUTED,
+                    _files("lib2")),
+    "it_qual_let": (IT_QUAL_LET, SAFE, _files("lib2")),
+    "it_qual_let_bad": ("(import lib2)\n" + F + "(let [[y lib2.Oc]] (match y ((Oc) (- 0 1)) (_ 0))))", REFUTED,
+                        _files("lib2")),
+    "sa_xmod_flip": ("(import lib2)\n(def-shell f [s: lib2.Bt] -> int (post (>= result 0)) "
+                     "(match s ((Mu a) (match s ((Mu b) (if (= a b) (- 0 1) 0)) (_ 0))) (_ 0)))", REFUTED,
+                     _files("lib2")),
 }
 
 # Cells run with --strict-verified-core besides the STRICT and NOTVER kinds
@@ -319,6 +358,9 @@ PBT = {
     "ub_let": '(check "g" (for-all [n: int] (>= (g n) 0)))\n',
     "ub_let_bad": '(check "h" (for-all [n: int] (=> (>= n 1) (>= (h n) 2))))\n',
 }
+# Step 5: every it_* cell (sa_xmod_flip is not a PBT cell).
+PBT.update({n: '(check "f" (for-all [n: int] (>= (f n) 0)))\n'
+            for n in CELLS if n.startswith("it_")})
 
 NOT_IN_SAFE = ("REFUTED", "W-BODY-FALLBACK", "W-FQ-FREEVAR", "W-FQ-NAME-COLLIDE",
                "assumed, not proved", "call-pre unchecked", "SOLVER ERROR",
