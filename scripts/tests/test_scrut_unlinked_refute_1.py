@@ -16,7 +16,8 @@ Cells:
 - PBT parity: `llmll test`, with the post stated as a check block, passes
   every SAFE cell and fails every REFUTED one.
 - ADV-1: a match on a value of an imported sum emits no testers and is SAFE.
-- ADV-2: strict xfail for the open dead-arm callee-pre refutation.
+- ADV-2 (SCRUT-DEAD-ARM-PRE-1, fixed): a call in a dead arm of a match on a
+  let-bound value is not refuted.
 
 Gated on LLMLL_BIN.
 """
@@ -163,15 +164,14 @@ def test_imported_sum_match_does_not_crash(tmp_path, name):
     assert r.returncode == 0 and "SAFE" in out and "REFUTED" not in out, out
 
 
-# ADV-2 (SCRUT-DEAD-ARM-PRE-1, open): the tester facts do not reach a callee
-# precondition obligation (inScopeLbs drops the _bv_tagfact_N binder), so a
-# call in a dead arm of a match on a let-bound value is still refuted.
+# ADV-2 (SCRUT-DEAD-ARM-PRE-1, fixed): the tester facts reach a callee
+# precondition obligation (the call-pre scope includes the match's branch
+# binders, so inScopeLbs keeps the _bv_tagfact_N binder), so a call in a dead
+# arm of a match on a let-bound value is not refuted.
 ADV2 = (BT + "(def h [n: int] -> int (pre (>= n 0)) (post (>= result 0)) n)\n"
         + HEAD + "(let [[y (Oc)]] (match y ((Oc) 0) (_ (h (- 0 1))))))\n")
 
 
-@pytest.mark.xfail(strict=True, reason="ADV-2 / SCRUT-DEAD-ARM-PRE-1: tester facts "
-                   "do not reach callee-pre contexts (inScopeLbs)")
 def test_dead_arm_callee_pre_is_not_refuted(tmp_path):
     (tmp_path / "m.llmll").write_text(ADV2)
     r = subprocess.run(shlex.split(os.environ["LLMLL_BIN"]) + ["verify", "m.llmll"],

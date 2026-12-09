@@ -1446,7 +1446,31 @@ emitFixpointWithCache opts0 srcFile cache retTypes stmts = do
                      [ (coFunction o, Set.fromList syms)
                      | (cid, syms) <- collCons
                      , Just o <- [Map.lookup cid table] ]
-      collRouted = Map.keysSet collByFn
+      collRouted0 = Map.keysSet collByFn
+      -- FQ-CTOR-SYM-COLLIDE-1 (plan D5, operator amendment S3). Two
+      -- constructor, tester or selector names that 'fqCtorSym' prints as one
+      -- symbol stop the solver ("already declared", "ambiguous constant") or
+      -- let it read two values as one. The datatypes that hold them
+      -- ('ctorColls'), closed under "a declaration with a field of such a
+      -- type", are dropped from the file with every bind, constant and
+      -- qualifier that names them. Every function with a constraint whose
+      -- closure names one is routed whole, as 'collRouted' is; an
+      -- unattributed one is an error for the file. A file with no collision
+      -- takes the identity path and prints byte-identical .fq.
+      ctorColls  = fqCtorSymCollisions dataDecs
+      dtouch     = dataTouch dataDecs (Set.fromList [ cssType s | (_, ss) <- ctorColls, s <- ss ])
+      dropping   = not (Set.null (dtTypes dtouch))
+      bindMap0   = Map.fromList [ (bindId b, b) | b <- binds ]
+      touchedOf c = if dropping then constraintTouchedTypes dtouch bindMap0 c else Set.empty
+      dcollCons  = [ (c, ts) | c <- consts, let ts = touchedOf c, not (Set.null ts) ]
+      dcollIds   = Set.fromList [ conId c | (c, _) <- dcollCons ]
+      dcollByFn  = Map.fromListWith Set.union
+                     [ (coFunction o, ts)
+                     | (c, ts) <- dcollCons
+                     , Just o <- [Map.lookup (conId c) table] ]
+      dcollOrphans = [ (conId c, ts) | (c, ts) <- dcollCons
+                     , isNothing (Map.lookup (conId c) table) ]
+      collRouted = collRouted0 `Set.union` Map.keysSet dcollByFn
       -- MUL-VAR-1: a constraint over a limit of "Limits" refuses whole. Its
       -- owning function is withdrawn on the same route, with the refusal's
       -- construct (nonlinear:*), as a product was refused before this row.
@@ -1488,9 +1512,11 @@ emitFixpointWithCache opts0 srcFile cache retTypes stmts = do
               , not (coFunction o `Set.member` Map.keysSet freeByFn)
               , not (coFunction o `Set.member` collRouted) ]
       keptCons   = [ c | c <- consts
+                   , not (conId c `Set.member` dcollIds)
                    , conId c `Set.member` refuteOnly
                      || maybe True (not . (`Set.member` routed)) (ownerOf c) ]
-      fqFile     = fqFile0 { fqConstraints = keptCons }
+      -- FQ-CTOR-SYM-COLLIDE-1: 'fqDropData' is the identity when nothing collides.
+      fqFile     = fqDropData dtouch fqFile0 { fqConstraints = keptCons }
       bfaithful' = [ n | n <- bfaithful, not (n `Set.member` routed) ]
       bfallback' = bfallback
                 ++ [ (n, if n `Set.member` collRouted then FallbackNameCollision
@@ -1531,6 +1557,22 @@ emitFixpointWithCache opts0 srcFile cache retTypes stmts = do
                <> " the constraint to a function. The file cannot be verified.")
                { diagKind = Just "fq-name-collision" }
            | (cid, syms) <- collOrphans ]
+        -- FQ-CTOR-SYM-COLLIDE-1: one warning per function routed for a
+        -- dropped datatype, naming the types and the source spellings.
+        ++ [ (mkWarning Nothing $ "W-FQ-NAME-COLLIDE: '" <> n
+               <> "' uses " <> typesText tys <> ", which the solver file cannot declare: "
+               <> collText tys
+               <> ". Its body VC is withdrawn and its post is assumed."
+               <> " Rename one so that no two constructor or field names differ only in"
+               <> " case, '-' or '_'.")
+               { diagCode = Just "W-FQ-NAME-COLLIDE", diagKind = Just "fq-name-collision" }
+           | (n, tys) <- Map.toList dcollByFn ]
+        ++ [ (mkError Nothing $ "fq-name-collision: constraint " <> T.pack (show cid)
+               <> " uses " <> typesText tys <> ", which the solver file cannot declare ("
+               <> collText tys <> "), and no origin attributes the constraint to a"
+               <> " function. The file cannot be verified.")
+               { diagKind = Just "fq-name-collision" }
+           | (cid, tys) <- dcollOrphans ]
         -- MUL-VAR-1 ("Messages"): a function a limit refused gets the
         -- W-BODY-FALLBACK product text, pointed at its first refused
         -- constraint. Before, the route was silent.
@@ -1548,6 +1590,23 @@ emitFixpointWithCache opts0 srcFile cache retTypes stmts = do
                { diagCode = Just "W-FQ-PRODUCT-ORPHAN" }
            | (cid, r) <- ppOrphans pp ]
       quoteName t = "'" <> t <> "'"
+      -- FQ-CTOR-SYM-COLLIDE-1: message parts. A type that is dropped only
+      -- because a field names a colliding type is reported with every
+      -- collision, since it holds one of them.
+      typesText tys = (if Set.size tys == 1 then "type " else "types ")
+                      <> T.intercalate ", " (Set.toList tys)
+      collText tys =
+        let shown = [ (img, ss) | (img, ss) <- ctorColls
+                                , not ("is$" `T.isPrefixOf` img) ]
+            mine  = [ x | x@(_, ss) <- shown, any ((`Set.member` tys) . cssType) ss ]
+        in T.intercalate "; "
+             [ T.intercalate " and " (map srcText ss)
+                 <> " reach the solver as one symbol (" <> img <> ")"
+             | (img, ss) <- if null mine then shown else mine ]
+      srcText s = case cssRole s of
+        CtorSymField i -> "field " <> T.pack (show i) <> " of " <> quoteName (cssCtor s)
+                          <> " (type " <> cssType s <> ")"
+        _              -> "constructor " <> quoteName (cssCtor s) <> " (type " <> cssType s <> ")"
       -- DECREASES-LEN-1: descent is emitted inside the body VC only, so a
       -- self-recursive def-shell that declares a measure and ends in the
       -- fallback set (any cause, including the FREEVAR routing just above) had
@@ -1680,7 +1739,18 @@ emitFixpointWithCache opts0 srcFile cache retTypes stmts = do
       -- so its determinacy VC is dropped with it.
     , erDeterminacy        =
         if emitDeterminacy opts
-          then Just (buildDeterminacyFile fqFile0 binds0 nextBid (Set.fromList bfaithful') dets)
+          -- FQ-CTOR-SYM-COLLIDE-1: from the file with the colliding
+          -- datatypes dropped. A function they touch is routed, so it is not
+          -- body-faithful and has no VC here; a VC whose environment still
+          -- names a dropped bind is left out, fail-closed.
+          then if not dropping
+            then Just (buildDeterminacyFile fqFile0 binds0 nextBid (Set.fromList bfaithful') dets)
+            else
+              let detFile  = fqDropData dtouch fqFile0
+                  keptBids = Set.fromList (map bindId (fqBinds detFile))
+                  detBinds = [ b | b <- binds0, bindId b `Set.member` keptBids ]
+                  dets'    = [ d | d <- dets, all (`Set.member` keptBids) (dpEnv d) ]
+              in Just (buildDeterminacyFile detFile detBinds nextBid (Set.fromList bfaithful') dets')
           else Nothing
     }
 
@@ -2074,9 +2144,10 @@ emitFnConstraints opts srcFile freshCid freshBid addBind addConst0 addQuals
                    , sortableComponent aliases b ]
       -- SUM-VALUE-1: a payload-sum param with an admissible native datatype
       -- sort, named by a contract clause or returned as a body leaf. Only
-      -- these get a value binder, so a function that only matches on the
-      -- param keeps its .fq byte-identical. A param passed to a callee whose
-      -- contract names that argument needs one too ('sumCallArgVars').
+      -- these get a value binder, so a function that matches on the param
+      -- once keeps its .fq byte-identical. A param passed to a callee whose
+      -- contract names that argument needs one too ('sumCallArgVars'), and so
+      -- does a param matched twice ('rematchedSumParams', below).
       -- CALLEE-DATA-SORT-1: the datatype return sort of each contracted callee.
       -- PAIR-ALIAS-PARAM-1: a callee returning a pair alias takes the Pair2
       -- sort too; the alias-unaware 'calleeRetSort' fallback made it int.
@@ -2087,12 +2158,30 @@ emitFnConstraints opts srcFile freshCid freshBid addBind addConst0 addQuals
                       , TPair a b <- [resolveAliasTy aliases rt]
                       , sortableComponent aliases a
                       , sortableComponent aliases b ]
+      --
+      -- SCRUT-SEEDED-ALIAS-1: a payload-sum param that two or more matches
+      -- scrutinize (directly or through a let alias chain) needs one too.
+      -- Without a value binder both matches discriminate the one tag binder
+      -- but their payload binders are two unrelated skolems, so the second
+      -- match cannot learn that its payload equals the first's. With it, each
+      -- match links its payload to the one value (tag = k => v = C_k p), and
+      -- constructor injectivity makes the payloads equal. Only a datatype
+      -- this module's .fq declares is admitted (the ADV-1 'declaredData'
+      -- test): an imported sum has no data declaration here, so its
+      -- constructor would be swept up as a constant and the solver would
+      -- stop on a sort error (B2b). A param matched at most once keeps its
+      -- .fq byte-identical.
+      localData = declaredData (buildCtorData aliases localSums)
+      declaredHereSort (FQData d) = d `Set.member` localData
+      declaredHereSort _          = False
+      rematched = maybe Set.empty rematchedSumParams mBody
       sumValParams = [ (n, s) | (n, t) <- params
                      , Just s <- [sumValueSort aliases t]
                      , any (maybe False (exprMentionsVar n))
                            [contractPre contract, contractPost contract]
                        || n `Set.member` maybe Set.empty
-                            (\b -> tailVars b `Set.union` sumCallArgVars cenv b) mBody ]
+                            (\b -> tailVars b `Set.union` sumCallArgVars cenv b) mBody
+                       || (n `Set.member` rematched && declaredHereSort s) ]
   -- v0.8.0: Fix dead early-exit — check condition and exit early if nothing to verify.
   let hasContract = isJust (contractPre contract) || isJust (contractPost contract)
       hasIntParams = not (null intParams)
@@ -2129,7 +2218,8 @@ emitFnConstraints opts srcFile freshCid freshBid addBind addConst0 addQuals
         addBind b
         return b
     -- SUM-VALUE-1: a payload-sum param a clause names as a value, or the body
-    -- returns as a leaf, binds at its native datatype sort. Unconstrained: the
+    -- returns as a leaf, or (SCRUT-SEEDED-ALIAS-1) two matches scrutinize,
+    -- binds at its native datatype sort. Unconstrained: the
     -- opaque-sum match elimination links it to each arm (tag = k ⇒ v = Cₖ pₖ).
     sumValBinds <- forM sumValParams $ \(n, s) -> do
       bid <- freshBid
@@ -2712,6 +2802,11 @@ emitFnConstraints opts srcFile freshCid freshBid addBind addConst0 addQuals
                       ebid <- freshBid
                       addBind (FQBind ebid vn (FQReft "v" vs vp))
                       return ebid) (collectBranchBinders bvc)
+                    -- SCRUT-DEAD-ARM-PRE-1: the names 'extraBindIds' declares. Every
+                    -- call-pre and descent environment declares them (above), so a
+                    -- let fact that names one (a match's '_bv_tagfact_N' tester
+                    -- fact on its tag binder) is in scope there too.
+                    let branchNames = [ vn | (vn, _, _) <- collectBranchBinders bvc ]
                     -- MAP-RET-CALL (F-2): in map-ret mode (map-returning fn whose
                     -- tails are call results — the 1034 guard admitted it), the
                     -- result is pinned COMPONENT-wise; a bare `result` binder is
@@ -2893,12 +2988,17 @@ emitFnConstraints opts srcFile freshCid freshBid addBind addConst0 addQuals
                         -- F-NIW-4b: declare the in-scope let-bound non-call values on
                         -- this path with their defining equality, so a precondition
                         -- referencing one is provable. Filtered to the subset whose RHS
-                        -- is in scope (params ∪ prior results ∪ earlier lbs).
+                        -- is in scope (params ∪ prior results ∪ branch binders ∪
+                        -- earlier lbs). SCRUT-DEAD-ARM-PRE-1: a match's tag and
+                        -- payload binders are declared in this environment
+                        -- (ARM-CALL-FREEVAR-1, 'extraBindIds'), so a let fact naming
+                        -- one (the match's tester fact) is admitted; without it a
+                        -- call in a dead arm was refuted.
                         let priorRVars = [ rv | (rv, _, _) <- ctxCalls ]
                             -- REC-BOOL-LET-1: every binder the env declares,
                             -- the split map components and sum values too, so a
                             -- let over `m$has` (a map-has result) is in scope.
-                            scope0     = Set.fromList (map bindName (paramBinds ++ mapCompBinds ++ sumValBinds) ++ priorRVars)
+                            scope0     = Set.fromList (map bindName (paramBinds ++ mapCompBinds ++ sumValBinds) ++ priorRVars ++ branchNames)
                             usableLbs  = inScopeLbs scope0 (nub pathLbs)
                         lbCtxBindIds <- mapM (\lb -> do
                           bid <- freshBid
@@ -2987,7 +3087,8 @@ emitFnConstraints opts srcFile freshCid freshBid addBind addConst0 addQuals
                                         gMeasSubsts = map (applySubst subst) gMeasPreds
                                         priorRVars  = [ rv | (rv, _, _) <- ctxCalls ]
                                         -- REC-BOOL-LET-1: as at the call-pre site.
-                                        scope0      = Set.fromList (map bindName (paramBinds ++ mapCompBinds ++ sumValBinds) ++ priorRVars)
+                                        -- SCRUT-DEAD-ARM-PRE-1: branch binders too.
+                                        scope0      = Set.fromList (map bindName (paramBinds ++ mapCompBinds ++ sumValBinds) ++ priorRVars ++ branchNames)
                                         usableLbs   = inScopeLbs scope0 (nub pathLbs)
                                     -- LEVER-A2.1: expand map-returning prior-call
                                     -- results into their split components (mirrors
@@ -6994,20 +7095,32 @@ bodyToPredM env se cenv sccSet (EMatch scrutinee arms)
                            , FQBinPred FQEq (FQVar rv) (FQApp "ok" [FQVar successRenamed]) ]
                     , FQOr [ FQVar guardVar
                            , FQBinPred FQEq (FQVar rv) (FQApp "err" [FQVar errorRenamed]) ] )
-                armLinks = case scrutVC of
-                  CallVC { cvResultVar = rv, cvResultSort = FQDataApp "Result" _ } -> linkTo rv
-                  SimpleVC [] (FQVar rv) | Just (FQDataApp "Result" _) <- scrutResultSort -> linkTo rv
-                  _ -> (FQTrue, FQTrue)
-                matchBinders = [(guardVar, FQBool, FQTrue), (successRenamed, okSort, fst armLinks), (errorRenamed, errSort, snd armLinks)]
+                linkVar = case scrutVC of
+                  CallVC { cvResultVar = rv, cvResultSort = FQDataApp "Result" _ } -> Just rv
+                  SimpleVC [] (FQVar rv) | Just (FQDataApp "Result" _) <- scrutResultSort -> Just rv
+                  _ -> Nothing
+                armLinks = maybe (FQTrue, FQTrue) linkTo linkVar
+                -- SCRUT-IF-FREEVAR-1: the result binder is path-local (a call
+                -- result or a let binder: the `_bv_` prefix, BV-NAME-RESERVE-1),
+                -- while the guard and payload binders are declared in every
+                -- constraint env ('collectBranchBinders'). The links ride a
+                -- 'LetFact' on the match's own path instead, inside the call's
+                -- continuation, where the result binder is declared.
+                pathLocal = maybe False ("_bv_" `T.isPrefixOf`) linkVar
+                onBinders = if pathLocal then (FQTrue, FQTrue) else armLinks
+                matchBinders = [(guardVar, FQBool, FQTrue), (successRenamed, okSort, fst onBinders), (errorRenamed, errSort, snd onBinders)]
+            mFactName <- if pathLocal then Just <$> freshName "tagfact" else return Nothing
+            let withFact vc = maybe vc (\fn -> prependLB (LetFact fn FQBool (FQAnd [fst armLinks, snd armLinks])) vc) mFactName
+                branch = withFact (BranchVC (FQVar guardVar) matchBinders svc evc)
             case scrutVC of
               SimpleVC [] _scrutPred ->
-                return (Just (BranchVC (FQVar guardVar) matchBinders svc evc))
+                return (Just branch)
               CallVC { cvResultVar = rv, cvContinuation = k } | isIdentityCont rv k ->
                 -- The scrutinee is a function call — wrap the branch as CallVC continuation
                 -- The CallVC result is the match scrutinee; branch discriminates its constructor
                 -- LET-CALL-CONT-1: only a BARE call (identity continuation);
                 -- a scrutinee that continues after the call falls through.
-                return (Just (setCallVCContinuation scrutVC (BranchVC (FQVar guardVar) matchBinders svc evc)))
+                return (Just (setCallVCContinuation scrutVC branch))
               _ ->
                 -- Scrutinee produced a complex VC (branch, etc.) — fallback
                 return Nothing
@@ -7117,27 +7230,39 @@ buildOpaqueSumBranch env se cenv sccSet scrutVar tag1 (mp1, b1) (mp2, b2) = do
       linked = case Map.lookup scrutVar se of
         Just (FQDataApp "Result" _) -> Map.notMember scrutVar env && tag1 == 0
         _                           -> False
+      -- SCRUT-IF-FREEVAR-1: as in 'buildOpaqueSumBranchN', a link that names a
+      -- path-local value binder (a let binder or a call result: the `_bv_`
+      -- prefix, BV-NAME-RESERVE-1) leaves the payload binders, which every
+      -- constraint env declares, and rides a 'LetFact' on the match's own
+      -- path. A function-wide (parameter) value binder keeps it on the binder.
+      pathLocal = "_bv_" `T.isPrefixOf` scrutVar
+      linkPred k ctor r = FQOr [ FQNot (FQBinPred FQEq (FQVar tagVar) (FQLit k))
+                               , FQBinPred FQEq (FQVar scrutVar) (FQApp ctor [FQVar r]) ]
       -- PAYLOAD-REFINE-GUARD-1: as in 'buildOpaqueSumBranchN', a payload's
       -- declared refinement holds only on its own arm, `tag /= k ∨ p`.
       guardRef k bs = [ (r, s, if p == FQTrue then p
                                  else FQOr [ FQNot (FQBinPred FQEq (FQVar tagVar) (FQLit (toInteger k))), p ])
                       | (r, s, p) <- bs ]
-      link k ctor bs = [ (r, s, if not linked then p else
-                           let l = FQOr [ FQNot (FQBinPred FQEq (FQVar tagVar) (FQLit k))
-                                        , FQBinPred FQEq (FQVar scrutVar) (FQApp ctor [FQVar r]) ]
+      link k ctor bs = [ (r, s, if not linked || pathLocal then p else
+                           let l = linkPred k ctor r
                            in if p == FQTrue then l else FQAnd [p, l])
                        | (r, s, p) <- bs ]
+      movedLinks k ctor bs = [ linkPred k ctor r | linked, pathLocal, (r, _, _) <- bs ]
   (env1, se1, binders1a) <- bindArm mp1
   let binders1 = link 0 "ok" (guardRef tag1 binders1a)
   mvc1 <- bodyToPredM env1 se1 cenv sccSet b1
   (env2, se2, binders2a) <- bindArm mp2
   let binders2 = link 1 "err" (guardRef (1 - tag1) binders2a)
   mvc2 <- bodyToPredM env2 se2 cenv sccSet b2
+  -- The fresh name is taken after both arms are translated, as in the N builder.
+  let factConj = movedLinks 0 "ok" binders1a ++ movedLinks 1 "err" binders2a
+  mFactName <- if null factConj then return Nothing else Just <$> freshName "tagfact"
+  let withFact vc = maybe vc (\fn -> prependLB (LetFact fn FQBool (FQAnd factConj)) vc) mFactName
   return $ case (mvc1, mvc2) of
     (Just vc1, Just vc2) ->
-      Just (BranchVC guardP
+      Just (withFact (BranchVC guardP
                      ((tagVar, FQInt, rangeF) : binders1 ++ binders2)
-                     vc1 vc2)
+                     vc1 vc2))
     _ -> Nothing
   where
     -- COMP-4 (b): declare a payload at its DECLARED refinement (sound because the
@@ -7178,13 +7303,33 @@ buildOpaqueSumBranchN env se cenv sccSet scrutVar tags arms mWild = do
   -- SUM-VALUE-1: when the scrutinee also has a declared value binder (its
   -- datatype sort is in the SortEnv), link each arm to it: `tag = k ⇒ v = Cₖ p`.
   -- The link is true of every run, so it is sound as a hypothesis, and it is
-  -- guarded by the tag, so two arms never assert contradictory values. A
-  -- payload arm carries it on its payload binder; a nullary arm on the tag
-  -- binder. Without a value binder nothing changes (byte-identical .fq).
+  -- guarded by the tag, so two arms never assert contradictory values.
+  -- Where the link rides depends on where the value binder is declared:
+  --   * a function-wide value binder (a seeded parameter: 'sumValBinds') is
+  --     declared in every constraint env, so a payload arm carries the link on
+  --     its payload binder and a nullary arm on the tag binder (unchanged);
+  --   * SCRUT-IF-FREEVAR-1: a path-local value binder (a let binder or a call
+  --     result) is declared only on its own path, while the tag and payload
+  --     binders are declared in every env ('collectBranchBinders'). A link on
+  --     them named the value binder in the envs of the other paths
+  --     (W-FQ-FREEVAR, VC withdrawn). So the links ride the match's own
+  --     'LetFact' (the `_bv_tagfact_N` binder, beside the tester facts), which
+  --     sits on the path where the value binder is declared.
+  -- Path-local is tested by the `_bv_` prefix: every function-wide binder is
+  -- named after a source parameter, and BV-NAME-RESERVE-1 makes both parsers
+  -- refuse `_bv_` in a source binder, so only emitter-made (let, call result,
+  -- payload) binders carry it.
+  -- Without a value binder nothing changes (byte-identical .fq).
   (_, stm, _, (_, _, _, ctorData), _) <- ask
   let linked = case Map.lookup scrutVar se of
         Just (FQData _) -> Map.notMember scrutVar env
         _               -> False
+      pathLocal = "_bv_" `T.isPrefixOf` scrutVar
+      -- ADV-1 (as for the tester facts below): an imported sum has no @data@
+      -- declaration here, so its constructor symbols do not sort; its links
+      -- stay where they were (on the binders, W-FQ-FREEVAR off the path).
+      -- Imported sums are B2b (XMOD-CTOR-POST-1, SCRUT-IMPORTED-TAG-1).
+      moveLinks = pathLocal && declaredHere
       -- ADV-1: the testers exist only for a datatype the .fq declares. A
       -- value of an imported sum is datatype-sorted but has no @data@
       -- declaration here, so it keeps the range-only tag (as in v0.45.1).
@@ -7207,7 +7352,8 @@ buildOpaqueSumBranchN env se cenv sccSet scrutVar tags arms mWild = do
       -- no run reaches was checked as live (a false refutation). The facts are
       -- one 'LetFact' prepended to the match's own VC, never the tag binder:
       -- the tag binder is declared in every constraint env of the function,
-      -- the value binder only on its own path (W-FQ-FREEVAR otherwise).
+      -- the value binder only on its own path (W-FQ-FREEVAR otherwise). The
+      -- path-local arm links (SCRUT-IF-FREEVAR-1, above) join them there.
       tester c  = FQApp ("is$" <> fqCtorSym c) [FQVar scrutVar]
       testerFacts
         | linked && declaredHere =
@@ -7215,7 +7361,9 @@ buildOpaqueSumBranchN env se cenv sccSet scrutVar tags arms mWild = do
                      , FQOr [tagEq k, FQNot (tester c)] ]
                    | (c, k) <- Map.toList tags ]
         | otherwise = []
-      tagFact = if null nullaryLinks then rangeF else FQAnd (rangeF : nullaryLinks)
+      -- The tag binder keeps the range fact; a nullary link stays on it only
+      -- for a function-wide value binder.
+      tagFact = if null nullaryLinks || moveLinks then rangeF else FQAnd (rangeF : nullaryLinks)
   -- Bind then translate each arm in source order (preserves the freshName counter
   -- order, so n=2 output is byte-identical to the binary builder).
   -- PAYLOAD-REFINE-GUARD-1: every arm's payload binder is declared in every
@@ -7224,26 +7372,32 @@ buildOpaqueSumBranchN env se cenv sccSet scrutVar tags arms mWild = do
   -- link is. Unguarded, an empty payload type on one constructor (`(and (> v 5)
   -- (< v 3))`, `(> v v)`) made every env false and every constraint vacuous. On
   -- its own arm the path guard gives `tag = k`, so the refinement is still usable.
+  -- SCRUT-IF-FREEVAR-1: for a path-local value binder the payload link leaves
+  -- the payload binder (which keeps its guarded refinement) and is returned
+  -- for the match's LetFact instead.
   armVCs <- forM arms $ \(tag, mp, b) -> do
     (env', se', binders0) <- bindArm mp
     let guardRef p = if p == FQTrue then p else FQOr [ FQNot (tagEq tag), p ]
         binders = [ (r, s, maybe (guardRef p)
                                  (\l -> if p == FQTrue then l else FQAnd [guardRef p, l])
-                                 (armLink tag [FQVar r]))
+                                 (if moveLinks then Nothing else armLink tag [FQVar r]))
                   | (r, s, p) <- binders0 ]
+        movedLinks = [ l | moveLinks, (r, _, _) <- binders0, Just l <- [armLink tag [FQVar r]] ]
     mvc <- bodyToPredM env' se' cenv sccSet b
-    return (tag, binders, mvc)
+    return (tag, binders, movedLinks, mvc)
   mWildVC <- traverse (bodyToPredM env se cenv sccSet) mWild
-  mFactName <- if null testerFacts then return Nothing else Just <$> freshName "tagfact"
-  let withFact vc = maybe vc (\fn -> prependLB (LetFact fn FQBool (FQAnd testerFacts)) vc) mFactName
-  let allArmVCs = sequence [ mvc | (_, _, mvc) <- armVCs ]
+  let movedNullary = if moveLinks then nullaryLinks else []
+      factConj     = testerFacts ++ movedNullary ++ concat [ ls | (_, _, ls, _) <- armVCs ]
+  mFactName <- if null factConj then return Nothing else Just <$> freshName "tagfact"
+  let withFact vc = maybe vc (\fn -> prependLB (LetFact fn FQBool (FQAnd factConj)) vc) mFactName
+  let allArmVCs = sequence [ mvc | (_, _, _, mvc) <- armVCs ]
       wildOk    = case mWild of
                     Nothing -> Just Nothing
                     Just _  -> case mWildVC of Just (Just vc) -> Just (Just vc); _ -> Nothing
   case (allArmVCs, wildOk) of
     (Just vcs, Just mwvc) ->
-      let tagged     = zip3 [ t | (t, _, _) <- armVCs ] [ bs | (_, bs, _) <- armVCs ] vcs
-          allBinders = concat [ bs | (_, bs, _) <- armVCs ]
+      let tagged     = zip3 [ t | (t, _, _, _) <- armVCs ] [ bs | (_, bs, _, _) <- armVCs ] vcs
+          allBinders = concat [ bs | (_, bs, _, _) <- armVCs ]
           (branchArms, terminalVC) = case mwvc of
             Just wvc -> (tagged, wvc)                              -- wildcard = terminal else
             Nothing  -> (init tagged, (\(_, _, vc) -> vc) (last tagged))  -- last arm = terminal else
@@ -7670,9 +7824,12 @@ collectBranchBinders (CallVC _ _ _ _ _ _ _ _ cont _ _ _) = collectBranchBinders 
 
 -- | F-NIW-4b: the subset of candidate let-bindings whose RHS free variables are
 -- all already in scope (params ∪ prior-call results ∪ already-included lbs),
--- to a fixpoint and in dependency order. Out-of-scope lbs (e.g. branch-local, or
--- bound after the call) are excluded — admitting them would re-introduce free
--- variables. Sound: an lb is a let-definition equality, a tautology in context.
+-- to a fixpoint and in dependency order. Out-of-scope lbs (e.g. bound after the
+-- call) are excluded — admitting them would re-introduce free variables. Sound:
+-- an lb is a let-definition equality, a tautology in context.
+-- SCRUT-DEAD-ARM-PRE-1: the call-pre and descent callers put the match branch
+-- binders (tag and payload) in the scope: they are declared in every environment
+-- (ARM-CALL-FREEVAR-1), so a let fact that names one is in scope.
 inScopeLbs :: Set.Set Text -> [LetBinding] -> [LetBinding]
 inScopeLbs scope lbs0 =
   let (ok, rest) = partition (\lb -> all (`Set.member` scope) (predVars (lbRhs lb))) lbs0
@@ -7867,6 +8024,56 @@ tailVars e = case e of
   ELet _ body   -> tailVars body
   EMatch _ arms -> Set.unions (map (tailVars . snd) arms)
   _             -> Set.empty
+
+-- | SCRUT-SEEDED-ALIAS-1: the free variables of a body that two or more
+-- @match@ expressions scrutinize. A scrutinee counts for a free variable @n@
+-- when it is @EVar n@ with @n@ unbound at that point, or @EVar y@ where @y@
+-- is a let alias chain of that free @n@ (@(let [[y n]] …)@, @(let [[z y]] …)@).
+-- Only the outermost (free) binding of a name counts: a @let@ binder, a match
+-- pattern variable, a lambda parameter or a do-step name that rebinds @n@ or
+-- an alias hides it for its scope, so a match on the shadow is not counted.
+-- @let@ bindings are walked in order, each right side in the scope of the
+-- earlier ones. The caller intersects the result with its payload-sum params.
+rematchedSumParams :: Expr -> Set.Set Name
+rematchedSumParams body =
+  Map.keysSet (Map.filter (>= (2 :: Int)) (Map.fromListWith (+) [ (n, 1) | n <- go Map.empty body ]))
+  where
+    -- env: a locally bound name maps to the free root it aliases, or to
+    -- Nothing when it is not an alias of a free variable (a shadow).
+    root env v = Map.findWithDefault (Just v) v env
+    shadow env vs = foldr (\v -> Map.insert v Nothing) env vs
+    go :: Map.Map Name (Maybe Name) -> Expr -> [Name]
+    go env e = case e of
+      EMatch s arms ->
+        let here = case s of
+                     EVar v | Just n <- root env v -> [n]
+                     _                             -> []
+        in here ++ go env s ++ concat [ go (shadow env (patVars p)) a | (p, a) <- arms ]
+      ELet bs b ->
+        let step (acc, env') (p, _, r) =
+              let found = go env' r
+                  env'' = case (p, r) of
+                    (PVar y, EVar x) -> Map.insert y (root env' x) env'
+                    _                -> shadow env' (patVars p)
+              in (acc ++ found, env'')
+            (fs, envB) = foldl step ([], env) bs
+        in fs ++ go envB b
+      EApp _ as   -> concatMap (go env) as
+      EOp _ as    -> concatMap (go env) as
+      EIf c t f   -> concatMap (go env) [c, t, f]
+      EPair a b   -> go env a ++ go env b
+      ELambda ps b -> go (shadow env (map fst ps)) b
+      EAwait a    -> go env a
+      EDo steps   ->
+        let step (acc, env') st =
+              ( acc ++ go env' (dsExpr st)
+              , maybe env' (\v -> shadow env' [v]) (dsName st) )
+        in fst (foldl step ([], env) steps)
+      _           -> []
+    patVars p = case p of
+      PVar v            -> [v]
+      PConstructor _ ps -> concatMap patVars ps
+      _                 -> []
 
 strEqOperandVars :: Expr -> Set.Set Name
 strEqOperandVars e = case e of

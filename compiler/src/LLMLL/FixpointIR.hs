@@ -55,6 +55,17 @@ module LLMLL.FixpointIR
     -- * Emission-boundary name check (FQ-NAME-COLLIDE-1)
   , predRawSymbols
   , fqNameCollisions
+    -- * Constructor-symbol collision check (FQ-CTOR-SYM-COLLIDE-1)
+  , CtorSymRole(..)
+  , CtorSymSource(..)
+  , fqCtorSymCollisions
+  , DataTouch(..)
+  , dataTouch
+  , sortTouchesData
+  , predTouchedTypes
+  , reftTouchedTypes
+  , constraintTouchedTypes
+  , fqDropData
   ) where
 
 import Data.Text (Text)
@@ -354,6 +365,17 @@ emitterSymbolPrefixes = [mulSymbolPrefix, "div##", "mod##", "is$"]
 --
 -- This is the single definition of the convention. Declaration and every use
 -- site route through it, which is what was missing before.
+--
+-- FQ-CTOR-SYM-COLLIDE-1: the map is not injective either. It lowercases and
+-- sanitizes, so @Oc@ and @OC@ both print @ctor_oc@, @Mu-a@ and @Mu_a@ both
+-- print @ctor_mu_a@, and a constructor @Ab_0@ prints as the selector of field
+-- 0 of a constructor @Ab@. Collisions are DETECTED, not avoided: measured on
+-- 2026-12-08, 207 of the 398 distinct constructor names in the tree's 1,304
+-- @.llmll@ files (declared in 43 files) hold a capital after the first letter,
+-- so any map that is injective over case changes the @.fq@ of files that have
+-- no collision today. 'fqCtorSymCollisions' finds the images two sources
+-- share; the emitter drops those datatypes from the file and withdraws the
+-- VC of every function that touches them (W-FQ-NAME-COLLIDE).
 fqCtorSym :: Text -> Text
 fqCtorSym nm
   | not (T.null nm), isUpper (T.head nm) = "ctor_" <> sanitizeFQId (T.toLower nm)
@@ -795,3 +817,120 @@ fqNameCollisions f =
           r3 = [ bindName b | b <- envBinds
                             , sanitizeFQId (bindName b) `Set.member` declared ]
       in Set.toList (Set.fromList (r1 ++ r2 ++ r3))
+
+-- ---------------------------------------------------------------------------
+-- FQ-CTOR-SYM-COLLIDE-1: constructor, tester and selector symbols that print
+-- alike
+-- ---------------------------------------------------------------------------
+
+-- | What a printed datatype symbol stands for.
+data CtorSymRole
+  = CtorSymCtor        -- ^ the constructor itself (@ctor_mu@)
+  | CtorSymTester      -- ^ its tester (@is$ctor_mu@)
+  | CtorSymField Int   -- ^ the selector of field @i@ (@ctor_mu_0@)
+  deriving (Show, Eq, Ord)
+
+-- | One source of a printed datatype symbol: the datatype, the constructor's
+-- source spelling, and the role.
+data CtorSymSource = CtorSymSource
+  { cssType :: Text
+  , cssCtor :: Text
+  , cssRole :: CtorSymRole
+  } deriving (Show, Eq, Ord)
+
+-- | FQ-CTOR-SYM-COLLIDE-1. Every printed image that two different sources
+-- share, over the constructors, testers and selectors of every declaration.
+-- 'fqCtorSym' is not injective (see its note), so @Mu-a@ and @Mu_a@ in one
+-- type print one constructor (the solver stops: "already declared"), @Oc@ and
+-- @OC@ in two types print one ("ambiguous constant reference"), and a
+-- constructor @Ab_0@ prints as the selector of field 0 of @Ab@. A tester
+-- image is @is$@ before a constructor image, so testers collide exactly when
+-- their constructors do; they are listed for completeness. A file with no
+-- collision returns @[]@. The images come back in ascending order.
+fqCtorSymCollisions :: [FQDataDecl] -> [(Text, [CtorSymSource])]
+fqCtorSymCollisions ds =
+    [ (img, Set.toList srcs) | (img, srcs) <- Map.toList byImage, Set.size srcs > 1 ]
+  where
+    byImage = Map.fromListWith Set.union
+      [ (img, Set.singleton src)
+      | d <- ds, (c, flds) <- ddCtors d
+      , let cs = fqCtorSym c
+            mk = CtorSymSource (ddName d) c
+      , (img, src) <- (cs, mk CtorSymCtor)
+                      : ("is$" <> cs, mk CtorSymTester)
+                      : [ (cs <> "_" <> T.pack (show i), mk (CtorSymField i))
+                        | i <- [0 .. length flds - 1] ] ]
+
+-- | FQ-CTOR-SYM-COLLIDE-1: the datatypes to drop and the symbols they declare.
+data DataTouch = DataTouch
+  { dtTypes   :: Set.Set Text                -- ^ the closed set of datatype names
+  , dtSymType :: Map.Map Text (Set.Set Text) -- ^ printed ctor/tester/selector symbol -> its datatypes
+  } deriving (Show, Eq)
+
+-- | Close a set of datatype names under "a declaration with a field whose sort
+-- names a type in the set" (the declaration cannot be emitted once that type
+-- is dropped), and collect every symbol the closed set declares.
+dataTouch :: [FQDataDecl] -> Set.Set Text -> DataTouch
+dataTouch ds seed = DataTouch closed symType
+  where
+    closed = go seed
+    go s =
+      let s' = Set.union s (Set.fromList
+                 [ ddName d | d <- ds, not (ddName d `Set.member` s)
+                            , any (sortTouchesData s) (concatMap snd (ddCtors d)) ])
+      in if Set.size s' == Set.size s then s else go s'
+    symType = Map.fromListWith Set.union
+      [ (sym, Set.singleton (ddName d))
+      | d <- ds, ddName d `Set.member` closed, (c, flds) <- ddCtors d
+      , let cs = fqCtorSym c
+      , sym <- cs : ("is$" <> cs) : [ cs <> "_" <> T.pack (show i) | i <- [0 .. length flds - 1] ] ]
+
+-- | Does the sort name a type in the set, at any nesting.
+sortTouchesData :: Set.Set Text -> FQSort -> Bool
+sortTouchesData s srt = not (Set.null (sortTypes s srt))
+
+sortTypes :: Set.Set Text -> FQSort -> Set.Set Text
+sortTypes s srt = case srt of
+  FQData n        -> if n `Set.member` s then Set.singleton n else Set.empty
+  FQDataApp n as  -> Set.unions ((if n `Set.member` s then Set.singleton n else Set.empty)
+                                 : map (sortTypes s) as)
+  FQArr k v       -> sortTypes s k `Set.union` sortTypes s v
+  _               -> Set.empty
+
+-- | The dropped datatypes whose symbols a predicate names.
+predTouchedTypes :: DataTouch -> FQPred -> Set.Set Text
+predTouchedTypes dt p = Set.unions
+  [ ts | sym <- Set.toList (predSymbols p), Just ts <- [Map.lookup sym (dtSymType dt)] ]
+
+-- | The dropped datatypes a refinement names, through its sort or its predicate.
+reftTouchedTypes :: DataTouch -> FQReft -> Set.Set Text
+reftTouchedTypes dt r = sortTypes (dtTypes dt) (reftSort r) `Set.union` predTouchedTypes dt (reftPred r)
+
+bindTouchedTypes :: DataTouch -> FQBind -> Set.Set Text
+bindTouchedTypes dt b = reftTouchedTypes dt (bindReft b)
+  `Set.union` Set.fromList (concat [ Set.toList ts | Just ts <- [Map.lookup (sanitizeFQId (bindName b)) (dtSymType dt)] ])
+
+-- | The dropped datatypes a constraint's closure names: its two refinements and
+-- the sort, refinement and name of each environment binder.
+constraintTouchedTypes :: DataTouch -> Map.Map FQBindId FQBind -> FQConstraint -> Set.Set Text
+constraintTouchedTypes dt bmap c = Set.unions
+  ( reftTouchedTypes dt (conLhs c)
+  : reftTouchedTypes dt (conRhs c)
+  : [ bindTouchedTypes dt b | i <- conEnv c, Just b <- [Map.lookup i bmap] ] )
+
+-- | Drop the datatypes of the set from a file, with every constant, qualifier
+-- and bind that names one of them. Constraints are the caller's: it routes
+-- their owners. An empty set is the identity.
+fqDropData :: DataTouch -> FQFile -> FQFile
+fqDropData dt f
+  | Set.null (dtTypes dt) = f
+  | otherwise = f
+      { fqDataDecls  = [ d | d <- fqDataDecls f, not (ddName d `Set.member` dtTypes dt) ]
+      , fqConstants  = [ k | k <- fqConstants f
+                           , not (any (sortTouchesData (dtTypes dt)) (fqcRet k : fqcArgs k))
+                           , not (sanitizeFQId (fqcName k) `Map.member` dtSymType dt) ]
+      , fqQualifiers = [ q | q <- fqQualifiers f
+                           , not (any (sortTouchesData (dtTypes dt) . snd) (qualParams q))
+                           , Set.null (predTouchedTypes dt (qualBody q)) ]
+      , fqBinds      = [ b | b <- fqBinds f, Set.null (bindTouchedTypes dt b) ]
+      }

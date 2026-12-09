@@ -33,7 +33,7 @@ import LLMLL.ObligationMining (mineObligations, formatObligations, formatObligat
 import LLMLL.DiagnosticFQ (ConstraintOrigin(..), FQVerifyResult(..), parseFQResult, parseFQResultJSON, parseFQOutcome, fqPathFor, runDirFor, resolveTempRoot, fqResultToReport, fqResultToReportWD, WdReportCtx(..), WdFailKind(..), emptyWdReportCtx, isWdClause, runFQSolver, resourceStopText, resourceStopValue, parseFQNumCstr, decideSolved, solveFQText)
 import LLMLL.SolverGuard (SolverLimits(..), defaultSolverLimits, setSolverLimits, renderLimits, parseLimits, StopKind(..), ResourceStop(..), runSolverGuarded, sumGroupRssKb, QualSyntax(..), decideQualSyntax)
 import LLMLL.FixpointEmit (bodyToPredFrom, BodyVC(..), LetBinding(..), SortEnv, flattenBodyVC, countPathsBounded, EmitResult(..), FallbackCause(..), renderFallbackCause, emitFixpoint, emitFixpointWith, emitFixpointWithCache, EmitOptions(..), defaultEmitOptions, exprToPred, strlitConst, strlitLen, ContractEnv, buildContractEnv, applySubst, isConstructorDependent, collectCallPreObligations, buildAliasMap, isIntLike, bodyHasOverflowArith, augmentContractPost, desugarCtorValues, buildCtorTagMap, pathBranchSides, collectBranchBinders, bodyToPredFromR, cacheAwareContractEnv, renderCallSite, BuiltinAxiom(..), payloadRefinement, payloadArms, admissibleDatatype, sortableComponent, resultReturnUnsafe, typeToSortA, typeToSort, typeSorts, fieldSort, buildCtorSums, sealedAxiomBuiltins, buildSortEnv, contractSigGuardsBlock, contractArrGuardsBlock, contractMentionsArrOp, exprMentionsArrOp, hasHole, refusedConstructs, buildKeyEnv, injectRangeFactsLabeled, envMeasureTerms, pairParamSorts, bodyRefusalLabels, aNormalizeBody, evalClosedFQ, exprToPredWD, WDObl(..), PartialOp(..), partialPre, bytesSetSpec, mapRetChain, MapRetTree(..), MapRetStep(..), selfEqReft, arrayTheorySyms, abstractedBuiltins, exactSealedBuiltins, flattenBodyVCTagged, collectLenDefs)
-import LLMLL.FixpointIR (FQPred(..), FQBinOp(..), FQSort(..), FQDataDecl(..), emitPred, emitDisclosure, emitFQFile, FQFile(..), FQQualifier(..), emptyFQFile, qualifiersToBraces, FQConstant(..), fqCtorSym, emitSort, FQConstraint(..), FQReft(..), FQBind(..), fqNameCollisions, fqFreeSymbols)
+import LLMLL.FixpointIR (FQPred(..), FQBinOp(..), FQSort(..), FQDataDecl(..), emitPred, emitDisclosure, emitFQFile, FQFile(..), FQQualifier(..), emptyFQFile, qualifiersToBraces, FQConstant(..), fqCtorSym, emitSort, FQConstraint(..), FQReft(..), FQBind(..), fqNameCollisions, fqFreeSymbols, fqCtorSymCollisions, CtorSymSource(..), CtorSymRole(..))
 import LLMLL.Feasibility (feasibilityOf, FeasVerdict(..), renderWitness, fqPredToSMT, minimizeWitness, buildQuery, Query(..), scriptOf, scriptOfOpt)
 import LLMLL.RefineReuse (ReuseSuggestion(..), reuseRetrieval, signatureCompatible, canonicalContractKey, buildSubsumptionFQ)
 import LLMLL.Diagnostic (reportPhase, reportSuccess, reportDiagnostics, formatReportJson, diagKind, diagCode, diagMessage, diagPointer, diagSeverity, diagHoleSensitive, Severity(..), Diagnostic(..), DiagnosticReport(..), mkError, PatchOpInfo(..), rebaseToPatch, mkTrustGapWarning, mkTrustGapDeclaredWarning, mkReuseWarning, megaparsecToDiagnostic, decodeSourceUtf8, firstInvalidUtf8Offset, writeFileUtf8, formatParseDiagSExp, mkBodyFallbackWarning)
@@ -10093,6 +10093,35 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
         erBodyFaithfulFns er `shouldSatisfy` elem "gi"
         erFQText er `shouldNotSatisfy` T.isInfixOf "{ v : T |"
 
+      -- SCRUT-SEEDED-ALIAS-1 (AoC B2a step 3): a payload-sum param that two
+      -- matches scrutinize (directly or through a let alias) gets the
+      -- SUM-VALUE-1 value binder, so both payloads link to one value. The
+      -- alias is its own binder `_bv_y_N = s`; its inner link rides the inner
+      -- match's tag fact (step 2). One match, or a match on a shadow, adds none.
+      let saBinds er pfx = [ l | l <- T.lines (erFQText er)
+                               , ("bind" : _ : nm : _) <- [T.words l]
+                               , pfx `T.isPrefixOf` nm ]
+          saNamed er nm = [ l | l <- T.lines (erFQText er)
+                              , ("bind" : _ : n : _) <- [T.words l], n == nm ]
+          saBt = "(type Bt (| Ap int) (| Mu int) (| Oc)) "
+      it "B2A-SA-1 SCRUT-SEEDED-ALIAS-1 a param matched twice through an alias gets a value binder; the alias links to it" $ do
+        er <- emitA2 (saBt ++ "(def-shell f [s: Bt] -> int (post (>= result 0)) (match s ((Mu a) (let [[y s]] (match y ((Mu b) (if (= a b) 0 (- 0 1))) (_ (- 0 1))))) (_ 0)))")
+        saNamed er "s" `shouldSatisfy` any (T.isInfixOf "{ v : Bt | true }")
+        saBinds er "_bv_a_" `shouldSatisfy` any (T.isInfixOf "s = (ctor_mu")
+        saBinds er "_bv_y_" `shouldSatisfy` any (T.isInfixOf "v = s")
+        saBinds er "_bv_tagfact_" `shouldSatisfy` any (T.isInfixOf "= (ctor_mu _bv_b_")
+        [ d | d <- erDiagnostics er, "W-FQ-FREEVAR" `T.isInfixOf` T.pack (show d) ] `shouldBe` []
+        erBodyFaithfulFns er `shouldSatisfy` elem "f"
+
+      it "B2A-SA-2 SCRUT-SEEDED-ALIAS-1 a param matched once declares no value binder and no tester" $ do
+        er <- emitA2 (saBt ++ "(def-shell f [s: Bt] -> int (post (>= result 0)) (match s ((Mu a) 0) (_ 1)))")
+        saNamed er "s" `shouldBe` []
+        erFQText er `shouldNotSatisfy` T.isInfixOf "is$"
+
+      it "B2A-SA-3 SCRUT-SEEDED-ALIAS-1 a match on a let shadow of the param does not count" $ do
+        er <- emitA2 (saBt ++ "(def-shell f [s: Bt] -> int (post (>= result 0)) (match s ((Mu a) (let [[s (Mu (+ a 1))]] (match s ((Mu b) (if (= a b) 0 (- 0 1))) (_ 0)))) (_ 0)))")
+        saNamed er "s" `shouldBe` []
+
       -- MATCH-POST-1: a `match` on result or a datatype-sorted param in a
       -- contract clause reflects as first-match implications over constructor
       -- equality. Before, the post was refused (`match`) and a wrong body was SAFE.
@@ -10211,6 +10240,27 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
             FQOr [ FQNot (FQBinPred FQEq (FQVar "s$tag") (FQLit 0))
                  , FQBinPred FQGe (FQVar (bindName b)) (FQLit 0) ]
         erBodyFaithfulFns er `shouldSatisfy` elem "pk"
+        acFreevar er `shouldBe` []
+
+      -- SCRUT-DEAD-ARM-PRE-1 (AoC B2a step 1): the match's tester fact
+      -- (`_bv_tagfact_N`, a let fact naming the branch tag binder) is in scope
+      -- at the call-pre and descent constraints of a call in its arms, so a
+      -- call in a dead arm is not refuted.
+      let b2aBt = "(type Bt (| Ap int) (| Mu int) (| Oc)) "
+          b2aTagFact b = "_bv_tagfact_" `T.isPrefixOf` bindName b
+      it "B2A-DA-1 SCRUT-DEAD-ARM-PRE-1 the call-pre env of a call in a dead arm holds the match's tester fact" $ do
+        er <- emitA2 (b2aBt ++ acH2 ++ "(def-shell f [n: int] -> int (post (>= result 0)) (let [[y (Oc)]] (match y ((Oc) 0) (_ (h2 (- 0 1))))))")
+        let cps = acTagged er "call-pre:h2"
+        length cps `shouldBe` 1
+        forM_ cps $ \c -> acBindsIn er c `shouldSatisfy` any b2aTagFact
+        erBodyFaithfulFns er `shouldSatisfy` elem "f"
+        acFreevar er `shouldBe` []
+
+      it "B2A-DA-2 SCRUT-DEAD-ARM-PRE-1 every descent env of a call in a dead arm holds the match's tester fact" $ do
+        er <- emitA2 (b2aBt ++ "(def-shell down [n: int] -> int (pre (>= n 0)) (post (>= result 0)) (decreases n) (let [[y (Oc)]] (match y ((Oc) 0) (_ (down (+ n 1))))))")
+        let ds = acTagged er "descent"
+        ds `shouldNotBe` []
+        forM_ ds $ \c -> acBindsIn er c `shouldSatisfy` any b2aTagFact
         acFreevar er `shouldBe` []
 
       -- MATCH-POST-1 / SUM-VALUE-1 for Result: `Success`/`Error` patterns name
@@ -12648,6 +12698,55 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
         txt `shouldSatisfy` T.isInfixOf " _bv_tagfact_"
         [ l | l <- T.lines txt, " _bv_y_0_tag : " `T.isInfixOf` l, "is$" `T.isInfixOf` l ] `shouldBe` []
         erBodyFaithfulFns er `shouldSatisfy` elem "f"
+
+      -- SCRUT-IF-FREEVAR-1 (AoC B2a step 2): an arm link that names a
+      -- path-local value binder (a let binder, a call result) rides the
+      -- match's own `_bv_tagfact_N` fact, not the tag or payload binders that
+      -- every constraint env declares. A seeded parameter's links stay put.
+      let b2aBindLines er pfx = [ l | l <- T.lines (erFQText er)
+                                    , ("bind" : _ : nm : _) <- [T.words l]
+                                    , pfx `T.isPrefixOf` nm ]
+          b2aFreevar er = [ d | d <- erDiagnostics er, "W-FQ-FREEVAR" `T.isInfixOf` T.pack (show d) ]
+          b2aSrcBt = "(type Bt (| Ap int) (| Mu int) (| Oc))"
+          b2aMk = "(def-shell mk [k: int] -> Result[int, int] (post true) (if (> k 0) (ok k) (err 0)))"
+      it "B2A-IF-1 SCRUT-IF-FREEVAR-1 a payload link on a let-bound value in one if branch rides the tag fact" $ do
+        er <- emitSrc (T.unlines
+          [ b2aSrcBt
+          , "(def-shell f [n: int] -> int (post (>= result 0))"
+          , "  (if (> n 0) (let [[y (Mu n)]] (match y ((Mu a) a) (_ (- 0 1)))) 0))" ])
+        let payload = b2aBindLines er "_bv_a_"
+        payload `shouldNotBe` []
+        filter (T.isInfixOf "_bv_y_0") payload `shouldBe` []
+        b2aBindLines er "_bv_tagfact_" `shouldSatisfy` any (T.isInfixOf "(ctor_mu _bv_a_")
+        b2aFreevar er `shouldBe` []
+        erBodyFaithfulFns er `shouldSatisfy` elem "f"
+
+      it "B2A-IF-2 SCRUT-IF-FREEVAR-1 a nullary link on a let-bound value leaves the tag binder" $ do
+        er <- emitSrc (T.unlines
+          [ b2aSrcBt
+          , "(def-shell f [n: int] -> int (post (>= result 0))"
+          , "  (if (> n 0) (let [[y (Mu n)]] (match y ((Oc) (- 0 1)) ((Mu a) a) (_ 0))) 0))" ])
+        let tagB = b2aBindLines er "_bv_y_0_tag"
+        tagB `shouldNotBe` []
+        filter (T.isInfixOf "ctor_") tagB `shouldBe` []
+        b2aBindLines er "_bv_tagfact_" `shouldSatisfy` any (T.isInfixOf "_bv_y_0 = (ctor_oc")
+        b2aFreevar er `shouldBe` []
+
+      it "B2A-IF-3 SCRUT-IF-FREEVAR-1 a seeded parameter's payload link stays on its payload binder" $ do
+        er <- emitSrc (T.unlines
+          [ b2aSrcBt
+          , "(def-shell f [s: Bt] -> Bt (post (= result s)) (match s ((Mu a) (Mu a)) (_ s)))" ])
+        b2aBindLines er "_bv_a_" `shouldSatisfy` any (T.isInfixOf "(ctor_mu _bv_a_")
+        erBodyFaithfulFns er `shouldSatisfy` elem "f"
+
+      it "B2A-IF-4 SCRUT-IF-FREEVAR-1 a Result call result matched twice in one if branch: the moved ok link proves the payloads equal" $ do
+        er <- emitSrc (T.unlines
+          [ b2aMk
+          , "(def-shell f [n: int] -> int (post (>= result 0))"
+          , "  (if (> n 0) (let [[r (mk n)]] (match r ((Success a) (match r ((Success b) (if (= a b) 0 (- 0 1))) ((Error e) 0))) ((Error e) 0))) 0))" ])
+        b2aFreevar er `shouldBe` []
+        erBodyFaithfulFns er `shouldSatisfy` elem "f"
+        b2aBindLines er "_bv_tagfact_" `shouldSatisfy` any (T.isInfixOf "(ok _bv_b_")
 
       it "SUR-2: a match on a seeded sum parameter emits no is$ tester (no value binder)" $ do
         er <- emitSrc (T.unlines
@@ -22893,9 +22992,9 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
       -- "8" (AGP-9), BYTES-MAKE-ALIAS-1 to "9", DIV-VAR-1 step 5 to "10",
       -- DIV-POST-WD-EVIDENCE-1 to "11", DESCENT-SCC-1 step 2b to "12",
       -- SCRUT-SHADOW-TAG-1 / PAYLOAD-REFINE-GUARD-1 to "13", BV-NAME-RESERVE-1
-      -- to "14" (pinned by T-V24); FS-13 pins "3" as discarded.
-      it "RF-P4 checker_soundness_version is \"14\" (BV-NAME-RESERVE-1): a sidecar stamped \"1\" or \"2\" is discarded" $ do
-        checkerSoundnessVersion `shouldBe` "14"
+      -- to "14", AoC B2a to "15" (pinned by T-V24); FS-13 pins "3" as discarded.
+      it "RF-P4 checker_soundness_version is \"15\" (AoC B2a): a sidecar stamped \"1\" or \"2\" is discarded" $ do
+        checkerSoundnessVersion `shouldBe` "15"
         sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "2")]) `shouldBe` True
         sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "1")]) `shouldBe` True
 
@@ -28305,7 +28404,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
     -- FQ-NAME-COLLIDE-1 moved it past "7", BYTES-MAKE-ALIAS-1 past "8", DIV-VAR-1
     -- step 5 past "9", DIV-POST-WD-EVIDENCE-1 past "10", DESCENT-SCC-1 step 2b
     -- past "11", SCRUT-SHADOW-TAG-1 / PAYLOAD-REFINE-GUARD-1 past "12",
-    -- BV-NAME-RESERVE-1 past "13" (T-V24 pins "14").
+    -- BV-NAME-RESERVE-1 past "13", AoC B2a past "14" (T-V24 pins "15").
     it "AGP-9 a sidecar stamped \"5\" or \"7\" is discarded" $ do
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "5")]) `shouldBe` True
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "7")]) `shouldBe` True
@@ -28835,7 +28934,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
 
     it "A4 the writer emits the epoch member" $ do
       let js = BLC.unpack (encode liveComposedVersions)
-      js `shouldSatisfy` isInfixOf "\"checker_soundness_version\":\"14\""
+      js `shouldSatisfy` isInfixOf "\"checker_soundness_version\":\"15\""
 
     it "A5 proof_artifact_version is 0.4.0 (BYTES-TABULATE-1)" $
       proofArtifactVersion `shouldBe` "0.4.0"
@@ -29417,6 +29516,57 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
         Left err -> diagSuggestion (megaparsecToDiagnostic "test" err)
           `shouldBe` Just "rename the binder without a dot; refer to another module's function as module.name"
         Right _  -> expectationFailure "a dotted parameter parsed"
+
+    -- FQ-CTOR-SYM-COLLIDE-1 (AoC B2a step 4): constructor, tester and
+    -- selector names that 'fqCtorSym' prints as one symbol. The datatypes are
+    -- dropped from the file and every function that touches them falls back.
+    let csImg img = lookup img . fqCtorSymCollisions
+        csSrcs img ds = maybe [] (map (\s -> (cssType s, cssCtor s, cssRole s))) (csImg img ds)
+        emitCsDet src = case parseStatements GrammarCoreInversion "test" src of
+          Left err    -> error ("parse failed: " <> show err)
+          Right stmts -> emitFixpointWith (EmitOptions True Nothing Set.empty True) "test.llmll" stmts
+        csTD = "(type T (| Mu-a int) (| Mu_a int) (| Cc))\n"
+        csU  = "(def-shell u [n: int] -> int (post (>= result n)) (+ n 0))\n"
+        csF  = "(def-shell f [n: int] -> int (post (>= result 0)) (let [[y (Mu_a 1)]] (match y ((Mu-a a) (- 0 1)) (_ 0))))\n"
+        sortNames s = case s of
+          FQData n        -> [n]
+          FQDataApp n as' -> n : concatMap sortNames as'
+          FQArr k v       -> sortNames k ++ sortNames v
+          _               -> []
+    it "B2A-CS-1 FQ-CTOR-SYM-COLLIDE-1 Mu-a and Mu_a in one type give one image ctor_mu_a with two sources" $ do
+      let ds = [FQDataDecl "T" 0 [("Mu-a", [FQInt]), ("Mu_a", [FQInt]), ("Cc", [])]]
+      csSrcs "ctor_mu_a" ds `shouldBe` [("T", "Mu-a", CtorSymCtor), ("T", "Mu_a", CtorSymCtor)]
+      csSrcs "ctor_mu_a_0" ds `shouldBe` [("T", "Mu-a", CtorSymField 0), ("T", "Mu_a", CtorSymField 0)]
+    it "B2A-CS-2 FQ-CTOR-SYM-COLLIDE-1 Oc in T1 and OC in T2 give ctor_oc" $ do
+      let ds = [ FQDataDecl "T1" 0 [("Oc", []), ("Pa", [FQInt])]
+               , FQDataDecl "T2" 0 [("OC", []), ("Qb", [FQInt])] ]
+      csSrcs "ctor_oc" ds `shouldBe` [("T1", "Oc", CtorSymCtor), ("T2", "OC", CtorSymCtor)]
+    it "B2A-CS-3 FQ-CTOR-SYM-COLLIDE-1 a constructor Ab_0 and field 0 of Ab give ctor_ab_0" $ do
+      let ds = [FQDataDecl "Ab" 0 [("Ab_0", []), ("Ab", [FQInt])]]
+      csSrcs "ctor_ab_0" ds `shouldBe` [("Ab", "Ab", CtorSymField 0), ("Ab", "Ab_0", CtorSymCtor)]
+    it "B2A-CS-4 FQ-CTOR-SYM-COLLIDE-1 distinct corpus-style names report nothing" $ do
+      let ds = [ FQDataDecl "Pkt" 0 [("DataPkt", [FQInt]), ("Denied", []), ("Not-Ready", [])]
+               , FQDataDecl "O" 0 [("Oc", [])] ]
+      fqCtorSymCollisions ds `shouldBe` []
+    it "B2A-CS-5 FQ-CTOR-SYM-COLLIDE-1 a colliding type is dropped from the file and the determinacy file; its user falls back" $ do
+      er <- emitCsDet (csTD <> csU <> csF)
+      let fq = erFQFile er
+      map ddName (fqDataDecls fq) `shouldNotSatisfy` elem "T"
+      [ bindName b | b <- fqBinds fq, "T" `elem` sortNames (reftSort (bindReft b)) ] `shouldBe` []
+      erFQText er `shouldNotSatisfy` T.isInfixOf "ctor_mu_a"
+      erBodyFallback er `shouldSatisfy` elem "f"
+      lookup "f" (erBodyFallbackCauses er) `shouldBe` Just FallbackNameCollision
+      erBodyFaithfulFns er `shouldSatisfy` elem "u"
+      case erDeterminacy er of
+        Just (df, _) -> map ddName (fqDataDecls df) `shouldNotSatisfy` elem "T"
+        Nothing      -> expectationFailure "no determinacy file for a body-faithful int function"
+    it "B2A-CS-6 FQ-CTOR-SYM-COLLIDE-1 a parameter of a colliding type routes its function and leaves no bind at that sort" $ do
+      er <- emitSrcN ("(type T1 (| Oc) (| Pa int))\n(type T2 (| OC) (| Qb int))\n"
+                      <> "(def-shell g [x: T2] -> T2 (post (= result x)) x)\n" <> csU)
+      lookup "g" (erBodyFallbackCauses er) `shouldBe` Just FallbackNameCollision
+      erBodyFaithfulFns er `shouldSatisfy` elem "u"
+      erBodyFaithfulFns er `shouldNotSatisfy` elem "g"
+      [ bindName b | b <- fqBinds (erFQFile er), "T2" `elem` sortNames (reftSort (bindReft b)) ] `shouldBe` []
 
   -- -----------------------------------------------------------------------
   -- AST-NAME-DOT-1 (decided 2026-12-01 with DIV-POST-WD-EVIDENCE-1 adversary
@@ -30750,11 +30900,14 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "10")]) `shouldBe` True
     it "T-V23 a sidecar stamped \"11\" (v0.44.0) is discarded (DESCENT-SCC-1 step 2b)" $
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "11")]) `shouldBe` True
-    it "T-V24 checker_soundness_version is \"14\" (BV-NAME-RESERVE-1): a sidecar stamped \"12\" (v0.44.1 to v0.45.0) or \"13\" (v0.45.1) is discarded" $ do
-      checkerSoundnessVersion `shouldBe` "14"
+    it "T-V24 checker_soundness_version is \"15\" (AoC B2a): a sidecar stamped \"12\", \"13\" or \"14\" is discarded" $ do
+      checkerSoundnessVersion `shouldBe` "15"
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "12")]) `shouldBe` True
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "13")]) `shouldBe` True
-      sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "14")]) `shouldBe` False
+      sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "14")]) `shouldBe` True
+    it "T-V25 a sidecar stamped \"15\" is not revalidated; one stamped \"14\" (v0.45.2 to v0.46.0) is (AoC B2a)" $ do
+      sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "15")]) `shouldBe` False
+      sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "14")]) `shouldBe` True
 
   -- -----------------------------------------------------------------------
   -- BYTE-IO step 3, S6 (BYTES-READ-1): the sixth Response arm, RBytes. It sits

@@ -4,6 +4,56 @@
 
 <a id="Latest"></a>
 
+## v0.46.1: a dead match arm, a re-matched sum parameter and a match inside one branch verify; colliding constructor names fall back instead of stopping the solver; `checker_soundness_version` 15 (2026-12-09)
+
+**`checker_soundness_version` 14 → 15: every sidecar written by v0.45.2 or v0.46.0 is rechecked
+once. Two shapes that verified on v0.46.0 are now asserted: a datatype whose constructor or field
+names print as one solver symbol takes every function that uses it to fallback. No corpus file has
+such a collision. `verify_json_version` (1.4.0), `trust_report_version` (1.13.0),
+`proof_artifact_version` (0.4.0), `codegen_semantics_version` (`int-unbounded-1`),
+`pbtGeneratorTag` (gen5) and the JSON-AST schema are unchanged.**
+
+### AoC batch B2a: sum-tag facts, local sums — `SCRUT-DEAD-ARM-PRE-1`, `SCRUT-IF-FREEVAR-1`, `SCRUT-SEEDED-ALIAS-1`, `FQ-CTOR-SYM-COLLIDE-1`
+
+`ad71f83f`, `1ea41462`, `b3eeaee4`, `c3a88986`, `6b071893`.
+
+- **A call in a dead match arm is no longer refuted** (`SCRUT-DEAD-ARM-PRE-1`, a false
+  refutation). The match's tag fact (`_bv_tagfact_N`) now reaches the call-pre and descent
+  constraints of a call inside an arm, so a call whose callee `pre` fails only in an arm that no
+  run reaches verifies.
+- **A match inside one branch keeps its links on its own path** (`SCRUT-IF-FREEVAR-1`). A match on
+  a `let`-bound sum or `Result` value inside one `if` branch or outer arm fell back with
+  `W-FQ-FREEVAR`; its arm links now ride the match's tag fact, and the function verifies, or is
+  refuted when wrong. Sums declared in the file only; an imported sum keeps the old placement
+  (`SCRUT-IMPORTED-TAG-1`).
+- **A sum parameter matched twice gets a value binder** (`SCRUT-SEEDED-ALIAS-1`, a false
+  refutation). A parameter of a sum declared in the file that is matched more than once —
+  directly, through a `let` alias chain, or in sequence — is declared at its datatype sort, so the
+  payloads of the two matches are equal. Imported and recursive sums are not covered.
+- **Constructor names that print alike fall back** (`FQ-CTOR-SYM-COLLIDE-1`). Two constructors
+  whose names differ only in case, `-` or `_` (`Mu-a`, `Mu_a`), or a constructor spelled like
+  another constructor's field selector (`Ab_0`), stopped the solver with
+  `❌ SOLVER ERROR`. The datatype now leaves the solver file, each function that uses it falls back
+  with `W-FQ-NAME-COLLIDE` (cause `fq-name-collision`), and the other functions are verified.
+
+### Notes
+
+- **Census:** 0 lost and 0 new strict passes (117, with the six existing waivers), ratio 0.929.
+  Examples: 0 changed verdict lines over 144 files against v0.46.0.
+- **Witnesses:** `scripts/tests/test_aoc_b2a.py` (a pinned CI step, 68 cells),
+  `test_aoc_b2a_sa_chain.py`, `test_aoc_b2a_adv_closure.py`, `test_aoc_b2a_adv_mutants.py`; the
+  ADV-2 strict xfail cell of `test_scrut_unlinked_refute_1.py` now passes.
+- **Still refuted:** a `match` on a `let`-bound `Result` constructor, `(let [[r (ok 5)]] (match r …))`
+  (`SCRUT-RESULT-LET-1`), and a recursive sum parameter matched twice
+  (`SCRUT-RECURSIVE-REMATCH-1`).
+- **Tests:** hspec 3661 → 3677, pytest 1397 → 1478 passed, 1 → 0 xfailed (10 skipped).
+
+### Roadmap
+
+- Closed the four rows above (G1).
+- Filed from the plan and the adversary passes: `SCRUT-RESULT-LET-1`,
+  `SCRUT-RECURSIVE-REMATCH-1`, `B2A-PIN-GAPS-1` (G1).
+
 ## v0.46.0: every unchecked call-pre fails the strict gate and `--json`; a `letrec` is a body fallback; `verify_json_version` 1.4.0 (2026-12-08)
 
 **`verify_json_version` 1.3.0 → 1.4.0: a SAFE verdict carries `call_pre_unchecked`, and

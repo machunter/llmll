@@ -958,20 +958,6 @@
 
 **DECIDE:** Whether a constructor equality over a payload-sum argument in a callee post is in the fragment at a call site, in the tag form; if it is, which tag facts the caller needs for the argument.
 
-### SCRUT-DEAD-ARM-PRE-1
-
-**SCRUT-DEAD-ARM-PRE-1** (a call in a `match` arm that no run reaches, on a `let`-bound value, is refuted when the callee's `pre` fails there: a false refutation) `[CT]`
-
-**Group:** G1 (P1) — The verdict: soundness and disclosure · **Marker:** PLAN · **Filed:** 2026-12-08
-
-#### Status
-
-**OPEN.** Filed 2026-12-08 from the v0.45.2 soundness-adversary pass (ADV-2); pre-existing, the same verdict on v0.45.1. With `h` carrying `(pre (>= n 0))`, `(def-shell f [n: int] -> int (post (>= result 0)) (let [[y (Oc)]] (match y ((Oc) 0) (_ (h (- 0 1))))))` is REFUTED on the call-site pre of `h`, although no run reaches the wildcard arm; `llmll test` passes it. `SCRUT-UNLINKED-REFUTE-1` links the tag to the value in a separate `_bv_tagfact_N` binding on the match's own path, but the callee-pre constraint keeps only the let bindings that `inScopeLbs` admits (`FixpointEmit.hs` ~2884 and ~2973), and that binding's RHS names the `$tag` binder, which is not in `scope0`, so it is dropped. Witness: the strict xfail `test_dead_arm_callee_pre_is_not_refuted` in `scripts/tests/test_scrut_unlinked_refute_1.py`.
-
-#### Next action
-
-**PLAN:** Give the callee-pre (and descent) constraints of a call inside an arm the `_bv_tagfact_N` binding of every enclosing match, with the tag binder it names (as `ARM-CALL-FREEVAR-1` did for the tag and payload binders); the xfail then passes and loses its marker. Must-fail: drop the binding again and the cell is refuted.
-
 ### SCRUT-IMPORTED-TAG-1
 
 **SCRUT-IMPORTED-TAG-1** (a `match` on a `let`-bound value of an imported sum is refuted on an arm that no run reaches: a false refutation) `[CT]`
@@ -985,48 +971,6 @@
 #### Next action
 
 **PLAN:** After `XMOD-CTOR-POST-1` declares imported sums' datatypes in the importer's `.fq`, lift the declared-here gate on the tester facts for those sums; add the witness as a SAFE cell and its twin `(match y ((Mu a) (- 0 1)) (_ 0))` as a REFUTED one.
-
-### SCRUT-SEEDED-ALIAS-1
-
-**SCRUT-SEEDED-ALIAS-1** (a `let` alias of a seeded sum parameter whose payload is matched again is refuted: a false refutation) `[CT]`
-
-**Group:** G1 (P1) — The verdict: soundness and disclosure · **Marker:** MEASURE · **Filed:** 2026-12-08
-
-#### Status
-
-**OPEN.** Filed 2026-12-08 from the v0.45.2 soundness-adversary pass; pre-existing, the same verdict on v0.45.1. `(def-shell f [s: Bt] -> int (post (>= result 0)) (match s ((Mu a) (let [[y s]] (match y ((Mu b) (if (= a b) 0 (- 0 1))) (_ (- 0 1))))) (_ 0)))` is REFUTED; `a` and `b` are the same payload on every run and `llmll test` passes it. The outer arm binds `a` from the seeded parameter and the inner arm binds `b` from the alias, and nothing in the `.fq` says the two payload binders are equal.
-
-#### Next action
-
-**MEASURE:** Find which link is missing: the alias resolving to the parameter's tag and payload, or a selector equation tying `b` to `a`. Then fix it with a SAFE cell for the witness and a REFUTED twin.
-
-### FQ-CTOR-SYM-COLLIDE-1
-
-**FQ-CTOR-SYM-COLLIDE-1** (two constructors, or a constructor and a field selector, that print as one `.fq` symbol stop the solver) `[CT]`
-
-**Group:** G1 (P1) — The verdict: soundness and disclosure · **Marker:** PLAN · **Filed:** 2026-12-08
-
-#### Status
-
-**OPEN, low.** Filed 2026-12-08 from the v0.45.2 soundness-adversary pass. Fails closed: the file gets no verdict. `fqCtorSym` lowercases a constructor and maps `-` to `_`, so `Oc` and `OC` (in two types), `Mu-a` and `Mu_a`, and a constructor `Ab_0` beside the selector `ctor_ab_0` of `Ab` print alike. The root cause is old (cf. `FQ-CTOR-COLLIDE-1`, closed v0.14.67, a different collision); `SCRUT-UNLINKED-REFUTE-1` sorts a `let`-bound constructor at its datatype, so more programs now reach it. Measured: `(type T (\| Mu-a int) (\| Mu_a int) (\| Cc))` with `(let [[y (Mu_a 1)]] (match y ((Mu-a a) (- 0 1)) (_ 0)))` and the `Ab_0` case crash where v0.45.1 fell back; the `Oc`/`OC` case crashes where v0.45.1 refuted it falsely.
-
-#### Next action
-
-**PLAN:** Detect two constructor or selector spellings that print as one symbol at emission and fall back with `W-FQ-NAME-COLLIDE`, as `FQ-NAME-COLLIDE-1` does for binders; or make `fqCtorSym` injective. Cells for the three shapes.
-
-### SCRUT-IF-FREEVAR-1
-
-**SCRUT-IF-FREEVAR-1** (a `match` on a `let`-bound payload value inside one `if` branch falls back with `W-FQ-FREEVAR`) `[CT]`
-
-**Group:** G1 (P1) — The verdict: soundness and disclosure · **Marker:** PLAN · **Filed:** 2026-12-08
-
-#### Status
-
-**OPEN, low.** Filed 2026-12-08 from the v0.45.2 soundness-adversary pass. `(def-shell f [n: int] -> int (post (>= result 0)) (if (> n 0) (let [[y (Mu n)]] (match y ((Mu a) a) (_ (- 0 1)))) 0))` raises `W-FQ-FREEVAR` and its post is assumed: the payload arm link names the value binder, which is in scope on its own path only, in every constraint environment. v0.45.1 also fell back, so the trust result is unchanged (asserted, never `verified`). A related residue: a match on a `let` whose RHS is an `if` (`w_if` in `scripts/tests/test_scrut_unlinked_refute_1.py`) still falls back.
-
-#### Next action
-
-**PLAN:** Put the payload arm link on the match's own path, as the v0.45.2 tester facts are (`_bv_tagfact_N`), so it is declared only where the value binder is in scope; the witness then verifies and a wrong twin is refuted.
 
 ### B1-PIN-GAPS-1
 
@@ -1055,6 +999,48 @@
 #### Next action
 
 **PLAN:** Seed the import reachability roots with the calls in entry `pre` and `post` clauses, and adopt the adversary's proposed cell.
+
+### SCRUT-RESULT-LET-1
+
+**SCRUT-RESULT-LET-1** (a `match` on a `let`-bound `Result` constructor is refuted when the body relies on the payload: a false refutation) `[CT]`
+
+**Group:** G1 (P1) — The verdict: soundness and disclosure · **Marker:** PLAN · **Filed:** 2026-12-08
+
+#### Status
+
+**OPEN.** Filed 2026-12-08 from the AoC batch B2a plan (open question 2) and the step-2 adversary pass (`n5`, `n5top`). `(def-shell f [n: int] -> int (post (>= result 0)) (let [[r (ok 5)]] (match r ((Success a) a) ((Error e) 0))))` is REFUTED on v0.45.2, v0.46.0 and the B2a build, and `llmll test` passes it. The let binder is declared `int` (`_bv_r_0 : { v : int | v = (ok n) }`) and the `Success` payload binder is linked to nothing. It is the `Result` twin of `SCRUT-UNLINKED-REFUTE-1`.
+
+#### Next action
+
+**PLAN:** Declare a `let`-bound `Result` value at its datatype sort and link each arm's payload to it, as `SCRUT-UNLINKED-REFUTE-1` does for a user sum; the witness then verifies and its flipped twin stays refuted.
+
+### SCRUT-RECURSIVE-REMATCH-1
+
+**SCRUT-RECURSIVE-REMATCH-1** (a parameter of a recursive sum matched twice is refuted when the body relies on both payloads being equal: a false refutation) `[CT]`
+
+**Group:** G1 (P1) — The verdict: soundness and disclosure · **Marker:** MEASURE · **Filed:** 2026-12-08
+
+#### Status
+
+**OPEN.** Filed 2026-12-08 from the soundness-adversary pass on AoC batch B2a (step 3, residue older than B2a). With `(type L (| Lf int) (| Nd L))`, `(match s ((Lf a) (match s ((Lf b) (if (= a b) 0 (- 0 1))) (_ (- 0 1)))) (_ 0))` under `(post (>= result 0))` is REFUTED, exit 1; the body is correct. `LLMLL.md §5.3.4` says a match on a sum that reaches a recursive type falls back, so the refutation also disagrees with the spec. `SCRUT-SEEDED-ALIAS-1` gives a value binder only to a non-recursive declared sum.
+
+#### Next action
+
+**MEASURE:** Find why this match is translated instead of falling back as a recursive sum, then decide between the fallback the spec names and a value binder for the recursive case.
+
+### B2A-PIN-GAPS-1
+
+**B2A-PIN-GAPS-1** (twelve adversary cells of AoC batch B2a run in no CI step, and two code paths it changed have no direct test) `[CT]`
+
+**Group:** G1 (P1) — The verdict: soundness and disclosure · **Marker:** PLAN · **Filed:** 2026-12-08
+
+#### Status
+
+**OPEN.** Filed 2026-12-08 from the soundness-adversary pass on AoC batch B2a (step 3 F1, step 5 F1-F5); behaviour correct, test gap only. (1) `scripts/tests/test_aoc_b2a_sa_chain.py` (6 cells), `test_aoc_b2a_adv_closure.py` (2) and `test_aoc_b2a_adv_mutants.py` (4) kill mutants M01, M03, M14, M17, M24 and the alias-chain mutant, but no `version-gate.yml` step pins them. (2) The backup filters of `fqDropData` and the routing pass (mutants M02, M05, M07, M08, M09) survive end to end, because routing removes every touching constraint first. (3) The `SCRUT-IF-FREEVAR-1` edit in `buildOpaqueSumBranch` cannot be reached (its scrutinee is always a source parameter), and `B2A-IF-4` is described as testing it while it tests the `bodyToPredM` Result clause.
+
+#### Next action
+
+**PLAN:** Pin the three files in a CI step, add an hspec unit cell that calls `fqDropData` on a hand-built `FQFile`, and remove the unreachable edit or say in its comment that it cannot be reached.
 
 ## G2 (P1) — Crash-freedom of built programs
 
