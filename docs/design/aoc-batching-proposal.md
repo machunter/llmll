@@ -1,14 +1,16 @@
 ---
 name: aoc-batching-proposal
 title: "AoC batching: the open Advent of Code 2026 rows, grouped by shared fix"
-status: "Rev 0a, DRAFT 2026-12-08. Order adjudicated by the user (usability first, section 4); decisions await settlement. Batches B3, B4, B5, B6 and B12 carry language-team decisions with a recommended answer each; B4, B5, B6 and B12 ask for a professor review before settlement."
+status: "Rev 0b, DRAFT 2026-12-09. Order adjudicated by the user (usability first, section 4). Orders 1-4 (B4, B5, B12, B3) are SETTLED in their own design records (Rev 1, 2026-12-09). B6 and the decisions of B8a, B8b, B9, B10 and B11 are still open. Rev 0b places the seven Day 6-9 rows."
 date: 2026-12-08
 author: language-team
-rows: "67 Active Items rows (table in section 1): rows filed from or evidenced by the external Advent of Code 2026 report (Days 1-5), by the PBT-CALLEE-PRE-1 and AoC batch 1-4 plans, or by the soundness-adversary passes of those batches and v0.45.2. Pulled in because they share a fix, not because of AoC: XMOD-CTOR-POST-1, LIST-LEN-AXIOM-1, ABSTRACTION-RESULT-LEN-1 (in the table), and PBT-VACUITY-1 (named in B8b only)."
+rows: "74 Active Items rows (table in section 1): rows filed from or evidenced by the external Advent of Code 2026 report (Days 1-9), by the PBT-CALLEE-PRE-1 and AoC batch 1-4 plans, or by the soundness-adversary passes of those batches and v0.45.2. Pulled in because they share a fix, not because of AoC: XMOD-CTOR-POST-1, LIST-LEN-AXIOM-1, ABSTRACTION-RESULT-LEN-1 (in the table), and PBT-VACUITY-1 (named in B8b only)."
 consumers: [user, professor, compiler-engineer, documentation-lead]
 ---
 
 > **User decisions 2026-12-08.** Order: usability first (§4). Approved for B5: the §13.12 axiom set opens for length facts. B12: a contract-call cycle is a `check` error. B3: `W-DEF-FALLBACK` stays a warning until B4/B5 ship. B1 (decision-free) starts in the engineer track while the professor reviews B4, B5, B12 and B3.
+
+> **Rev 0b (2026-12-09).** Status: B1 shipped in v0.46.0 and B2a in v0.46.1. B2b is running as a loop and takes three Day 6-9 rows (UPPER-BINDER-VERIFY-1, SCRUT-CALL-ENUM-1, DECREASES-LIT-COMPONENT-1). The user settled the four usability design records at Rev 1 on 2026-12-09, with the professor review ([`aoc-designs-review.md`](aoc-designs-review.md)) folded: [`if-term-proposal.md`](if-term-proposal.md) (B4), [`container-length-proposal.md`](container-length-proposal.md) (B5), [`contract-call-proposal.md`](contract-call-proposal.md) (B12) and [`verdict-promise-proposal.md`](verdict-promise-proposal.md) (B3). So the filler phase ends with B2b, and B4 is the next engineer batch, based on the B2b release commit. The other four Day 6-9 rows: CHECK-FIXED-1 and CHECK-PROP-NAME-1 join B8b, MUL-DISTRIB-1 joins B7, and BYTES-ARRAY-DOC-1 rides the next doc pass. Release grouping is unchanged: one batch, one release. B4 and B5 stay separate (risk 4).
 
 
 # AoC batching: the open Advent of Code 2026 rows, grouped by shared fix
@@ -101,6 +103,13 @@ Since 2026-12-02 the AoC report and four adversary passes filed or extended abou
 | NEWTYPE-MATCH-1 | G3 | PLAN | A `match` over a one-constructor sum is rejected in a `def`. |
 | ALIAS-WF-1 | G3 | MEASURE | The §3.4 alias well-formedness check does not run. |
 | POST-CALL-XMOD-1 | G1 | DECIDE | A contract cannot name a verified user function. The report's largest cost. |
+| UPPER-BINDER-VERIFY-1 | G1 | PLAN | An uppercase binder name prints as a constructor in the `.fq`: a false `verified` on a broken callee `pre`, or a solver stop. Day 6-9; B2b. |
+| SCRUT-CALL-ENUM-1 | G1 | PLAN | A `match` directly on an enum call result is refuted, or fails descent, although the callee post pins the constructor. Day 6-9; B2b. |
+| DECREASES-LIT-COMPONENT-1 | G1 | PLAN | A literal component in a `decreases` measure stops the solver. Day 6-9; B2b. |
+| CHECK-FIXED-1 | G1 | DECIDE | A `check` that ignores its `for-all` variable runs once per sample, and a guard meant to run it once is vacuous. Day 6-9; B8b. |
+| CHECK-PROP-NAME-1 | G3 | PLAN | Two `check` descriptions that sanitise to one name pass `check` and `test`, then fail `build` with a GHC duplicate. Day 6-9; B8b. |
+| MUL-DISTRIB-1 | G7 | MEASURE | A post that is a linear multiple of the body's product (`2·result = k·(k-1)`) falls back as nonlinear. Day 6-9; B7. |
+| BYTES-ARRAY-DOC-1 | G7 | DOC | The guide does not say that `bytes` work as a proved bounded table. Day 6-9; next doc pass. |
 
 ### 2. Batches
 
@@ -110,7 +119,7 @@ Each batch shares one module or one spec rule. "Soundness" names the worst wrong
 
 **B2a. Sum-tag facts, local sums.** Rows: SCRUT-DEAD-ARM-PRE-1, SCRUT-SEEDED-ALIAS-1, SCRUT-IF-FREEVAR-1, FQ-CTOR-SYM-COLLIDE-1. Shared cause: the `_bv_tagfact_N` bindings and payload arm links of SCRUT-UNLINKED-REFUTE-1 / SUM-VALUE-1 sit in the wrong constraint environments, and `fqCtorSym` is not injective. No decision is open. Soundness: two false refutations (dead arm, seeded alias), one withdrawn VC, one solver crash (fails closed). Size M. Each row names its witness and its must-fail twin.
 
-**B2b. Imported sums.** Rows: XMOD-CTOR-POST-1 (pulled in), SCRUT-IMPORTED-TAG-1, CALLEE-POST-CTOR-EQ-1. Shared cause: the importer's `.fq` declares no datatype for an imported sum, and a callee post `(= v Ctor)` over a payload sum keeps a data term at the call site. XMOD-CTOR-POST-1 is the root; SCRUT-IMPORTED-TAG-1's PLAN depends on it. Soundness: one false refutation (imported tag), solver crashes (fail closed), one lost assumption (fail safe). Size M. Depends on B2a only for shared test fixtures.
+**B2b. Imported sums.** Rows: XMOD-CTOR-POST-1 (pulled in), SCRUT-IMPORTED-TAG-1, CALLEE-POST-CTOR-EQ-1; Rev 0b adds UPPER-BINDER-VERIFY-1, SCRUT-CALL-ENUM-1 and DECREASES-LIT-COMPONENT-1 (Day 6-9, same `.fq` naming and tag-fact code). Shared cause: the importer's `.fq` declares no datatype for an imported sum, and a callee post `(= v Ctor)` over a payload sum keeps a data term at the call site. XMOD-CTOR-POST-1 is the root; SCRUT-IMPORTED-TAG-1's PLAN depends on it. Soundness: one false refutation (imported tag), solver crashes (fail closed), one lost assumption (fail safe). Size M. Depends on B2a only for shared test fixtures.
 
 **B3. What a verdict promises.** Rows: NOPOST-BODY-VC-1, STRICT-VERIFY-GATE-1, CHECK-FRAGMENT-1, SAME-FILE-DEF-1; SHELL-CALL-PRE-1 narrows as a consequence. Shared question: which functions get a body VC, which flag is the gate, and when `check` speaks for `verify`. All AoC agents hit these, and each workaround (trivial posts, `def-shell` everywhere, `--strict-verify` read as a gate) lowered what was proved. Soundness: today wrong programs exit 0 under `--strict-verify` (assumed posts count as covered). A fix adds obligations; it can add refutations, so the census must show each new refutation is a real bug. Size M after the decisions.
 
@@ -120,11 +129,11 @@ Each batch shares one module or one spec rule. "Soundness" names the worst wrong
 
 **B6. Abstraction cone precision.** Rows: CONE-DEF-DIRECTION-1, ABSTRACTION-CTRL-DEP-1, ABSTRACTION-RESULT-LEN-1 (pulled in). Shared mechanism: `AbstractionCone.hs` and the CALL-RESULT-MARK-1 cone (byte-io Amendment Rev 2b). Precision only today: wrong programs are reported `abstraction-unsafe`, exit 0 except under `--strict-verified-core`. Soundness of the fix: a new `refuted` verdict must not rest on a value the abstraction cannot take. Size M. Professor review. Stamp raise.
 
-**B7. Lost-fact measurements.** Rows: FREEVAR-PARAM-1, ALIAS-TUPLE-RET-1, SCRUT-SEEDED-ALIAS-1's MEASURE half, JSON-ENVELOPE-1, ALIAS-WF-1, PERF-TEXT-1. These are MEASURE rows with no decision. One engineer sweep turns each into a PLAN or a DECIDE. Size S each. Runs any time, serially, under the gate scaling rule.
+**B7. Lost-fact measurements.** Rows: FREEVAR-PARAM-1, ALIAS-TUPLE-RET-1, SCRUT-SEEDED-ALIAS-1's MEASURE half, JSON-ENVELOPE-1, ALIAS-WF-1, PERF-TEXT-1, MUL-DISTRIB-1 (Rev 0b). These are MEASURE rows with no decision. One engineer sweep turns each into a PLAN or a DECIDE. Size S each. Runs any time, serially, under the gate scaling rule.
 
 **B8a. Evidence records.** Rows: VERIFY-DROPS-PBT-1, VERIFY-REFUTED-SIBLING-1, LEMMA-WEAKNESS-1. Shared module: `TrustReport.hs` and the sidecar writer. Soundness: VERIFY-REFUTED-SIBLING-1 would write `verified` in a refuted run; a wrong constraint-id map gives a false `verified`. Size M.
 
-**B8b. `llmll test` semantics.** Rows: PBT-NOREDUCE-PASS-1, PBT-VACUITY-1 (pulled in), PBT-CALLEE-POST-1, PBT-PRE-NESTED-1, PBT-GEN-MAP-1, LEGACY-SHORTCIRCUIT-1, TEST-FUEL-1, TEST-BUILD-SCOPE-1, PBT-BLAME-RENDER-1. Shared module: the evaluator and PBT driver in `Contracts.hs` / `PBT.hs`. Soundness (evidence): PBT-NOREDUCE-PASS-1 and PBT-GEN-MAP-1 record `tested` for vacuous runs today. Size M.
+**B8b. `llmll test` semantics.** Rows: PBT-NOREDUCE-PASS-1, PBT-VACUITY-1 (pulled in), PBT-CALLEE-POST-1, PBT-PRE-NESTED-1, PBT-GEN-MAP-1, LEGACY-SHORTCIRCUIT-1, TEST-FUEL-1, TEST-BUILD-SCOPE-1, PBT-BLAME-RENDER-1, CHECK-FIXED-1 and CHECK-PROP-NAME-1 (Rev 0b). Shared module: the evaluator and PBT driver in `Contracts.hs` / `PBT.hs`. Soundness (evidence): PBT-NOREDUCE-PASS-1 and PBT-GEN-MAP-1 record `tested` for vacuous runs today. Size M.
 
 **B9. Run-time contract modes.** Rows: CONTRACTS-NONE-1, CONTRACTS-ENTRY-STRIP-1, PERF-TEXT-1 (follow-up after its B7 measure). Shared module: `Contracts.instrumentClosure` / `instrumentStatement`. No verdict changes; run-time behaviour only. CONTRACTS-ENTRY-STRIP-1's blocker, CLAUSE-WELLDEF-1, shipped in v0.37.0, so that row is ready. Size S.
 
@@ -170,20 +179,20 @@ Each answer is a recommendation for the user to accept, change or reject.
 
 | Order | Batch | Rows | Size | Decisions first | Professor | Stamp raise | Why here |
 |---|---|---|---|---|---|---|---|
-| 1 | B4 `if` as a term | 5 | L | three | yes | yes | the most frequent fallback cause in the report (`Refused by: if` on Days 1-5) |
-| 2 | B5 container length facts | 7 | L | four | yes (axiom set) | yes | list, string, bytes and map loops that cannot be proved or shown to terminate |
-| 3 | B12 contracts naming user functions | 1 | L | one | yes | yes | the report names it as its largest cost |
-| 4 | B3 what a verdict promises | 4 (+1 narrowed) | M | all four | SAME-FILE-DEF-1 only | yes (new body VCs) | every agent hit it; SAME-FILE-DEF-1 makes `check` depend on command history |
+| 1 | B4 `if` as a term | 5 | L | settled 2026-12-09 | yes | yes | the most frequent fallback cause in the report (`Refused by: if` on Days 1-5) |
+| 2 | B5 container length facts | 7 | L | settled 2026-12-09 | yes (axiom set) | yes | list, string, bytes and map loops that cannot be proved or shown to terminate |
+| 3 | B12 contracts naming user functions | 1 | L | settled 2026-12-09 | yes | yes | the report names it as its largest cost |
+| 4 | B3 what a verdict promises | 4 (+1 narrowed) | M | settled 2026-12-09 | SAME-FILE-DEF-1 only | yes (new body VCs) | every agent hit it; SAME-FILE-DEF-1 makes `check` depend on command history |
 | 5 | B10 messages | 12 | M | two | no | no | repair distance on the errors agents saw most |
 | 6 | B11 surface additions | 4 | S-M | three | no | no | n-ary `and` (and `cond` after B4), qualified constructor patterns |
-| 7 | B8b `llmll test` semantics | 9 | M | five | no | no (`pbt` tag raise instead, as gen4) | agents rely on `llmll test`; silent passes and skips |
+| 7 | B8b `llmll test` semantics | 11 | M | six | no | no (`pbt` tag raise instead, as gen4) | agents rely on `llmll test`; silent passes and skips |
 | 8 | B6 abstraction cone | 3 | M | all three | yes | yes | |
 | 9 | B8a evidence records | 3 | M | all three | no | yes for VERIFY-REFUTED-SIBLING-1 | |
 | 10 | B9 run-time contract modes | 3 | S | CONTRACTS-NONE-1 | no | no | |
-| fill | B1 strict gate and call-pre holes | 6 | M | none | no | yes | engineer fill-in while decisions for 1-6 are open |
-| fill | B2a sum-tag facts, local | 4 | M | none | no | yes | engineer fill-in, after B1 |
-| fill | B2b imported sums | 3 | M | CALLEE-POST-CTOR-EQ-1 | no | yes | after B2a |
-| any | B7 measurements | 6 | S each | none | no | no | between batches |
+| fill | B1 strict gate and call-pre holes | 6 | M | none | no | yes | shipped v0.46.0 |
+| fill | B2a sum-tag facts, local | 4 | M | none | no | yes | shipped v0.46.1 |
+| fill | B2b imported sums | 6 | M | CALLEE-POST-CTOR-EQ-1 | no | yes | running 2026-12-09; last filler batch |
+| any | B7 measurements | 7 | S each | none | no | no | between batches |
 
 **Parallel tracks.** One design pass settles the decisions of B4, B5, B12 and B3 (the professor reviews B4, B5, B12 and SAME-FILE-DEF-1 together), then B10 and B11. While that runs, the engineer ships B1 then B2a. Gates stay serial (gate scaling rule): one batch's gates at a time.
 
