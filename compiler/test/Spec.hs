@@ -13630,6 +13630,24 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
                   [ (PConstructor "Red" [], ELit (LitInt 0)), (PVar "x", EVar "x") ]
         desugarCtorValues s7Tags (Set.fromList ["n"]) m `shouldBe` m
 
+      -- Adopted from the step-9 full adversary (L1): the bodyToPredM bound-head
+      -- guard, reached past the JSON parser's '%' refusal.
+      it "B2B-ADV-S9-BH-1: a bound-head% call never resolves to a global of that spelling" $ do
+        let src = T.unlines
+              [ "(def-shell idf [f: (fn [int] -> int)] -> (fn [int] -> int) (post true) f)"
+              , "(def-shell boundzheadzG [k: int] -> int (post (= result 0)) 0)"
+              , "(def-shell user [f: (fn [int] -> int) n: int] -> int (post (= result 0))"
+              , "  (let [[G (idf f)]] (G n)))" ]
+            ren s@SDefShell{} | defShellName s == "boundzheadzG" = s { defShellName = "bound-head%G" }
+            ren s = s
+        case parseStatements GrammarCoreInversion "bh.llmll" src of
+          Left err    -> expectationFailure ("parse failed: " <> show err)
+          Right stmts -> do
+            er <- emitFixpointWith (defaultEmitOptions { emitBodyVCs = True }) "bh.llmll" (map ren stmts)
+            -- control: the global itself is translated, so the emitter ran
+            erBodyFaithfulFns er `shouldSatisfy` elem "bound-head%G"
+            erBodyFaithfulFns er `shouldSatisfy` notElem "user"
+
   -- -----------------------------------------------------------------------
   -- v0.10 Phase 2: GuardClassifier (Sub-task A)
   -- -----------------------------------------------------------------------
@@ -23259,9 +23277,10 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
       -- "8" (AGP-9), BYTES-MAKE-ALIAS-1 to "9", DIV-VAR-1 step 5 to "10",
       -- DIV-POST-WD-EVIDENCE-1 to "11", DESCENT-SCC-1 step 2b to "12",
       -- SCRUT-SHADOW-TAG-1 / PAYLOAD-REFINE-GUARD-1 to "13", BV-NAME-RESERVE-1
-      -- to "14", AoC B2a to "15" (pinned by T-V24); FS-13 pins "3" as discarded.
-      it "RF-P4 checker_soundness_version is \"15\" (AoC B2a): a sidecar stamped \"1\" or \"2\" is discarded" $ do
-        checkerSoundnessVersion `shouldBe` "15"
+      -- to "14", AoC B2a to "15", AoC B2b to "16" (pinned by T-V24); FS-13 pins
+      -- "3" as discarded.
+      it "RF-P4 checker_soundness_version is \"16\" (AoC B2b): a sidecar stamped \"1\" or \"2\" is discarded" $ do
+        checkerSoundnessVersion `shouldBe` "16"
         sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "2")]) `shouldBe` True
         sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "1")]) `shouldBe` True
 
@@ -28671,7 +28690,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
     -- FQ-NAME-COLLIDE-1 moved it past "7", BYTES-MAKE-ALIAS-1 past "8", DIV-VAR-1
     -- step 5 past "9", DIV-POST-WD-EVIDENCE-1 past "10", DESCENT-SCC-1 step 2b
     -- past "11", SCRUT-SHADOW-TAG-1 / PAYLOAD-REFINE-GUARD-1 past "12",
-    -- BV-NAME-RESERVE-1 past "13", AoC B2a past "14" (T-V24 pins "15").
+    -- BV-NAME-RESERVE-1 past "13", AoC B2a past "14", AoC B2b past "15" (T-V24 pins "16").
     it "AGP-9 a sidecar stamped \"5\" or \"7\" is discarded" $ do
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "5")]) `shouldBe` True
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "7")]) `shouldBe` True
@@ -29201,7 +29220,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
 
     it "A4 the writer emits the epoch member" $ do
       let js = BLC.unpack (encode liveComposedVersions)
-      js `shouldSatisfy` isInfixOf "\"checker_soundness_version\":\"15\""
+      js `shouldSatisfy` isInfixOf "\"checker_soundness_version\":\"16\""
 
     it "A5 proof_artifact_version is 0.4.0 (BYTES-TABULATE-1)" $
       proofArtifactVersion `shouldBe` "0.4.0"
@@ -31167,14 +31186,18 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "10")]) `shouldBe` True
     it "T-V23 a sidecar stamped \"11\" (v0.44.0) is discarded (DESCENT-SCC-1 step 2b)" $
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "11")]) `shouldBe` True
-    it "T-V24 checker_soundness_version is \"15\" (AoC B2a): a sidecar stamped \"12\", \"13\" or \"14\" is discarded" $ do
-      checkerSoundnessVersion `shouldBe` "15"
+    it "T-V24 checker_soundness_version is \"16\" (AoC B2b): a sidecar stamped \"12\", \"13\", \"14\" or \"15\" is discarded" $ do
+      checkerSoundnessVersion `shouldBe` "16"
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "12")]) `shouldBe` True
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "13")]) `shouldBe` True
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "14")]) `shouldBe` True
-    it "T-V25 a sidecar stamped \"15\" is not revalidated; one stamped \"14\" (v0.45.2 to v0.46.0) is (AoC B2a)" $ do
-      sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "15")]) `shouldBe` False
+      sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "15")]) `shouldBe` True
+    it "T-V25 a sidecar stamped \"15\" (AoC B2a) is now revalidated, as is one stamped \"14\" (v0.45.2 to v0.46.0)" $ do
+      sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "15")]) `shouldBe` True
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "14")]) `shouldBe` True
+    it "T-V26 a sidecar stamped \"16\" is not revalidated; one stamped \"15\" (v0.46.1) is (AoC B2b)" $ do
+      sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "16")]) `shouldBe` False
+      sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "15")]) `shouldBe` True
 
   -- -----------------------------------------------------------------------
   -- BYTE-IO step 3, S6 (BYTES-READ-1): the sixth Response arm, RBytes. It sits

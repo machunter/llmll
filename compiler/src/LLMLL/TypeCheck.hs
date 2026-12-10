@@ -2311,6 +2311,15 @@ checkBinderNames stmts = do
         SDefMain _ mi st md mo mstat   ->
           mapM_ expr (catMaybes [mi, Just st, md, mo, mstat])
         _                              -> pure ()
+  -- RESULT-CTOR-CAPTURE (AoC B2b step 9 adversary F1): @result@ is the
+  -- implicit binder of every post, so a constructor spelled @result@ in scope
+  -- names a binder too. The verifier's constructor resolution bound only the
+  -- parameters and read @result@ in a post as the constructor's tag (a false
+  -- proof); refuse the spelling, as QU1 refuses explicit binders.
+  forM_ (Map.lookup "result" ctorTy) $ \tn ->
+    tcErrorK "binder-names-constructor" $
+      "constructor 'result' of type '" <> tn <> "' has the name of the implicit"
+      <> " binder 'result' of every post; rename the constructor (for example 'result_')"
   unless (Map.null ctorTy) $ mapM_ stmt stmts
 
 -- | QU1: every constructor of a user sum in scope (file or import closure,

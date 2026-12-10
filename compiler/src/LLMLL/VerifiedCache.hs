@@ -471,8 +471,21 @@ reservedCallerObligationsKey = "caller_obligations"
 -- It can also miss verdicts the batch now proves: a dead match arm
 -- (SCRUT-DEAD-ARM-PRE-1), a re-matched sum parameter (SCRUT-SEEDED-ALIAS-1),
 -- a match in one branch (SCRUT-IF-FREEVAR-1). Every one is rechecked.
+--
+-- "16" (AoC B2b, user decision 2026-12-09, plan D6): a "15" sidecar can record
+-- a verdict this batch changes. verified -> refuted: a binder spelled like a
+-- constructor was read as the constructor (UPPER-BINDER-VERIFY-1), and a
+-- catch-all match-arm binder that shadows a parameter or let name was read as
+-- the outer binder. refuted -> verified: an imported sum's tag
+-- (SCRUT-IMPORTED-TAG-1) and an enum call scrutinee (SCRUT-CALL-ENUM-1).
+-- crash -> verdict: imported constructor posts (XMOD-CTOR-POST-1) and literal
+-- decreases components (DECREASES-LIT-COMPONENT-1). unassumed -> verified:
+-- qualified constructors and callee-post constructor equalities
+-- (CALLEE-POST-CTOR-EQ-1). verified -> fallback: a colliding imported sum.
+-- verified -> check error: a binder named like a constructor. Every one is
+-- rechecked.
 checkerSoundnessVersion :: Text
-checkerSoundnessVersion = "15"
+checkerSoundnessVersion = "16"
 
 -- | SAFE-ARG: reserved top-level sidecar key carrying 'checkerSoundnessVersion'.
 reservedCheckerSoundnessKey :: Text

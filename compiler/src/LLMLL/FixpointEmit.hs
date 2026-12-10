@@ -125,7 +125,7 @@ module LLMLL.FixpointEmit
   , congruenceFact
   , CongKey
   , payloadRefinement            -- COMP-4 (b): payload type → (bindingVar, pred)
-  , payloadArms                  -- COMP-4 (b): two-arm payload types per arm key
+  , payloadArms                  -- COMP-4 (b): payload types per arm key (n-arm sums)
   , admissibleDatatype           -- COMP-4 (a): acyclic-closure admissibility
   , sortableComponent            -- PAIR-RET-2: pair-component faithful-sortability
   , pairParamSorts               -- PAIR-GUARD-PROJ-1: pair params at their Pair2 sort
@@ -1553,8 +1553,16 @@ emitFixpointWithCache opts0 srcFile cache retTypes stmts = do
       -- DIV-VAR-1: a division by a divisor that is not ground counts as a
       -- product does.
       firstNonLinear e = firstNonConstProduct e <|> firstVarDivision e
+      -- PAYLOAD-INTRO-PATH-BLIND (AoC B2b step 9 run 5): a payload obligation
+      -- whose argument is not a forwarded parameter is undecidable at its
+      -- emission site, so its owning function is withdrawn whole (fallback,
+      -- construct payload-sub) rather than refuted.
+      blindRouted = Set.fromList
+        [ coFunction o | c <- consts, Just o <- [Map.lookup (conId c) table]
+                       , "payload-sub-blind:" `T.isPrefixOf` coClause o ]
+        Set.\\ (collRouted `Set.union` collapseRouted)
       routed     = Map.keysSet freeByFn `Set.union` collRouted `Set.union` prodRouted
-                     `Set.union` collapseRouted
+                     `Set.union` collapseRouted `Set.union` blindRouted
       -- A flagged constraint with no origin cannot be attributed to a function,
       -- so it is KEPT and the solver still refuses the file. That is exactly the
       -- behaviour this guard replaces, narrowed to the one case it cannot
@@ -1596,6 +1604,8 @@ emitFixpointWithCache opts0 srcFile cache retTypes stmts = do
       bfallback' = bfallback
                 ++ [ (n, if n `Set.member` collRouted then FallbackNameCollision
                          else if n `Set.member` collapseRouted then FallbackBody
+                         else if n `Set.member` blindRouted && not (Map.member n freeByFn)
+                                 && not (Map.member n prodByFn) then FallbackBody
                          else maybe FallbackUnboundSymbols (productRefusalCause (n `Set.member` preProductFns)) (Map.lookup n prodByFn))
                    | n <- Set.toList routed, n `notElem` map fst bfallback ]
       -- MUL-VAR-1: the construct of a product refusal, for a function this
@@ -1610,6 +1620,10 @@ emitFixpointWithCache opts0 srcFile cache retTypes stmts = do
       collapseConstructs =
         [ (n, ["ctor-carrier-collapse"])
         | n <- Set.toList collapseRouted, n `notElem` map fst bfallback ]
+        ++
+        [ (n, ["payload-sub"])
+        | n <- Set.toList blindRouted, n `notElem` map fst bfallback
+        , not (Map.member n freeByFn), not (Map.member n prodByFn) ]
       -- DECREASES-LEN-1 (DX): the guard's warnings carry a code in the JSON
       -- diagnostic, as W-BODY-FALLBACK does, so an agent can key on them.
       freeVarDiag t = (mkWarning Nothing t) { diagCode = Just "W-FQ-FREEVAR" }
@@ -1657,9 +1671,8 @@ emitFixpointWithCache opts0 srcFile cache retTypes stmts = do
            | (cid, tys) <- dcollOrphans ]
         -- ADT-CARRIER-COLLAPSE-1: one W-BODY-FALLBACK per function the
         -- firewall moved, naming the construct as a translator refusal does.
-        ++ [ mkBodyFallbackWarning n (renderFallbackCause FallbackBody)
-                                   ["ctor-carrier-collapse"] []
-           | (n, _) <- collapseConstructs ]
+        ++ [ mkBodyFallbackWarning n (renderFallbackCause FallbackBody) cs []
+           | (n, cs) <- collapseConstructs ]
         -- MUL-VAR-1 ("Messages"): a function a limit refused gets the
         -- W-BODY-FALLBACK product text, pointed at its first refused
         -- constraint. Before, the route was silent.
@@ -1695,6 +1708,8 @@ emitFixpointWithCache opts0 srcFile cache retTypes stmts = do
                           <> " (type " <> cssType s <> ")"
         -- XMOD-CTOR-POST-1 (D4): two datatype names that print alike.
         CtorSymTypeName -> "type " <> quoteName (cssType s)
+        -- SORT-NAME-CAPTURE: a user type printed as a reserved sort name.
+        CtorSymReserved -> "the solver sort " <> cssType s
         _              -> "constructor " <> quoteName (cssCtor s) <> " (type " <> cssType s <> ")"
       -- DECREASES-LEN-1: descent is emitted inside the body VC only, so a
       -- self-recursive def-shell that declares a measure and ends in the
@@ -3275,19 +3290,36 @@ emitFnConstraints opts srcFile freshCid freshBid addBind addConst0 addQuals
                               case payloadRefinement aliases payT of
                                 Nothing -> return ()
                                 Just (xbP, pParamE) -> do
-                                  let mArgRef = case argPred of
-                                        FQVar a -> Map.lookup (a <> armKey) refEnv
+                                  -- PAYLOAD-INTRO-PATH-BLIND (step 9 run 5): a forwarded
+                                  -- parameter's payload refinement is read from its
+                                  -- DECLARED type (refEnv has no key for an inadmissible
+                                  -- arm), then from refEnv.
+                                  let declRef a = do
+                                        ta <- lookup a params
+                                        pt' <- lookup armKey (payloadArms aliases ta)
+                                        payloadRefinement aliases pt'
+                                      mArgRef = case argPred of
+                                        FQVar a -> declRef a <|> Map.lookup (a <> armKey) refEnv
                                         _       -> Nothing
                                       reflexive = case mArgRef of
                                         Just (xbA, pA) -> renameVar xbA "v" pA == renameVar xbP "v" pParamE
                                         Nothing        -> False
+                                      -- This constraint sees neither the body's path, its
+                                      -- match arms nor its pre, so a non-reflexive obligation
+                                      -- is not decidable here: an argument that is not a
+                                      -- forwarded parameter has no payload fact at all, and a
+                                      -- forwarded one may be passed only under a guard (step 9
+                                      -- run 6 F1: Result[Nat, _] passed to Result[Pos, _] under
+                                      -- (if (> x 0) ...)). The clause tag routes the caller to
+                                      -- fallback (payload-sub), never to a refutation.
+                                      blind = True
                                   unless reflexive $ do
                                     let psort    = typeToSort (resolveAliasTy aliases payT)
                                         pParamFQ = fromMaybe FQTrue (exprToPred (renameVar xbP "v" pParamE))
                                         pArgFQ   = case mArgRef of
                                           Just (xbA, pA) -> fromMaybe FQTrue (exprToPred (renameVar xbA "v" pA))
                                           Nothing        -> FQTrue
-                                        subTag   = "payload-sub:" <> callee
+                                        subTag   = (if blind then "payload-sub-blind:" else "payload-sub:") <> callee
                                     scid <- freshCid
                                     let sc = FQConstraint scid envIds (FQReft "v" psort pArgFQ) (FQReft "v" psort pParamFQ) [name, subTag]
                                     addConst sc
@@ -6350,6 +6382,9 @@ bodyToPredM env sortEnv _ _ (EVar v) = do
 -- (termination unverified; R7). See LLMLL.md §0.1 / §4.3.
 bodyToPredM env se cenv _sccSet (EApp fname args)
   | fname `Map.member` cenv
+  -- BOUND-HEAD-COLLIDE: a head 'markCtorRefsIn' renamed is a local binder,
+  -- never a global callee (defence in depth; the JSON front end refuses '%').
+  , not (boundHeadTag `T.isPrefixOf` fname)
   , lookupArithOp fname == Nothing   -- not a builtin operator
   , lookupPredOp fname == Nothing    -- not a builtin operator
   , fname `notElem` ["not", "and", "or", "*", "/", "mod", "rem", "^", "**"]
@@ -8982,11 +9017,19 @@ payloadRefinement am t = case resolveAllRefinements am t of
 -- with the "$<arm>" key suffix the driver/refEnv key by. Result → $ok/$err; a
 -- two-arm user ADT → $<Ctor>. Empty for a non-sum type. Mirrors the driver's
 -- resultKeys/adtKeys arm scheme so the intro-side keys align with the elim-side.
+--
+-- PAYLOAD-INTRO-ARITY (AoC B2b step 9 adversary F2): every payload arm of an
+-- n-arm sum, with nullary arms beside it, exactly the arms the elim side
+-- ('adtKeys': n >= 2, admissible payload) seeds and the match clauses read a
+-- refinement for. This used to cover only two-arm sums whose both arms carry a
+-- payload, so a match on @(| B Pos) (| E)@ assumed @p > 0@ while no call site
+-- was obliged to show it (a false proof).
 payloadArms :: AliasMap -> Type -> [(Text, Type)]
 payloadArms am t = case resolveAliasTy am t of
-  TResult okT errT                        -> [("$ok", okT), ("$err", errT)]
-  TSumType [(c1, Just t1), (c2, Just t2)] -> [("$" <> c1, t1), ("$" <> c2, t2)]
-  _                                       -> []
+  TResult okT errT -> [("$ok", okT), ("$err", errT)]
+  TSumType cs | length cs >= 2 ->
+    [ ("$" <> c, pt) | (c, Just pt) <- cs ]
+  _                -> []
 
 -- | Rename a free variable in an expression (the refinement binding var → the
 -- param name). Refinement predicates are first-order and closed over the single

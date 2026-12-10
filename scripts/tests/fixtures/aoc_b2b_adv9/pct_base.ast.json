@@ -1,0 +1,156 @@
+{
+  "llmll_version": "0.46.1",
+  "schemaVersion": "0.16.0",
+  "statements": [
+    {
+      "body": {
+        "kind": "sum",
+        "variants": [
+          {
+            "constructor": "Cq",
+            "payload": {
+              "kind": "primitive",
+              "name": "int"
+            }
+          },
+          {
+            "constructor": "Dq"
+          }
+        ]
+      },
+      "kind": "type-decl",
+      "name": "Tyq"
+    },
+    {
+      "body": {
+        "bindings": [
+          {
+            "expr": {
+              "args": [
+                {
+                  "kind": "var",
+                  "name": "prq"
+                },
+                {
+                  "kind": "lit-int",
+                  "value": 0
+                }
+              ],
+              "kind": "op",
+              "op": "+"
+            },
+            "name": "lbq"
+          }
+        ],
+        "body": {
+          "cond": {
+            "args": [
+              {
+                "kind": "var",
+                "name": "lbq"
+              },
+              {
+                "kind": "lit-int",
+                "value": 0
+              }
+            ],
+            "kind": "op",
+            "op": ">="
+          },
+          "else_branch": {
+            "kind": "lit-int",
+            "value": 0
+          },
+          "kind": "if",
+          "then_branch": {
+            "kind": "var",
+            "name": "lbq"
+          }
+        },
+        "kind": "let"
+      },
+      "kind": "def-shell",
+      "name": "fnq",
+      "params": [
+        {
+          "name": "prq",
+          "param_type": {
+            "kind": "primitive",
+            "name": "int"
+          }
+        }
+      ],
+      "post": {
+        "args": [
+          {
+            "kind": "var",
+            "name": "result"
+          },
+          {
+            "kind": "lit-int",
+            "value": 0
+          }
+        ],
+        "kind": "op",
+        "op": ">="
+      },
+      "return_type": {
+        "kind": "primitive",
+        "name": "int"
+      }
+    },
+    {
+      "body": {
+        "arms": [
+          {
+            "body": {
+              "kind": "var",
+              "name": "mbq"
+            },
+            "pattern": {
+              "constructor": "Cq",
+              "kind": "constructor",
+              "sub_patterns": [
+                {
+                  "kind": "bind",
+                  "name": "mbq"
+                }
+              ]
+            }
+          },
+          {
+            "body": {
+              "kind": "lit-int",
+              "value": 0
+            },
+            "pattern": {
+              "constructor": "Dq",
+              "kind": "constructor",
+              "sub_patterns": []
+            }
+          }
+        ],
+        "kind": "match",
+        "scrutinee": {
+          "kind": "var",
+          "name": "t"
+        }
+      },
+      "kind": "def-shell",
+      "name": "gq",
+      "params": [
+        {
+          "name": "t",
+          "param_type": {
+            "kind": "named",
+            "name": "Tyq"
+          }
+        }
+      ],
+      "return_type": {
+        "kind": "primitive",
+        "name": "int"
+      }
+    }
+  ]
+}

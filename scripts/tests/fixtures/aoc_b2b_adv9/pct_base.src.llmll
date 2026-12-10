@@ -1,0 +1,3 @@
+(type Tyq (| Cq int) (| Dq))
+(def-shell fnq [prq: int] -> int (post (>= result 0)) (let [[lbq (+ prq 0)]] (if (>= lbq 0) lbq 0)))
+(def-shell gq [t: Tyq] -> int (match t ((Cq mbq) mbq) ((Dq) 0)))

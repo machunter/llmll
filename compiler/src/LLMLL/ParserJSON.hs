@@ -893,6 +893,12 @@ parseExpr = withObject "Expr" $ \o -> do
 --
 -- BV-NAME-RESERVE-1: nor may it spell an internal verifier binder
 -- ('LLMLL.Syntax.isReservedInternalName'), as in the S-expression front end.
+--
+-- BOUND-HEAD-COLLIDE (AoC B2b step 9 adversary F1): nor may it hold @%@,
+-- which the @.llmll@ lexer refuses too. The verifier renames an uppercase
+-- head a binder holds to @bound-head%<name>@ ('FixpointEmit.boundHeadTag');
+-- a JSON-AST function spelled that way was read as the callee of the local
+-- call and proved a false post.
 binderName :: Name -> Parser Name
 binderName = binderNameAs "binder"
 
@@ -901,6 +907,7 @@ binderNameAs what n
   | "$" `T.isInfixOf` n = fail $ "invalid-name: binder '" ++ T.unpack n
       ++ "' holds '$', which is reserved for names the verifier makes"
   | "." `T.isInfixOf` n = fail (T.unpack (dottedBinderMessage what n))
+  | "%" `T.isInfixOf` n = fail (T.unpack (percentNameMessage what n))
   | isReservedInternalName n = fail (T.unpack (reservedInternalBinderMessage what n))
   | otherwise = pure n
 
@@ -912,8 +919,16 @@ binderNameAs what n
 dotFreeNameAs :: Text -> Name -> Parser Name
 dotFreeNameAs what n
   | "." `T.isInfixOf` n = fail (T.unpack (dottedBinderMessage what n))
+  | "%" `T.isInfixOf` n = fail (T.unpack (percentNameMessage what n))
   | isReservedInternalName n = fail (T.unpack (reservedInternalBinderMessage what n))
   | otherwise = pure n
+
+-- | BOUND-HEAD-COLLIDE: the refusal of a name holding @%@, which the
+-- verifier reserves for names it makes ('FixpointEmit.boundHeadTag').
+percentNameMessage :: Text -> Name -> Text
+percentNameMessage what n =
+  "invalid-name: " <> what <> " name '" <> n <> "' holds '%', which is"
+  <> " reserved for names the verifier makes (the .llmll front end refuses it too)"
 
 parseLet1Binding :: Value -> Parser (Pattern, Maybe Type, Expr)
 parseLet1Binding = withObject "LetBinding" $ \o -> do

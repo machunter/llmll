@@ -1,0 +1,56 @@
+{
+  "llmll_version": "0.46.1",
+  "schemaVersion": "0.16.0",
+  "statements": [
+    {
+      "body": {
+        "kind": "sum",
+        "variants": [
+          {
+            "constructor": "result"
+          },
+          {
+            "constructor": "other"
+          }
+        ]
+      },
+      "kind": "type-decl",
+      "name": "T"
+    },
+    {
+      "body": {
+        "kind": "lit-int",
+        "value": 5
+      },
+      "kind": "def-shell",
+      "name": "f",
+      "params": [
+        {
+          "name": "x",
+          "param_type": {
+            "kind": "primitive",
+            "name": "int"
+          }
+        }
+      ],
+      "post": {
+        "args": [
+          {
+            "kind": "var",
+            "name": "result"
+          },
+          {
+            "kind": "lit-int",
+            "value": 0
+          }
+        ],
+        "kind": "op",
+        "op": "="
+      },
+      "return_type": {
+        "kind": "primitive",
+        "name": "int"
+      }
+    }
+  ]
+}

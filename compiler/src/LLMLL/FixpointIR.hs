@@ -830,6 +830,8 @@ data CtorSymRole
   | CtorSymField Int   -- ^ the selector of field @i@ (@ctor_mu_0@)
   | CtorSymTypeName    -- ^ XMOD-CTOR-POST-1 (D4): the datatype name itself
                        --   (@B-t@ prints @B_t@); its source is (type, type)
+  | CtorSymReserved    -- ^ SORT-NAME-CAPTURE: a sort name the emitter or the
+                       --   solver already owns ('reservedSortImages')
   deriving (Show, Eq, Ord)
 
 -- | One source of a printed datatype symbol: the datatype, the constructor's
@@ -870,6 +872,32 @@ fqCtorSymCollisions ds =
       ++
       [ (sanitizeFQId (ddName d), Set.singleton (CtorSymSource (ddName d) (ddName d) CtorSymTypeName))
       | d <- ds ]
+      ++
+      -- SORT-NAME-CAPTURE (AoC B2b step 9 adversary F1): a user sum whose
+      -- printed name is a sort the emitter or the solver already uses (Lst,
+      -- the list carrier) would redefine that sort, so every list became one
+      -- constructor and a false post verified. The reserved name is a second
+      -- source of the image, so such a sum collides and is dropped (fail closed).
+      [ (r, Set.singleton (CtorSymSource r r CtorSymReserved))
+      | r <- Set.toList reservedSortImages
+      , any (\d -> sanitizeFQId (ddName d) == r && d `notElem` builtinDataDecls) ds ]
+
+-- | SORT-NAME-CAPTURE: the emitter's own datatype declarations, which hold a
+-- reserved name by right (FixpointEmit adds them when a module uses pairs or
+-- builds a Result).
+builtinDataDecls :: [FQDataDecl]
+builtinDataDecls =
+  [ FQDataDecl "Pair2" 2 [("pair2", [FQTyVar 0, FQTyVar 1])]
+  , FQDataDecl "Result" 2 [("ok", [FQTyVar 0]), ("err", [FQTyVar 1])] ]
+
+-- | SORT-NAME-CAPTURE: the sort names a user datatype may not print as. The
+-- emitter's carrier and builtin sorts ('emitSort': Str, Lst, Flt, Jsn, Map_t;
+-- the builtin datatypes Pair2 and Result) and liquid-fixpoint's own sort
+-- names (int, bool, real, Bool, Int, Real, BitVec, Set_Set, Map_t, Str).
+reservedSortImages :: Set.Set Text
+reservedSortImages = Set.fromList
+  [ "Lst", "Str", "Flt", "Jsn", "Map_t", "Pair2", "Result"
+  , "int", "bool", "unit", "real", "Int", "Bool", "Real", "BitVec", "Set_Set", "Map", "Set" ]
 
 -- | FQ-CTOR-SYM-COLLIDE-1: the datatypes to drop and the symbols they declare.
 data DataTouch = DataTouch

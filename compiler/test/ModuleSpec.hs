@@ -1744,12 +1744,19 @@ moduleSpec = describe "Module System" $ do
       -- here without a change there reports the bucket as unknown.
       renderFallbackCause FallbackUnboundSymbols `shouldBe` "constraint-symbols-unbound"
 
-    it "FFG-4: the control falls back for its OWN reason, not this one" $ do
-      -- Same program without the `let`. It already fell back before the guard
-      -- existed, so crediting this guard with it would be a false positive of
-      -- the test rather than of the check.
+    it "FFG-4: the control is never credited to this guard, and leaves no free symbol" $ do
+      -- Same program without the `let`. It fell back on `match` (FallbackBody)
+      -- before the guard existed, so crediting this guard with it would be a
+      -- false positive of the test rather than of the check. Since AoC B2b
+      -- step 7 (SCRUT-CALL-ENUM-1) a match on an application scrutinee is
+      -- lowered, so the control is body-faithful (its post `>= 0` holds on all
+      -- three arms; the `>= 1` twin is refuted). The cell keeps its point: the
+      -- guard never routes this function, and the file names only what it
+      -- declares.
       er <- emitFfg "letproj_ctl"
-      lookup "pick" (erBodyFallbackCauses er) `shouldBe` Just FallbackBody
+      lookup "pick" (erBodyFallbackCauses er) `shouldNotBe` Just FallbackUnboundSymbols
+      erBodyFaithfulFns er `shouldContain` ["pick"]
+      fqFreeSymbols arrayTheorySyms (erFQFile er) `shouldBe` []
 
     it "FFG-5: the call-result witness reaches a verdict and keeps its call-pre (CALL-PRE-ARGCALL-1)" $ do
       -- This cell asserted a route to fallback until PAIR-PROJ-LET-1 shipped.

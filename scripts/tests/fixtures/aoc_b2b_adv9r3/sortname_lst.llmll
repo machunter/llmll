@@ -1,0 +1,8 @@
+;; SORT-NAME-CAPTURE (AoC B2b step 9 adversary run 3, F1). A user sum named Lst
+;; is printed as `data Lst 0 = [ | ctor_only { }]`, the same name as the opaque
+;; list carrier sort Lst. Every list value is then the single constructor, so
+;; any two lists are equal to the solver and f's false post verifies.
+(type Lst (| Only))
+(def-shell f [a: list[int] b: list[int]] -> int (post (= result 0))
+  (- (list-length a) (list-length b)))
+(def-shell g [k: Lst] -> int (post (= result 0)) 0)
