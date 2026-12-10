@@ -1,14 +1,14 @@
 ---
 name: verdict-promise-proposal
 title: "What a verdict promises: no-post body VCs, the strict-verify help, check's fragment warning, same-file def calls"
-status: "Rev 1, DRAFT — professor amendments folded; awaits user settlement. Batch B3 of aoc-batching-proposal.md (Rev 0a, order 4, usability first). SAME-FILE-DEF-1 reopens the STRICT-SIBLING disposition. Review: docs/design/aoc-designs-review.md, folded in the appendix."
+status: "Rev 1, SETTLED 2026-12-09 (user-approved) — professor amendments folded. Batch B3 of aoc-batching-proposal.md (Rev 0a, order 4, usability first). SAME-FILE-DEF-1 reopens the STRICT-SIBLING disposition. Review: docs/design/aoc-designs-review.md, folded in the appendix."
 date: 2026-12-08
 author: language-team
 rows: "NOPOST-BODY-VC-1 (G1, DECIDE), STRICT-VERIFY-GATE-1 (G1, DECIDE), CHECK-FRAGMENT-1 (G3, DECIDE), SAME-FILE-DEF-1 (G6, DECIDE). Narrows SHELL-CALL-PRE-1 (G1, MEASURE). Reopens STRICT-SIBLING (closed-rows.md, resolved cross-cutting items; archive/shipped-design-specs/strict-sibling-disposition.md)."
 consumers: [user, professor, compiler-engineer, documentation-lead]
 ---
 
-> **User decisions 2026-12-08.** Whether `W-DEF-FALLBACK` becomes an error is DEFERRED until B4 and B5 ship and the census shows how many programs it would reject; it ships as a warning. The rest awaits the professor review.
+> **User decisions 2026-12-08.** Whether `W-DEF-FALLBACK` becomes an error is DEFERRED until B4 and B5 ship and the census shows how many programs it would reject; it ships as a warning. The rest awaits the professor review. Settlement 2026-12-09: Rev 1 SETTLED as written.
 
 
 # What a verdict promises

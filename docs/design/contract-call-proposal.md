@@ -1,14 +1,14 @@
 ---
 name: contract-call-proposal
 title: "Contract calls: a pre or post may name a user function (POST-CALL-XMOD-1)"
-status: "Rev 1, DRAFT — professor amendments folded; awaits user settlement. Batch B12 of aoc-batching-proposal.md (Rev 0a, order 3, usability first). Review: docs/design/aoc-designs-review.md, folded in the appendix."
+status: "Rev 1, SETTLED 2026-12-09 (user-approved) — professor amendments folded. Batch B12 of aoc-batching-proposal.md (Rev 0a, order 3, usability first). Review: docs/design/aoc-designs-review.md, folded in the appendix."
 date: 2026-12-08
 author: language-team
 rows: "POST-CALL-XMOD-1 (G1, DECIDE). Touches CLAUSE-WELLDEF-1 (shipped v0.37.0), CALL-CONGRUENCE-1, HASH-PRE-ASYM (EvidenceKey), and B4 (if as a term, separate proposal)."
 consumers: [user, professor, compiler-engineer, documentation-lead]
 ---
 
-> **User decisions 2026-12-08.** A cycle among contracts that name user functions is a `check` ERROR, not a warning (it would also loop at run time). The rest awaits the professor review.
+> **User decisions 2026-12-08.** A cycle among contracts that name user functions is a `check` ERROR, not a warning (it would also loop at run time). The rest awaits the professor review. Settlement 2026-12-09: Rev 1 SETTLED as written.
 
 
 # Contract calls: a `pre` or `post` may name a user function

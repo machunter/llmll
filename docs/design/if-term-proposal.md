@@ -1,14 +1,14 @@
 ---
 name: if-term-proposal
 title: "IF-TERM (batch B4): an `if` is a term in every position where its parts translate"
-status: "Rev 1, DRAFT — professor amendments folded; awaits user settlement. Batch B4 of docs/design/aoc-batching-proposal.md (Rev 0a, order 1, usability first). Review: docs/design/aoc-designs-review.md, folded in the appendix."
+status: "Rev 1, SETTLED 2026-12-09 (user-approved) — professor amendments folded. Batch B4 of docs/design/aoc-batching-proposal.md (Rev 0a, order 1, usability first). Review: docs/design/aoc-designs-review.md, folded in the appendix."
 date: 2026-12-08
 author: language-team
 rows: "IF-ARG-1 (G1, PLAN), PATH-CAP-TERM-1 (G1, DECIDE), CONTRACT-IF-1 (G7, DECIDE), MAP-IF-1 (G3, DECIDE), DECREASES-IF-GUARD-1 (G1, MEASURE; the guard half here, the descent half in docs/design/container-length-proposal.md)."
 consumers: [user, professor, compiler-engineer, documentation-lead]
 ---
 
-> **User decisions 2026-12-08.** No user decision was asked of this proposal; it awaits the professor review.
+> **User decisions 2026-12-08.** No user decision was asked of this proposal; it awaits the professor review. Settlement 2026-12-09: Rev 1 SETTLED as written. The guarded call-arm join (review H5) is deferred to a later revision, after B4 and B5 ship and the census counts the paths that still reach the cap.
 
 
 # IF-TERM (batch B4): an `if` is a term in every position where its parts translate
@@ -189,7 +189,7 @@ None open. Rev 0's question is answered in review H4 (no completeness loss, term
 
 ## Open questions for the user
 
-One optional timing question, from review H5: when to schedule the guarded call-arm join. Recommendation: a later revision, after B4 and B5 ship and the census shows how many paths still reach the cap.
+None open. The timing of the guarded call-arm join (review H5) was decided on 2026-12-09: a later revision, after B4 and B5 ship and the census shows how many paths still reach the cap.
 
 ## Appendix: review fold (Rev 1)
 
