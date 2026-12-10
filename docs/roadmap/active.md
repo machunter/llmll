@@ -98,22 +98,6 @@
 
 **MEASURE:** How many corpus disclosures name an internal binder, and whether a rendering that names the source call (for example `(bytes-set b i 1)`) or a stable placeholder serves the reader.
 
-### XMOD-CTOR-POST-1
-
-**XMOD-CTOR-POST-1** (a contract that compares with an imported sum's constructor crashes liquid-fixpoint) `[CT]`
-
-**Group:** G1 (P1) — The verdict: soundness and disclosure · **Marker:** PLAN · **Filed:** 2026-10-31
-
-#### Status
-
-**OPEN.** Filed 2026-10-31 from the Netpbm codec builds ([`examples/netpbm/FRICTION.md`](../../examples/netpbm/FRICTION.md), [`examples/netpbm-swarm/FRICTION.md`](../../examples/netpbm-swarm/FRICTION.md); swarm F3). It shaped the swarm's module split: each sum had to live in the module whose posts compare with it. Minimal witness on 0.33.2: `sums.llmll` declares `(type Problem (\| NoProblem) (\| BadMagic) (\| BadSample int))` and verifies SAFE; `user.llmll` opens it and `(def classify [x: int] -> Problem (post (= result NoProblem)) NoProblem)` passes `check`, then `verify` exits 1 with `Cannot unify Problem with func(0 , [Str; int]) in expression: VV##0 == ctor_noproblem`; a payload constructor `(= result (BadSample x))` gives `The sort Str is not numeric`. The importer's `.fq` declares the imported constructor with a default `func(0, [Str; int])` sort instead of the datatype's. Matching on and constructing the imported sum both work. Not `CLAUSE-CTOR-PAREN-1` or `FQ-CTOR-COLLIDE-1` (closed, different causes).
-
-**Evidence 2026-12-08** (v0.45.2 soundness-adversary pass; the same on v0.45.1): the `SUM-VALUE-1` arm link names the constructor symbols of an imported sum, which has no `data` line in the importer's `.fq`, so a `match` with payload arms on an imported sum's value stops the solver (fails closed): `(let [[y (lib2.mk n)]] (match y ((Oc) 0) ((Mu a) 1) ((Ap a) 2)))` with `(import lib2)`, the same match on `(mk n)` under `(open lib2)`, and `(match (lib2.mk n) ((Mu a) (if (> a 0) a 0)) (_ 1))`. The same missing declaration is why v0.45.2 gates its `is$` tester facts to local sums (`SCRUT-IMPORTED-TAG-1`).
-
-#### Next action
-
-**PLAN:** Declare imported sums' datatypes and constructor sorts in the importer's `.fq` from the import closure, as for local sums; add cells for a nullary and a payload constructor in a post.
-
 ### LET-PAT-HANG-1
 
 **LET-PAT-HANG-1** (a `let` pair pattern in a contracted function makes `verify` run without end) `[CT]`
@@ -952,34 +936,6 @@
 
 **MEASURE:** Profile the `.fq` of `at-resize` and of `at-crop` with the L9 mutant: which constraints, and which product or division facts, drive the peak, and whether the cost grows with the number of functions in one file. Done when L9 passes at the default limit and `solver-limits.txt` lists no module, or this row records why the cost is inherent.
 
-### CALLEE-POST-CTOR-EQ-1
-
-**CALLEE-POST-CTOR-EQ-1** (a callee post that compares a payload-sum parameter with a nullary constructor is not assumed at the call site) `[CT]`
-
-**Group:** G1 (P1) — The verdict: soundness and disclosure · **Marker:** DECIDE · **Filed:** 2026-12-06
-
-#### Status
-
-**OPEN.** Filed 2026-12-06 from Day 5 I23 of the Advent of Code 2026 report (agent C), through the AoC batch 4 plan; measured on `62cc7400` and reproduced on the batch-4 tip (`51e5bec1`) with liquid-fixpoint 0.9.6.3.7. With `(type Button (\| Append int) (\| Oct))`, `button-arg` carrying `(post (=> (= bt Oct) (= result 0)))` and `user` calling `(button-arg Oct)` under `(post (= result 0))`, `user` falls back `callee-post-unassumed`, `Refused by: post-unassumed:app:button-arg`, exit 0. With an all-nullary `Button` the post is assumed and `user` verifies. Likely cause (read, not measured): `desugarScrutCtor` (`FixpointEmit.hs`) rewrites `(= v Ctor)` to the tag form only for a scrutinee in the body's own tag map; at a call site the instantiated callee post keeps a data term, and the `predHasDataTerm` guard (`CALLEE-DATA-SORT-1`) leaves it unassumed. Fail-safe: `user` is assumed, never `verified`. The agents' workaround: posts on the result's range only.
-
-#### Next action
-
-**DECIDE:** Whether a constructor equality over a payload-sum argument in a callee post is in the fragment at a call site, in the tag form; if it is, which tag facts the caller needs for the argument.
-
-### SCRUT-IMPORTED-TAG-1
-
-**SCRUT-IMPORTED-TAG-1** (a `match` on a `let`-bound value of an imported sum is refuted on an arm that no run reaches: a false refutation) `[CT]`
-
-**Group:** G1 (P1) — The verdict: soundness and disclosure · **Marker:** PLAN · **Filed:** 2026-12-08
-
-#### Status
-
-**OPEN.** Filed 2026-12-08 from the v0.45.2 plan (Amendment 3); pre-existing on v0.45.1. `SCRUT-UNLINKED-REFUTE-1` emits its `is$` tester facts only for sums with a `data` declaration in the file being verified, because the importer's `.fq` declares none for an imported sum (`XMOD-CTOR-POST-1`). So with `(open lib2)` and `Bt` declared in `lib2`, `(def-shell f [n: int] -> int (post (>= result 0)) (let [[y (Mu 2)]] (match y ((Oc) (- 0 1)) (_ 0))))` keeps a tag linked to nothing and is REFUTED; every run returns 0 and `llmll test` passes it.
-
-#### Next action
-
-**PLAN:** After `XMOD-CTOR-POST-1` declares imported sums' datatypes in the importer's `.fq`, lift the declared-here gate on the tester facts for those sums; add the witness as a SAFE cell and its twin `(match y ((Mu a) (- 0 1)) (_ 0))` as a REFUTED one.
-
 ### B1-PIN-GAPS-1
 
 **B1-PIN-GAPS-1** (two behaviours the AoC batch B1 changed have no test: `patch --require-proof` refusing a false `letrec`, and three masked mutants of `importBodyVCFns`) `[CT]`
@@ -1050,48 +1006,6 @@
 
 **PLAN:** Pin the three files in a CI step, add an hspec unit cell that calls `fqDropData` on a hand-built `FQFile`, and remove the unreachable edit or say in its comment that it cannot be reached.
 
-### UPPER-BINDER-VERIFY-1
-
-**UPPER-BINDER-VERIFY-1** (a parameter or other binder whose name starts with an uppercase letter is printed as a constructor in the solver file: a call that breaks the callee's `pre` verifies (a false `verified`), and an uppercase name in a `pre`, `post` or `decreases` stops the solver) `[CT]`
-
-**Group:** G1 (P1) — The verdict: soundness and disclosure · **Marker:** PLAN · **Filed:** 2026-12-09
-
-#### Status
-
-**OPEN.** Filed 2026-12-09 from the Advent of Code 2026 report (Days 6-9, `LLMLL-FEEDBACK.md` section L), reproduced on v0.46.1 (`b5747717`) on 2026-12-09; item I35 reported the solver crash, and the triage found the false `verified`. `(def-shell need [L: int] -> int (pre (> L 10)) (post (> result 10)) 11)` with `(def-shell caller [L: int] -> int (pre (> L 10)) (post (> result 10)) (need 0))` is `✅ SAFE` under `--strict-verified-core`, exit 0, on v0.45.1, v0.46.0 and v0.46.1; with `n` for `L` it is REFUTED on the call-site pre; `llmll test` reports `precondition of need violated in caller: L = 0`. The call-pre constraint is `(ctor_l) > 10` on both sides: the argument is never substituted. `exprToPredWD (EVar v)` and `bodyToPredM (EVar v)` print every uppercase-initial name with `fqCtorSym`; `UPPER-BINDER-1` (closed, v0.44.2) fixed codegen only. `(decreases (- L k))` gives `ctor_l - k >= 0 … Operands have different types`, SOLVER ERROR. A `let` binder spelled like a declared constructor also verifies falsely (`(let [[Oct (Ap n)]] Oct)` against `(post (= result Oct))`).
-
-#### Next action
-
-**PLAN:** In progress in AoC batch B2b (loop run `aoc-b2b`, steps 1-2): the verifier reads a name as a constructor only when it is one and no binder shadows it; `check` refuses a value binder named like a constructor in scope (`binder-names-constructor`, user decision 2026-12-09).
-
-### SCRUT-CALL-ENUM-1
-
-**SCRUT-CALL-ENUM-1** (a `match` written directly on an enum call result is refuted, or fails its descent check, even when the callee's post pins the constructor: a false refutation) `[CT]`
-
-**Group:** G1 (P1) — The verdict: soundness and disclosure · **Marker:** PLAN · **Filed:** 2026-12-09
-
-#### Status
-
-**OPEN.** Filed 2026-12-09 from the Advent of Code 2026 report (Days 6-9, `LLMLL-FEEDBACK.md` section L), reproduced on v0.46.1 (`b5747717`) on 2026-12-09; items I36 and I42, the same on v0.45.1 and v0.46.0. I36: `(match (classify b) …)` written on the call is REFUTED with a two-way callee post; the `let`-bound and `=` forms verify. In the `.fq` the arm guards test `_bv_call_classify_1_tag` and the callee post constrains `_bv_call_classify_1`, and nothing links the two. I42: in a recursive machine, `(match (mode-of mc) ((Sub) …) ((Scan) …) ((Inst) …))` fails `descent-condition`; the int dispatch verifies. A second cause: a `let`-bound enum held as an int has no range fact `0 <= m <= 2`, so the last arm (`not the other tags`) admits `m = 3`.
-
-#### Next action
-
-**PLAN:** In progress in AoC batch B2b (step 7): test the call value in the arm guards and give enum call results their tag domain.
-
-### DECREASES-LIT-COMPONENT-1
-
-**DECREASES-LIT-COMPONENT-1** (a literal component in a `decreases` measure stops the solver) `[CT]`
-
-**Group:** G1 (P1) — The verdict: soundness and disclosure · **Marker:** PLAN · **Filed:** 2026-12-09
-
-#### Status
-
-**OPEN.** Filed 2026-12-09 from the Advent of Code 2026 report (Days 6-9, `LLMLL-FEEDBACK.md` section L), reproduced on v0.46.1 (`b5747717`) on 2026-12-09; item I47. `(def-shell f [x: int] -> int (pre (>= x 0)) (post (>= result 0)) (decreases x 0) (if (< x 1) 0 (f (- x 1))))` gives `RHS without single conjunct`, SOLVER ERROR (fails closed); the constraint is `lhs x >= 0 / rhs 0 >= 0`, the component's lower bound. The I24 folding of constant comparisons (`evalClosedFQ`) does not reach the measure emitter. A single function is enough; the report's mutual pair is not needed.
-
-#### Next action
-
-**PLAN:** In progress in AoC batch B2b (step 8): decide constant comparisons in measures, keeping a literal component that does not decrease a descent failure.
-
 ### ADT-CARRIER-SORT-1
 
 **ADT-CARRIER-SORT-1** (a sum recursive through a pair or `Result` carrier gets a collapsed field sort, so a function that builds its recursive arm cannot verify) `[CT]`
@@ -1119,6 +1033,132 @@
 #### Next action
 
 **DECIDE:** Decide between a fixed-case `check` form that runs once and a sampler that always draws boundary values (0, 1, -1) first; in both, report how many samples a guarded property exercised.
+
+### REFINED-PARAM-UNCHECKED-1
+
+**REFINED-PARAM-UNCHECKED-1** (a refinement-typed parameter is an implicit precondition that is not checked or reported when the function is called through a function value, a lambda, or an uncontracted or fallback caller: a false all-proved headline) `[CT]`
+
+**Group:** G1 (P1) — The verdict: soundness and disclosure · **Marker:** PLAN · **Filed:** 2026-12-10
+
+#### Status
+
+**OPEN.** Filed 2026-12-10 from the soundness-adversary pass on AoC batch B2b (step 9, run 7, F1 CRITICAL), pre-existing: v0.46.1 gives the same output on every case. With `(type Pos (where [n: int] (> n 0)))` and `(def-shell h [n: Pos] -> int (post (> result 0)) n)`, the callee's body VC assumes `n > 0`, but `(apph h)` (a function value whose callee calls it with `0`) gives `✅ … SAFE`, `all_proved: true`, `call_pre_unchecked []`, and `llmll run` stops with `Postcondition violated in h`. The same holds for a call inside a lambda, a refined payload `[p: Result[Pos, int]]` passed as a value, an uncontracted caller `(def-shell c [x: int] -> int (h 0))` and a fallback caller. The explicit form `(pre (> n 0))` is reported as `call-pre unchecked` with a ⚠️ partial headline. Report: `loop-runs/aoc-b2b/step-9/attempt-1/adversary/report.md`; proposed test `test_aoc_b2b_adv_s9r7_refined_param_fnvalue.py` in its `tests/` (5 failing cases, 1 control).
+
+#### Next action
+
+**PLAN:** Feed a callee's refined parameter types and refined payloads into the `call-pre unchecked` collection as its explicit `pre` is, at every site that collects it: function value, lambda, no-body-VC caller and `def-main` slots. Adopt the adversary's test.
+
+### PAYLOAD-INTRO-PATH-1
+
+**PAYLOAD-INTRO-PATH-1** (a refined-payload obligation where a sum is built is emitted outside the body VC, so it cannot use the path or the pre, and every non-reflexive case falls back) `[CT]`
+
+**Group:** G1 (P1) — The verdict: soundness and disclosure · **Marker:** PLAN · **Filed:** 2026-12-10
+
+#### Status
+
+**OPEN.** Filed 2026-12-10 from AoC batch B2b (step 9, adversary runs 5 and 6). The construction-side obligation of a refined payload (`payload-sub:<callee>`) is emitted with the environment identifiers only, so it is path-blind: v0.46.1 refuted correct calls such as `(g (B 5))` and a forwarded `Result` parameter used only under a guard. v0.47.0 routes every obligation that is not a forwarded parameter with the same declared refinement to fallback (`payload-sub-blind:<callee>`, `Refused by: payload-sub`), so no correct call is refuted, and correct constructions are assumed rather than proved. Cost: `examples/refined-payload/refined-payload-bad-forward.llmll` `forward-bad` went from a true REFUTED to a fallback.
+
+#### Next action
+
+**PLAN:** Emit the payload obligation inside the caller's body VC, under the call's path condition and pre, so a correct construction verifies and a wrong one is refuted; then drop the `payload-sub-blind` routing and restore `forward-bad` to REFUTED.
+
+### PAYLOAD-RETURN-CHECK-1
+
+**PAYLOAD-RETURN-CHECK-1** (a sum or `Result` return value is not checked against its declared payload refinement) `[CT]`
+
+**Group:** G1 (P1) — The verdict: soundness and disclosure · **Marker:** PLAN · **Filed:** 2026-12-10
+
+#### Status
+
+**OPEN, low.** Filed 2026-12-10 from the soundness-adversary pass on AoC batch B2b (step 9, run 6, L1), pre-existing. `(def-shell mk [n: int] -> Box (post true) (B n))` with `Box = (| B Pos) (| E)`, and `(def-shell mk3 [n: int] -> Result[Pos, int] (post true) (ok n))`, are SAFE on v0.46.1 and v0.47.0; the scalar twin `-> Pos` returning `n` is REFUTED. No consumer assumes a call result's payload refinement (a match on `(mk n)` is REFUTED for `(> result 0)`), so no verdict depends on it today.
+
+#### Next action
+
+**PLAN:** Oblige the declared payload refinement at a sum or `Result` return site, beside `PAYLOAD-INTRO-PATH-1`, before any consumer starts to assume it.
+
+### NULLARY-UPPER-CALL-1
+
+**NULLARY-UPPER-CALL-1** (a zero-argument call `(K)` to an uppercase function in a contract prints as a constructor symbol and stops the solver) `[CT]`
+
+**Group:** G1 (P1) — The verdict: soundness and disclosure · **Marker:** PLAN · **Filed:** 2026-12-10
+
+#### Status
+
+**OPEN, low.** Filed 2026-12-10 from the soundness-adversary pass on AoC batch B2b (step 9, run 2, L4), pre-existing; fails closed. `(def-shell K [] -> int (post (= result 5)) 5)` with `(def-shell g [n: int] -> int (post (= result (K))) (K))`: liquid-fixpoint stops ("The sort func(0 ...) is not numeric"). `markCtorRefs` encodes a constructor reference as `EApp c []`, the same term as a zero-argument call. Pinned as a strict `xfail` in `scripts/tests/test_aoc_b2b_adv_s9_nullary_call.py`.
+
+#### Next action
+
+**PLAN:** Give a constructor reference its own marker term, so an uppercase zero-argument head that is not a constructor takes the ordinary call path; the strict `xfail` then passes.
+
+### CALLEE-PRE-CTOR-EQ-1
+
+**CALLEE-PRE-CTOR-EQ-1** (a callee `pre` that compares a payload-sum parameter with a nullary constructor is not rewritten at the call as the post now is) `[CT]`
+
+**Group:** G1 (P1) — The verdict: soundness and disclosure · **Marker:** MEASURE · **Filed:** 2026-12-10
+
+#### Status
+
+**OPEN.** Filed 2026-12-10 from the AoC batch B2b plan (D1, review B3). `CALLEE-POST-CTOR-EQ-1` rewrites a callee post `(= p C)` at a call with a constructor literal or a matched parameter; the pre form `(pre (= p C))` is not rewritten. The planning measurement (M10) showed v0.46.1 refutes the wrong calls; correct calls were not measured.
+
+#### Next action
+
+**MEASURE:** Run correct and wrong calls against a callee `(pre (= p C))` over a payload sum; if correct calls are refuted or fall back, apply the step-6 rewrite to the pre.
+
+### CALLEE-POST-CTOR-TERM-1
+
+**CALLEE-POST-CTOR-TERM-1** (a callee post that compares a payload-sum parameter with a payload constructor term `(= p (C e…))` is not assumed at the call) `[CT]`
+
+**Group:** G1 (P1) — The verdict: soundness and disclosure · **Marker:** DECIDE · **Filed:** 2026-12-10
+
+#### Status
+
+**OPEN, low.** Filed 2026-12-10 from the AoC batch B2b plan (D1, review B1). Step 6 assumes `(= p C)` for a nullary `C` only; `(= bt (Append 3))` stays `callee-post-unassumed` (fails safe).
+
+#### Next action
+
+**DECIDE:** Whether to reflect payload constructor terms in an assumed callee post (needs the argument's payload link), or keep it unassumed.
+
+### FQ-TYPE-DASH-SORT-1
+
+**FQ-TYPE-DASH-SORT-1** (a local type whose name holds `-` stops the solver) `[CT]`
+
+**Group:** G1 (P1) — The verdict: soundness and disclosure · **Marker:** PLAN · **Filed:** 2026-12-10
+
+#### Status
+
+**OPEN, low.** Filed 2026-12-10 from the AoC batch B2b plan (M8); fails closed. `(type B-t (| Ga int) (| Gb))` with `(def-shell g [a: B-t] -> B-t (post (= result Gb)) Gb)` gives `❌ SOLVER ERROR` on v0.47.0 (re-measured 2026-12-10): the sort name is printed with the `-`, which the `.fq` parser refuses. Two imported types `B-t` and `B_t` collide and fall back (`cx_type_dash`).
+
+#### Next action
+
+**PLAN:** Print a type name through the same mangling as other names, so a dashed local type sorts; keep the collision check for `B-t` beside `B_t`.
+
+### VERIFY-DESTR-LET-HANG-1
+
+**VERIFY-DESTR-LET-HANG-1** (a pair-destructuring `let` can hang `verify` with no solver process) `[CT]`
+
+**Group:** G1 (P1) — The verdict: soundness and disclosure · **Marker:** MEASURE · **Filed:** 2026-12-10
+
+#### Status
+
+**OPEN.** Filed 2026-12-10 from the AoC batch B2b plan (M13). `(def-shell f [n: int] -> int (post (>= result 0)) (let [((pair oct b) (pair n n))] (if (>= oct 0) oct 0)))` does not finish `verify`: killed after more than 6 minutes on v0.46.1 with no solver process, and stopped by a 60 s timeout on v0.47.0 (2026-12-10). The uppercase twin hung the same way, so the name is not the cause.
+
+#### Next action
+
+**MEASURE:** Find the loop (emitter or checker) with a profile or a stack sample, then fix it or refuse the shape at check.
+
+### B2B-ADV-RESIDUE-1
+
+**B2B-ADV-RESIDUE-1** (adversary cells of AoC batch B2b run in no CI step, two backup guards cannot be reached, and a match on a call in an operator argument falls back) `[CT]`
+
+**Group:** G1 (P1) — The verdict: soundness and disclosure · **Marker:** PLAN · **Filed:** 2026-12-10
+
+#### Status
+
+**OPEN, low.** Filed 2026-12-10 from the soundness-adversary passes on AoC batch B2b; behaviour correct or fails safe. (1) The adopted files `test_aoc_b2b_adv_s2.py`, `test_aoc_b2b_adv_s7.py`, `test_aoc_b2b_s3_extra.py`, `test_aoc_b2b_adv9_bound_head.py` and the `test_aoc_b2b_adv_s9*.py` files are in no `version-gate.yml` step. (2) The step-6 guard `not (callerBound c')` in `desugarCallCtorEq` and the `bodyToPredM` bound-head guard survive deletion end to end, because `checkBinderNames` and the `%` refusal stop every program first (the second is killed by hspec B2B-ADV-S9-BH-1 only); the proposed unit cell for the first needs `desugarCallCtorEq` and `CallCtorEqCtx(..)` exported. (3) The `CALLEE-POST-CTOR-EQ-1` (b) rewrite keys on the syntactic scrutinee name, so a parameter matched only after a `let` shadows it gives `q$tag` and falls back with `W-FQ-FREEVAR` (fails safe). (4) A `match` on an enum call inside an operator argument, `(+ (match (mode-free x) …) …)`, falls back (`Refused by: match`); the `let`-bound form verifies.
+
+#### Next action
+
+**PLAN:** Pin the adopted files in a CI step, export the step-6 helper and add its unit cell, key the (b) rewrite on the binder, and lower a call match in an operator argument.
 
 ## G2 (P1) — Crash-freedom of built programs
 
@@ -1807,6 +1847,48 @@
 #### Next action
 
 **PLAN:** Prefix generated property names with the module and de-duplicate within a module, or refuse a duplicate sanitised name at `check`; add a two-module and a one-module cell.
+
+### QUAL-CTOR-DEF-1
+
+**QUAL-CTOR-DEF-1** (a plain `def` whose body is a qualified payload constructor `(m.C e)` is refused at check) `[CT]`
+
+**Group:** G3 (P2) — One verdict across `check`, `build` and diagnostics · **Marker:** PLAN · **Filed:** 2026-12-10
+
+#### Status
+
+**OPEN, low.** Filed 2026-12-10 from the AoC batch B2b plan (M2). `XMOD-CTOR-POST-1` makes `(lib2.Mu n)` the constructor in contracts and `def-shell` bodies; a plain `def` with that body is still refused by the checker's callee-admissibility rule, which reads the qualified head as a call.
+
+#### Next action
+
+**PLAN:** Let the `def` admissibility check treat a qualified constructor of an imported sum as a constructor, as the verifier now does.
+
+### CTOR-NAME-CASE-1
+
+**CTOR-NAME-CASE-1** (both front ends accept a lowercase constructor name that the JSON-AST schema refuses) `[CT]`
+
+**Group:** G3 (P2) — One verdict across `check`, `build` and diagnostics · **Marker:** DECIDE · **Filed:** 2026-12-10
+
+#### Status
+
+**OPEN, low.** Filed 2026-12-10 from AoC batch B2b (step 9 gate). The schema's constructor pattern is `^[A-Z][a-zA-Z0-9_]*$`, but `check` accepts `(| v int)` and `(| result)` in either front end. Two adopted adversary fixtures (`aoc_b2b_adv9/respfact_ctor_v.llmll`, `result_ctor.src.llmll`) use such names and are listed in `KNOWN_INVALID` of `scripts/tests/test_schema_valid_1.py` under this row.
+
+#### Next action
+
+**DECIDE:** Refuse a lowercase constructor in both front ends (the schema's rule), or widen the schema pattern.
+
+### TEST-TYPECHECK-1
+
+**TEST-TYPECHECK-1** (`llmll test` does not type-check, so a program that `check` refuses still runs and records a PBT witness) `[CT]`
+
+**Group:** G3 (P2) — One verdict across `check`, `build` and diagnostics · **Marker:** PLAN · **Filed:** 2026-12-10
+
+#### Status
+
+**OPEN, low.** Filed 2026-12-10 from the soundness-adversary pass on AoC batch B2b (step 2, LOW-1), pre-existing. `(check "c" (for-all [Oct: int] …))` beside a constructor `Oct`, and a plainly ill-typed body, both pass `llmll test` (exit 0, a PBT witness recorded) while `check`, `verify` and `build` refuse them. No wrong `verified` was found: `verify` refuses at check before it reads the sidecar. Related: `TEST-BUILD-SCOPE-1`.
+
+#### Next action
+
+**PLAN:** Run `checkStatements` on the `test` path before properties run, as `TEST-BUILD-SCOPE-1` plans for the build-scope check.
 
 ## G4 (P2) — Command, Response and replay
 
