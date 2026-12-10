@@ -13405,6 +13405,45 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
         erBodyFaithfulFns er `shouldSatisfy` elem "nextlight"
         erBodyFallback er    `shouldSatisfy` not . elem "nextlight"
 
+      -- SCRUT-CALL-ENUM-1 (AoC B2b step 7, D9): a match written on an
+      -- enum-returning call is lowered to the let-bound form, so the arm
+      -- guards test the call value; an enum call result carries its tag range.
+      it "B2B-SE-1: an enum match on a call lowers to (let [[_bv_… call]] <EIf chain on it>)" $
+        case desugarCtorValues colorTags Set.empty
+               (EMatch (EApp "pick" [EVar "n"])
+                 [ (PConstructor "Red" [],   ELit (LitInt 100))
+                 , (PConstructor "Green" [], ELit (LitInt 200))
+                 , (PConstructor "Blue" [],  ELit (LitInt 300)) ]) of
+          ELet [(PVar s, Nothing, rhs)] body -> do
+            s `shouldSatisfy` T.isPrefixOf "_bv_"
+            rhs `shouldBe` EApp "pick" [EVar "n"]
+            body `shouldBe`
+              EIf (EOp "=" [EVar s, ELit (LitInt 0)]) (ELit (LitInt 100))
+                (EIf (EOp "=" [EVar s, ELit (LitInt 1)]) (ELit (LitInt 200))
+                  (ELit (LitInt 300)))
+          other -> expectationFailure ("not lowered to a let: " <> show other)
+
+      it "B2B-SE-2: a payload-sum match on a call is left untouched (as CG-9)" $ do
+        let am = Map.fromList [ ("Box", TSumType [("Full", Just (TCustom "int")), ("Empty", Nothing)]) ]
+            m  = EMatch (EApp "mk" [EVar "n"])
+                   [ (PConstructor "Full" [PVar "k"], EVar "k")
+                   , (PConstructor "Empty" [], ELit (LitInt 0)) ]
+        desugarCtorValues (buildCtorTagMap am) Set.empty m `shouldBe` m
+
+      it "B2B-SE-3: an enum call result carries 0 <= v <= n-1 although the callee has no post" $ do
+        er <- emitSrc
+          ( "(type Mode (| Sub) (| Scan) (| Inst))\n"
+          <> "(def mode-free [x: int] -> Mode (if (= x 0) Sub (if (= x 1) Scan Inst)))\n"
+          <> "(def-shell t [x: int] -> int (post (<= result 2)) "
+          <> "(match (mode-free x) ((Sub) 0) ((Scan) 1) ((Inst) 2)))" )
+        let ls = T.lines (erFQText er)
+            binders = nub [ w | l <- ls, ("bind" : _ : w : _) <- [T.words l]
+                              , "_bv_call_mode_free_" `T.isPrefixOf` w ]
+        binders `shouldSatisfy` (not . null)
+        forM_ binders $ \b ->
+          any (\l -> (b <> " >= 0") `T.isInfixOf` l && (b <> " <= 2") `T.isInfixOf` l) ls
+            `shouldBe` True
+
     -- UPPER-BINDER-VERIFY-1 (AoC B2b step 1, plan D8): the verifier reads a
     -- name as a constructor only when it is a declared constructor that no
     -- binder in scope shadows. Before, every uppercase name printed as the
@@ -13533,6 +13572,28 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
         advKinds otherSum `shouldBe` ["binder-names-constructor"]
         -- a lowercase catch-all stays legal
         advMsgs lowercase `shouldBe` []
+
+      -- Adopted from the step-7 quick adversary (F1, ARM-BINDER-SHADOW): a
+      -- catch-all arm binder denotes the scrutinee value inside its arm.
+      let s7Tags = buildCtorTagMap (Map.fromList
+                     [ ("Color", TSumType [("Red", Nothing), ("Green", Nothing), ("Blue", Nothing)]) ])
+      it "B2B-ADV-S7-1: an enum match's catch-all binder that shadows a parameter is bound to the scrutinee" $
+        desugarCtorValues s7Tags (Set.fromList ["x", "m"])
+          (EMatch (EVar "m") [ (PConstructor "Red" [], ELit (LitInt 0))
+                             , (PVar "x", EOp "=" [EVar "x", EVar "Blue"]) ])
+          `shouldBe`
+          EIf (EOp "=" [EVar "m", ELit (LitInt 0)]) (ELit (LitInt 0))
+            (ELet [(PVar "x", Nothing, EVar "m")] (EOp "=" [EVar "x", ELit (LitInt 2)]))
+
+      it "B2B-ADV-S7-2: an unused catch-all binder adds no let (output unchanged)" $
+        desugarCtorValues s7Tags (Set.fromList ["x", "m"])
+          (EMatch (EVar "m") [ (PConstructor "Red" [], ELit (LitInt 0)), (PVar "x", ELit (LitInt 1)) ])
+          `shouldBe` EIf (EOp "=" [EVar "m", ELit (LitInt 0)]) (ELit (LitInt 0)) (ELit (LitInt 1))
+
+      it "B2B-ADV-S7-3: an enum match on a call with a catch-all binder arm is not lowered by path (c)" $ do
+        let m = EMatch (EApp "pick" [EVar "n"])
+                  [ (PConstructor "Red" [], ELit (LitInt 0)), (PVar "x", EVar "x") ]
+        desugarCtorValues s7Tags (Set.fromList ["n"]) m `shouldBe` m
 
   -- -----------------------------------------------------------------------
   -- v0.10 Phase 2: GuardClassifier (Sub-task A)

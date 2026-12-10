@@ -45,6 +45,13 @@ literal, `(= b$tag k)` when it is a caller parameter the body matches. Any
 other argument, and every equality with a payload constructor term
 `(= bt (Append 3))`, stays unassumed. The callee pre is not rewritten.
 
+Step 7, SCRUT-CALL-ENUM-1 (D9): a match written on an enum-returning call,
+`(match (classify b) ...)`, tested a tag variable that nothing linked to the
+call value, so the callee post never reached the arms (`digit?` REFUTED), and
+a call result of an enum had no upper bound (the descent of `run1`/`run3`
+failed). Such a match is now lowered to the let-bound form, and an enum call
+result carries its tag range 0..n-1 whether or not the callee post is assumed.
+
 Expectation kinds (plan "Test harness"):
 - SAFE: exit 0, "— SAFE", none of NOT_IN_SAFE.
 - REFUTED: exit 1, "— REFUTED", no SOLVER ERROR.
@@ -364,6 +371,36 @@ CELLS.update({
     "ce_payload_eq_seeded": (BTQ + UBT + "(match b ((Append k) (button-arg b)) (_ 0)))", UNASSUMED),
 })
 
+# Step 7, SCRUT-CALL-ENUM-1 (D9): 11 cells.
+I36 = _fixture("i36.llmll")
+I42 = _fixture("i42.llmll")
+CLS = "(type Cls (| DigitByte) (| Other))\n"
+CLASSIFY = I36[I36.index("(def classify "):I36.index("(def classify2 ")]
+DIGIT = I36[I36.index("(def-shell digit? "):I36.index("(def-shell digit2? ")]
+MF = ("(type Mode (| Sub) (| Scan) (| Inst))\n"
+      "(def mode-free [x: int] -> Mode (post true) (if (= x 0) Sub (if (= x 1) Scan Inst)))\n")
+COL2 = ("(type Color (| Red) (| Green))\n"
+        "(def pick [n: int] -> Color (post (=> (> n 0) (= result Red))) (if (> n 0) Red Green))")
+SE_XMOD = ("(import col2)\n(def-shell f [n: int] -> int (post (=> (> n 0) (= result 1))) "
+           "(match (col2.pick n) ((Red) 1) ((Green) 0)))")
+CELLS.update({
+    "se_i36": ("@fixture:i36.llmll", SAFE),                                   # [REFUTED digit?, digit2?]
+    "se_i36_swap_bad": (CLS + CLASSIFY + "(def-shell d [b: int] -> bool (post (=> (and (>= b 48) (<= b 57)) result)) "
+                        "(match (classify b) ((DigitByte) false) ((Other) true)))", REFUTED),
+    "se_i36_weak_bad": (CLS + "(def classify [b: int] -> Cls (post (=> (and (>= b 48) (<= b 56)) (= result DigitByte))) "
+                        "(if (and (>= b 48) (<= b 57)) DigitByte Other))\n" + DIGIT, REFUTED),
+    "se_i42": ("@fixture:i42.llmll", SAFE),                                   # [REFUTED: descent run1, run3]
+    "se_i42_inst_bad": (_edit(I42, "((Inst) (run1 1 n))", "((Inst) (run1 2 n))"), NOTVER),
+    "se_i42_let_inst_bad": (_edit(I42, "((Inst) (run3 1 n))", "((Inst) (run3 2 n))"), NOTVER),
+    "se_dom_bad": (MF + "(def-shell t [x: int] -> int (post (< result 2)) "
+                   "(match (mode-free x) ((Sub) 0) ((Scan) 1) ((Inst) 2)))", REFUTED),
+    "se_xmod_enum": (SE_XMOD, SAFE, {"col2.llmll": COL2}),                   # [REFUTED]
+    "se_xmod_enum_bad": (_edit(SE_XMOD, "((Red) 1) ((Green) 0)", "((Red) 0) ((Green) 1)"), REFUTED,
+                         {"col2.llmll": COL2}),
+    "se_rep_d6": ("@fixture:day06_solution_b_core.llmll", SAFE),
+    "se_rep_d7": ("@fixture:day07_solution_b_core.llmll", SAFE),
+})
+
 # Cells run with --strict-verified-core besides the STRICT and NOTVER kinds
 # (review S4). The kind's assertions do not change under the flag.
 STRICT_CELLS = {"ub_up", "se_i36", "se_i42", "se_rep_d6", "se_rep_d7"}
@@ -374,10 +411,11 @@ OUT_TEXT = {
 }
 
 # TERM: functions whose sidecar entry must have termination_verified.
-TERM_FNS = {"ub_p5": ["cnt"]}
+TERM_FNS = {"ub_p5": ["cnt"], "se_i42": ["run1", "run2", "run3"]}
 
 # FAITHFUL: functions that must be body-faithful (filled by later steps).
-FAITHFUL = {"ce_lit": ["user"]}
+FAITHFUL = {"ce_lit": ["user"],
+            "se_i36": ["classify", "classify2", "digit?", "digit2?", "digit3?", "digit4?"]}
 
 # FALLBACK kinds: (fallback_fns, faithful_fns, collide_names).
 CX_EXPECT = {
@@ -430,6 +468,13 @@ PBT.update({n: '(check "u" (for-all [b: Button] (= (user b) 0)))\n'
             for n in ("ce_seeded", "ce_seeded_bad")})
 PBT.update({n: '(check "u" (for-all [t: Tri] (= (user t) 0)))\n'
             for n in ("ce_three", "ce_three_bad")})
+# Step 7: 4 PBT cells. The digit checks draw b in 48..57 directly: the plan's
+# `(=> (and (>= b 48) (<= b 57)) ...)` form is vacuous for the generator, whose
+# ints almost never land in that range (the swap twin passed it, measured).
+PBT["se_i36"] = '(check "d" (for-all [k: int] (digit? (+ 48 (mod k 10)))))\n'
+PBT["se_i36_swap_bad"] = '(check "d" (for-all [k: int] (d (+ 48 (mod k 10)))))\n'
+PBT.update({n: '(check "f" (for-all [n: int] (=> (> n 0) (= (f n) 1))))\n'
+            for n in ("se_xmod_enum", "se_xmod_enum_bad")})
 
 NOT_IN_SAFE = ("REFUTED", "W-BODY-FALLBACK", "W-FQ-FREEVAR", "W-FQ-NAME-COLLIDE",
                "assumed, not proved", "call-pre unchecked", "SOLVER ERROR",

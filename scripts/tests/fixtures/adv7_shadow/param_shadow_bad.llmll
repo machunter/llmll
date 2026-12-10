@@ -1,0 +1,2 @@
+(type Mode (| Sub) (| Scan) (| Inst))
+(def-shell t [x: int m: Mode] -> int (post (=> (= x 3) (=> (= m Inst) (= result 1)))) (match m ((Sub) 0) (x (if (= x Inst) 2 1))))

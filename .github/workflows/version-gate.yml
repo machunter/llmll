@@ -784,7 +784,9 @@ jobs:
       # gets its is$ tester facts and path-local links. Step 6,
       # CALLEE-POST-CTOR-EQ-1: a callee post's equality with a nullary
       # constructor over a literal or matched parameter is assumed in tag
-      # form. Same skip and count guards as B2a.
+      # form. Step 7, SCRUT-CALL-ENUM-1: a match on an enum-returning call
+      # tests the call value, and an enum call result carries its tag range.
+      # Same skip and count guards as B2a.
       - name: Run AoC B2b cells (pytest, needs the solver)
         run: |
           set -euo pipefail
@@ -794,8 +796,8 @@ jobs:
           if grep -q SKIPPED "$RUNNER_TEMP/aoc-b2b.log"; then
             echo "an AoC B2b cell skipped; LLMLL_BIN must be set here"; exit 1
           fi
-          grep -q ' 163 passed' "$RUNNER_TEMP/aoc-b2b.log" \
-            || { echo "AoC B2b: expected 163 passed cells"; exit 1; }
+          grep -q ' 178 passed' "$RUNNER_TEMP/aoc-b2b.log" \
+            || { echo "AoC B2b: expected 178 passed cells"; exit 1; }
 
       # AoC 2026 batch 4: POST-SELF-EQ-1 (PS), PBT-XMOD-CTOR-1 (PX),
       # ARM-CALL-FREEVAR-1 (AC). Needs fixpoint and stack on PATH. Same skip
