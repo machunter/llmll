@@ -10334,6 +10334,42 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
         erBodyFaithfulFns er `shouldSatisfy` elem "settle"
         erFQText er `shouldNotSatisfy` T.isInfixOf "data Result"
 
+      -- CALLEE-POST-CTOR-EQ-1 (AoC B2b step 6, D1): a callee post's equality
+      -- between a payload-sum parameter and a bare nullary constructor is
+      -- assumed in tag form at a call whose argument is a constructor literal
+      -- or a matched caller parameter; a matched let binder, and an equality
+      -- with a payload constructor term, stay unassumed.
+      let ceBtn = "(type Button (| Append int) (| Oct))\n(def-shell button-arg [bt: Button] -> int (post (=> (= bt Oct) (= result 0))) (match bt ((Append n) n) ((Oct) 0)))\n"
+          ceBtq = "(type Button (| Append int) (| Oct))\n(def-shell button-arg [bt: Button] -> int (post (=> (= bt (Append 3)) (= result 0))) (match bt ((Append n) (if (= n 3) 0 n)) ((Oct) 0)))\n"
+          ceUn  = "(def-shell user [n: int] -> int (post (= result 0)) "
+          ceUbt = "(def-shell user [b: Button] -> int (post (= result 0)) "
+          -- the emitter's mark that becomes post-unassumed:app:button-arg
+          unassumedAt er = Map.elems (erPostUnassumed er)
+      it "B2B-CE-1 a constructor-literal argument: the callee post is assumed, decided, with no ctor_ term" $ do
+        er <- emitA2 (ceBtn ++ ceUn ++ "(button-arg Oct))")
+        erBodyFaithfulFns er `shouldSatisfy` elem "user"
+        unassumedAt er `shouldNotSatisfy` elem "button-arg"
+        -- the post is assumed at the call binder, its antecedent decided
+        let assumed = filter (T.isInfixOf "_bv_call_button_arg_1 = 0") (T.lines (erFQText er))
+        assumed `shouldSatisfy` (not . null)
+        assumed `shouldSatisfy` all (not . T.isInfixOf "ctor_")
+
+      it "B2B-CE-2 a matched caller parameter: the callee post is assumed as (b$tag = 1) => ..." $ do
+        er <- emitA2 (ceBtn ++ ceUbt ++ "(match b ((Oct) (button-arg b)) (_ 0)))")
+        erBodyFaithfulFns er `shouldSatisfy` elem "user"
+        unassumedAt er `shouldNotSatisfy` elem "button-arg"
+        let assumed = filter (T.isInfixOf "_bv_call_button_arg_1 = 0") (T.lines (erFQText er))
+        assumed `shouldSatisfy` any (T.isInfixOf "(not (b_tag = 1)) || _bv_call_button_arg_1 = 0")
+        assumed `shouldSatisfy` all (not . T.isInfixOf "ctor_")
+
+      it "B2B-CE-3 a matched let binder and a payload constructor equality stay post-unassumed" $ do
+        erLet <- emitA2 (ceBtn ++ ceUn ++ "(let [[y (Oct)]] (match y ((Oct) (button-arg y)) (_ 0))))")
+        unassumedAt erLet `shouldSatisfy` elem "button-arg"
+        erPay <- emitA2 (ceBtq ++ ceUn ++ "(button-arg (Append 1)))")
+        unassumedAt erPay `shouldSatisfy` elem "button-arg"
+        -- the callee post keeps its data term
+        erFQText erPay `shouldSatisfy` T.isInfixOf "ctor_append"
+
       -- MATCH-SCRUT-BIND / MATCH-DEAD-PAYLOAD (MATCH-SCRUT-PARAM-1): a user-sum
       -- match proves when its scrutinee is a `let` alias, a pair projection or a
       -- datatype-sorted call result, and when an arm ignores a payload that is not

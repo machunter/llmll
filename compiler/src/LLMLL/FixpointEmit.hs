@@ -2708,7 +2708,7 @@ emitFnConstraints opts srcFile freshCid freshBid addBind addConst0 addQuals
             let (newSeed, mBodyVC0) =
                   if isJust mMapRetPair
                     then (seed, Nothing)
-                    else bodyToPredFromRS seed sortEnv refEnv scrutTagMap calleeSorts (buildCtorSums aliases declaredSums, Map.union (pairParamSorts aliases params) (bytesParamSorts arrParams), buildDeclTags aliases, buildCtorData aliases declaredSums) provedCallees cenv sccSet
+                    else bodyToPredFromRSC seed sortEnv refEnv scrutTagMap calleeSorts (buildCtorSums aliases declaredSums, Map.union (pairParamSorts aliases params) (bytesParamSorts arrParams), buildDeclTags aliases, buildCtorData aliases declaredSums) provedCallees (buildCallCtorEqCtx aliases params scrutTagMap) cenv sccSet
                            (markIntBuiltins (Set.fromList (map fst params) `Set.union` Map.keysSet cenv)
                                             (reifyBytesZeroLen mRet body'))
             writeIORef bodyCounterRef newSeed
@@ -4794,6 +4794,65 @@ desugarScrutCtor stm = go
       EAwait a    -> EAwait (go a)
       _           -> e
 
+-- | CALLEE-POST-CTOR-EQ-1 (AoC B2b, D1, narrowed by review B1): the call-site
+-- twin of 'desugarScrutCtor', applied to a callee's POST only (never its pre,
+-- review B3). The post is the stored, constructor-marked one ('markCtorRefs'),
+-- so a bare nullary constructor @C@ reads @EApp C []@ there, and a constructor
+-- literal argument in the caller's marked body reads @EApp C' es@.
+--
+-- An atom @(= p C)@ / @(= C p)@, where @p@ is a callee parameter and @C@ a
+-- NULLARY constructor of a sum with a payload ('cceNullary'), becomes:
+--
+--   (a) @true@/@false@ (@C' == C@) when @p@'s argument is a constructor
+--       literal @C'@ or @(C' e…)@ of that sum, @C'@ not a caller parameter or
+--       binder ('is$C(C' …)' evaluated);
+--   (b) @(= q$tag k)@ when @p@'s argument is a PARAMETER @q@ of the caller
+--       that @env@ does not rename and that the caller's function-level
+--       'scrutTagMap' holds ('cceTags'), with @k@ the tag of @C@ there.
+--
+-- Anything else is unchanged, so the data term keeps the post unassumed
+-- ('predHasDataTerm'): a @let@ binder (even matched), a call result, an
+-- unmatched or shadowed parameter, and every equality with a payload
+-- constructor term @(= p (C e…))@ (review B1: deciding it by the
+-- constructor name would assume more than the callee guarantees).
+desugarCallCtorEq :: CallCtorEqCtx -> Map Name Name -> [(Name, Type)] -> [Expr] -> Expr -> Expr
+desugarCallCtorEq cc env calleeParams args = go (Map.fromList (zip (map fst calleeParams) args))
+  where
+    nullaryC (EApp c []) | Just tags <- Map.lookup c (cceNullary cc) = Just (c, tags)
+    nullaryC _ = Nothing
+    callerBound n = n `Set.member` cceParams cc || n `Map.member` env
+    rewrite live p (c, tags) = case Map.lookup p live of
+      -- (a) a constructor literal of the same sum.
+      Just (EApp c' _)
+        | Map.member c' tags, not (callerBound c') -> Just (ELit (LitBool (c' == c)))
+      -- (b) a matched, unrenamed parameter of the caller.
+      Just (EVar q)
+        | q `Set.member` cceParams cc
+        , maybe True (== q) (Map.lookup q env)
+        , Just qt <- Map.lookup q (cceTags cc)
+        , Just k  <- Map.lookup c qt
+        -> Just (EOp "=" [EVar (q <> "$tag"), ELit (LitInt (toInteger k))])
+      _ -> Nothing
+    go live e = case e of
+      EOp "=" [EVar a, b]
+        | Just ct <- nullaryC b, Just r <- rewrite live a ct -> r
+      EOp "=" [a, EVar b]
+        | Just ct <- nullaryC a, Just r <- rewrite live b ct -> r
+      EOp op as   -> EOp op (map (go live) as)
+      EApp f as   -> EApp f (map (go live) as)
+      EIf c t el  -> EIf (go live c) (go live t) (go live el)
+      -- Sequential: a binder shadows a callee parameter from there on.
+      ELet bs b   ->
+        let step (lv, acc) (p, mt, r) = (foldr Map.delete lv (patBinders p), (p, mt, go lv r) : acc)
+            (live', rbs) = foldl' step (live, []) bs
+        in ELet (reverse rbs) (go live' b)
+      EPair a b   -> EPair (go live a) (go live b)
+      EAwait a    -> EAwait (go live a)
+      _           -> e
+    patBinders (PVar n)            = [n]
+    patBinders (PConstructor _ ps) = concatMap patBinders ps
+    patBinders _                   = []
+
 -- | MATCH-WIDEN STRETCH: the set of variables that appear as a `match` scrutinee
 -- anywhere in a body (`(match (EVar v) …)`). Used to gate the scrutinee-constructor
 -- desugar to params whose `$tag` the body actually declares (via the match BranchVC).
@@ -5805,7 +5864,45 @@ declaredData = Set.fromList . Map.elems
 --
 -- DIV-POST-WD-EVIDENCE-1: the fifth component is the set of proved callees
 -- ('emitProvedCallees'), read by 'assumedPostWD'.
-type BodyCtx = (RefEnv, ScrutTags, CalleeSorts, MatchCtx, Set.Set Name)
+--
+-- CALLEE-POST-CTOR-EQ-1 (AoC B2b, D1): the sixth component is the caller's
+-- 'CallCtorEqCtx', read by 'desugarCallCtorEq' at a user-call site.
+type BodyCtx = (RefEnv, ScrutTags, CalleeSorts, MatchCtx, Set.Set Name, CallCtorEqCtx)
+
+-- | CALLEE-POST-CTOR-EQ-1 (D1): what the call-site rewrite of a callee post
+-- needs from the CALLER, fixed for the whole body.
+--
+--   * 'cceParams': the caller's parameter names.
+--   * 'cceTags': the caller's FUNCTION-LEVEL 'ScrutTags' (the parameters the
+--     body matches; 'scrutTagMap'). The BodyCtx 'ScrutTags' grows with every
+--     matched binder ('local' in the n-ary match arm), so it is not used: a
+--     matched @let@ binder must stay unassumed (review B2).
+--   * 'cceNullary': each NULLARY constructor of a sum with at least two
+--     constructors and at least one payload, mapped to its sum's
+--     declaration-order tags. A constructor declared by two distinct sums is
+--     left out.
+data CallCtorEqCtx = CallCtorEqCtx
+  { cceParams  :: Set.Set Name
+  , cceTags    :: ScrutTags
+  , cceNullary :: Map Name (Map Name Int)
+  }
+
+-- | No rewrite: every caller without the context ('bodyToPredFromRS').
+emptyCallCtorEqCtx :: CallCtorEqCtx
+emptyCallCtorEqCtx = CallCtorEqCtx Set.empty Map.empty Map.empty
+
+-- | CALLEE-POST-CTOR-EQ-1: the 'CallCtorEqCtx' of a function with these
+-- parameters and this function-level 'scrutTagMap'.
+buildCallCtorEqCtx :: AliasMap -> [(Name, Type)] -> ScrutTags -> CallCtorEqCtx
+buildCallCtorEqCtx am params stm =
+  let sums    = nub [ ctors | TSumType ctors <- Map.elems am
+                            , length ctors >= 2, any (isJust . snd) ctors ]
+      grouped = Map.fromListWith (++)
+                  [ (c, [(isNothing mp, declOrderTags ctors)]) | ctors <- sums, (c, mp) <- ctors ]
+  in CallCtorEqCtx
+       { cceParams  = Set.fromList (map fst params)
+       , cceTags    = stm
+       , cceNullary = Map.fromList [ (c, tags) | (c, [(True, tags)]) <- Map.toList grouped ] }
 
 bodyToPredFrom :: Int -> SortEnv -> ContractEnv -> Set.Set Name -> Expr -> (Int, Maybe BodyVC)
 bodyToPredFrom seed sortEnv cenv sccSet expr =
@@ -5821,7 +5918,12 @@ bodyToPredFromR seed sortEnv refEnv scrutTags =
 -- | CALLEE-DATA-SORT-1: 'bodyToPredFromR' with the callee return-sort map.
 -- DIV-POST-WD-EVIDENCE-1: and the proved-callee set ('emitProvedCallees').
 bodyToPredFromRS :: Int -> SortEnv -> RefEnv -> ScrutTags -> CalleeSorts -> MatchCtx -> Set.Set Name -> ContractEnv -> Set.Set Name -> Expr -> (Int, Maybe BodyVC)
-bodyToPredFromRS seed sortEnv refEnv scrutTags calleeSorts matchCtx proved cenv sccSet expr =
+bodyToPredFromRS seed sortEnv refEnv scrutTags calleeSorts matchCtx proved =
+  bodyToPredFromRSC seed sortEnv refEnv scrutTags calleeSorts matchCtx proved emptyCallCtorEqCtx
+
+-- | CALLEE-POST-CTOR-EQ-1: 'bodyToPredFromRS' with the caller's 'CallCtorEqCtx'.
+bodyToPredFromRSC :: Int -> SortEnv -> RefEnv -> ScrutTags -> CalleeSorts -> MatchCtx -> Set.Set Name -> CallCtorEqCtx -> ContractEnv -> Set.Set Name -> Expr -> (Int, Maybe BodyVC)
+bodyToPredFromRSC seed sortEnv refEnv scrutTags calleeSorts matchCtx proved callCtorEq cenv sccSet expr =
   -- LEVER-A1: bytes-get/bytes-set join the ANF hoist set so a nested occurrence
   -- (argument/operator position) lifts into a let and threads its CallVC
   -- (pre obligation + exact-pinning post). Hoisting only fires on occurrence —
@@ -5835,7 +5937,7 @@ bodyToPredFromRS seed sortEnv refEnv scrutTags calleeSorts matchCtx proved cenv 
                     `Set.union` bitCharCallNames `Set.union` bytesCallNames
       (result, finalCounter) = runStateFrom seed $ do
         expr' <- aNormalizeBody callNames (expandMapLets (Map.keysSet cenv) expr)
-        runReaderT (bodyToPredM Map.empty sortEnv cenv sccSet expr') (refEnv, scrutTags, calleeSorts, matchCtx, proved)
+        runReaderT (bodyToPredM Map.empty sortEnv cenv sccSet expr') (refEnv, scrutTags, calleeSorts, matchCtx, proved, callCtorEq)
   in (finalCounter, result)
   where
     -- Run a State Int computation with a given starting value.
@@ -6137,7 +6239,7 @@ bodyToPredM _ _ _ _ (ELit (LitString s)) =
 
 -- Variables: look up renamed name, check sort env
 bodyToPredM env sortEnv _ _ (EVar v) = do
-  (_, _, _, (_, pairSorts, _, _), _) <- ask
+  (_, _, _, (_, pairSorts, _, _), _, _) <- ask
   let renamed = fromMaybe v (Map.lookup v env)
   case Map.lookup renamed sortEnv of
        Just FQInt  -> return (Just (SimpleVC [] (FQVar renamed)))
@@ -6205,7 +6307,7 @@ bodyToPredM env se cenv _sccSet (EApp fname args)
     case mArgPreds of
       Nothing -> return Nothing  -- argument translation failed
       Just argPreds -> do
-        (_, _, calleeSorts, _, provedCallees) <- ask
+        (_, _, calleeSorts, _, provedCallees, callCtorEq) <- ask
         let (params, contract, mRetType) = cenv Map.! fname
             paramNames = map fst params
             -- LEVER-A1: a callee returning bytes[n] whose contract mentions a
@@ -6325,9 +6427,15 @@ bodyToPredM env se cenv _sccSet (EApp fname args)
                           -- equating it with an int binder crashes the solver, so
                           -- the post is not assumed (sound weakening).
                           | not (isDataSort calleeRetSort)
-                          , Just pp <- contractPost contract >>= exprToPred
+                          , Just pp <- postE >>= exprToPred
                           , predHasDataTerm pp              = Nothing
-                          | otherwise                       = contractPost contract >>= postWithWD
+                          | otherwise                       = postE >>= postWithWD
+                -- CALLEE-POST-CTOR-EQ-1 (AoC B2b, D1): the callee POST with each
+                -- equality between a payload-sum parameter and a bare nullary
+                -- constructor decided (a constructor-literal argument) or turned
+                -- into the caller's tag test (a matched caller parameter). The
+                -- pre is not rewritten (review B3).
+                postE = desugarCallCtorEq callCtorEq env params args <$> contractPost contract
                 -- CLAUSE-WELLDEF-1 (A2S-13): where the callee post is assumed,
                 -- its definedness conditions are assumed too, each as
                 -- @C ⟹ π@ with its short-circuit context C (never the bare
@@ -6798,7 +6906,7 @@ bodyToPredM env se cenv sccSet (EApp "bytes-tabulate" (nE : EVar g : aEs))
   , length gParams == length aEs + 1
   , all (tabulateParamOk . snd) gParams = do
       mN <- bodyToPredM env se cenv sccSet nE
-      (_, _, _, _, provedCallees) <- ask
+      (_, _, _, _, provedCallees, _) <- ask
       let translateArg (EVar v) = return (Just (FQVar (fromMaybe v (Map.lookup v env))))
           translateArg a = do
             mvc <- bodyToPredM env se cenv sccSet a
@@ -6935,7 +7043,7 @@ bodyToPredM env se cenv sccSet (EIf guard thenE elseE) = do
   -- pairSorts, not in se. The guard sees both, so a reflected compare can take
   -- a pair operand. classifyGuardM's EVar rule admits only int, bool and Str,
   -- so no other guard reads the added entries.
-  (_, _, _, (_, pairSorts, _, _), _) <- ask
+  (_, _, _, (_, pairSorts, _, _), _, _) <- ask
   mGuard <- lift (guardToPredM env (Map.union se pairSorts) guard)
   case mGuard of
     Nothing -> return Nothing
@@ -6998,7 +7106,7 @@ bodyToPredM env se cenv sccSet (ELet [(PVar v, _mType, rhs)] body) = do
       -- component ('projTerm', the guard channel's reading), so a binder whose
       -- value is itself a pair is `Pair2 …`, not `int`. Every other RHS keeps
       -- 'predSortOf'.
-      (_, _, _, (_, pairSortsL, _, ctorData), _) <- ask
+      (_, _, _, (_, pairSortsL, _, ctorData), _, _) <- ask
       let projSort = case rhs of
             EApp p [_] | p == "first" || p == "second"
               -> snd <$> projTerm env (Map.union se pairSortsL) rhs
@@ -7151,7 +7259,7 @@ bodyToPredM env se cenv sccSet (EMatch (EVar r) arms)
   , Just (sV, sB, eV, eB) <- classifyResultArms arms
   , Just okSort  <- Map.lookup (r <> "$ok")  se
   , Just errSort <- Map.lookup (r <> "$err") se
-  = do (refEnv, _, _, _, _) <- ask
+  = do (refEnv, _, _, _, _, _) <- ask
        -- Result: arm1 = Success = tag 0 (Result posts are not tag-desugared, so arm order suffices).
        buildOpaqueSumBranch env se cenv sccSet r 0
          (Just (sV, okSort,  Map.lookup (r <> "$ok")  refEnv), sB)
@@ -7181,7 +7289,7 @@ bodyToPredM env se cenv sccSet (EMatch (EVar r) arms)
   , Just (ctorArms, mWild) <- classifyNArmAdtArms arms
   , not (null ctorArms)
   , all (\(c, mv, _) -> armOk c mv) ctorArms
-  = do (refEnv, stm, _, (_, _, declTags, _), _) <- ask
+  = do (refEnv, stm, _, (_, _, declTags, _), _, _) <- ask
        -- The scrutinee's declaration-order tag map gives each arm's tag and the
        -- constructor count n (for the tag range fact `tag ∈ {0..n-1}`).
        -- SCRUT-UNSEEDED-TAG-1: a seeded parameter takes it from ScrutTags. A
@@ -7239,7 +7347,7 @@ bodyToPredM env se cenv sccSet (EMatch scr arms)
   | isNothing (classifyResultArms arms)
   , Just (ctorArms@((c0, _, _) : _), mWild) <- classifyNArmAdtArms arms
   , Just target <- scrutTarget scr
-  = do (_, stm, _, (csums, pairSorts, _, _), _) <- ask
+  = do (_, stm, _, (csums, pairSorts, _, _), _, _) <- ask
        case Map.lookup c0 csums of
          Just (tags, pays, fields) | all (\(c, _, _) -> Map.member c tags) ctorArms ->
            case target of
@@ -7272,7 +7380,7 @@ bodyToPredM env se cenv sccSet (EMatch scr arms)
     -- binds as an unconstrained skolem at the datatype's own field sort. A sum
     -- that reaches recursion (fields = Nothing) takes neither path.
     sumArms r se' tags fields ctorArms mWild = do
-      (refEnv, _, _, _, _) <- ask
+      (refEnv, _, _, _, _, _) <- ask
       let linked = isDataSort (Map.lookup r se') && Map.notMember r env
           key c  = r <> "$" <> c
           dead v b = not (payloadUsed v b)
@@ -7284,7 +7392,7 @@ bodyToPredM env se cenv sccSet (EMatch scr arms)
             | linked, dead v b, Just s <- fields >>= Map.lookup c = Just (v, s, Nothing)
           payload _ _ _ = Nothing
       if all armOk ctorArms
-        then local (\(a, m, b, d, pv) -> (a, Map.insert r tags m, b, d, pv)) $
+        then local (\(a, m, b, d, pv, cc) -> (a, Map.insert r tags m, b, d, pv, cc)) $
                buildOpaqueSumBranchN env se' cenv sccSet r tags
                  [ (Map.findWithDefault 0 c tags, payload c mv b, b) | (c, mv, b) <- ctorArms ] mWild
         else return Nothing
@@ -7430,7 +7538,7 @@ bodyToPredM env se cenv sccSet (EPair a b) = do
 -- keeps its PAIR-RET translation unchanged.
 bodyToPredM env se _ _ e@(EApp sel [a])
   | sel == "first" || sel == "second" = do
-      (_, _, _, (_, pairSorts, _, _), _) <- ask
+      (_, _, _, (_, pairSorts, _, _), _, _) <- ask
       return $ case (projTerm env (Map.union se pairSorts) e, a) of
         (Just (t, _), _) -> Just (SimpleVC [] t)
         (Nothing, EVar v) ->
@@ -7580,7 +7688,7 @@ buildOpaqueSumBranchN env se cenv sccSet scrutVar tags arms mWild = do
   -- refuse `_bv_` in a source binder, so only emitter-made (let, call result,
   -- payload) binders carry it.
   -- Without a value binder nothing changes (byte-identical .fq).
-  (_, stm, _, (_, _, _, ctorData), _) <- ask
+  (_, stm, _, (_, _, _, ctorData), _, _) <- ask
   let linked = case Map.lookup scrutVar se of
         Just (FQData _) -> Map.notMember scrutVar env
         _               -> False

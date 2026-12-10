@@ -38,6 +38,13 @@ match on an imported call result stopped the solver. The sums the .fq declares
 (local or reached imported, D2) now get the tester facts, the moved links and
 the SEEDED-ALIAS value binder. A sum a collision drops stays routed whole.
 
+Step 6, CALLEE-POST-CTOR-EQ-1 (D1): a callee post's equality between a
+payload-sum parameter and a bare nullary constructor, `(= bt Oct)`, is assumed
+at the call site in tag form: decided when the argument is a constructor
+literal, `(= b$tag k)` when it is a caller parameter the body matches. Any
+other argument, and every equality with a payload constructor term
+`(= bt (Append 3))`, stays unassumed. The callee pre is not rewritten.
+
 Expectation kinds (plan "Test harness"):
 - SAFE: exit 0, "— SAFE", none of NOT_IN_SAFE.
 - REFUTED: exit 1, "— REFUTED", no SOLVER ERROR.
@@ -132,13 +139,28 @@ LH = "(type Pt (| Ha int) (| Hb))\n"
 LF = "(type B-t (| Fa int) (| Fb))\n"
 LG = "(type B_t (| Ga int) (| Gb))\n"
 
+# Step 6 (CALLEE-POST-CTOR-EQ-1) prefixes, verbatim from the plan.
+BTN = ("(type Button (| Append int) (| Oct))\n(def-shell button-arg [bt: Button] -> int "
+       "(post (=> (= bt Oct) (= result 0))) (match bt ((Append n) n) ((Oct) 0)))\n")
+BTNF = BTN.replace("(= bt Oct)", "(= Oct bt)")
+BTNP = ("(type Button (| Append int) (| Oct))\n(def-shell button-arg [bt: Button] -> int "
+        "(pre (= bt Oct)) (post (= result 0)) (match bt ((Append n) n) ((Oct) 0)))\n")
+TRI = ("(type Tri (| Ta int) (| Tb) (| Tc))\n(def-shell tri-arg [t: Tri] -> int "
+       "(post (=> (= t Tc) (= result 0))) (match t ((Ta n) n) ((Tb) 1) ((Tc) 0)))\n")
+BTQ = ("(type Button (| Append int) (| Oct))\n(def-shell button-arg [bt: Button] -> int "
+       "(post (=> (= bt (Append 3)) (= result 0))) "
+       "(match bt ((Append n) (if (= n 3) 0 n)) ((Oct) 0)))\n")
+UN = "(def-shell user [n: int] -> int (post (= result 0)) "
+UBT = "(def-shell user [b: Button] -> int (post (= result 0)) "
+
 
 def OPEN(m):
     return f"(import {m})\n(open {m})\n"
 
 
 MODS = {"sums": SUMS, "lib2": LIB2, "nest": NEST, "col": COL, "la": LA, "lb": LB,
-        "lb2": LB2, "le": LE, "lc": LC, "ld": LD, "lh": LH, "lf": LF, "lg": LG}
+        "lb2": LB2, "le": LE, "lc": LC, "ld": LD, "lh": LH, "lf": LF, "lg": LG,
+        "btnlib": BTN}
 
 
 def _files(*mods):
@@ -307,6 +329,41 @@ CELLS = {
                      _files("lib2")),
 }
 
+# Step 6, CALLEE-POST-CTOR-EQ-1 (D1, narrowed by review B1): 25 cells.
+CE_TRI_USER = "(def-shell user [t: Tri] -> int (post (= result 0)) "
+CELLS.update({
+    "ce_lit": (BTN + UN + "(button-arg Oct))", SAFE),
+    "ce_lit_bad": (BTN + UN + "(button-arg (Append 1)))", REFUTED),
+    "ce_seeded": (BTN + UBT + "(match b ((Oct) (button-arg b)) (_ 0)))", SAFE),
+    "ce_seeded_bad": (BTN + UBT + "(match b ((Append k) (button-arg b)) (_ 0)))", REFUTED),
+    "ce_unseeded": (BTN + UBT + "(button-arg b))", UNASSUMED),
+    "ce_let": (BTN + UN + "(let [[y (Oct)]] (button-arg y)))", UNASSUMED),
+    "ce_let_matched": (BTN + UN + "(let [[y (Oct)]] (match y ((Oct) (button-arg y)) (_ 0))))", UNASSUMED),
+    "ce_shadow": (BTN + UBT + "(match b ((Oct) (let [[b (Append 1)]] (button-arg b))) (_ 0)))", UNASSUMED),
+    "ce_three": (TRI + CE_TRI_USER + "(match t ((Tc) (tri-arg t)) (_ 0)))", SAFE),
+    "ce_three_bad": (TRI + CE_TRI_USER + "(match t ((Tb) (tri-arg t)) (_ 0)))", REFUTED),
+    "ce_three_lit_bad": (TRI + UN + "(tri-arg Tb))", REFUTED),
+    "ce_flip": (BTNF + UN + "(button-arg Oct))", SAFE),
+    "ce_flip_bad": (BTNF + UN + "(button-arg (Append 1)))", REFUTED),
+    "ce_imported": (OPEN("btnlib") + UN + "(button-arg Oct))", SAFE, _files("btnlib")),
+    "ce_imported_bad": (OPEN("btnlib") + UN + "(button-arg (Append 1)))", REFUTED, _files("btnlib")),
+    "ce_imported_qual": ("(import btnlib)\n" + UN + "(btnlib.button-arg btnlib.Oct))", SAFE,
+                         _files("btnlib")),
+    "ce_imported_qual_bad": ("(import btnlib)\n" + UN + "(btnlib.button-arg (btnlib.Append 1)))", REFUTED,
+                             _files("btnlib")),
+    "ce_imported_seeded": (OPEN("btnlib") + UBT + "(match b ((Oct) (button-arg b)) (_ 0)))", SAFE,
+                           _files("btnlib")),
+    "ce_imported_seeded_bad": (OPEN("btnlib") + UBT + "(match b ((Append k) (button-arg b)) (_ 0)))",
+                               REFUTED, _files("btnlib")),
+    "ce_imported_unseeded": (OPEN("btnlib") + UBT + "(button-arg b))", UNASSUMED, _files("btnlib")),
+    "ce_pre_lit_bad": (BTNP + UN + "(button-arg (Append 1)))", REFUTED),
+    "ce_pre_seeded_bad": (BTNP + UBT + "(match b ((Append k) (button-arg b)) (_ 0)))", REFUTED),
+    "ce_param_named_ctor": (BTN + "(def-shell user [Oct: Button] -> int (post (= result 0)) (button-arg Oct))",
+                            CHECK_ERROR),
+    "ce_payload_eq": (BTQ + UN + "(button-arg (Append 1)))", UNASSUMED),
+    "ce_payload_eq_seeded": (BTQ + UBT + "(match b ((Append k) (button-arg b)) (_ 0)))", UNASSUMED),
+})
+
 # Cells run with --strict-verified-core besides the STRICT and NOTVER kinds
 # (review S4). The kind's assertions do not change under the flag.
 STRICT_CELLS = {"ub_up", "se_i36", "se_i42", "se_rep_d6", "se_rep_d7"}
@@ -320,7 +377,7 @@ OUT_TEXT = {
 TERM_FNS = {"ub_p5": ["cnt"]}
 
 # FAITHFUL: functions that must be body-faithful (filled by later steps).
-FAITHFUL = {}
+FAITHFUL = {"ce_lit": ["user"]}
 
 # FALLBACK kinds: (fallback_fns, faithful_fns, collide_names).
 CX_EXPECT = {
@@ -336,6 +393,9 @@ CX_EXPECT = {
     "cx_type_dash_wrong": (["g"], ["u"], ["type 'B-t'", "type 'B_t'"]),
     "cx_mixed_bad": (["g"], ["u"], ["'Oc'", "'OC'"]),
 }
+# UNASSUMED kinds: the callee named in the post-unassumed mark.
+CX_EXPECT.update({n: "button-arg" for n, c in CELLS.items()
+                  if n.startswith("ce_") and c[1] == UNASSUMED})
 
 # CHECK_ERROR: a substring of the expected check error.
 CHECK_TEXT = {n: "binder 'Oct' has the name of constructor 'Oct'"
@@ -344,6 +404,7 @@ CHECK_TEXT["ub_shadow_param_enum"] = "binder 'Red' has the name of constructor '
 CHECK_TEXT["ub_shadow_import"] = "binder 'Oc' has the name of constructor 'Oc'"
 CHECK_TEXT["cx_dup_ctor"] = "duplicate top-level definition 'Oc'"
 CHECK_TEXT["cx_dup_type"] = "duplicate top-level definition 'At'"
+CHECK_TEXT["ce_param_named_ctor"] = "binder 'Oct' has the name of constructor 'Oct'"
 
 # PARITY: the program with its libraries inlined gets the same verdict.
 PARITY = {"x_nullary", "x_nullary_bad", "x_payload", "x_payload_bad",
@@ -361,6 +422,14 @@ PBT = {
 # Step 5: every it_* cell (sa_xmod_flip is not a PBT cell).
 PBT.update({n: '(check "f" (for-all [n: int] (>= (f n) 0)))\n'
             for n in CELLS if n.startswith("it_")})
+# Step 6: 13 PBT cells.
+PBT.update({n: '(check "u" (for-all [n: int] (= (user n) 0)))\n'
+            for n in ("ce_lit", "ce_lit_bad", "ce_three_lit_bad", "ce_flip", "ce_flip_bad",
+                      "ce_imported", "ce_imported_bad", "ce_imported_qual", "ce_imported_qual_bad")})
+PBT.update({n: '(check "u" (for-all [b: Button] (= (user b) 0)))\n'
+            for n in ("ce_seeded", "ce_seeded_bad")})
+PBT.update({n: '(check "u" (for-all [t: Tri] (= (user t) 0)))\n'
+            for n in ("ce_three", "ce_three_bad")})
 
 NOT_IN_SAFE = ("REFUTED", "W-BODY-FALLBACK", "W-FQ-FREEVAR", "W-FQ-NAME-COLLIDE",
                "assumed, not proved", "call-pre unchecked", "SOLVER ERROR",
