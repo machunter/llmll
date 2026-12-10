@@ -1,0 +1,230 @@
+{
+  "llmll_version": "0.46.1",
+  "schemaVersion": "0.16.0",
+  "statements": [
+    {
+      "body": {
+        "kind": "var",
+        "name": "f"
+      },
+      "kind": "def-shell",
+      "name": "idf",
+      "params": [
+        {
+          "name": "f",
+          "param_type": {
+            "kind": "fn-type",
+            "params": [
+              {
+                "name": "",
+                "param_type": {
+                  "kind": "primitive",
+                  "name": "int"
+                }
+              }
+            ],
+            "return_type": {
+              "kind": "primitive",
+              "name": "int"
+            }
+          }
+        }
+      ],
+      "post": {
+        "kind": "lit-bool",
+        "value": true
+      },
+      "return_type": {
+        "kind": "fn-type",
+        "params": [
+          {
+            "name": "",
+            "param_type": {
+              "kind": "primitive",
+              "name": "int"
+            }
+          }
+        ],
+        "return_type": {
+          "kind": "primitive",
+          "name": "int"
+        }
+      }
+    },
+    {
+      "body": {
+        "kind": "lit-int",
+        "value": 0
+      },
+      "kind": "def-shell",
+      "name": "bound-head%G",
+      "params": [
+        {
+          "name": "k",
+          "param_type": {
+            "kind": "primitive",
+            "name": "int"
+          }
+        }
+      ],
+      "post": {
+        "args": [
+          {
+            "kind": "var",
+            "name": "result"
+          },
+          {
+            "kind": "lit-int",
+            "value": 0
+          }
+        ],
+        "kind": "op",
+        "op": "="
+      },
+      "return_type": {
+        "kind": "primitive",
+        "name": "int"
+      }
+    },
+    {
+      "body": {
+        "bindings": [
+          {
+            "expr": {
+              "args": [
+                {
+                  "kind": "var",
+                  "name": "f"
+                }
+              ],
+              "fn": "idf",
+              "kind": "app"
+            },
+            "name": "G"
+          }
+        ],
+        "body": {
+          "args": [
+            {
+              "kind": "var",
+              "name": "n"
+            }
+          ],
+          "fn": "G",
+          "kind": "app"
+        },
+        "kind": "let"
+      },
+      "kind": "def-shell",
+      "name": "user",
+      "params": [
+        {
+          "name": "f",
+          "param_type": {
+            "kind": "fn-type",
+            "params": [
+              {
+                "name": "",
+                "param_type": {
+                  "kind": "primitive",
+                  "name": "int"
+                }
+              }
+            ],
+            "return_type": {
+              "kind": "primitive",
+              "name": "int"
+            }
+          }
+        },
+        {
+          "name": "n",
+          "param_type": {
+            "kind": "primitive",
+            "name": "int"
+          }
+        }
+      ],
+      "post": {
+        "args": [
+          {
+            "kind": "var",
+            "name": "result"
+          },
+          {
+            "kind": "lit-int",
+            "value": 0
+          }
+        ],
+        "kind": "op",
+        "op": "="
+      },
+      "return_type": {
+        "kind": "primitive",
+        "name": "int"
+      }
+    },
+    {
+      "for_all": {
+        "bindings": [
+          {
+            "name": "n",
+            "param_type": {
+              "kind": "primitive",
+              "name": "int"
+            }
+          }
+        ],
+        "body": {
+          "args": [
+            {
+              "args": [
+                {
+                  "body": {
+                    "args": [
+                      {
+                        "kind": "var",
+                        "name": "z"
+                      },
+                      {
+                        "kind": "lit-int",
+                        "value": 1
+                      }
+                    ],
+                    "kind": "op",
+                    "op": "+"
+                  },
+                  "kind": "lambda",
+                  "params": [
+                    {
+                      "name": "z",
+                      "param_type": {
+                        "kind": "primitive",
+                        "name": "int"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "kind": "var",
+                  "name": "n"
+                }
+              ],
+              "fn": "user",
+              "kind": "app"
+            },
+            {
+              "kind": "lit-int",
+              "value": 0
+            }
+          ],
+          "kind": "op",
+          "op": "="
+        },
+        "kind": "for-all"
+      },
+      "kind": "check",
+      "label": "user is zero"
+    }
+  ]
+}

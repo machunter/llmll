@@ -50,8 +50,8 @@ import LLMLL.EvidenceKey (evidenceKey, moduleKeyEnv)  -- HASH-PRE-ASYM
 import LLMLL.ProgramGraph (qualifiedCallGraph, undischargedCycleMembers, cachedDischargedFns, withImportDischarge, importUnprovedFns, importProvedFns, callerClosure)
 import LLMLL.CallGraph (resolveIn)
 import qualified Data.Set as Set
-import LLMLL.FixpointEmit (emitFixpointWith, emitFixpointWithCache, EmitOptions(..), EmitResult(..), buildContractEnv, cacheAwareAliasMap, cacheAwareContractEnv, FallbackCause(..), renderFallbackCause, arrayTheorySyms)
-import LLMLL.FixpointIR (fqFreeSymbols, FQFile(..), emptyFQFile, FQConstraint(..), FQBind(..), FQReft(..), FQPred(..), FQBinOp(..), FQSort(..), FQConstant(..), FQDataDecl(..))
+import LLMLL.FixpointEmit (emitFixpointWith, emitFixpointWithCache, EmitOptions(..), EmitResult(..), buildContractEnv, cacheAwareAliasMap, cacheAwareContractEnv, FallbackCause(..), renderFallbackCause, arrayTheorySyms, qualCtorMap, resolveQualCtors)
+import LLMLL.FixpointIR (fqFreeSymbols, fqCtorSymCollisions, CtorSymSource(..), CtorSymRole(..), FQFile(..), emptyFQFile, FQConstraint(..), FQBind(..), FQReft(..), FQPred(..), FQBinOp(..), FQSort(..), FQConstant(..), FQDataDecl(..))
 import LLMLL.ObligationAssembly (assembleConsumedGuarantees, recursiveNames, importedContractedFns)
 import Data.Aeson (Value(..))
 import qualified Data.Aeson.KeyMap as KM
@@ -1598,6 +1598,108 @@ moduleSpec = describe "Module System" $ do
   --
   -- Files: test/fixtures/fq-freevar-guard/{letproj,letproj_ctl,argcall,argcall_ctl}.llmll.
   -- -----------------------------------------------------------------------
+  -- -----------------------------------------------------------------------
+  -- B2B-X (AoC B2b step 3, XMOD-CTOR-POST-1): an imported sum the entry
+  -- reaches is declared in the importer's .fq exactly as a local one (plan
+  -- D3), only when reached (Q4), and a name collision across the combined
+  -- declarations drops and routes (D4), never unifies.
+  -- -----------------------------------------------------------------------
+  describe "B2B-X: imported sums in the importer's .fq" $ do
+    let parseSrc nm src = case parseTopLevel GrammarCoreInversion (nm ++ ".llmll") (T.pack src) of
+          Left err -> error (show err)
+          Right ss -> ss
+        xLib2 = mkEnv ["lib2"] (parseSrc "lib2"
+                  "(type Bt (| Ap int) (| Mu int) (| Oc))\n(def-shell mk [k: int] -> Bt (post true) (Mu k))\n")
+        xNest = mkEnv ["nest"] (parseSrc "nest" "(type In (| I1 int) (| I2))\n(type Out (| O1 In) (| O2))\n")
+        xLa   = mkEnv ["la"] (parseSrc "la" "(type At (| Ap int) (| Oc))\n")
+        emitX envs src = emitFixpointWithCache (EmitOptions True Nothing Set.empty False)
+                           "entry.llmll" (mkCache envs) Map.empty (parseSrc "entry" src)
+        declOf n er = find ((== n) . ddName) (fqDataDecls (erFQFile er))
+
+    it "B2B-X-1: a reached imported sum gets its data line, and no constructor constant" $ do
+      er <- emitX [xLib2] "(def-shell f [n: int] -> Bt (post (= result Oc)) Oc)"
+      let fq = erFQText er
+      fq `shouldSatisfy` T.isInfixOf
+        "data Bt 0 = [ | ctor_ap { ctor_ap_0 : int } | ctor_mu { ctor_mu_0 : int } | ctor_oc { }]"
+      fq `shouldNotSatisfy` T.isInfixOf "constant ctor_oc"
+      erBodyFaithfulFns er `shouldBe` ["f"]
+
+    it "B2B-X-2: an entry that reaches no imported sum declares none" $ do
+      er <- emitX [xLib2] "(def-shell u [n: int] -> int (post (>= result n)) (+ n 0))"
+      let fq = erFQText er
+      fq `shouldNotSatisfy` T.isInfixOf "data Bt"
+      fq `shouldNotSatisfy` T.isInfixOf "ctor_"
+
+    it "B2B-X-3: the reach closes over constructor fields, which take the declared sort" $ do
+      -- Over `Out` only: `In` is reached through `O1`'s field alone.
+      er <- emitX [xNest] "(def-shell g [n: int] -> Out (post (= result O2)) O2)"
+      fmap ddName (declOf "In" er) `shouldBe` Just "In"
+      (declOf "Out" er >>= lookup "O1" . ddCtors) `shouldBe` Just [FQData "In"]
+
+    it "B2B-X-4: a local sum whose constructor prints like a reached imported one drops both" $ do
+      er <- emitX [xLa] ("(type Lt (| OC) (| Lq int))\n"
+                      ++ "(def-shell g [n: int] -> At (post (= result Oc)) Oc)")
+      lookup "g" (erBodyFallbackCauses er) `shouldBe` Just FallbackNameCollision
+      fmap ddName (declOf "At" er) `shouldBe` Nothing
+      fmap ddName (declOf "Lt" er) `shouldBe` Nothing
+
+    it "B2B-X-5: two datatype names that print alike are one collision image" $ do
+      let ds = [ FQDataDecl "B-t" 0 [("Fa", [FQInt]), ("Fb", [])]
+               , FQDataDecl "B_t" 0 [("Ga", [FQInt]), ("Gb", [])] ]
+      fqCtorSymCollisions ds `shouldBe`
+        [ ("B_t", [ CtorSymSource "B-t" "B-t" CtorSymTypeName
+                  , CtorSymSource "B_t" "B_t" CtorSymTypeName ]) ]
+
+    -- XMOD-CTOR-POST-1 part 2 (AoC B2b step 4, D5): a qualified constructor
+    -- value `m.C` of a sum declared in cached module `m` resolves to `C`.
+    it "B2B-X-6: a qualified and an opened constructor value translate alike" $ do
+      erQ <- emitX [xLib2] "(def-shell f [n: int] -> Bt (post (= result (lib2.Mu n))) (lib2.Mu n))"
+      erO <- emitX [xLib2] "(def-shell f [n: int] -> Bt (post (= result (lib2.Mu n))) (Mu n))"
+      mapM_ (\er -> do
+               erFQText er `shouldSatisfy` T.isInfixOf "rhs { result : Bt | result = (ctor_mu n) }"
+               erFQText er `shouldNotSatisfy` T.isInfixOf "lib2"
+               erBodyFaithfulFns er `shouldBe` ["f"]) [erQ, erO]
+
+    it "B2B-X-7: only a constructor of that module, and not a bound name, is rewritten" $ do
+      let qm = qualCtorMap (mkCache [xLib2])
+          muN = EApp "lib2.Mu" [EVar "n"]
+      Map.lookup "lib2.Zz" qm `shouldBe` Nothing
+      Map.lookup "lib2.mk" qm `shouldBe` Nothing
+      resolveQualCtors qm Set.empty (EApp "lib2.Zz" [EVar "n"]) `shouldBe` EApp "lib2.Zz" [EVar "n"]
+      resolveQualCtors qm Set.empty (EVar "lib2.Zz") `shouldBe` EVar "lib2.Zz"
+      resolveQualCtors qm Set.empty (EApp "lib2.mk" [EVar "n"]) `shouldBe` EApp "lib2.mk" [EVar "n"]
+      resolveQualCtors qm Set.empty muN `shouldBe` EApp "Mu" [EVar "n"]
+      resolveQualCtors qm Set.empty (EVar "lib2.Oc") `shouldBe` EVar "Oc"
+      -- The binder guard: with `Mu` bound, `lib2.Mu` is left alone, as is a
+      -- `let`-bound `Oc` for `lib2.Oc`.
+      resolveQualCtors qm (Set.singleton "Mu") muN `shouldBe` muN
+      resolveQualCtors qm Set.empty (ELet [(PVar "Oc", Nothing, EVar "n")] (EVar "lib2.Oc"))
+        `shouldBe` ELet [(PVar "Oc", Nothing, EVar "n")] (EVar "lib2.Oc")
+
+    -- SCRUT-IMPORTED-TAG-1 (AoC B2b step 5): a match on a value of a reached
+    -- imported sum gets the is$ tester facts and the path-local links, as a
+    -- local sum does (B2A-IF-1, SUR-1). Kept beside B2B-X for its cache.
+    let itBindLines er pfx = [ l | l <- T.lines (erFQText er)
+                                 , ("bind" : _ : nm : _) <- [T.words l]
+                                 , pfx `T.isPrefixOf` nm ]
+        itFreevar er = [ d | d <- erDiagnostics er, "W-FQ-FREEVAR" `T.isInfixOf` T.pack (show d) ]
+    it "B2B-IT-1: a match on a let-bound imported constructor links its tag with is$ testers" $ do
+      er <- emitX [xLib2] ("(def-shell f [n: int] -> int (post (>= result 0)) "
+                           ++ "(let [[y (Mu 2)]] (match y ((Oc) (- 0 1)) (_ 0))))")
+      let facts = itBindLines er "_bv_tagfact_"
+      facts `shouldSatisfy` any (T.isInfixOf "is$ctor_oc")
+      facts `shouldSatisfy` any (T.isInfixOf "is$ctor_mu")
+      erBodyFaithfulFns er `shouldBe` ["f"]
+
+    it "B2B-IT-2: a payload link on an imported let-bound value in one if branch rides the tag fact" $ do
+      er <- emitX [xLib2] ("(def-shell f [n: int] -> int (post (>= result 0)) "
+                           ++ "(if (> n 0) (let [[y (Mu n)]] (match y ((Mu a) a) (_ (- 0 1)))) 0))")
+      let facts = itBindLines er "_bv_tagfact_"
+      facts `shouldSatisfy` any (\l -> "_bv_y_" `T.isInfixOf` l && "(ctor_mu _bv_a_" `T.isInfixOf` l)
+      filter (T.isInfixOf "_bv_y_") (itBindLines er "_bv_a_") `shouldBe` []
+      itFreevar er `shouldBe` []
+      erBodyFaithfulFns er `shouldBe` ["f"]
+
   describe "FQ-FREEVAR-GUARD-1: an emitted constraint names only what its environment declares" $ do
     let ffgRoot = "test/fixtures/fq-freevar-guard"
         emitFfg entry = do
@@ -1642,12 +1744,19 @@ moduleSpec = describe "Module System" $ do
       -- here without a change there reports the bucket as unknown.
       renderFallbackCause FallbackUnboundSymbols `shouldBe` "constraint-symbols-unbound"
 
-    it "FFG-4: the control falls back for its OWN reason, not this one" $ do
-      -- Same program without the `let`. It already fell back before the guard
-      -- existed, so crediting this guard with it would be a false positive of
-      -- the test rather than of the check.
+    it "FFG-4: the control is never credited to this guard, and leaves no free symbol" $ do
+      -- Same program without the `let`. It fell back on `match` (FallbackBody)
+      -- before the guard existed, so crediting this guard with it would be a
+      -- false positive of the test rather than of the check. Since AoC B2b
+      -- step 7 (SCRUT-CALL-ENUM-1) a match on an application scrutinee is
+      -- lowered, so the control is body-faithful (its post `>= 0` holds on all
+      -- three arms; the `>= 1` twin is refuted). The cell keeps its point: the
+      -- guard never routes this function, and the file names only what it
+      -- declares.
       er <- emitFfg "letproj_ctl"
-      lookup "pick" (erBodyFallbackCauses er) `shouldBe` Just FallbackBody
+      lookup "pick" (erBodyFallbackCauses er) `shouldNotBe` Just FallbackUnboundSymbols
+      erBodyFaithfulFns er `shouldContain` ["pick"]
+      fqFreeSymbols arrayTheorySyms (erFQFile er) `shouldBe` []
 
     it "FFG-5: the call-result witness reaches a verdict and keeps its call-pre (CALL-PRE-ARGCALL-1)" $ do
       -- This cell asserted a route to fallback until PAIR-PROJ-LET-1 shipped.
@@ -1885,14 +1994,19 @@ moduleSpec = describe "Module System" $ do
         nodeFields er `shouldBe` Just [FQInt]
         erBodyFaithfulFns er `shouldContain` ["mk"]
 
-      it "ACR-7: the collapse stays unreachable, and only by accident" $ do
-        -- Nothing reads the collapsed sort because this function falls back, and
-        -- it falls back on the guard rather than on a firewall. If a later change
-        -- repairs that free symbol, as PAIR-PROJ-LET-1 did for the pair-param
-        -- case, this path opens and the sort disagreement becomes reachable.
+      it "ACR-7: the collapse stays unreachable, now on a designed firewall" $ do
+        -- Nothing reads the collapsed sort because this function falls back.
+        -- Until AoC B2b it fell back on the FREEVAR guard (the nullary `Leaf`
+        -- printed as a free symbol), an accident. UPPER-BINDER-VERIFY-1 repaired
+        -- that symbol and opened the path (a solver stop, "Cannot unify int with
+        -- Tree"), so the path now closes on the ADT-CARRIER-COLLAPSE-1 firewall
+        -- ('carrierCollapsedCtors'): a constraint that builds a constructor
+        -- whose declared field sort is collapsed routes its function to
+        -- fallback, with the construct `ctor-carrier-collapse`.
         er <- emitAcr "collapse-pair"
         ("mk" `elem` erBodyFaithfulFns er) `shouldBe` False
-        lookup "mk" (erBodyFallbackCauses er) `shouldBe` Just FallbackUnboundSymbols
+        lookup "mk" (erBodyFallbackCauses er) `shouldBe` Just FallbackBody
+        lookup "mk" (erFallbackConstructs er) `shouldBe` Just ["ctor-carrier-collapse"]
 
       -- ACR-8 to ACR-10 close the residue ACR-1..ACR-7 left. Those seven cells
       -- cover matching on an OPAQUE carrier (ACR-3) and constructing through a
@@ -1924,20 +2038,21 @@ moduleSpec = describe "Module System" $ do
         lookup "depth" (erBodyFallbackCauses er) `shouldBe` Just FallbackBody
         lookup "depth" (erFallbackConstructs er) `shouldBe` Just ["match-payload-sort"]
 
-      it "ACR-10: constructing through a Result carrier falls back on the GUARD" $ do
+      it "ACR-10: constructing through a Result carrier falls back on the FIREWALL" $ do
         -- ACR-7's missing sibling, and it matters because ACR-6 shows a
         -- Result-carrier file that VERIFIES. The difference between the two is
         -- which arm the body constructs: ACR-6's `mk` builds the nullary arm and
         -- is body-faithful, this one builds the recursive arm and is not.
         --
-        -- MEASURED: the free symbol the guard names is `Leaf`, the NULLARY
-        -- constructor, and not the recursive payload. The guard that closes this
-        -- path is therefore unrelated to the collapse, which is why the row
-        -- calls the unreachability an accident rather than a firewall.
+        -- Until AoC B2b the free symbol the FREEVAR guard named was `Leaf`, the
+        -- NULLARY constructor, so the path closed by accident. UPPER-BINDER-
+        -- VERIFY-1 printed `Leaf` and opened it; the ADT-CARRIER-COLLAPSE-1
+        -- firewall now closes it by design, on the collapsed `Node` field.
         er <- emitAcr "build-result"
         nodeFields er `shouldBe` Just [FQInt]
         ("mk" `elem` erBodyFaithfulFns er) `shouldBe` False
-        lookup "mk" (erBodyFallbackCauses er) `shouldBe` Just FallbackUnboundSymbols
+        lookup "mk" (erBodyFallbackCauses er) `shouldBe` Just FallbackBody
+        lookup "mk" (erFallbackConstructs er) `shouldBe` Just ["ctor-carrier-collapse"]
 
       where
         isWildcardReturn (TFn _ r) = isBareWildcard r

@@ -57,7 +57,16 @@ NO_EMIT: dict[str, str] = {}
 # its open roadmap row and a fragment of the message it must keep failing with.
 # AST-NAME-DOT-1 is decided (2026-12-01): both parsers refuse a dotted binder,
 # so the dotted witnesses (div_wd_1/sh3, ab, ac) declare @expect: parse-error.
-KNOWN_INVALID: dict[str, tuple[str, str]] = {}
+KNOWN_INVALID: dict[str, tuple[str, str]] = {
+    # CTOR-NAME-CASE-1 (filed from the AoC B2b step-9 adversary): the schema
+    # requires an uppercase constructor, but both front ends accept a lowercase
+    # one. These witnesses need the lowercase spelling (a constructor `v` beside
+    # the Response facts, and `result`, now a check error but still parsed).
+    "scripts/tests/fixtures/aoc_b2b_adv9/respfact_ctor_v.llmll":
+        ("CTOR-NAME-CASE-1", "constructor: 'v' does not match"),
+    "scripts/tests/fixtures/aoc_b2b_adv9/result_ctor.src.llmll":
+        ("CTOR-NAME-CASE-1", "constructor: 'result' does not match"),
+}
 
 # MODE-HTTP-1 defect (iii), the proposal's section 7.2 witness. The emitter used
 # to write "http:9000", which the schema rejected. MODE-HTTP-1 removed the mode,

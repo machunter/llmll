@@ -1,0 +1,625 @@
+;; AoC 2026 Day 6, solution B: proved core.
+;;
+;; Algorithm B (distances from two adjacent corners).
+;; 1. Parse: a token walk over the input bytes. A number followed by `-` is a line's light ID (it
+;;    becomes the current light); any other number is a neighbour of the current light, and the wire
+;;    is added in both directions, deduplicated. Everything lives in ONE map `g : map[int,int]`:
+;;      8*id + s (s = 0..3)  neighbour in slot s        8*id + 4  degree (present = light known)
+;;      8*id + 5             distance from corner c1    8*id + 6  distance from corner c2
+;;      -(k+1)               the k-th light seen (k = 0 .. nl-1, nl = light count)
+;;    IDs are >= 1, so the regions never overlap.
+;; 2. c1 = the first light of degree 2 (a corner). BFS from c1 stores d1. The last light dequeued is
+;;    the opposite corner, at d1 = 2(n-1), so m = n-1 = (its d1) / 2.
+;; 3. c2 = a corner with d1 = m (a corner adjacent to c1 along a side). BFS from c2 stores d2.
+;; 4. The centre is the unique light with d1 = d2 = m: with c1 = (0,0), c2 = (0,m), d1 = r+c and
+;;    d2 = r+(m-c), so d1 = d2 = m forces r = c = m/2.
+;; The queue is a second map q (index -> id), shared by both BFS runs (the second overwrites it).
+;;
+;; Every map-building walk passes its maps DOWN and calls the next phase from its base case (I4/I27):
+;; parse -> start (find c1) -> bfs1 -> mid (find c2) -> bfs2 -> find-centre.
+;;
+;; Proved: all byte reads in range, degrees stay 0..4 (read back through `Degree`), queue indices
+;; head <= tail <= nl, termination of every walk (parse on n - i, BFS on nl - head, scans on nl - k).
+;; Not proved (global): that the result is the centre; that BFS tail never reaches nl early (the
+;; `tail < nl` enqueue guard is the I30 never-taken guard that keeps the measure non-negative).
+
+;; ─── Domain types ──────────────────────────────────────────────────────────
+
+;; A light ID (puzzle IDs are positive; 0 means "none" in results).
+(type LightId (where [x: int] (>= x 1)))
+;; Number of wires at a light: corners 2, border 3, interior 4.
+(type Degree (where [d: int] (and (>= d 0) (<= d 4))))
+;; Adjacency slot of a light.
+(type Slot (where [s: int] (and (>= s 0) (<= s 3))))
+;; A graph distance / count.
+(type Nat (where [v: int] (>= v 0)))
+;; Which distance field: 5 = from c1, 6 = from c2.
+(type DistField (where [f: int] (and (>= f 5) (<= f 6))))
+;; An input byte, a decimal digit, a 0/1 flag.
+(type Byte (where [c: int] (and (>= c 0) (<= c 255))))
+(type Digit (where [d: int] (and (>= d 0) (<= d 9))))
+(type Bit (where [f: int] (and (>= f 0) (<= f 1))))
+;; What a light is, by degree.
+(type Cell (| Corner) (| Border) (| Interior) (| Odd))
+;; What a number token is, by the byte after it.
+(type TokKind (| IdTok) (| NbrTok))
+
+;; ─── Bytes and tokens ──────────────────────────────────────────────────────
+
+(def-shell byte-at [b: bytes n: int i: int] -> Byte
+  (pre (and (= n (bytes-length b)) (and (>= i 0) (< i n))))
+  (post (and (>= result 0) (<= result 255)))
+  (let [[c (bytes-get b i)]]
+    (if (< c 0) 0 (if (> c 255) 255 c))))
+
+(def is-digit [c: Byte] -> Bit
+  (post (and (=> (and (>= c 48) (<= c 57)) (= result 1)) (=> (or (< c 48) (> c 57)) (= result 0))))
+  (if (and (>= c 48) (<= c 57)) 1 0))
+
+(def digit-of [c: Byte] -> Digit
+  (post (=> (and (>= c 48) (<= c 57)) (= result (- c 48))))
+  (if (and (>= c 48) (<= c 57)) (- c 48) 0))
+
+;; '-' (45) ends a line's ID; anything else (',', '\n', '\r', end) ends a neighbour.
+(def tok-kind [t: Byte] -> TokKind
+  (post (and (=> (= t 45) (= result IdTok)) (=> (not (= t 45)) (= result NbrTok))))
+  (if (= t 45) IdTok NbrTok))
+
+;; First digit position at or after i (n if none).
+(def-shell skip [b: bytes n: int i: int] -> int
+  (pre (and (= n (bytes-length b)) (and (>= i 0) (<= i n))))
+  (post (and (>= result i) (<= result n)))
+  (decreases (- n i))
+  (if (>= i n)
+      n
+      (let [[d (is-digit (byte-at b n i))]]
+        (if (= d 1) i (skip b n (+ i 1))))))
+
+;; First non-digit position at or after i (n if none).
+(def-shell digit-end [b: bytes n: int i: int] -> int
+  (pre (and (= n (bytes-length b)) (and (>= i 0) (<= i n))))
+  (post (and (>= result i) (<= result n)))
+  (decreases (- n i))
+  (if (>= i n)
+      n
+      (let [[d (is-digit (byte-at b n i))]]
+        (if (= d 1) (digit-end b n (+ i 1)) i))))
+
+;; Decimal value of the digits in [j, e).
+(def-shell num-val [b: bytes n: int j: int e: int acc: Nat] -> Nat
+  (pre (and (= n (bytes-length b)) (and (>= j 0) (and (<= j e) (<= e n)))))
+  (post (>= result acc))
+  (decreases (- e j))
+  (if (>= j e)
+      acc
+      (num-val b n (+ j 1) e (+ (* 10 acc) (digit-of (byte-at b n j))))))
+
+;; The byte that ends a token (10 at end of input).
+(def-shell term-at [b: bytes n: int e: int] -> Byte
+  (pre (and (= n (bytes-length b)) (and (>= e 0) (<= e n))))
+  (post (and (>= result 0) (<= result 255)))
+  (if (< e n) (byte-at b n e) 10))
+
+;; ─── Graph map access ──────────────────────────────────────────────────────
+;; Reads clamp to the declared range; the clamps never fire for maps built by this file.
+;; NEW (0.45.0): a `map-put` whose KEY contains `(* 8 a)` (or a user call) is refused
+;; ("Refused by: app:map-put"), although `map-has`/`map-get` accept it. Writers build 8a by doubling.
+
+;; Degree of light a (0 if unknown).
+(def-shell deg-of [g: map[int,int] a: LightId] -> Degree
+  (post (and (>= result 0) (<= result 4)))
+  (let [[k (+ (* 8 a) 4)]]
+    (if (map-has g k)
+        (let [[x (map-get g k)]] (if (< x 0) 0 (if (> x 4) 4 x)))
+        0)))
+
+;; 1 iff light a is known.
+(def-shell known [g: map[int,int] a: LightId] -> Bit
+  (post (and (>= result 0) (<= result 1)))
+  (if (map-has g (+ (* 8 a) 4)) 1 0))
+
+;; Neighbour of a in slot s (0 if empty).
+(def-shell nb [g: map[int,int] a: LightId s: Slot] -> Nat
+  (post (>= result 0))
+  (let [[k (+ (* 8 a) s)]]
+    (if (map-has g k)
+        (let [[x (map-get g k)]] (if (< x 0) 0 x))
+        0)))
+
+;; Neighbour of a in slot s if s < deg, else 0.
+(def-shell nb-if [g: map[int,int] a: LightId s: Slot d: Degree] -> Nat
+  (post (and (>= result 0) (=> (>= s d) (= result 0))))
+  (if (< s d) (nb g a s) 0))
+
+;; Distance of light a in field f (-1 if not reached).
+(def-shell dist-of [g: map[int,int] a: int f: DistField] -> int
+  (post (>= result -1))
+  (let [[k (+ (* 8 a) f)]]
+    (if (map-has g k)
+        (let [[x (map-get g k)]] (if (< x -1) -1 x))
+        -1)))
+
+;; The k-th light seen by the parser (0 if absent).
+(def-shell light-at [g: map[int,int] k: Nat] -> Nat
+  (post (>= result 0))
+  (let [[key (- 0 (+ k 1))]]
+    (if (map-has g key)
+        (let [[x (map-get g key)]] (if (< x 0) 0 x))
+        0)))
+
+;; Queue entry h (0 if absent).
+(def-shell qget [q: map[int,int] h: Nat] -> Nat
+  (post (>= result 0))
+  (if (map-has q h)
+      (let [[x (map-get q h)]] (if (< x 0) 0 x))
+      0))
+
+(def cell-of [d: Degree] -> Cell
+  (post (and (and (=> (= d 2) (= result Corner)) (=> (= d 3) (= result Border)))
+             (=> (= d 4) (= result Interior))))
+  (if (= d 2) Corner (if (= d 3) Border (if (= d 4) Interior Odd))))
+
+;; 1 iff light a is a corner (degree 2).
+(def-shell corner? [g: map[int,int] a: LightId] -> Bit
+  (post (and (>= result 0) (<= result 1)))
+  (let [[c (cell-of (deg-of g a))]]
+    (match c
+      ((Corner) 1)
+      ((Border) 0)
+      ((Interior) 0)
+      ((Odd) 0))))
+
+;; ─── Graph building ────────────────────────────────────────────────────────
+
+;; 1 iff b is already among the first d neighbours of a.
+(def-shell linked [g: map[int,int] a: LightId b: int d: Degree] -> Bit
+  (post (and (>= result 0) (<= result 1)))
+  (let [[x0 (nb-if g a 0 d)] [x1 (nb-if g a 1 d)] [x2 (nb-if g a 2 d)] [x3 (nb-if g a 3 d)]]
+    (if (and (> d 0) (= x0 b)) 1
+      (if (and (> d 1) (= x1 b)) 1
+        (if (and (> d 2) (= x2 b)) 1
+          (if (and (> d 3) (= x3 b)) 1 0))))))
+
+;; Put b in slot d of a and set a's degree to d+1, unless p = 1 (already linked) or a is full.
+;; The degree written is d+1 <= 4, so `Degree` holds for every stored degree.
+;; NEW: d is a parameter on purpose: with d let-bound from a user call (`deg-of`) in the same body,
+;; the map-put key `(+ a8 d)` is refused ("Refused by: app:map-put").
+(def-shell put-slot [g: map[int,int] a: LightId b: LightId d: Degree p: Bit] -> map[int,int]
+  (post (>= b 1))
+  (let [[a2 (+ a a)] [a4 (+ a2 a2)] [a8 (+ a4 a4)]]
+    (if (or (= p 1) (>= d 4))
+        g
+        (map-put (map-put g (+ a8 d) b) (+ a8 4) (+ d 1)))))
+
+;; ─── BFS steps ─────────────────────────────────────────────────────────────
+
+;; 1 iff v is a light not yet reached in field f and the queue has room (t < nl, I30 guard).
+(def-shell is-new [g: map[int,int] v: int f: DistField t: int nl: int] -> Bit
+  (post (and (and (>= result 0) (<= result 1)) (=> (= result 1) (< t nl))))
+  (if (< v 1) 0 (if (>= t nl) 0 (if (>= (dist-of g v f) 0) 0 1))))
+
+;; Record distance d of v in field f if fresh = 1.
+(def-shell mark [g: map[int,int] v: int f: DistField d: Nat fresh: Bit] -> map[int,int]
+  (post (>= d 0))
+  (let [[v2 (+ v v)] [v4 (+ v2 v2)] [v8 (+ v4 v4)]]
+    (if (= fresh 1) (map-put g (+ v8 f) d) g)))
+
+;; Append v at queue index t if fresh = 1.
+(def-shell enq [q: map[int,int] t: Nat v: int fresh: Bit] -> map[int,int]
+  (post (>= t 0))
+  (if (= fresh 1) (map-put q t v) q))
+
+;; Distance of a neighbour of a light at distance du (du = -1 never happens for dequeued lights).
+(def next-dist [du: int] -> Nat
+  (post (and (>= result 1) (=> (>= du 0) (= result (+ du 1)))))
+  (if (< du 0) 1 (+ du 1)))
+
+;; ─── Scans (read-only) ─────────────────────────────────────────────────────
+
+;; First light (in parse order, from index k) of degree 2; 0 if none.
+(def-shell find-corner [g: map[int,int] nl: int k: int] -> Nat
+  (pre (and (>= k 0) (<= k nl)))
+  (post (>= result 0))
+  (decreases (- nl k))
+  (if (>= k nl)
+      0
+      (let [[a (light-at g k)]]
+        (if (< a 1)
+            (find-corner g nl (+ k 1))
+            (if (= (corner? g a) 1) a (find-corner g nl (+ k 1)))))))
+
+;; First corner (from index k) at distance m from c1; 0 if none.
+(def-shell find-c2 [g: map[int,int] nl: int m: Nat k: int] -> Nat
+  (pre (and (>= k 0) (<= k nl)))
+  (post (>= result 0))
+  (decreases (- nl k))
+  (if (>= k nl)
+      0
+      (let [[a (light-at g k)]]
+        (if (< a 1)
+            (find-c2 g nl m (+ k 1))
+            (if (and (= (corner? g a) 1) (= (dist-of g a 5) m)) a (find-c2 g nl m (+ k 1)))))))
+
+;; First light (from index k) with d1 = d2 = m; 0 if none.
+(def-shell find-centre [g: map[int,int] nl: int m: Nat k: int] -> Nat
+  (pre (and (>= k 0) (<= k nl)))
+  (post (>= result 0))
+  (decreases (- nl k))
+  (if (>= k nl)
+      0
+      (let [[a (light-at g k)]]
+        (if (and (= (dist-of g a 5) m) (= (dist-of g a 6) m))
+            a
+            (find-centre g nl m (+ k 1))))))
+
+;; ─── Part 2: lattice coordinates and the isometry fit ──────────────────────
+;; Coordinates (method B): with c1 at (0,0) and c2 at (m,0) along a side, d1 = x + y and
+;; d2 = (m - x) + y, so x = (d1 - d2 + m) / 2 and y = (d1 + d2 - m) / 2. On a real grid both are
+;; exact halvings (the posts prove: if the numerator is even, 2*result = numerator; in any case the
+;; floor bounds). Lights not reached by both BFS runs have no coordinates (`has-xy` = 0).
+;;
+;; The anchor map `an`: keys 0..5 = p1x p1y p2x p2y p3x p3y, 6 = target, 7 = mode (1 = Part 2).
+;; Part 1 passes an empty map (mode 0), so the Part 1 path is unchanged.
+
+;; One of the 8 signed 2x2 permutation matrices M, by index.
+(type Iso (where [k: int] (and (>= k 0) (<= k 7))))
+
+;; Write one key (a single map-put per writer; nested map-put falls back, I33).
+(def-shell put-key [an: map[int,int] k: int v: int] -> map[int,int]
+  (post (or (< k 0) (>= k 0)))
+  (map-put an k v))
+
+(def-shell aget [an: map[int,int] k: int] -> int
+  (post (=> (not (map-has an k)) (= result 0)))
+  (if (map-has an k) (map-get an k) 0))
+
+(def-shell anchors [an: map[int,int] p1x: int p1y: int p2x: int p2y: int p3x: int p3y: int t: int] -> map[int,int]
+  (post (or (< t 1) (>= t 1)))
+  (put-key (put-key (put-key (put-key (put-key (put-key (put-key (put-key an 0 p1x) 1 p1y) 2 p2x) 3 p2y) 4 p3x) 5 p3y) 6 t) 7 1))
+
+;; Mode bit: 1 = Part 2.
+(def-shell mode-of [an: map[int,int]] -> Bit
+  (post (and (>= result 0) (<= result 1)))
+  (if (= (aget an 7) 1) 1 0))
+
+;; What a failed walk returns: 0 for Part 1 (unchanged), -1 (`?`) for Part 2.
+(def-shell fail-of [an: map[int,int]] -> int
+  (post (and (>= result -1) (<= result 0)))
+  (if (= (mode-of an) 1) -1 0))
+
+;; x = (d1 - d2 + m) / 2 and y = (d1 + d2 - m) / 2.
+(def half-down [e: int] -> int
+  (post (and (and (<= (* 2 result) e) (> (* 2 result) (- e 2)))
+             (=> (= (mod e 2) 0) (= (* 2 result) e))))
+  (/ e 2))
+
+(def-shell coord-x [g: map[int,int] a: int m: Nat] -> int
+  (post (or (< result 0) (>= result 0)))
+  (half-down (+ (- (dist-of g a 5) (dist-of g a 6)) m)))
+
+(def-shell coord-y [g: map[int,int] a: int m: Nat] -> int
+  (post (or (< result 0) (>= result 0)))
+  (half-down (- (+ (dist-of g a 5) (dist-of g a 6)) m)))
+
+;; 1 iff light a was reached by both BFS runs.
+(def-shell has-xy [g: map[int,int] a: int] -> Bit
+  (post (and (>= result 0) (<= result 1)))
+  (if (< a 1) 0 (if (< (dist-of g a 5) 0) 0 (if (< (dist-of g a 6) 0) 0 1))))
+
+;; M applied to (x, y): first and second component. Exact posts: the 8 signed permutations.
+(def iso-x [k: Iso x: int y: int] -> int
+  (post (and (and (and (=> (= k 0) (= result x)) (=> (= k 1) (= result (- 0 x)))) (and (=> (= k 2) (= result x)) (=> (= k 3) (= result (- 0 x))))) (and (and (=> (= k 4) (= result y)) (=> (= k 5) (= result (- 0 y)))) (and (=> (= k 6) (= result y)) (=> (= k 7) (= result (- 0 y)))))))
+  (if (= k 0) x (if (= k 1) (- 0 x) (if (= k 2) x (if (= k 3) (- 0 x) (if (= k 4) y (if (= k 5) (- 0 y) (if (= k 6) y (- 0 y)))))))))
+
+(def iso-y [k: Iso x: int y: int] -> int
+  (post (and (and (and (=> (= k 0) (= result y)) (=> (= k 1) (= result y))) (and (=> (= k 2) (= result (- 0 y))) (=> (= k 3) (= result (- 0 y))))) (and (and (=> (= k 4) (= result x)) (=> (= k 5) (= result x))) (and (=> (= k 6) (= result (- 0 x))) (=> (= k 7) (= result (- 0 x)))))))
+  (if (= k 0) y (if (= k 1) y (if (= k 2) (- 0 y) (if (= k 3) (- 0 y) (if (= k 4) x (if (= k 5) x (if (= k 6) (- 0 x) (- 0 x)))))))))
+
+;; 1 iff M_k maps both grid offsets (a, b) onto both anchor offsets (qa, qb).
+(def-shell fits [k: Iso ax: int ay: int bx: int by: int qax: int qay: int qbx: int qby: int] -> Bit
+  (post (and (>= result 0) (<= result 1)))
+  (let [[u (iso-x k ax ay)] [v (iso-y k ax ay)] [w (iso-x k bx by)] [z (iso-y k bx by)]]
+    (if (and (and (= u qax) (= v qay)) (and (= w qbx) (= z qby))) 1 0)))
+
+;; Index of the first fitting M (7 if none fits; then the count is 0 and the result is unused).
+(def first-fit [f0: Bit f1: Bit f2: Bit f3: Bit f4: Bit f5: Bit f6: Bit f7: Bit] -> Iso
+  (post (and (and (>= result 0) (<= result 7))
+             (and (=> (= f0 1) (= result 0)) (=> (and (= f0 0) (= f1 1)) (= result 1)))))
+  (if (= f0 1) 0 (if (= f1 1) 1 (if (= f2 1) 2 (if (= f3 1) 3 (if (= f4 1) 4 (if (= f5 1) 5 (if (= f6 1) 6 7))))))))
+
+;; The answer's coordinates p + M_k(d), component by component (exact posts).
+(def place-x [k: Iso p: int dx: int dy: int] -> int
+  (post (and (and (and (=> (= k 0) (= result (+ p dx))) (=> (= k 1) (= result (+ p (- 0 dx))))) (and (=> (= k 2) (= result (+ p dx))) (=> (= k 3) (= result (+ p (- 0 dx)))))) (and (and (=> (= k 4) (= result (+ p dy))) (=> (= k 5) (= result (+ p (- 0 dy))))) (and (=> (= k 6) (= result (+ p dy))) (=> (= k 7) (= result (+ p (- 0 dy))))))))
+  (if (= k 0) (+ p dx) (if (= k 1) (+ p (- 0 dx)) (if (= k 2) (+ p dx) (if (= k 3) (+ p (- 0 dx)) (if (= k 4) (+ p dy) (if (= k 5) (+ p (- 0 dy)) (if (= k 6) (+ p dy) (+ p (- 0 dy))))))))))
+
+(def place-y [k: Iso p: int dx: int dy: int] -> int
+  (post (and (and (and (=> (= k 0) (= result (+ p dy))) (=> (= k 1) (= result (+ p dy)))) (and (=> (= k 2) (= result (+ p (- 0 dy)))) (=> (= k 3) (= result (+ p (- 0 dy)))))) (and (and (=> (= k 4) (= result (+ p dx))) (=> (= k 5) (= result (+ p dx)))) (and (=> (= k 6) (= result (+ p (- 0 dx)))) (=> (= k 7) (= result (+ p (- 0 dx))))))))
+  (if (= k 0) (+ p dy) (if (= k 1) (+ p dy) (if (= k 2) (+ p (- 0 dy)) (if (= k 3) (+ p (- 0 dy)) (if (= k 4) (+ p dx) (if (= k 5) (+ p dx) (if (= k 6) (+ p (- 0 dx)) (+ p (- 0 dx))))))))))
+
+;; (x, y) as one int: (x + 10^9) * 10^10 + (y + 10^9), or -1 (`?`) if |x| or |y| >= 10^9.
+(def encode [x: int y: int] -> int
+  (post (and (>= result -1)
+             (=> (and (and (> x -1000000000) (< x 1000000000)) (and (> y -1000000000) (< y 1000000000)))
+                 (= result (+ (* 10000000000 (+ x 1000000000)) (+ y 1000000000))))))
+  (if (and (and (> x -1000000000) (< x 1000000000)) (and (> y -1000000000) (< y 1000000000)))
+      (+ (* 10000000000 (+ x 1000000000)) (+ y 1000000000))
+      -1))
+
+;; Part 2 answer from the two distance fields (m = n - 1).
+(def-shell place2 [g: map[int,int] m: Nat an: map[int,int]] -> int
+  (post (>= result -1))
+  (let [[t (aget an 6)]
+        [ok (+ (+ (has-xy g 1) (has-xy g 2)) (+ (has-xy g 3) (has-xy g t)))]
+        [x1 (coord-x g 1 m)] [y1 (coord-y g 1 m)] [x2 (coord-x g 2 m)] [y2 (coord-y g 2 m)]
+        [x3 (coord-x g 3 m)] [y3 (coord-y g 3 m)] [xt (coord-x g t m)] [yt (coord-y g t m)]
+        [p1x (aget an 0)] [p1y (aget an 1)]
+        [qax (- (aget an 2) p1x)] [qay (- (aget an 3) p1y)] [qbx (- (aget an 4) p1x)] [qby (- (aget an 5) p1y)]
+        [ax (- x2 x1)] [ay (- y2 y1)] [bx (- x3 x1)] [by (- y3 y1)]
+        [f0 (fits 0 ax ay bx by qax qay qbx qby)] [f1 (fits 1 ax ay bx by qax qay qbx qby)]
+        [f2 (fits 2 ax ay bx by qax qay qbx qby)] [f3 (fits 3 ax ay bx by qax qay qbx qby)]
+        [f4 (fits 4 ax ay bx by qax qay qbx qby)] [f5 (fits 5 ax ay bx by qax qay qbx qby)]
+        [f6 (fits 6 ax ay bx by qax qay qbx qby)] [f7 (fits 7 ax ay bx by qax qay qbx qby)]
+        [cnt (+ (+ (+ f0 f1) (+ f2 f3)) (+ (+ f4 f5) (+ f6 f7)))]
+        [kk (first-fit f0 f1 f2 f3 f4 f5 f6 f7)]
+        [rx (place-x kk p1x (- xt x1) (- yt y1))] [ry (place-y kk p1y (- xt x1) (- yt y1))]]
+    (if (and (= ok 4) (= cnt 1)) (encode rx ry) -1)))
+
+;; After BFS 2: Part 1 scans for the centre, Part 2 places the target.
+(def-shell finish [g: map[int,int] nl: int m: Nat an: map[int,int]] -> int
+  (pre (>= nl 0))
+  (post (>= result -1))
+  (if (= (mode-of an) 1) (place2 g m an) (find-centre g nl m 0)))
+
+;; ─── BFS from c2 (field 6), then the centre ────────────────────────────────
+;; One queue light per call, its four slots unrolled (also keeps `llmll test` depth low, I26).
+
+(def-shell bfs2 [g: map[int,int] q: map[int,int] head: int tail: int nl: int m: Nat an: map[int,int]] -> int
+  (pre (and (and (>= head 0) (<= head tail)) (<= tail nl)))
+  (post (>= result -1))
+  (decreases (- nl head))
+  (if (>= head tail)
+      (finish g nl m an)
+      (let [[u (qget q head)]]
+        (if (< u 1)
+            (bfs2 g q (+ head 1) tail nl m an)
+            (let [[nd (next-dist (dist-of g u 6))] [d (deg-of g u)]
+                  [v0 (nb-if g u 0 d)] [v1 (nb-if g u 1 d)] [v2 (nb-if g u 2 d)] [v3 (nb-if g u 3 d)]
+                  [n0 (is-new g v0 6 tail nl)] [g1 (mark g v0 6 nd n0)] [q1 (enq q tail v0 n0)] [t1 (+ tail n0)]
+                  [n1 (is-new g1 v1 6 t1 nl)] [g2 (mark g1 v1 6 nd n1)] [q2 (enq q1 t1 v1 n1)] [t2 (+ t1 n1)]
+                  [n2 (is-new g2 v2 6 t2 nl)] [g3 (mark g2 v2 6 nd n2)] [q3 (enq q2 t2 v2 n2)] [t3 (+ t2 n2)]
+                  [n3 (is-new g3 v3 6 t3 nl)]]
+              (bfs2 (mark g3 v3 6 nd n3) (enq q3 t3 v3 n3) (+ head 1) (+ t3 n3) nl m an))))))
+
+;; After BFS 1: m = n-1 from the last light dequeued (the far corner, d1 = 2m), then BFS from c2.
+(def-shell mid [g: map[int,int] q: map[int,int] tail: int nl: int an: map[int,int]] -> int
+  (pre (and (>= tail 1) (<= tail nl)))
+  (post (>= result -1))
+  (let [[far (dist-of g (qget q (- tail 1)) 5)]]
+    (if (< far 0)
+        (fail-of an)
+        (let [[m (/ far 2)]]
+          (let [[c2 (find-c2 g nl m 0)]]
+            (if (< c2 1)
+                (fail-of an)
+                (bfs2 (mark g c2 6 0 1) (enq q 0 c2 1) 0 1 nl m an)))))))
+
+;; ─── BFS from c1 (field 5) ─────────────────────────────────────────────────
+
+(def-shell bfs1 [g: map[int,int] q: map[int,int] head: int tail: int nl: int an: map[int,int]] -> int
+  (pre (and (and (>= head 0) (<= head tail)) (and (>= tail 1) (<= tail nl))))
+  (post (>= result -1))
+  (decreases (- nl head))
+  (if (>= head tail)
+      (mid g q tail nl an)
+      (let [[u (qget q head)]]
+        (if (< u 1)
+            (bfs1 g q (+ head 1) tail nl an)
+            (let [[nd (next-dist (dist-of g u 5))] [d (deg-of g u)]
+                  [v0 (nb-if g u 0 d)] [v1 (nb-if g u 1 d)] [v2 (nb-if g u 2 d)] [v3 (nb-if g u 3 d)]
+                  [n0 (is-new g v0 5 tail nl)] [g1 (mark g v0 5 nd n0)] [q1 (enq q tail v0 n0)] [t1 (+ tail n0)]
+                  [n1 (is-new g1 v1 5 t1 nl)] [g2 (mark g1 v1 5 nd n1)] [q2 (enq q1 t1 v1 n1)] [t2 (+ t1 n1)]
+                  [n2 (is-new g2 v2 5 t2 nl)] [g3 (mark g2 v2 5 nd n2)] [q3 (enq q2 t2 v2 n2)] [t3 (+ t2 n2)]
+                  [n3 (is-new g3 v3 5 t3 nl)]]
+              (bfs1 (mark g3 v3 5 nd n3) (enq q3 t3 v3 n3) (+ head 1) (+ t3 n3) nl an))))))
+
+;; After parsing: find corner c1 and start BFS 1 from it.
+(def-shell start [g: map[int,int] q: map[int,int] nl: Nat an: map[int,int]] -> int
+  (post (>= result -1))
+  (let [[c1 (find-corner g nl 0)]]
+    (if (or (< c1 1) (< nl 1))
+        (fail-of an)
+        (bfs1 (mark g c1 5 0 1) (enq q 0 c1 1) 0 1 nl an))))
+
+;; ─── Parser ────────────────────────────────────────────────────────────────
+;; A token step never branches on the token: every map write takes a 0/1 flag and is a no-op at 0
+;; (an `if` choosing between let-bound maps falls back, "Refused by: let").
+
+(def as-id [v: int] -> LightId
+  (post (and (>= result 1) (=> (>= v 1) (= result v))))
+  (if (< v 1) 1 v))
+
+;; 1 iff the token is a line's light ID.
+(def id-flag [v: Nat k: TokKind] -> Bit
+  (post (and (>= result 0) (<= result 1)))
+  (if (and (>= v 1) (= k IdTok)) 1 0))
+
+;; 1 iff the token is a neighbour of a current light.
+(def nb-flag [v: Nat k: TokKind cur: Nat] -> Bit
+  (post (and (>= result 0) (<= result 1)))
+  (if (and (>= v 1) (and (= k NbrTok) (>= cur 1))) 1 0))
+
+(def or-flag [x: Bit y: Bit] -> Bit
+  (post (and (and (>= result x) (>= result y)) (<= result 1)))
+  (if (= x 1) 1 y))
+
+;; The current light after a token.
+(def next-cur [cur: Nat v: Nat k: TokKind] -> Nat
+  (post (>= result 0))
+  (if (and (>= v 1) (= k IdTok)) v cur))
+
+;; 1 iff f = 1 and light a is not yet known (the light count grows by this).
+(def-shell new-light [g: map[int,int] a: LightId f: Bit] -> Bit
+  (post (and (>= result 0) (<= result f)))
+  (if (= f 0) 0 (- 1 (known g a))))
+
+;; `reg` when f = 1, else no-op.
+(def-shell reg-if [g: map[int,int] a: LightId nl: Nat f: Bit] -> map[int,int]
+  (post (>= nl 0))
+  (let [[a2 (+ a a)] [a4 (+ a2 a2)] [a8 (+ a4 a4)]]
+    (if (or (= f 0) (map-has g (+ a8 4)))
+        g
+        (map-put (map-put g (+ a8 4) 0) (- 0 (+ nl 1)) a))))
+
+;; Skip flag for put-slot: skip if not wanted (f = 0) or already linked (p = 1).
+(def skip-flag [p: Bit f: Bit] -> Bit
+  (post (and (=> (= f 0) (= result 1)) (=> (= f 1) (= result p))))
+  (if (= f 0) 1 p))
+
+;; `half` when f = 1, else no-op.
+(def-shell half-if [g: map[int,int] a: LightId b: LightId f: Bit] -> map[int,int]
+  (post (>= b 1))
+  (let [[d (deg-of g a)]]
+    (put-slot g a b d (skip-flag (linked g a b d) f))))
+
+;; Token walk from byte i, TWO tokens per call (halves the nesting depth for `llmll test`, I26).
+;; cur = the current line's light (0 before any line).
+(def-shell parse [b: bytes n: int i: int cur: Nat g: map[int,int] nl: Nat q: map[int,int] an: map[int,int]] -> int
+  (pre (and (= n (bytes-length b)) (and (>= i 0) (<= i n))))
+  (post (>= result -1))
+  (decreases (- n i))
+  (let [[j1 (skip b n i)]]
+    (if (>= j1 n)
+        (start g q nl an)
+        (let [[e1 (digit-end b n (+ j1 1))]
+              [v1 (num-val b n j1 e1 0)] [k1 (tok-kind (term-at b n e1))]
+                [fi1 (id-flag v1 k1)] [fn1 (nb-flag v1 k1 cur)] [a1 (as-id v1)] [c1 (as-id cur)]
+                [r1 (reg-if g a1 nl (or-flag fi1 fn1))] [nl1 (+ nl (new-light g a1 (or-flag fi1 fn1)))]
+                [h1 (half-if r1 c1 a1 fn1)] [g1 (half-if h1 a1 c1 fn1)] [cur1 (next-cur cur v1 k1)]
+              [j2 (skip b n e1)]]
+          (if (>= j2 n)
+              (start g1 q nl1 an)
+              (let [[e2 (digit-end b n (+ j2 1))]
+                    [v2 (num-val b n j2 e2 0)] [k2 (tok-kind (term-at b n e2))]
+                [fi2 (id-flag v2 k2)] [fn2 (nb-flag v2 k2 cur1)] [a2 (as-id v2)] [c2 (as-id cur1)]
+                [r2 (reg-if g1 a2 nl1 (or-flag fi2 fn2))] [nl2 (+ nl1 (new-light g1 a2 (or-flag fi2 fn2)))]
+                [h2 (half-if r2 c2 a2 fn2)] [g2 (half-if h2 a2 c2 fn2)] [cur2 (next-cur cur1 v2 k2)]]
+                (parse b n e2 cur2 g2 nl2 q an)))))))
+
+;; Part 1: the ID of the centre light (0 if the input is not a grid). Empty maps come from the
+;; caller (I28).
+(def-shell solve [b: bytes g: map[int,int] q: map[int,int] an: map[int,int]] -> int
+  (post (>= result -1))
+  (parse b (bytes-length b) 0 0 g 0 q an))
+
+;; Part 2: light t's coordinates when lights 1, 2, 3 sit at p1, p2, p3, encoded by `encode`
+;; (-1 = `?`). The anchor map `an` (empty) comes from the caller (I28) and is filled here.
+(def-shell solve2 [b: bytes g: map[int,int] q: map[int,int] an: map[int,int]
+                   p1x: int p1y: int p2x: int p2y: int p3x: int p3y: int t: int] -> int
+  (post (>= result -1))
+  (parse b (bytes-length b) 0 0 g 0 q (anchors an p1x p1y p2x p2y p3x p3y t)))
+
+;; ─── Tests ─────────────────────────────────────────────────────────────────
+
+(check "published example -> 6" :subject solve
+  (for-all [z: int] (= (solve (bytes-from-string "7-8\n6-9,8\n1-4,6\n5-7,6,2\n9-2,4\n3-1\n8-3\n") (map-empty) (map-empty) (map-empty)) 6)))
+(check "published example, lines reversed, CRLF, blank lines, every wire from both ends -> 6" :subject solve
+  (for-all [z: int] (= (solve (bytes-from-string "3-8,1\r\n\r\n8-7,6,3\r\n9-2,4,6\r\n5-7,6,2\r\n1-4,6,3\r\n6-9,8,1,5\r\n2-9,5\r\n7-8,5\r\n4-1,9\r\n\r\n") (map-empty) (map-empty) (map-empty)) 6)))
+(check "hand-built 5x5 (scratch-b/gen.py 5 21 both: sparse IDs, every wire from both ends) -> 132" :subject solve
+  (for-all [z: int] (= (solve (bytes-from-string "130-47,4,203\n216-123,56,132,177\n47-130,56,132,1\n38-4,18\n177-248,216,108\n207-61,132,122,123\n61-207,136,202,150\n163-203,248\n122-136,207,73\n202-110,61,132,1\n108-123,177,43\n248-56,177,163\n136-95,61,122\n43-73,108\n56-248,203,47,216\n4-1,130,38\n73-123,43,122\n150-61,110,95\n95-136,150\n123-108,216,207,73\n203-163,130,56\n18-38,1,110\n110-18,202,150\n132-216,202,47,207\n1-202,47,4,18\n") (map-empty) (map-empty) (map-empty)) 132)))
+(check "hand-built 7x7 (scratch-b/gen.py 7 15 mixed: sparse IDs, ~30% of wires from both ends, lineless lights) -> 135" :subject solve
+  (for-all [z: int] (= (solve (bytes-from-string "216-41,262,409\n6-9,107,267\n267-29,377,6\n373-262,448\n60-174\n41-216,237,251\n439-123,183,356\n161-119,118\n123-9,439,107\n451-377,29,60,413\n29-267,189,9\n237-290\n296-115,290,119\n440-183,157\n183-439,440,144\n182-409,262,135\n356-189,144\n413-451,349\n262-251,182\n251-262,41,215\n409-216,161\n135-182,60\n115-161,479\n479-118\n189-201,60,29\n9-6,356\n448-373,201,106,182\n106-474,144,440,448\n119-237,216,296\n81-19\n201-144,135,448\n239-363,349\n174-413,239\n76-349\n468-81,76\n349-81\n363-76,479\n431-474,215,234\n107-123\n215-431,373\n474-373,157\n377-19,451\n144-356\n177-409,118,135,174\n118-239\n157-474,440,234\n19-413,81,377\n") (map-empty) (map-empty) (map-empty)) 135)))
+(check "examples/grid5.txt -> 24" :subject solve
+  (for-all [z: int] (= (solve (bytes-from-string "21-12,15\n14-7,17\n8-17\n2-25,18\n6-3,16\n7-1,20\n16-14,1,8\n4-20\n22-25\n19-8,6\n20-9\n1-4\n23-11,10\n3-2\n10-3,25\n5-15,22\n24-6,2,1,13\n11-19,3\n13-21,4\n18-22,13,15\n12-4\n9-12\n") (map-empty) (map-empty) (map-empty)) 24)))
+(check "examples/grid7.txt -> 46" :subject solve
+  (for-all [z: int] (= (solve (bytes-from-string "9-38\n10-5\n21-11,40,46\n42-18,41,8\n19-10,4,36\n31-11,45\n13-25\n45-35\n40-26,4\n49-14,9\n43-7,23\n35-37\n12-17,6\n25-32\n30-7\n47-6,2\n27-11,43\n33-15\n26-47\n48-2,33\n22-46,47,49\n36-12\n46-31,26\n6-48\n2-49,15\n34-30,43\n44-13\n23-45,11\n24-17,33\n15-9\n28-4,6,26,36\n1-37,45,32\n38-25\n20-40,41\n3-23,35\n5-4,20\n7-3\n8-27,20,21\n18-27,34\n16-31,1,22\n32-44\n37-44\n17-48\n29-41,39,5\n14-38,16,32\n39-10\n") (map-empty) (map-empty) (map-empty)) 46)))
+(check "examples/both-ends.txt -> 21" :subject solve
+  (for-all [z: int] (= (solve (bytes-from-string "20-5,24,23\n24-8,20,15\n7-19,22,12\n23-8,1,20,3\n9-12,18,19\n8-16,24,23,21\n1-5,23,18\n17-4,10,11\n6-11,13,16\n19-14,9,3,7\n25-16,4,11,21\n10-17,2\n12-9,7\n11-6,25,17\n3-19,23,21,18\n18-1,9,3\n14-22,19,21,4\n15-16,24,13\n2-4,22,10\n22-7,14,2\n13-6,15\n21-14,25,8,3\n4-14,2,17,25\n16-8,6,25,15\n5-1,20\n") (map-empty) (map-empty) (map-empty)) 21)))
+(check "examples/sparse-ids.txt -> 346760218165" :subject solve
+  (for-all [z: int] (= (solve (bytes-from-string "723559887772-194338170199\n604233655339-4345882119,485106217798\n606298180396-358926425179,811952975980\n498551560996-580084969701,203620343436\n194338170199-975246414940\n711912475495-323457461236\n485106217798-711912475495\n102665590465-194338170199,4345882119\n109441319999-604233655339,318600278887\n4345882119-975246414940,711912475495\n358926425179-498551560996,10502913446\n991375765387-109441319999,201424651323\n694380151451-102665590465,723559887772\n839755207402-724036930202,723559887772\n975246414940-323457461236\n154169154226-991375765387,203620343436,811952975980\n580084969701-694380151451,346760218165\n10502913446-580084969701,724036930202\n201424651323-991375765387,318600278887\n318600278887-485106217798\n811952975980-154169154226,498551560996\n346760218165-102665590465,604233655339\n203620343436-346760218165,154169154226,109441319999\n724036930202-694380151451,839755207402\n") (map-empty) (map-empty) (map-empty)) 346760218165)))
+(check "examples/crlf.txt -> 807130" :subject solve
+  (for-all [z: int] (= (solve (bytes-from-string "910365-720290\n850799-720290\n403484-850799\n720290-807130\n67225-403484\n384857-910365\n955629-384857\n212719-67225,955629\n807130-403484,212719,384857\n") (map-empty) (map-empty) (map-empty)) 807130)))
+(check "examples/centre-no-line.txt -> 23" :subject solve
+  (for-all [z: int] (= (solve (bytes-from-string "32-7\n9-49,27\n43-11\n15-22,1\n13-21\n30-45\n24-40,16\n28-35\n33-44,25\n47-41,5,32\n29-23,36,41\n2-9,23\n41-39,6\n20-26,34,2\n11-44\n36-46\n26-1,8,13\n27-3,33\n48-14,36\n7-5\n6-11,19\n12-24,37\n46-23,20\n17-30\n25-45\n42-13\n37-16,28\n22-42\n19-27,44\n4-43,7\n1-42\n49-3,17\n34-14,1\n38-34,15\n21-17\n16-48,31\n8-21,49,2\n31-36,10,28\n35-10,32\n14-46\n3-25,30\n39-9,23,19\n18-38,14\n5-6,43\n10-47,29\n40-48,18\n") (map-empty) (map-empty) (map-empty)) 23)))
+;; examples/grid9-mixed.txt (-> 150730) needs ~290 nested calls, past `llmll test`'s 256 limit (I26);
+;; it is covered by the built binary (scratch-b/drive.py) and the difftest.
+(check "property: relabelling the example (every ID + 100z) relabels the centre" :subject solve
+  (for-all [z: int]
+    (if (< z 0) true
+      (let [[o (* 100 z)]]
+        (= (solve (bytes-from-string (string-concat-many
+              [(int-to-string (+ o 7)) "-" (int-to-string (+ o 8)) "\n"
+               (int-to-string (+ o 6)) "-" (int-to-string (+ o 9)) "," (int-to-string (+ o 8)) "\n"
+               (int-to-string (+ o 1)) "-" (int-to-string (+ o 4)) "," (int-to-string (+ o 6)) "\n"
+               (int-to-string (+ o 5)) "-" (int-to-string (+ o 7)) "," (int-to-string (+ o 6)) "," (int-to-string (+ o 2)) "\n"
+               (int-to-string (+ o 9)) "-" (int-to-string (+ o 2)) "," (int-to-string (+ o 4)) "\n"
+               (int-to-string (+ o 3)) "-" (int-to-string (+ o 1)) "\n"
+               (int-to-string (+ o 8)) "-" (int-to-string (+ o 3)) "\n"]))
+             (map-empty) (map-empty) (map-empty))
+           (+ o 6))))))
+(check "not a grid: empty input, blank lines, a single wire (no corner) -> 0" :subject solve
+  (for-all [z: int] (and (= (solve (bytes-from-string "") (map-empty) (map-empty) (map-empty)) 0)
+                         (and (= (solve (bytes-from-string "\n\n") (map-empty) (map-empty) (map-empty)) 0)
+                              (= (solve (bytes-from-string "1-2\n") (map-empty) (map-empty) (map-empty)) 0)))))
+(check "property: a wire added twice counts once" :subject half-if
+  (for-all [k: int]
+    (if (< k 1) true
+      (let [[g (half-if (half-if (map-empty) k (+ k 1) 1) k (+ k 1) 1)]]
+        (and (= (deg-of g k) 1) (= (nb g k 0) (+ k 1)))))))
+(check "property: a flagged-off wire is a no-op" :subject half-if
+  (for-all [k: int] (if (< k 1) true (= (deg-of (half-if (map-empty) k (+ k 1) 0) k) 0))))
+(check "property: the degree never exceeds 4 (a fifth distinct neighbour is dropped)" :subject half-if
+  (for-all [k: int]
+    (if (< k 1) true
+      (= (deg-of (half-if (half-if (half-if (half-if (half-if (map-empty) k (+ k 1) 1) k (+ k 2) 1) k (+ k 3) 1) k (+ k 4) 1) k (+ k 5) 1) k) 4))))
+(check "property: num-val reads back the decimal digits of a number" :subject num-val
+  (for-all [z: int]
+    (if (< z 0) true
+      (let [[b (bytes-from-string (string-concat (int-to-string z) "-"))]]
+        (= (num-val b (bytes-length b) 0 (digit-end b (bytes-length b) 0) 0) z)))))
+(check "token kinds: '-' ends an ID; ',', newline, CR end a neighbour" :subject tok-kind
+  (for-all [z: int] (and (= (tok-kind 45) IdTok) (and (= (tok-kind 44) NbrTok) (and (= (tok-kind 10) NbrTok) (= (tok-kind 13) NbrTok))))))
+(check "cells by degree" :subject cell-of
+  (for-all [z: int] (and (= (cell-of 2) Corner) (and (= (cell-of 3) Border) (and (= (cell-of 4) Interior) (= (cell-of 1) Odd))))))
+
+;; ─── Part 2 tests ──────────────────────────────────────────────────────────
+;; Expected values: oracle.py with DAY06_ANCHORS / DAY06_TARGET (scratch-b/mkp2.py made the 5x5 / 7x7
+;; anchors by placing lights 1, 2, 3 with a chosen M and offset).
+(check "p2 published example: anchors (11,20) (10,22) (12,20), target 7 -> 12,22; targets 1, 2, 3 -> the anchors" :subject solve2
+  (for-all [z: int]
+    (let [[b (bytes-from-string "7-8\n6-9,8\n1-4,6\n5-7,6,2\n9-2,4\n3-1\n8-3\n")]]
+      (and (and (= (solve2 b (map-empty) (map-empty) (map-empty) 11 20 10 22 12 20 7) (encode 12 22))
+                (= (solve2 b (map-empty) (map-empty) (map-empty) 11 20 10 22 12 20 1) (encode 11 20)))
+           (and (= (solve2 b (map-empty) (map-empty) (map-empty) 11 20 10 22 12 20 2) (encode 10 22))
+                (= (solve2 b (map-empty) (map-empty) (map-empty) 11 20 10 22 12 20 3) (encode 12 20)))))))
+(check "p2 example: real anchors (no placement), inconsistent anchors, missing target -> ?" :subject solve2
+  (for-all [z: int]
+    (let [[b (bytes-from-string "7-8\n6-9,8\n1-4,6\n5-7,6,2\n9-2,4\n3-1\n8-3\n")]]
+      (and (and (= (solve2 b (map-empty) (map-empty) (map-empty) 47 30 29 59 56 35 2026) -1)
+                (= (solve2 b (map-empty) (map-empty) (map-empty) 11 20 10 22 13 20 7) -1))
+           (= (solve2 b (map-empty) (map-empty) (map-empty) 11 20 10 22 12 20 99) -1)))))
+(check "p2 examples/grid5.txt, anchors (-2,5) (-2,7) (-1,7), target 17 -> 0,4" :subject solve2
+  (for-all [z: int] (= (solve2 (bytes-from-string "21-12,15\n14-7,17\n8-17\n2-25,18\n6-3,16\n7-1,20\n16-14,1,8\n4-20\n22-25\n19-8,6\n20-9\n1-4\n23-11,10\n3-2\n10-3,25\n5-15,22\n24-6,2,1,13\n11-19,3\n13-21,4\n18-22,13,15\n12-4\n9-12\n") (map-empty) (map-empty) (map-empty) -2 5 -2 7 -1 7 17) (encode 0 4))))
+(check "p2 examples/grid7.txt, anchors (3,-4) (2,-7) (5,-3), target 40 -> 5,-7" :subject solve2
+  (for-all [z: int] (= (solve2 (bytes-from-string "9-38\n10-5\n21-11,40,46\n42-18,41,8\n19-10,4,36\n31-11,45\n13-25\n45-35\n40-26,4\n49-14,9\n43-7,23\n35-37\n12-17,6\n25-32\n30-7\n47-6,2\n27-11,43\n33-15\n26-47\n48-2,33\n22-46,47,49\n36-12\n46-31,26\n6-48\n2-49,15\n34-30,43\n44-13\n23-45,11\n24-17,33\n15-9\n28-4,6,26,36\n1-37,45,32\n38-25\n20-40,41\n3-23,35\n5-4,20\n7-3\n8-27,20,21\n18-27,34\n16-31,1,22\n32-44\n37-44\n17-48\n29-41,39,5\n14-38,16,32\n39-10\n") (map-empty) (map-empty) (map-empty) 3 -4 2 -7 5 -3 40) (encode 5 -7))))
+(check "p2 property: every candidate M preserves squared length" :subject iso-x
+  (for-all [x: int y: int]
+    (and (and (and (= (+ (* (iso-x 0 x y) (iso-x 0 x y)) (* (iso-y 0 x y) (iso-y 0 x y))) (+ (* x x) (* y y)))
+                   (= (+ (* (iso-x 1 x y) (iso-x 1 x y)) (* (iso-y 1 x y) (iso-y 1 x y))) (+ (* x x) (* y y))))
+              (and (= (+ (* (iso-x 2 x y) (iso-x 2 x y)) (* (iso-y 2 x y) (iso-y 2 x y))) (+ (* x x) (* y y)))
+                   (= (+ (* (iso-x 3 x y) (iso-x 3 x y)) (* (iso-y 3 x y) (iso-y 3 x y))) (+ (* x x) (* y y)))))
+         (and (and (= (+ (* (iso-x 4 x y) (iso-x 4 x y)) (* (iso-y 4 x y) (iso-y 4 x y))) (+ (* x x) (* y y)))
+                   (= (+ (* (iso-x 5 x y) (iso-x 5 x y)) (* (iso-y 5 x y) (iso-y 5 x y))) (+ (* x x) (* y y))))
+              (and (= (+ (* (iso-x 6 x y) (iso-x 6 x y)) (* (iso-y 6 x y) (iso-y 6 x y))) (+ (* x x) (* y y)))
+                   (= (+ (* (iso-x 7 x y) (iso-x 7 x y)) (* (iso-y 7 x y) (iso-y 7 x y))) (+ (* x x) (* y y))))))))
+(check "p2 property: the 8 candidates are distinct on (1, 2)" :subject iso-x
+  (for-all [z: int]
+    (and (and (and (= (iso-x 0 1 2) 1) (= (iso-y 1 1 2) 2)) (and (= (iso-y 2 1 2) -2) (= (iso-x 3 1 2) -1)))
+         (and (and (= (iso-x 4 1 2) 2) (= (iso-x 5 1 2) -2)) (and (= (iso-y 6 1 2) -1) (= (iso-y 7 1 2) -1))))))
+(check "p2 property: halving an even number is exact" :subject half-down
+  (for-all [e: int] (= (* 2 (half-down (* 2 e))) (* 2 e))))
+(check "p2 property: encode is injective on small coordinates (x*10^10 shift)" :subject encode
+  (for-all [x: int y: int]
+    (if (and (and (> x -1000) (< x 1000)) (and (> y -1000) (< y 1000)))
+        (and (not (= (encode x y) (encode (+ x 1) y))) (not (= (encode x y) (encode x (+ y 1)))))
+        true)))
+

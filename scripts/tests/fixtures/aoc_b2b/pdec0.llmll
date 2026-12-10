@@ -1,0 +1,12 @@
+;; Repro: a literal component in a lexicographic `decreases` of a mutual pair crashes liquid-fixpoint
+;; ("RHS without single conjunct": the obligation `0 >= 0` is emitted as is).
+(def-shell ping [x: int] -> int
+  (pre (>= x 0))
+  (post (>= result 0))
+  (decreases x 1)
+  (if (< x 1) 0 (pong x)))
+(def-shell pong [x: int] -> int
+  (pre (>= x 1))
+  (post (>= result 0))
+  (decreases x 0)
+  (ping (- x 1)))

@@ -20,7 +20,7 @@ through a let alias) had no value binder, so the two matches' payload binders
 were unrelated skolems and a body that relies on their equality was refuted.
 A rematched parameter of a datatype declared in this module now gets the
 SUM-VALUE-1 value binder; constructor injectivity makes the payloads equal.
-`sa_xmod` (an imported sum) is the B2b residue and stays REFUTED.
+`sa_xmod` (an imported sum) was the B2b residue; B2b SCRUT-IMPORTED-TAG-1 makes it SAFE.
 
 Step 4, FQ-CTOR-SYM-COLLIDE-1: constructor, tester and selector names that
 `fqCtorSym` prints as one symbol (`Mu-a`/`Mu_a`, `Oc`/`OC`, a constructor
@@ -111,10 +111,11 @@ CELLS = {
     "sa_seq_bad": (BT + FS + "(let [[x (match s ((Mu a) a) (_ 0))]] (match s ((Mu b) (if (= x b) (- 0 1) 0)) (_ 0))))", REFUTED),
     "sa_direct_flip": (BT + FS + "(match s ((Mu a) (match s ((Mu b) (if (= a b) (- 0 1) 0)) (_ (- 0 1)))) (_ 0)))", REFUTED),
     "sa_alias_outer_flip": (BT + FS + "(let [[y s]] (match y ((Mu a) (match s ((Mu b) (if (= a b) (- 0 1) 0)) (_ (- 0 1)))) (_ 0))))", REFUTED),
-    # B2b residue (SCRUT-IMPORTED-TAG-1 family): an imported sum keeps its
-    # pre-step placement; a value binder here would be a SOLVER ERROR (plan M3c).
+    # B2b SCRUT-IMPORTED-TAG-1 makes it SAFE: the reached imported sum is
+    # declared in the importer's .fq, so the rematched parameter gets its
+    # value binder (its REFUTED twin is test_aoc_b2b.py's sa_xmod_flip).
     "sa_xmod": ("(import lib2)\n(def-shell f [s: lib2.Bt] -> int (post (>= result 0)) (match s ((Mu a) (match s ((Mu b) (if (= a b) 0 (- 0 1))) (_ 0))) (_ 0)))\n",
-                REFUTED, {"lib2.llmll": LIB2}),
+                SAFE, {"lib2.llmll": LIB2}),
     # step 4: FQ-CTOR-SYM-COLLIDE-1 (before: SOLVER ERROR, except
     # cs_sel_payload and cs_param, SAFE before and fallback now by D5)
     "cs_dash": (TD + CS_DASH_F, FALLBACK),

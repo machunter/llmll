@@ -1,10 +1,11 @@
 ;; FQ-FREEVAR-GUARD-1. The control for letproj.llmll.
 ;;
-;; The same program with the `let` removed. The scrutinee is now an application
-;; and not a variable, so the match is not rewritten and the function falls back
-;; with `body-outside-fragment` before any constraint is emitted. This cell fails
-;; if the guard is credited with a fallback that was already happening, or if the
-;; guard changes a function it must not touch.
+;; The same program with the `let` removed. The scrutinee is an application and
+;; not a variable. Until AoC B2b step 7 the match was not rewritten and the
+;; function fell back with `body-outside-fragment`; since SCRUT-CALL-ENUM-1 a
+;; match on an application is lowered and the function is body-faithful (SAFE).
+;; The cell (FFG-4) fails if the guard is credited with this function, or if the
+;; file it writes names a symbol it does not declare.
 (export pick)
 (type Ctl (| Boot) (| Ran) (| Halt))
 (def-shell pick [s: (int, Ctl)] -> int

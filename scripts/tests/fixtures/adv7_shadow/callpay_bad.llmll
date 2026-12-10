@@ -1,0 +1,3 @@
+(type Sh (| Pt) (| Ln int) (| Sq int))
+(def mk [x: int] -> Sh (post (=> (> x 0) (= result (Ln 9)))) (if (> x 0) (Ln 9) Pt))
+(def-shell t [x: int] -> int (post (=> (= x 3) (= result 3))) (match (mk x) ((Pt) 0) (x (match x ((Ln n) n) ((Sq n) n) ((Pt) 0)))))

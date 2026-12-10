@@ -1,0 +1,928 @@
+;; AoC 2026 Day 7, solution B: proved core.
+;;
+;; Algorithm B (bottom-up fixed-point sweeps).
+;; 1. Parse: a line walk over the input bytes. Each line `NAME is ...` becomes definition k
+;;    (k = 0 .. nd-1, input order), stored in a map d : map[int,int] at keys 8k + f:
+;;      f = 0  NAME's code    f = 1  kind code (KindCode: 0 at, 1 offset, 2 between)
+;;      f = 2  ref P's code   f = 3  ref Q's code (offset: Q = P; at: both 0 = "no name")
+;;      f = 4  a (x or dx)    f = 5  b (y or dy)
+;;    A name's code is base 27 (A = 1 .. Z = 26), so codes are >= 1. idx : name code -> k.
+;; 2. Link: r : bytes holds each definition's ref INDICES, 3 bytes each at 6k and 6k+3. Index nd
+;;    is the at-sentinel (always Settled), nd + 1 stands for an undefined name (never Settled).
+;; 3. Sweep all definitions in input order. s : bytes (length nd + 2) is the Status of each index
+;;    (0 Unknown, 1 Settled, 2 Dead = a `between` with an odd sum); v : map[int,int] holds x at 2k,
+;;    y at 2k+1. A visit settles an Unknown definition whose two refs are Settled (Gauss-Seidel: a
+;;    definition settled earlier in the same sweep counts at once). After a sweep: SHOVEL Settled ->
+;;    answer; SHOVEL Dead or undefined, or a sweep with no progress -> `?` (-1); else sweep again.
+;;    A visit reads only bytes (O(1) `bytes-get`), so a sweep is cheap: a 5000-line chain in
+;;    reverse dependency order (5000 sweeps, 25M visits) takes ~2.8 s.
+;;    Termination: (rounds, nd - k) lexicographic. rounds starts at nd; every sweep that progresses
+;;    settles at least one of the nd definitions, so the `rounds < 1` guard is never taken (I30).
+;;
+;; Proved: every byte read and write in range (the tables keep their lengths: posts on
+;; `bytes-length`); every scan stays in [i, n]; the line walk advances (line-end > i); kind and status
+;; codes decode exactly; signs are +-1; offsets add exactly; a midpoint divides by 2 only when the
+;; sum is even, with 2*result = sum, and an odd x- or y-sum makes the definition Dead; ref indices
+;; stay in [0, nd + 1]; termination of every walk.
+;; Not proved (global): that the answer is SHOVEL's coordinates (the sweep semantics); that the
+;; rounds guard and the table range guards in `ready` / `get3` never fire.
+;;
+;; Part 2 (X by modular elimination, `solve2`) is the section "Part 2" below. Proved there: the
+;; elimination step's identity (elim-val = old - f*cf mod p, mulmod), residues in [0, p) (md,
+;; modinv), the symmetric residue, column/mode codes in range, entry-store bookkeeping (bump, flag),
+;; extended Euclid's termination, and termination of the machine `el` (4-part lexicographic measure).
+;; Not proved: Bezout for egcd (non-linear: a*t), that modinv is an inverse (tested), and the global
+;; claim that the result is X's value / determinacy (tests, examples and difftest carry it).
+
+;; ─── Domain types ──────────────────────────────────────────────────────────
+
+;; A location name in base 27 (A = 1 .. Z = 26); 0 = "no name" (the at-sentinel).
+(type NameCode (where [c: int] (>= c 1)))
+;; The three line forms, and their codes as stored in the definition map (I22).
+(type Kind (| At) (| Offset) (| Between))
+(type KindCode (where [k: int] (and (>= k 0) (<= k 2))))
+;; Settlement state of a definition, stored as a byte code in the status table (I22).
+(type Status (| Unknown) (| Settled) (| Dead))
+;; Character classes the scanner looks for.
+(type CharClass (| Upper) (| DigitC) (| NumStart) (| KindStart))
+;; Field index inside a definition record.
+(type Field (where [f: int] (and (>= f 0) (<= f 5))))
+(type Sign (where [s: int] (or (= s 1) (= s -1))))
+(type Byte (where [c: int] (and (>= c 0) (<= c 255))))
+(type Digit (where [d: int] (and (>= d 0) (<= d 9))))
+(type Letter (where [l: int] (and (>= l 1) (<= l 26))))
+(type Bit (where [f: int] (and (>= f 0) (<= f 1))))
+(type Nat (where [v: int] (>= v 0)))
+
+;; ─── Bytes ─────────────────────────────────────────────────────────────────
+
+(def-shell byte-at [b: bytes n: int i: int] -> Byte
+  (pre (and (= n (bytes-length b)) (and (>= i 0) (< i n))))
+  (post (and (>= result 0) (<= result 255)))
+  (let [[c (bytes-get b i)]]
+    (if (< c 0) 0 (if (> c 255) 255 c))))
+
+;; 1 iff byte c is in class k.
+(def in-class [c: Byte k: CharClass] -> Bit
+  (post (and (and (>= result 0) (<= result 1))
+             (and (=> (= k Upper) (= (= result 1) (and (>= c 65) (<= c 90))))
+                  (=> (= k DigitC) (= (= result 1) (and (>= c 48) (<= c 57)))))))
+  (match k
+    ((Upper) (if (and (>= c 65) (<= c 90)) 1 0))
+    ((DigitC) (if (and (>= c 48) (<= c 57)) 1 0))
+    ((NumStart) (if (or (and (>= c 48) (<= c 57)) (or (= c 43) (= c 45))) 1 0))
+    ((KindStart) (if (or (and (>= c 48) (<= c 57)) (or (or (= c 43) (= c 45)) (or (= c 97) (= c 98)))) 1 0))))
+
+(def letter-of [c: Byte] -> Letter
+  (post (=> (and (>= c 65) (<= c 90)) (= result (- c 64))))
+  (if (and (>= c 65) (<= c 90)) (- c 64) 1))
+
+(def digit-of [c: Byte] -> Digit
+  (post (=> (and (>= c 48) (<= c 57)) (= result (- c 48))))
+  (if (and (>= c 48) (<= c 57)) (- c 48) 0))
+
+;; '-' (45) is negative; anything else ('+', a digit) is positive.
+(def sign-of [c: Byte] -> Sign
+  (post (and (=> (= c 45) (= result -1)) (=> (not (= c 45)) (= result 1))))
+  (if (= c 45) -1 1))
+
+;; Where the digits start: one past an explicit sign.
+(def sign-skip [c: Byte s: int] -> int
+  (post (and (=> (or (= c 43) (= c 45)) (= result (+ s 1))) (=> (not (or (= c 43) (= c 45))) (= result s))))
+  (if (or (= c 43) (= c 45)) (+ s 1) s))
+
+(def apply-sign [s: Sign m: Nat] -> int
+  (post (and (=> (= s 1) (= result m)) (=> (= s -1) (= result (- 0 m)))))
+  (if (= s 1) m (- 0 m)))
+
+;; First index >= i whose byte is (want = 1) or is not (want = 0) in class k; n if none.
+(def-shell find [b: bytes n: int i: int k: CharClass want: Bit] -> int
+  (pre (and (= n (bytes-length b)) (and (>= i 0) (<= i n))))
+  (post (and (>= result i) (<= result n)))
+  (decreases (- n i))
+  (if (>= i n)
+      n
+      (if (= (in-class (byte-at b n i) k) want) i (find b n (+ i 1) k want))))
+
+;; Base-27 value of the capitals in [j, e), on top of acc.
+(def-shell name-val [b: bytes n: int j: int e: int acc: Nat] -> Nat
+  (pre (and (= n (bytes-length b)) (and (>= j 0) (and (<= j e) (<= e n)))))
+  (post (and (>= result acc) (=> (< j e) (>= result 1))))
+  (decreases (- e j))
+  (if (>= j e)
+      acc
+      (name-val b n (+ j 1) e (+ (* 27 acc) (letter-of (byte-at b n j))))))
+
+;; Decimal value of the digits in [j, e), on top of acc.
+(def-shell num-val [b: bytes n: int j: int e: int acc: Nat] -> Nat
+  (pre (and (= n (bytes-length b)) (and (>= j 0) (and (<= j e) (<= e n)))))
+  (post (>= result acc))
+  (decreases (- e j))
+  (if (>= j e)
+      acc
+      (num-val b n (+ j 1) e (+ (* 10 acc) (digit-of (byte-at b n j))))))
+
+;; End of the signed number starting at s (one past its last digit).
+(def-shell snum-end [b: bytes n: int s: int] -> int
+  (pre (and (= n (bytes-length b)) (and (>= s 0) (<= s n))))
+  (post (and (>= result s) (<= result n)))
+  (if (>= s n)
+      n
+      (let [[c (byte-at b n s)]]
+        (if (or (= c 43) (= c 45)) (find b n (+ s 1) DigitC 0) (find b n s DigitC 0)))))
+
+;; Value of the signed number in [s, e).
+(def-shell snum-val [b: bytes n: int s: int e: int] -> int
+  (pre (and (= n (bytes-length b)) (and (>= s 0) (and (<= s e) (<= e n)))))
+  (post (=> (>= s e) (= result 0)))
+  (if (>= s e)
+      0
+      (let [[c (byte-at b n s)]]
+        (apply-sign (sign-of c) (num-val b n (sign-skip c s) e 0)))))
+
+;; ─── Lines ─────────────────────────────────────────────────────────────────
+;; Positions are recomputed per field (parsing is O(bytes); the sweeps dominate).
+
+(def kind-code-of [c: Byte] -> KindCode
+  (post (and (and (=> (= c 97) (= result 0)) (=> (= c 98) (= result 2)))
+             (=> (and (not (= c 97)) (not (= c 98))) (= result 1))))
+  (if (= c 97) 0 (if (= c 98) 2 1)))
+
+(def kind-of [k: KindCode] -> Kind
+  (post (and (and (and (=> (= k 0) (= result At)) (=> (not (= k 0)) (not (= result At))))
+                  (and (=> (= k 1) (= result Offset)) (=> (not (= k 1)) (not (= result Offset)))))
+             (and (=> (= k 2) (= result Between)) (=> (not (= k 2)) (not (= result Between))))))
+  (if (= k 0) At (if (= k 1) Offset Between)))
+
+;; Clamp a stored int back to a KindCode (the clamp never fires for maps built here).
+(def kcode [x: int] -> KindCode
+  (post (=> (and (>= x 0) (<= x 2)) (= result x)))
+  (if (< x 0) 0 (if (> x 2) 2 x)))
+
+;; The name starting at p (0 if none: p = n or not a capital).
+(def-shell name-at [b: bytes n: int p: int] -> Nat
+  (pre (and (= n (bytes-length b)) (and (>= p 0) (<= p n))))
+  (post (>= result 0))
+  (name-val b n p (find b n p Upper 0) 0))
+
+;; Start of the kind word / first number after the name at i (`a`, `b`, a sign or a digit).
+(def-shell line-j [b: bytes n: int i: int] -> int
+  (pre (and (= n (bytes-length b)) (and (>= i 0) (<= i n))))
+  (post (and (>= result i) (<= result n)))
+  (find b n (find b n i Upper 0) KindStart 1))
+
+(def-shell kind-at [b: bytes n: int j: int] -> KindCode
+  (pre (and (= n (bytes-length b)) (and (>= j 0) (<= j n))))
+  (post (=> (>= j n) (= result 1)))
+  (if (>= j n) 1 (kind-code-of (byte-at b n j))))
+
+(def-shell num1-pos [b: bytes n: int j: int] -> int
+  (pre (and (= n (bytes-length b)) (and (>= j 0) (<= j n))))
+  (post (and (>= result j) (<= result n)))
+  (find b n j NumStart 1))
+
+(def-shell num2-pos [b: bytes n: int j: int] -> int
+  (pre (and (= n (bytes-length b)) (and (>= j 0) (<= j n))))
+  (post (and (>= result j) (<= result n)))
+  (find b n (snum-end b n (num1-pos b n j)) NumStart 1))
+
+(def-shell num1-val [b: bytes n: int j: int] -> int
+  (pre (and (= n (bytes-length b)) (and (>= j 0) (<= j n))))
+  (post (=> (>= j n) (= result 0)))
+  (let [[s (num1-pos b n j)]]
+    (snum-val b n s (snum-end b n s))))
+
+(def-shell num2-val [b: bytes n: int j: int] -> int
+  (pre (and (= n (bytes-length b)) (and (>= j 0) (<= j n))))
+  (post (=> (>= j n) (= result 0)))
+  (let [[s (num2-pos b n j)]]
+    (snum-val b n s (snum-end b n s))))
+
+;; Start of the first reference name (offset: after both numbers; between: after `between`).
+(def-shell ref1-pos [b: bytes n: int j: int kd: Kind] -> int
+  (pre (and (= n (bytes-length b)) (and (>= j 0) (<= j n))))
+  (post (and (>= result j) (<= result n)))
+  (match kd
+    ((At) j)
+    ((Offset) (find b n (snum-end b n (num2-pos b n j)) Upper 1))
+    ((Between) (find b n j Upper 1))))
+
+;; Start of the second name after the name at p.
+(def-shell ref2-pos [b: bytes n: int p: int] -> int
+  (pre (and (= n (bytes-length b)) (and (>= p 0) (<= p n))))
+  (post (and (>= result p) (<= result n)))
+  (find b n (find b n p Upper 0) Upper 1))
+
+(def-shell line-p [b: bytes n: int j: int kd: Kind] -> Nat
+  (pre (and (= n (bytes-length b)) (and (>= j 0) (<= j n))))
+  (post (=> (= kd At) (= result 0)))
+  (match kd
+    ((At) 0)
+    ((Offset) (name-at b n (ref1-pos b n j kd)))
+    ((Between) (name-at b n (ref1-pos b n j kd)))))
+
+(def-shell line-q [b: bytes n: int j: int kd: Kind] -> Nat
+  (pre (and (= n (bytes-length b)) (and (>= j 0) (<= j n))))
+  (post (=> (= kd At) (= result 0)))
+  (match kd
+    ((At) 0)
+    ((Offset) (name-at b n (ref1-pos b n j kd)))
+    ((Between) (name-at b n (ref2-pos b n (ref1-pos b n j kd))))))
+
+(def-shell line-a [b: bytes n: int j: int kd: Kind] -> int
+  (pre (and (= n (bytes-length b)) (and (>= j 0) (<= j n))))
+  (post (=> (= kd Between) (= result 0)))
+  (match kd
+    ((At) (num1-val b n j))
+    ((Offset) (num1-val b n j))
+    ((Between) 0)))
+
+(def-shell line-b [b: bytes n: int j: int kd: Kind] -> int
+  (pre (and (= n (bytes-length b)) (and (>= j 0) (<= j n))))
+  (post (=> (= kd Between) (= result 0)))
+  (match kd
+    ((At) (num2-val b n j))
+    ((Offset) (num2-val b n j))
+    ((Between) 0)))
+
+;; One past the line's last token; always > i, so the line walk advances (the clamp never fires
+;; on a line that starts with a capital).
+(def-shell line-end [b: bytes n: int i: int] -> int
+  (pre (and (= n (bytes-length b)) (and (>= i 0) (< i n))))
+  (post (and (> result i) (<= result n)))
+  (let [[j (line-j b n i)] [kd (kind-of (kind-at b n j))]]
+    (let [[e (match kd
+               ((At) (snum-end b n (num2-pos b n j)))
+               ((Offset) (find b n (ref1-pos b n j kd) Upper 0))
+               ((Between) (find b n (ref2-pos b n (ref1-pos b n j kd)) Upper 0)))]]
+      (if (<= e i) (+ i 1) e))))
+
+;; ─── Definition map ────────────────────────────────────────────────────────
+
+;; Write field f of definition k (8k built by doubling, I31).
+(def-shell put-field [d: map[int,int] k: Nat f: Field x: int] -> map[int,int]
+  (post (>= k 0))
+  (let [[k2 (+ k k)] [k4 (+ k2 k2)] [k8 (+ k4 k4)]]
+    (map-put d (+ k8 f) x)))
+
+;; Field f of definition k (0 if absent; never absent for k < nd).
+(def-shell dget [d: map[int,int] k: Nat f: Field] -> int
+  (post (=> (not (map-has d (+ (* 8 k) f))) (= result 0)))
+  (let [[k2 (+ k k)] [k4 (+ k2 k2)] [k8 (+ k4 k4)] [key (+ k8 f)]]
+    (if (map-has d key) (map-get d key) 0)))
+
+;; Store the line starting at i as definition k.
+(def-shell store-line [d: map[int,int] k: Nat b: bytes n: int i: int] -> map[int,int]
+  (pre (and (= n (bytes-length b)) (and (>= i 0) (<= i n))))
+  (post (>= k 0))
+  (let [[j (line-j b n i)] [kc (kind-at b n j)] [kd (kind-of kc)]
+        [nm (name-at b n i)] [p (line-p b n j kd)] [q (line-q b n j kd)]
+        [a (line-a b n j kd)] [c (line-b b n j kd)]]
+    (put-field (put-field (put-field (put-field (put-field (put-field d k 0 nm) k 1 kc)
+                                                k 2 p) k 3 q) k 4 a) k 5 c)))
+
+(def-shell put-key [m: map[int,int] k: int x: int] -> map[int,int]
+  (post (or (< k 0) (>= k 0)))
+  (map-put m k x))
+
+(def-shell vget [v: map[int,int] k: int] -> int
+  (post (=> (not (map-has v k)) (= result 0)))
+  (if (map-has v k) (map-get v k) 0))
+
+;; ─── Reference table (bytes) ───────────────────────────────────────────────
+;; r holds, for definition k, the definition indices of its refs P and Q in 3 bytes each
+;; (big-endian) at 6k and 6k+3. Index nd = the at-sentinel (always Settled), nd + 1 = an undefined
+;; name (never Settled). Bytes, not maps: `bytes-get` is O(1), and the sweep reads r on every visit.
+
+(def clamp8 [x: int] -> Byte
+  (post (=> (and (>= x 0) (<= x 255)) (= result x)))
+  (if (< x 0) 0 (if (> x 255) 255 x)))
+
+(def-shell set1 [r: bytes pos: int x: Byte] -> bytes
+  (pre (and (>= pos 0) (< pos (bytes-length r))))
+  (post (= (bytes-length result) (bytes-length r)))
+  (bytes-set r pos x))
+
+;; Write x (0 <= x < 2^24) as 3 bytes at pos.
+(def-shell set3 [r: bytes pos: int x: Nat] -> bytes
+  (pre (and (>= pos 0) (< (+ pos 2) (bytes-length r))))
+  (post (= (bytes-length result) (bytes-length r)))
+  (let [[hi (/ x 65536)] [mi (mod (/ x 256) 256)] [lo (mod x 256)]]
+    (set1 (set1 (set1 r pos (clamp8 hi)) (+ pos 1) mi) (+ pos 2) lo)))
+
+;; The 3-byte value at pos (0 if out of range).
+(def-shell get3 [r: bytes pos: int] -> Nat
+  (post (>= result 0))
+  (if (and (>= pos 0) (< (+ pos 2) (bytes-length r)))
+      (let [[hi (bytes-get r pos)] [mi (bytes-get r (+ pos 1))] [lo (bytes-get r (+ pos 2))]]
+        (if (and (>= hi 0) (and (>= mi 0) (>= lo 0)))
+            (+ (* 65536 hi) (+ (* 256 mi) lo))
+            0))
+      0))
+
+;; Definition index of name c: nd for "no name" (an at-line's refs), nd + 1 if undefined.
+(def-shell ref-index [idx: map[int,int] nd: Nat c: int] -> Nat
+  (post (and (>= result 0) (<= result (+ nd 1))))
+  (if (< c 1)
+      nd
+      (if (map-has idx c)
+          (let [[x (map-get idx c)]] (if (or (< x 0) (>= x nd)) (+ nd 1) x))
+          (+ nd 1))))
+
+;; ─── Status table (bytes) ──────────────────────────────────────────────────
+;; s[i] for definition index i (length nd + 2): 0 Unknown, 1 Settled, 2 Dead (odd midpoint).
+
+(def status-code [st: Status] -> int
+  (post (and (and (=> (= st Unknown) (= result 0)) (=> (= st Settled) (= result 1)))
+             (=> (= st Dead) (= result 2))))
+  (match st ((Unknown) 0) ((Settled) 1) ((Dead) 2)))
+
+(def status-of-code [c: int] -> Status
+  (post (and (and (=> (= c 1) (= result Settled)) (=> (= c 2) (= result Dead)))
+             (=> (and (not (= c 1)) (not (= c 2))) (= result Unknown))))
+  (if (= c 1) Settled (if (= c 2) Dead Unknown)))
+
+(def-shell status-at [s: bytes i: int] -> Status
+  (post (=> (or (< i 0) (>= i (bytes-length s))) (= result Unknown)))
+  (if (and (>= i 0) (< i (bytes-length s))) (status-of-code (bytes-get s i)) Unknown))
+
+;; nd + 2 Unknown entries, then the sentinel nd set to Settled.
+(def-shell init-status [nd: Nat] -> bytes
+  (post (= (bytes-length result) (+ nd 2)))
+  (set1 (bytes-make (+ nd 2) 0) nd (status-code Settled)))
+
+;; ─── Settling one definition ───────────────────────────────────────────────
+
+;; One coordinate of a line from its refs' coordinates p, q (exact per kind). A midpoint divides
+;; by 2 only when the sum is even.
+(def coord [kd: Kind a: int p: int q: int] -> int
+  (post (and (and (=> (= kd At) (= result a)) (=> (= kd Offset) (= result (+ p a))))
+             (and (=> (and (= kd Between) (= (mod (+ p q) 2) 0)) (= (* 2 result) (+ p q)))
+                  (=> (and (= kd Between) (not (= (mod (+ p q) 2) 0))) (= result 0)))))
+  (match kd
+    ((At) a)
+    ((Offset) (+ p a))
+    ((Between) (if (= (mod (+ p q) 2) 0) (/ (+ p q) 2) 0))))
+
+;; Settled unless the line is a midpoint with an odd x-sum or y-sum (then Dead).
+(def settle-status [kd: Kind x1: int x2: int y1: int y2: int] -> Status
+  (post (and (and (=> (not (= kd Between)) (= result Settled))
+                  (=> (and (= kd Between) (and (= (mod (+ x1 x2) 2) 0) (= (mod (+ y1 y2) 2) 0))) (= result Settled)))
+             (and (=> (and (= kd Between) (not (= (mod (+ x1 x2) 2) 0))) (= result Dead))
+                  (=> (and (= kd Between) (not (= (mod (+ y1 y2) 2) 0))) (= result Dead)))))
+  (match kd
+    ((At) Settled)
+    ((Offset) Settled)
+    ((Between) (if (and (= (mod (+ x1 x2) 2) 0) (= (mod (+ y1 y2) 2) 0)) Settled Dead))))
+
+;; 1 iff definition k is Unknown and both its refs are Settled. The hot test: all reads are inline
+;; `bytes-get`s behind range guards that never fire (one contracted call per visit, I11).
+(def-shell ready [r: bytes s: bytes k: Nat] -> Bit
+  (post (and (>= result 0) (<= result 1)))
+  (let [[ns (bytes-length s)] [k2 (+ k k)] [k4 (+ k2 k2)] [k6 (+ k4 k2)]]
+    (if (or (>= k ns) (>= (+ k6 5) (bytes-length r)))
+        0
+        (if (= (bytes-get s k) 0)
+            (let [[p (+ (* 65536 (bytes-get r k6)) (+ (* 256 (bytes-get r (+ k6 1))) (bytes-get r (+ k6 2))))]
+                  [q (+ (* 65536 (bytes-get r (+ k6 3))) (+ (* 256 (bytes-get r (+ k6 4))) (bytes-get r (+ k6 5))))]]
+              (if (and (and (>= p 0) (< p ns)) (and (>= q 0) (< q ns)))
+                  (if (and (= (bytes-get s p) 1) (= (bytes-get s q) 1)) 1 0)
+                  0))
+            0))))
+
+;; x and y of definition k, or 0 for the sentinel / unsettled.
+(def-shell xof [v: map[int,int] i: Nat] -> int
+  (post (=> (not (map-has v (+ i i))) (= result 0)))
+  (vget v (+ i i)))
+
+(def-shell yof [v: map[int,int] i: Nat] -> int
+  (post (=> (not (map-has v (+ (+ i i) 1))) (= result 0)))
+  (vget v (+ (+ i i) 1)))
+
+;; New status byte of definition k.
+(def-shell settle-s [d: map[int,int] r: bytes s: bytes v: map[int,int] k: Nat] -> bytes
+  (pre (< k (bytes-length s)))
+  (post (= (bytes-length result) (bytes-length s)))
+  (let [[k2 (+ k k)] [k4 (+ k2 k2)] [k6 (+ k4 k2)]
+        [kd (kind-of (kcode (dget d k 1)))] [p (get3 r k6)] [q (get3 r (+ k6 3))]
+        [st (settle-status kd (xof v p) (xof v q) (yof v p) (yof v q))]]
+    (set1 s k (status-code st))))
+
+;; Coordinates of definition k (always written; read only once its status is Settled).
+(def-shell settle-v [d: map[int,int] r: bytes v: map[int,int] k: Nat] -> map[int,int]
+  (post (>= k 0))
+  (let [[k2 (+ k k)] [k4 (+ k2 k2)] [k6 (+ k4 k2)]
+        [kd (kind-of (kcode (dget d k 1)))] [p (get3 r k6)] [q (get3 r (+ k6 3))]
+        [x (coord kd (dget d k 4) (xof v p) (xof v q))]
+        [y (coord kd (dget d k 5) (yof v p) (yof v q))]]
+    (put-key (put-key v (+ k2 1) y) k2 x)))
+
+;; ─── Answer ────────────────────────────────────────────────────────────────
+
+;; (x, y) as one int: (x + 10^18) * 10^19 + (y + 10^18), or -1 (`?`) if |x| or |y| >= 10^18.
+(def encode [x: int y: int] -> int
+  (post (and (>= result -1)
+             (=> (and (and (> x -1000000000000000000) (< x 1000000000000000000))
+                      (and (> y -1000000000000000000) (< y 1000000000000000000)))
+                 (= result (+ (* 10000000000000000000 (+ x 1000000000000000000)) (+ y 1000000000000000000))))))
+  (if (and (and (> x -1000000000000000000) (< x 1000000000000000000))
+           (and (> y -1000000000000000000) (< y 1000000000000000000)))
+      (+ (* 10000000000000000000 (+ x 1000000000000000000)) (+ y 1000000000000000000))
+      -1))
+
+(def-shell answer [v: map[int,int] i: Nat] -> int
+  (post (>= result -1))
+  (encode (xof v i) (yof v i)))
+
+;; ─── Sweeps ────────────────────────────────────────────────────────────────
+
+;; Visit definition k of the current sweep (prog = 1 iff this sweep settled something so far).
+;; At the end of a sweep: SHOVEL (index si) Settled -> answer; Dead or no progress -> -1; else
+;; sweep again. Gauss-Seidel: a definition settled earlier in this sweep counts at once.
+(def-shell sweep [d: map[int,int] r: bytes s: bytes v: map[int,int] nd: Nat k: int rounds: Nat prog: Bit si: Nat] -> int
+  (pre (and (and (>= k 0) (<= k nd)) (= (bytes-length s) (+ nd 2))))
+  (post (>= result -1))
+  (decreases rounds (- nd k))
+  (if (>= k nd)
+      (match (status-at s si)
+        ((Settled) (answer v si))
+        ((Dead) -1)
+        ((Unknown) (if (or (= prog 0) (< rounds 1)) -1 (sweep d r s v nd 0 (- rounds 1) 0 si))))
+      (if (= (ready r s k) 1)
+          (sweep d r (settle-s d r s v k) (settle-v d r v k) nd (+ k 1) rounds 1 si)
+          (sweep d r s v nd (+ k 1) rounds prog si))))
+
+;; ─── Linking: names -> definition indices ──────────────────────────────────
+
+;; Fill r for definitions k .. nd-1, then sweep for target (SHOVEL's code).
+(def-shell link [d: map[int,int] idx: map[int,int] r: bytes nd: Nat k: int v: map[int,int] target: NameCode] -> int
+  (pre (and (and (>= k 0) (<= k nd)) (= (bytes-length r) (* 6 nd))))
+  (post (>= result -1))
+  (decreases (- nd k))
+  (if (>= k nd)
+      (sweep d r (init-status nd) v nd 0 nd 0 (ref-index idx nd target))
+      (let [[k2 (+ k k)] [k4 (+ k2 k2)] [k6 (+ k4 k2)]
+            [p (ref-index idx nd (dget d k 2))] [q (ref-index idx nd (dget d k 3))]]
+        (link d idx (set3 (set3 r k6 p) (+ k6 3) q) nd (+ k 1) v target))))
+
+;; ─── Parser ────────────────────────────────────────────────────────────────
+
+;; Line walk from byte pos; nd lines stored so far in d (fields) and idx (name -> index).
+(def-shell parse [b: bytes n: int pos: int d: map[int,int] idx: map[int,int] nd: Nat v: map[int,int] target: NameCode] -> int
+  (pre (and (= n (bytes-length b)) (and (>= pos 0) (<= pos n))))
+  (post (>= result -1))
+  (decreases (- n pos))
+  (let [[i (find b n pos Upper 1)]]
+    (if (>= i n)
+        (link d idx (bytes-make (* 6 nd) 0) nd 0 v target)
+        (parse b n (line-end b n i) (store-line d nd b n i) (put-key idx (name-at b n i) nd) (+ nd 1) v target))))
+
+;; Coordinates of the name `target`, encoded by `encode`, or -1 (`?`). Empty maps come from the
+;; caller (I28).
+(def-shell solve-for [b: bytes d: map[int,int] idx: map[int,int] v: map[int,int] target: NameCode] -> int
+  (post (>= result -1))
+  (parse b (bytes-length b) 0 d idx 0 v target))
+
+;; SHOVEL = 19,8,15,22,5,12 in base 27 = 277192191.
+(def-shell solve [b: bytes d: map[int,int] idx: map[int,int] v: map[int,int]] -> int
+  (post (>= result -1))
+  (solve-for b d idx v 277192191))
+
+;; ═══ Part 2: the location X, by elimination modulo a large prime ═══════════
+;;
+;; Every line is one linear equation per axis over the unknowns (every name that appears):
+;;   N is at a,b -> N = (a,b);  N is da,db from R -> N - R = (da,db);  N is between P and Q -> 2N - P - Q = 0.
+;; Algorithm B: online row-echelon elimination over GF(p), p = 2^127 - 1 (then again with 2^89 - 1).
+;; - Columns are names in order of first appearance (nm : name code -> column, nv columns so far).
+;; - Each line is loaded as a row into the working map w at keys base + column (a fresh base per
+;;   row, so w is never cleared) with two right-hand sides rx, ry. Rows are reduced column by column
+;;   from the row's least column c up to its greatest column mx (a dense scan of [c, mx]):
+;;     Scan  w[c] = 0: next column.  w[c] = v != 0 and column c has a pivot row: Sub.
+;;           w[c] = v != 0 and no pivot: install the row as column c's pivot (Inst).
+;;           c > mx: the row reduced to 0 = (rx, ry); a nonzero rhs marks the system inconsistent.
+;;     Sub   w <- w - v * pivot(c), entry by entry (j .. je in the entry store en), and rhs too.
+;;     Inst  the row, divided by v (inverse by extended Euclid), is appended to en: the pivot row of c
+;;           holds its entries of columns > c, sorted, and its rhs / v (header in pv at 4c .. 4c+3).
+;; - Then the query row e_X with rhs 0 is reduced the same way. X is determined iff e_X is in the
+;;   row space, i.e. the reduction reaches 0 without meeting a nonzero column that has no pivot;
+;;   then e_X - sum(k_i a_i) = 0 and the rhs is -sum(k_i b_i) = -X. A column without a pivot -> `?`.
+;; - Integrality: the residue X mod p is mapped to (-p/2, p/2]; a candidate with |x| >= 10^18 is `?`,
+;;   and the candidate must equal the one from the second prime 2^89 - 1 (solve2).
+;; Why a bad prime is negligible: mod p goes wrong only if p divides a nonzero integer formed from
+;; the system (a minor that decides a rank, or a - c*b for a non-integral X = a/b). Those integers are
+;; at most ~10^400 (coefficients 1, 2, constants 10^7, ~1000 rows), so each has at most ~10 prime
+;; factors of 127 bits among the ~10^36 such primes; and a non-integral value whose residue lands in
+;; |x| < 10^18 by accident (chance ~10^-20) must do so again for 2^89 - 1, with the same integer.
+;; Termination of the machine `el`: (n + 1 - pos, n + 1 - c, mode code, je + 1 - j), lexicographic.
+;; Every row step raises c or j; Scan -> Sub keeps c and lowers the mode code; a new row raises pos
+;; (line-end > i); the query row sets pos = n + 1.
+
+;; Row-reduction mode, stored as an int code so it can sit in the measure (I22).
+(type Mode (| Sub) (| Scan) (| Inst))
+(type ModeCode (where [m: int] (and (>= m 0) (<= m 2))))
+;; A prime modulus (at least 2) and a residue in [0, p) (p is a parameter, so residues are Nat).
+(type Modulus (where [p: int] (>= p 2)))
+(type Residue (where [v: int] (>= v 0)))
+;; A column (name in first-appearance order).
+(type Col (where [c: int] (>= c 0)))
+
+(def mode-of [m: ModeCode] -> Mode
+  (post (and (and (and (=> (= m 0) (= result Sub)) (=> (not (= m 0)) (not (= result Sub))))
+                  (and (=> (= m 1) (= result Scan)) (=> (not (= m 1)) (not (= result Scan)))))
+             (and (=> (= m 2) (= result Inst)) (=> (not (= m 2)) (not (= result Inst))))))
+  (if (= m 0) Sub (if (= m 1) Scan Inst)))
+
+(def mode-code [md: Mode] -> ModeCode
+  (post (and (and (=> (= md Sub) (= result 0)) (=> (= md Scan) (= result 1))) (=> (= md Inst) (= result 2))))
+  (match md ((Sub) 0) ((Scan) 1) ((Inst) 2)))
+
+;; a mod p in [0, p).
+(def md [a: int p: Modulus] -> Residue
+  (post (and (>= result 0) (< result p)))
+  (mod a p))
+
+;; The elimination step on one entry: old - f * cf (mod p).
+(def elim-val [old: int f: int cf: int p: Modulus] -> Residue
+  (post (and (= result (mod (- old (* f cf)) p)) (>= result 0)))
+  (mod (- old (* f cf)) p))
+
+(def mulmod [a: int b: int p: Modulus] -> Residue
+  (post (and (= result (mod (* a b) p)) (>= result 0)))
+  (mod (* a b) p))
+
+;; Extended Euclid on (r0, r1) carrying the t-coefficients: returns t0 once r1 = 0. Started as
+;; (p, a, 0, 1), each step keeps a*t = r (mod p), so the result is a^-1 (mod p) up to sign/range.
+;; That Bezout invariant is non-linear (a*t) and is NOT proved (tried as a pre: "abstraction:
+;; nonlinear:/"); the weaker facts proved are termination (r1 strictly decreasing, >= 0) and that
+;; the division is by r1 >= 1. A check below tests a * inv = 1 (mod p).
+(def-shell egcd [r0: int r1: int t0: int t1: int] -> int
+  (pre (and (>= r1 0) (>= r0 0)))
+  (post (=> (= r1 0) (= result t0)))
+  (decreases r1)
+  (if (<= r1 0) t0 (egcd r1 (mod r0 r1) t1 (- t0 (* (/ r0 r1) t1)))))
+
+(def-shell modinv [a: int p: Modulus] -> Residue
+  (post (and (>= result 0) (< result p)))
+  (md (egcd p (mod a p) 0 1) p))
+
+;; Symmetric residue in (-p/2, p/2]: the integer candidate for v.
+(def sym [v: int p: Modulus] -> int
+  (post (and (=> (<= (+ v v) p) (= result v)) (=> (> (+ v v) p) (= result (- v p)))))
+  (if (<= (+ v v) p) v (- v p)))
+
+;; X = -rhs of the reduced query row; encoded as in part 1 (-1 = `?` when |x| or |y| >= 10^18).
+(def-shell answer2 [rx: int ry: int p: Modulus] -> int
+  (post (>= result -1))
+  (encode (sym (md (- 0 rx) p) p) (sym (md (- 0 ry) p) p)))
+
+(def min2 [a: int b: int] -> int
+  (post (and (and (<= result a) (<= result b)) (or (= result a) (= result b))))
+  (if (<= a b) a b))
+
+(def max2 [a: int b: int] -> int
+  (post (and (and (>= result a) (>= result b)) (or (= result a) (= result b))))
+  (if (>= a b) a b))
+
+;; A start column clamped into [0, n + 1] (never clamps: columns < names <= n).
+(def clampc [x: int n: int] -> int
+  (pre (>= n 0))
+  (post (and (and (>= result 0) (<= result (+ n 1))) (=> (and (>= x 0) (<= x (+ n 1))) (= result x))))
+  (if (< x 0) 0 (if (> x (+ n 1)) (+ n 1) x)))
+
+;; ─── Name columns ──────────────────────────────────────────────────────────
+
+;; Column of name code cd (nv, the next free column, if it is new).
+(def-shell vid [nm: map[int,int] nv: Nat cd: int] -> Col
+  (post (and (>= result 0) (=> (not (map-has nm cd)) (= result nv))))
+  (if (map-has nm cd) (let [[x (map-get nm cd)]] (if (< x 0) 0 x)) nv))
+
+;; nm with cd registered at column nv if it is new.
+(def-shell reg [nm: map[int,int] nv: Nat cd: int] -> map[int,int]
+  (post (>= nv 0))
+  (if (map-has nm cd) nm (map-put nm cd nv)))
+
+(def-shell nva [nm: map[int,int] nv: Nat cd: int] -> Nat
+  (post (and (>= result nv) (<= result (+ nv 1))))
+  (if (map-has nm cd) nv (+ nv 1)))
+
+;; An at-line has no refs: use the line's own name with coefficient 0.
+(def pcode [kd: Kind own: int r: int] -> int
+  (post (and (=> (= kd At) (= result own)) (=> (not (= kd At)) (= result r))))
+  (match kd ((At) own) ((Offset) r) ((Between) r)))
+
+;; Coefficients of N, P, Q per kind (mod p): at (1, 0, 0), offset (1, -1, 0), between (2, -1, -1).
+(def coef-n [kd: Kind] -> int
+  (post (and (=> (= kd Between) (= result 2)) (=> (not (= kd Between)) (= result 1))))
+  (match kd ((At) 1) ((Offset) 1) ((Between) 2)))
+
+(def coef-p [kd: Kind p: Modulus] -> Residue
+  (post (and (=> (= kd At) (= result 0)) (=> (not (= kd At)) (= result (- p 1)))))
+  (match kd ((At) 0) ((Offset) (- p 1)) ((Between) (- p 1))))
+
+(def coef-q [kd: Kind p: Modulus] -> Residue
+  (post (and (=> (= kd Between) (= result (- p 1))) (=> (not (= kd Between)) (= result 0))))
+  (match kd ((At) 0) ((Offset) 0) ((Between) (- p 1))))
+
+;; ─── Working row w, pivot headers pv, entry store en ───────────────────────
+
+(def-shell wget [w: map[int,int] key: int] -> int
+  (post (=> (not (map-has w key)) (= result 0)))
+  (if (map-has w key) (map-get w key) 0))
+
+;; w[key] += v (mod p).
+(def-shell addw [w: map[int,int] key: int v: int p: Modulus] -> map[int,int]
+  (post (>= p 2))
+  (put-key w key (md (+ (wget w key) v) p)))
+
+;; w[key] -= f * cf (mod p): one elimination step.
+(def-shell subw [w: map[int,int] key: int f: int cf: int p: Modulus] -> map[int,int]
+  (post (>= p 2))
+  (put-key w key (elim-val (wget w key) f cf p)))
+
+;; Pivot header of column c at 4c + fld: 0 first entry, 1 one past the last, 2 rhs x, 3 rhs y.
+(def-shell pv-key [c: int fld: int] -> int
+  (post (= result (+ (* 4 c) fld)))
+  (let [[c2 (+ c c)]] (+ (+ c2 c2) fld)))
+
+(def-shell pvhas [pv: map[int,int] c: int] -> bool
+  (post (or (= result true) (= result false)))
+  (let [[key (pv-key c 0)]] (map-has pv key)))
+
+(def-shell pvget [pv: map[int,int] c: int fld: int] -> int
+  (post (=> (not (map-has pv (+ (* 4 c) fld))) (= result 0)))
+  (let [[key (pv-key c fld)]] (if (map-has pv key) (map-get pv key) 0)))
+
+(def-shell pv-head [pv: map[int,int] c: int start: int hx: int hy: int] -> map[int,int]
+  (post (or (< c 0) (>= c 0)))
+  (let [[k0 (pv-key c 0)] [k2 (pv-key c 2)] [k3 (pv-key c 3)]]
+    (put-key (put-key (put-key pv k0 start) k2 hx) k3 hy)))
+
+(def-shell pv-end [pv: map[int,int] c: int e: int] -> map[int,int]
+  (post (or (< c 0) (>= c 0)))
+  (let [[k1 (pv-key c 1)]] (put-key pv k1 e)))
+
+;; Entry e of the store: column at 2e, coefficient at 2e + 1.
+(def-shell en-col [en: map[int,int] e: int] -> int
+  (post (=> (not (map-has en (+ e e))) (= result 0)))
+  (vget en (+ e e)))
+
+(def-shell en-cf [en: map[int,int] e: int] -> int
+  (post (=> (not (map-has en (+ (+ e e) 1))) (= result 0)))
+  (vget en (+ (+ e e) 1)))
+
+;; Always writes entry ne (the caller advances ne only for a nonzero coefficient, I34).
+(def-shell en-app [en: map[int,int] ne: Nat col: int cf: int] -> map[int,int]
+  (post (>= ne 0))
+  (let [[k0 (+ ne ne)] [k1 (+ (+ ne ne) 1)]]
+    (put-key (put-key en k0 col) k1 cf)))
+
+;; Greatest column of the pivot row with entries [j0, je0) and lead c (entries are sorted).
+(def-shell pmax [en: map[int,int] j0: int je0: int c: int] -> int
+  (post (=> (<= je0 j0) (= result c)))
+  (if (> je0 j0) (en-col en (- je0 1)) c))
+
+;; ne + 1 for a nonzero coefficient, else ne.
+(def bump [ne: Nat v: int] -> Nat
+  (post (and (=> (= v 0) (= result ne)) (=> (not (= v 0)) (= result (+ ne 1)))))
+  (if (= v 0) ne (+ ne 1)))
+
+;; The inconsistency flag after a row reduced to 0 = (rx, ry).
+(def flag [bad: Bit rx: int ry: int] -> Bit
+  (post (and (=> (and (= rx 0) (= ry 0)) (= result bad)) (=> (not (and (= rx 0) (= ry 0))) (= result 1))))
+  (if (and (= rx 0) (= ry 0)) bad 1))
+
+;; ─── The elimination machine ───────────────────────────────────────────────
+;; One step per call (see the header). q = 1 on the query row; bad = 1 once a row reduced to
+;; 0 = nonzero. c0 and f are the lead column and its inverse while installing; f is the factor
+;; while subtracting. Returns the encoded X (answer2) or -1.
+(def-shell el [b: bytes n: int pos: int nm: map[int,int] nv: Nat w: map[int,int] base: Nat
+               pv: map[int,int] en: map[int,int] ne: Nat c: int mx: int rx: int ry: int
+               j: int je: int f: int c0: int mc: ModeCode p: Modulus bad: Bit q: Bit] -> int
+  (pre (and (= n (bytes-length b))
+            (and (and (>= pos 0) (<= pos (+ n 1)))
+                 (and (and (>= c 0) (<= c (+ n 1))) (<= j (+ je 1))))))
+  (post (>= result -1))
+  (decreases (- (+ n 1) pos) (- (+ n 1) c) mc (- (+ je 1) j))
+  (if (= mc 0)
+    ;; Sub
+     (if (< j je)
+         (let [[col (en-col en j)] [key (+ base col)]]
+           (el b n pos nm nv (subw w key f (en-cf en j) p) base pv en ne
+               c mx rx ry (+ j 1) je f c0 0 p bad q))
+         (if (> c n)
+             -1
+             (el b n pos nm nv w base pv en ne (+ c 1) mx rx ry 0 0 0 0 1 p bad q)))
+   (if (= mc 2)
+    ;; Inst
+     (if (or (> c mx) (> c n))
+         (el b n pos nm nv w base (pv-end pv c0 ne) en ne c mx 0 0 0 0 0 0 1 p bad q)
+         (let [[v (wget w (+ base c))]]
+           (el b n pos nm nv w base pv (en-app en ne c (mulmod v f p)) (bump ne v)
+               (+ c 1) mx rx ry 0 0 f c0 2 p bad q)))
+    ;; Scan
+     (if (or (> c mx) (> c n))
+         ;; The row is reduced to 0 = (rx, ry).
+         (if (= q 1)
+             (answer2 rx ry p)
+             (if (> pos n)
+                 -1
+                 (let [[bad3 (flag bad rx ry)]
+                       [i (find b n pos Upper 1)] [base2 (+ base (+ n 1))]]
+                   (if (>= i n)
+                       ;; All lines loaded: reduce the query row e_X (X = 24 in base 27).
+                       (if (or (= bad3 1) (not (map-has nm 24)))
+                           -1
+                           (let [[t (vid nm nv 24)] [ct (clampc t n)]]
+                             (el b n (+ n 1) nm nv (addw w (+ base2 t) 1 p) base2 pv en ne ct t 0 0 0 0 0 0 1 p 0 1)))
+                       ;; Load the line at i as the next row.
+                       (let [[j0 (line-j b n i)] [kd (kind-of (kind-at b n j0))]
+                             [cn (name-at b n i)] [cp (pcode kd cn (line-p b n j0 kd))] [cq (pcode kd cn (line-q b n j0 kd))]
+                             [iN (vid nm nv cn)] [nm1 (reg nm nv cn)] [nv1 (nva nm nv cn)]
+                             [iP (vid nm1 nv1 cp)] [nm2 (reg nm1 nv1 cp)] [nv2 (nva nm1 nv1 cp)]
+                             [iQ (vid nm2 nv2 cq)] [nm3 (reg nm2 nv2 cq)] [nv3 (nva nm2 nv2 cq)]
+                             [w1 (addw w (+ base2 iN) (coef-n kd) p)]
+                             [w2 (addw w1 (+ base2 iP) (coef-p kd p) p)]
+                             [w3 (addw w2 (+ base2 iQ) (coef-q kd p) p)]]
+                         (el b n (line-end b n i) nm3 nv3 w3 base2 pv en ne
+                             (clampc (min2 iN (min2 iP iQ)) n) (max2 iN (max2 iP iQ))
+                             (md (line-a b n j0 kd) p) (md (line-b b n j0 kd) p) 0 0 0 0 1 p bad3 0))))))
+         (let [[v (wget w (+ base c))]]
+           (if (= v 0)
+               (el b n pos nm nv w base pv en ne (+ c 1) mx rx ry 0 0 0 0 1 p bad q)
+               (if (pvhas pv c)
+                   ;; Subtract v * (pivot row of c): rhs now, entries in Sub.
+                   (let [[j1 (pvget pv c 0)] [je1 (pvget pv c 1)]]
+                     (el b n pos nm nv w base pv en ne c (max2 mx (pmax en j1 je1 c))
+                         (elim-val rx v (pvget pv c 2) p) (elim-val ry v (pvget pv c 3) p)
+                         j1 (max2 je1 j1) v c0 0 p bad q))
+                   (if (= q 1)
+                       ;; X's row meets a column with no pivot: X is not determined.
+                       -1
+                       (let [[inv (modinv v p)]]
+                         (el b n pos nm nv w base (pv-head pv c ne (mulmod rx inv p) (mulmod ry inv p)) en ne
+                             (+ c 1) mx rx ry 0 0 inv c 2 p bad q))))))))))
+
+;; X mod p, encoded (answer2), or -1. Empty maps come from the caller (I28).
+(def-shell solve-p [b: bytes nm: map[int,int] w: map[int,int] pv: map[int,int] en: map[int,int] p: Modulus] -> int
+  (post (>= result -1))
+  (el b (bytes-length b) 0 nm 0 w 0 pv en 0 1 0 0 0 0 0 0 0 1 p 0 0))
+
+;; Part 2: X with p1 = 2^127 - 1, confirmed by p2 = 2^89 - 1 (both Mersenne primes).
+(def-shell solve2 [b: bytes nm: map[int,int] w: map[int,int] pv: map[int,int] en: map[int,int]] -> int
+  (post (>= result -1))
+  (let [[r1 (solve-p b nm w pv en 170141183460469231731687303715884105727)]
+        [r2 (solve-p b nm w pv en 618970019642690137449562111)]]
+    (if (= r1 r2) r1 -1)))
+
+;; ─── Tests ─────────────────────────────────────────────────────────────────
+
+(check "published example -> 10185,13797" :subject solve
+  (for-all [z: int] (= (solve (bytes-from-string "A is at 10606,13707\nB is +17,-161 from A\nC is -91,+60 from D\nE is at 10379,13888\nG is +0,-0 from H\nSHOVEL is between F and C\nF is at 9960,13817\nD is between E and B\n") (map-empty) (map-empty) (map-empty))
+                       (encode 10185 13797))))
+(check "published example: the intermediate locations B, D, C" :subject solve-for
+  (for-all [z: int]
+    (let [[b (bytes-from-string "A is at 10606,13707\nB is +17,-161 from A\nC is -91,+60 from D\nE is at 10379,13888\nG is +0,-0 from H\nSHOVEL is between F and C\nF is at 9960,13817\nD is between E and B\n")]]
+      (and (and (= (solve-for b (map-empty) (map-empty) (map-empty) 2) (encode 10623 13546))
+                (= (solve-for b (map-empty) (map-empty) (map-empty) 4) (encode 10501 13717)))
+           (= (solve-for b (map-empty) (map-empty) (map-empty) 3) (encode 10410 13777))))))
+(check "forward references, CRLF, blank lines, no final newline, negatives -> -3,7" :subject solve
+  (for-all [z: int] (= (solve (bytes-from-string "\r\nSHOVEL is -5,+10 from AB\r\n\r\nAB is between X and Y\r\nY is at -4,-1\r\nX is at +8,-5") (map-empty) (map-empty) (map-empty))
+                       (encode -3 7))))
+(check "odd midpoint on the path -> ?" :subject solve
+  (for-all [z: int] (= (solve (bytes-from-string "SHOVEL is +1,+1 from M\nM is between P and Q\nP is at 1,0\nQ is at 2,0\n") (map-empty) (map-empty) (map-empty)) -1)))
+(check "odd y-sum on the path -> ?" :subject solve
+  (for-all [z: int] (= (solve (bytes-from-string "SHOVEL is between P and Q\nP is at 2,0\nQ is at 0,-1\n") (map-empty) (map-empty) (map-empty)) -1)))
+(check "undefined name on the path -> ?; SHOVEL undefined -> ?; empty input -> ?" :subject solve
+  (for-all [z: int]
+    (and (and (= (solve (bytes-from-string "SHOVEL is +1,+1 from M\nM is between P and Q\nP is at 1,0\n") (map-empty) (map-empty) (map-empty)) -1)
+              (= (solve (bytes-from-string "A is at 1,2\n") (map-empty) (map-empty) (map-empty)) -1))
+         (= (solve (bytes-from-string "") (map-empty) (map-empty) (map-empty)) -1))))
+(check "cycle on the path -> ?" :subject solve
+  (for-all [z: int] (= (solve (bytes-from-string "SHOVEL is +0,+1 from A\nA is between B and C\nB is -1,-1 from A\nC is at 0,0\n") (map-empty) (map-empty) (map-empty)) -1)))
+(check "cycle, undefined name and odd midpoint OFF the path do not matter -> 4,-6" :subject solve
+  (for-all [z: int] (= (solve (bytes-from-string "X is +1,+0 from Y\nY is +1,+0 from X\nU is between W and Q\nSHOVEL is between P and Q\nO is between P and R\nR is at 1,1\nP is at 6,-2\nQ is at 2,-10\nG is +0,-0 from H\n") (map-empty) (map-empty) (map-empty))
+                       (encode 4 -6))))
+(check "reverse dependency order (one settle per sweep) -> 3,-3" :subject solve
+  (for-all [z: int] (= (solve (bytes-from-string "SHOVEL is +1,-1 from A\nA is +1,-1 from B\nB is +1,-1 from C\nC is at 0,0\n") (map-empty) (map-empty) (map-empty))
+                       (encode 3 -3))))
+;; examples/ (oracle-derived answers, examples/README.md)
+(check "examples/crlf.txt -> 4,14" :subject solve
+  (for-all [z: int] (= (solve (bytes-from-string "SHOVEL is +1,+1 from P\r\nP is between Q and R\r\nQ is at 10,20\r\n\r\nR is at -4,+6\r\nX is +0,+0 from NOPE") (map-empty) (map-empty) (map-empty)) (encode 4 14))))
+(check "examples/cycle-on-path.txt -> ?" :subject solve
+  (for-all [z: int] (= (solve (bytes-from-string "SHOVEL is +1,+0 from A\nA is between B and C\nB is at 0,0\nC is -2,+2 from SHOVEL\n") (map-empty) (map-empty) (map-empty)) -1)))
+(check "examples/forward-negative.txt -> -5,-3" :subject solve
+  (for-all [z: int] (= (solve (bytes-from-string "SHOVEL is between A and B\nA is -10,+4 from C\nB is +6,-0 from C\nC is at -3,-5\n") (map-empty) (map-empty) (map-empty)) (encode -5 -3))))
+(check "examples/no-shovel.txt -> ?" :subject solve
+  (for-all [z: int] (= (solve (bytes-from-string "A is at 3,4\nSHOVELS is +1,+1 from A\nSHOVE is at 0,0\n") (map-empty) (map-empty) (map-empty)) -1)))
+(check "examples/odd-x.txt -> ?" :subject solve
+  (for-all [z: int] (= (solve (bytes-from-string "SHOVEL is between A and B\nA is at 1,2\nB is at 4,2\n") (map-empty) (map-empty) (map-empty)) -1)))
+(check "examples/odd-y-deep.txt -> ?" :subject solve
+  (for-all [z: int] (= (solve (bytes-from-string "SHOVEL is +0,+0 from M\nM is between A and B\nA is at 2,1\nB is at 4,4\n") (map-empty) (map-empty) (map-empty)) -1)))
+(check "examples/off-path-noise.txt -> 95,205" :subject solve
+  (for-all [z: int] (= (solve (bytes-from-string "SHOVEL is -5,+5 from A\nA is at 100,200\nB is between A and C\nC is at 1,0\nD is +1,+1 from E\nE is +2,-3 from D\nF is +0,-0 from H\nG is between D and SHOVEL\n\n") (map-empty) (map-empty) (map-empty)) (encode 95 205))))
+(check "examples/same-ref-signed-zero.txt -> 7,-9" :subject solve
+  (for-all [z: int] (= (solve (bytes-from-string "SHOVEL is between A and A\nA is +7,-9 from B\nB is at -0,+0\n") (map-empty) (map-empty) (map-empty)) (encode 7 -9))))
+(check "examples/self-cycle.txt -> ?" :subject solve
+  (for-all [z: int] (= (solve (bytes-from-string "SHOVEL is between SHOVEL and A\nA is at 2,2\n") (map-empty) (map-empty) (map-empty)) -1)))
+(check "examples/shovel-at.txt -> 42,-17" :subject solve
+  (for-all [z: int] (= (solve (bytes-from-string "SHOVEL is at 42,-17\nA is at 1,1\n") (map-empty) (map-empty) (map-empty)) (encode 42 -17))))
+(check "examples/undef-on-path.txt -> ?" :subject solve
+  (for-all [z: int] (= (solve (bytes-from-string "SHOVEL is between A and B\nA is at 0,0\nB is -1,+1 from GHOST\n") (map-empty) (map-empty) (map-empty)) -1)))
+
+(check "property: an at-line reads back its signed coordinates" :subject solve
+  (for-all [x: int y: int]
+    (if (and (and (> x -1000000000) (< x 1000000000)) (and (> y -1000000000) (< y 1000000000)))
+        (= (solve (bytes-from-string (string-concat-many ["SHOVEL is at " (int-to-string x) "," (int-to-string y) "\n"]))
+                  (map-empty) (map-empty) (map-empty))
+           (encode x y))
+        true)))
+(check "property: an offset adds; dx, dy carry explicit signs" :subject solve
+  (for-all [x: int y: int]
+    (if (and (and (> x -1000000) (< x 1000000)) (and (> y -1000000) (< y 1000000)))
+        (let [[sx (if (< x 0) (int-to-string x) (string-concat "+" (int-to-string x)))]
+              [sy (if (< y 0) (int-to-string y) (string-concat "+" (int-to-string y)))]]
+          (= (solve (bytes-from-string (string-concat-many ["SHOVEL is " sx "," sy " from QQ\nQQ is at 7,-7\n"]))
+                    (map-empty) (map-empty) (map-empty))
+             (encode (+ x 7) (- y 7))))
+        true)))
+(check "property: a midpoint of (x, y) and (x + 2a, y - 2b) is (x + a, y - b)" :subject coord
+  (for-all [x: int a: int]
+    (and (= (coord Between 0 x (+ x (+ a a))) (+ x a)) (= (coord Offset a x 0) (+ x a)))))
+(check "status table: sentinel Settled, others Unknown; codes round-trip; out of range is Unknown" :subject status-at
+  (for-all [z: int]
+    (let [[s (set1 (init-status 3) 1 (status-code Dead))]]
+      (and (and (and (= (status-at s 3) Settled) (= (status-at s 0) Unknown))
+                (and (= (status-at s 1) Dead) (= (status-at s 4) Unknown)))
+           (and (= (status-at s 5) Unknown) (= (status-at s -1) Unknown))))))
+(check "property: 3-byte refs round-trip below 2^24" :subject get3
+  (for-all [x: int]
+    (if (and (>= x 0) (< x 16777216))
+        (= (get3 (set3 (bytes-make 7 0) 4 x) 4) x)
+        true)))
+(check "names in base 27: A = 1, Z = 26, AB = 29, SHOVEL = 277192191" :subject name-at
+  (for-all [z: int]
+    (let [[b (bytes-from-string "A Z AB SHOVEL")]]
+      (and (and (= (name-at b 13 0) 1) (= (name-at b 13 2) 26))
+           (and (= (name-at b 13 4) 29) (= (name-at b 13 7) 277192191))))))
+
+;; ─── Part 2 tests ──────────────────────────────────────────────────────────
+(check "p2: X needs a joint solve: 2X = A + B, B = X + (2,0), A = 0 -> X = 2,0" :subject solve2
+  (for-all [z: int] (= (solve2 (bytes-from-string "X is between A and B\nB is +2,+0 from X\nA is at 0,0\n") (map-empty) (map-empty) (map-empty) (map-empty))
+                       (encode 2 0))))
+(check "p2: X free -> ?; X absent -> ?" :subject solve2
+  (for-all [z: int]
+    (and (= (solve2 (bytes-from-string "X is +1,+1 from A\nB is at 3,3\n") (map-empty) (map-empty) (map-empty) (map-empty)) -1)
+         (= (solve2 (bytes-from-string "A is at 1,2\nXY is at 0,0\n") (map-empty) (map-empty) (map-empty) (map-empty)) -1))))
+(check "p2: X non-integral (midpoint of 0 and 1) -> ?" :subject solve2
+  (for-all [z: int] (= (solve2 (bytes-from-string "X is between A and B\nA is at 0,0\nB is at 1,0\n") (map-empty) (map-empty) (map-empty) (map-empty)) -1)))
+(check "p2: an inconsistent system (A fixed twice, apart) -> ? even though X is fixed" :subject solve2
+  (for-all [z: int] (= (solve2 (bytes-from-string "X is at 1,1\nA is at 0,0\nA is at 1,0\n") (map-empty) (map-empty) (map-empty) (map-empty)) -1)))
+(check "p2: X fixed by a duplicate definition -> 5,-7" :subject solve2
+  (for-all [z: int] (= (solve2 (bytes-from-string "X is +1,+1 from A\nX is at 5,-7\n") (map-empty) (map-empty) (map-empty) (map-empty)) (encode 5 -7))))
+(check "p2: X backwards from a midpoint (B = mid(A, X)) -> -10,14" :subject solve2
+  (for-all [z: int] (= (solve2 (bytes-from-string "B is between A and X\nA is at 0,0\nB is at -5,7\n") (map-empty) (map-empty) (map-empty) (map-empty)) (encode -10 14))))
+(check "p2: X between X and X is the zero row -> ? (free); between A and A -> 7,14" :subject solve-p
+  (for-all [z: int]
+    (and (= (solve-p (bytes-from-string "X is between X and X\n") (map-empty) (map-empty) (map-empty) (map-empty) 1000003) -1)
+         (= (solve-p (bytes-from-string "X is between A and A\nA is -3,+4 from B\nB is at 10,10\n") (map-empty) (map-empty) (map-empty) (map-empty) 1000003) (encode 7 14)))))
+(check "p2: the published example has no X -> ?" :subject solve2
+  (for-all [z: int] (= (solve2 (bytes-from-string "A is at 10606,13707\nB is +17,-161 from A\nC is -91,+60 from D\nE is at 10379,13888\nG is +0,-0 from H\nSHOVEL is between F and C\nF is at 9960,13817\nD is between E and B\n") (map-empty) (map-empty) (map-empty) (map-empty)) -1)))
+(check "property: modinv is an inverse mod the prime 1000003" :subject modinv
+  (for-all [x: int]
+    (if (and (>= x 1) (< x 1000003))
+        (= (mulmod x (modinv x 1000003) 1000003) 1)
+        true)))
+(check "property: modinv is an inverse mod 2^127 - 1" :subject modinv
+  (for-all [x: int]
+    (if (>= x 1)
+        (= (mulmod x (modinv x 170141183460469231731687303715884105727) 170141183460469231731687303715884105727) 1)
+        true)))
+(check "property: elim-val is old - f * cf mod p; sym maps residues of small ints back" :subject sym
+  (for-all [x: int f: int]
+    (and (= (elim-val (* f 3) f 3 1000003) 0)
+         (if (and (> x -500000) (< x 500000)) (= (sym (md x 1000003) 1000003) x) true))))
+(check "mode codes round-trip" :subject mode-of
+  (for-all [z: int]
+    (and (and (= (mode-of (mode-code Sub)) Sub) (= (mode-of (mode-code Scan)) Scan))
+         (= (mode-of (mode-code Inst)) Inst))))
+;; examples/p2-*.txt (line 2 = oracle.py's answer, examples/README.md)
+(check "examples/p2-absent.txt part 2 -> ?" :subject solve2
+  (for-all [z: int] (= (solve2 (bytes-from-string "SHOVEL is between P and Q\nP is at 2,4\nQ is -2,+0 from P\nXX is at 9,9\nXS is +1,+1 from XX\nAX is between XX and XS\n") (map-empty) (map-empty) (map-empty) (map-empty)) -1)))
+(check "examples/p2-dup-fixes.txt part 2 -> 2,4" :subject solve2
+  (for-all [z: int] (= (solve2 (bytes-from-string "SHOVEL is at 0,0\nY is between X and A\nA is at 10,-4\nY is at 6,0\nZ is +3,+3 from X\n") (map-empty) (map-empty) (map-empty) (map-empty)) (encode 2 4))))
+(check "examples/p2-free.txt part 2 -> ?" :subject solve2
+  (for-all [z: int] (= (solve2 (bytes-from-string "SHOVEL is at 1,2\nX is between A and B\nA is +4,-2 from B\nB is between C and D\n") (map-empty) (map-empty) (map-empty) (map-empty)) -1)))
+(check "examples/p2-inconsistent.txt part 2 -> ?" :subject solve2
+  (for-all [z: int] (= (solve2 (bytes-from-string "SHOVEL is at 5,5\nX is between A and B\nB is +2,+0 from X\nA is at 0,0\nA is +1,+0 from X\n") (map-empty) (map-empty) (map-empty) (map-empty)) -1)))
+(check "examples/p2-joint-basic.txt part 2 -> 2,0" :subject solve2
+  (for-all [z: int] (= (solve2 (bytes-from-string "X is between A and B\nB is +2,+0 from X\nA is at 0,0\n") (map-empty) (map-empty) (map-empty) (map-empty)) (encode 2 0))))
+(check "examples/p2-midchain.txt part 2 -> 4,0" :subject solve2
+  (for-all [z: int] (= (solve2 (bytes-from-string "SHOVEL is between A and S\nS is at 0,0\nA is at 4,4\nM is between X and P\nN is between M and Q\nX is +3,-4 from N\nP is at 2,4\nQ is at -1,6\n") (map-empty) (map-empty) (map-empty) (map-empty)) (encode 4 0))))
+(check "examples/p2-nonint.txt part 2 -> ?" :subject solve2
+  (for-all [z: int] (= (solve2 (bytes-from-string "SHOVEL is +1,+1 from A\nA is at 3,3\nX is between A and B\nB is between X and C\nC is at 0,1\n") (map-empty) (map-empty) (map-empty) (map-empty)) -1)))
+(check "examples/p2-shovel-cycle.txt part 2 -> 3,3" :subject solve2
+  (for-all [z: int] (= (solve2 (bytes-from-string "SHOVEL is between A and B\nA is at 2,2\nB is between SHOVEL and C\nC is at 8,8\nX is between SHOVEL and A\n") (map-empty) (map-empty) (map-empty) (map-empty)) (encode 3 3))))
+(check "examples/p2-tri-loop.txt part 2 -> 6,8" :subject solve2
+  (for-all [z: int] (= (solve2 (bytes-from-string "M is between X and B\nB is +4,-2 from X\nM is +1,+0 from A\nA is at 7,7\nSHOVEL is -1,-1 from A\n") (map-empty) (map-empty) (map-empty) (map-empty)) (encode 6 8))))
+(check "examples/p2-x-dups.txt part 2 -> 7,-3" :subject solve2
+  (for-all [z: int] (= (solve2 (bytes-from-string "X is at 7,-3\nX is -1,+0 from Y\nY is at 8,-3\nX is between Y and Z\nSHOVEL is at 1,1\n") (map-empty) (map-empty) (map-empty) (map-empty)) (encode 7 -3))))

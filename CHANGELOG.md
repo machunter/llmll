@@ -4,6 +4,124 @@
 
 <a id="Latest"></a>
 
+## v0.47.0: uppercase binders are variables; imported sums, enum call results and literal measure components verify; six false `verified` results closed; `checker_soundness_version` 16 (2026-12-10)
+
+**`checker_soundness_version` 15 → 16: every sidecar written by v0.46.1 or earlier is rechecked
+once. A stamp-15 sidecar can hold a false `verified` that this release withdraws (the six shapes
+under "False `verified` results closed" below). `verify_json_version` (1.4.0),
+`trust_report_version` (1.13.0), `proof_artifact_version` (0.4.0), `codegen_semantics_version`
+(`int-unbounded-1`) and `pbtGeneratorTag` (gen5) are unchanged. The JSON-AST schema `$id` is
+unchanged; one pattern is tightened (`%` in a call name).**
+
+### False `verified` results closed
+
+Each shape below verified on v0.46.1 (and, where named, on v0.46.0) with a post that a run of the
+program breaks.
+
+- **An uppercase parameter or binder was a constructor symbol** (`UPPER-BINDER-VERIFY-1`). A
+  parameter `L` printed as the global solver constant `ctor_l`, so the call `(need 0)` against
+  `(pre (> L 10))` verified, in S-expression and JSON-AST input alike. Arithmetic over such a name
+  (`(decreases (- L k))`, `(post (= result L))`, `(let [[L …]] …)`) stopped liquid-fixpoint.
+  A name is now a constructor only when it is a constructor of a sum in scope (the file or its
+  import closure) that no binder shadows; every other name is a variable. `up.llmll` is refuted.
+- **A catch-all arm named after a constructor, over a refined-sum scrutinee** (v0.46.0, v0.46.1).
+  Now a check error (below).
+- **A catch-all arm binder that shadows a parameter or `let` name** (v0.46.0, v0.46.1;
+  ARM-BINDER-SHADOW). In `(match m ((Sub) 0) (x … x …))` with `x` also a parameter, the verifier
+  read the outer `x`; it now binds `x` to the matched value in its arm. The same shape on a call
+  scrutinee was a false refutation and now verifies.
+- **A constructor named `result`** captured the implicit post binder, so `(post (= result 0))`
+  became `0 = 0`, also under `--strict-verified-core`. Now a check error (below).
+- **A user sum named like a solver sort** (`Lst`, `Str`, `Flt`, `Jsn`, `Map_t`, `Pair2`, `Result`,
+  `Int`, `Bool`, `Real`, `BitVec`, `Set_Set`, `Map`, `Set` and the lowercase sorts) redefined that
+  sort in the `.fq` file. Such a sum now collides: it leaves the solver file and each function that
+  uses it falls back with `W-FQ-NAME-COLLIDE` (cause `fq-name-collision`).
+- **A refined payload of a sum with three or more arms was assumed where the sum is matched but not
+  obliged where it is built.** The construction-side obligation covered only two-arm sums. Every
+  payload arm of an n-arm sum is now obliged. An obligation that the verifier cannot place on the
+  call's path (any argument other than a forwarded parameter whose declared refinement matches)
+  takes the calling function to fallback (`W-BODY-FALLBACK`, `Refused by: payload-sub`) instead of
+  being checked path-blind; v0.46.1 refuted some correct calls of this kind, such as `(g (B 5))`
+  and a forwarded `Result` parameter used only under a guard. See "Weaker verdicts" for the cost.
+
+### Check — `binder-names-constructor`
+
+- **A value binder may not take the name of a constructor of a user sum in scope**, imported sums
+  included: parameters, `let` and destructuring binders, match payload binders, whole-arm catch-all
+  binders, lambda, `for-all`, `do` and `where` binders. `llmll check` reports kind
+  `binder-names-constructor`: `binder 'Oct' has the name of constructor 'Oct' of type 'Btn'; rename
+  the binder (for example 'oct')`. A catch-all named after a constructor of the scrutinee's own
+  type keeps the MATCH-NULLARY-1 error (write `((C) …)`), now also through a refinement or alias.
+  Uppercase binders that name no constructor stay legal.
+- **A constructor named `result` is refused** with the same kind: `constructor 'result' of type 'T'
+  has the name of the implicit binder 'result' of every post; rename the constructor`.
+- **JSON-AST names may not hold `%`** (`invalid-name`). The S-expression lexer already refused it;
+  `%` is reserved for names the verifier makes.
+
+### Verifier — `UPPER-BINDER-VERIFY-1`, `XMOD-CTOR-POST-1`, `SCRUT-IMPORTED-TAG-1`, `CALLEE-POST-CTOR-EQ-1`, `SCRUT-CALL-ENUM-1`, `DECREASES-LIT-COMPONENT-1`
+
+`4aed53de`, `fade0219`, `6341ae51`, `f8ae0cda`, `094062eb`, `2c4c82d5`, `e8d10cc1`, `d696ea20`,
+`bababc03`.
+
+- **Imported sums are declared in the importer's solver file** (`XMOD-CTOR-POST-1`). An imported
+  sum the module reaches (by type, by constructor, through an imported callee's signature or
+  contract, or through a field of a reached sum) gets its `data` line, so an imported constructor
+  in a post or body no longer stops the solver. A qualified constructor value `m.C` is the
+  constructor `C` in contracts and bodies and verifies as the opened spelling does; before, the
+  function fell back.
+- **A match on a value of an imported sum gets its `is$` tester facts** (`SCRUT-IMPORTED-TAG-1`, a
+  false refutation). Dead arms of a `let`-bound imported constructor are no longer refuted, a match
+  on an imported call result no longer stops the solver, a match inside one branch no longer falls
+  back with `W-FQ-FREEVAR`, and an imported sum parameter matched twice proves its payloads equal.
+- **A callee post `(= p C)` over a payload-sum parameter is assumed at the call**
+  (`CALLEE-POST-CTOR-EQ-1`) when the argument is a constructor literal (decided by the constructor)
+  or a parameter the caller matches (its tag test). Any other argument, and an equality with a
+  payload constructor term `(= p (C e…))`, stays `callee-post-unassumed`. Preconditions are not
+  rewritten this way.
+- **A `match` written on an enum call result tests the call's value** (`SCRUT-CALL-ENUM-1`, a false
+  refutation), and an enum call result carries its tag range `0 <= v <= n-1`.
+- **A literal component of a `decreases` measure is decided, not sent to the solver**
+  (`DECREASES-LIT-COMPONENT-1`). `(decreases x 0)` stopped liquid-fixpoint with "RHS without single
+  conjunct"; it now verifies. A component that does not decrease still fails descent.
+- **Building a constructor of a sum recursive through a pair or `Result` field falls back by
+  design** (`W-BODY-FALLBACK`, refused by `ctor-carrier-collapse`). The field sort of such a sum is
+  collapsed (`ADT-CARRIER-SORT-1`); v0.46.1 fell back on these functions by accident, and step 1
+  of this batch would otherwise have sent them to the solver, which stops. The post is assumed, not
+  proved, as before.
+
+### Weaker verdicts
+
+- **`examples/refined-payload/refined-payload-bad-forward.llmll`**: `forward-bad` was REFUTED on
+  v0.46.1 (a true refutation) and now falls back (`⚠️ … partial: 1 assumed, not proved`). Its
+  payload obligation is not placed on a path, so it is no longer refuted (path-blind refutation
+  also refuted correct calls). `PAYLOAD-INTRO-PATH-1` restores the refutation; `--strict-verify`
+  still fails the file.
+
+### Notes
+
+- **Census:** 0 lost and 0 new strict passes (117, with the six existing waivers), ratio 0.929 →
+  0.927 (988/1066 body-faithful). Examples: 1 changed verdict line over 144 files against v0.46.1
+  (above).
+- **Witnesses:** `scripts/tests/test_aoc_b2b.py` (a pinned CI step, 188 cells); unpinned adversary
+  cells in `test_aoc_b2b_adv_s2.py`, `test_aoc_b2b_adv_s7.py`, `test_aoc_b2b_s3_extra.py`,
+  `test_aoc_b2b_adv9_bound_head.py` and the `test_aoc_b2b_adv_s9*.py` files
+  (`B2B-ADV-RESIDUE-1` pins them).
+- **Still open, found by this batch:** a refinement-typed parameter (`[n: Pos]`) is an implicit
+  precondition that is not checked or reported when the function is passed as a value, called in a
+  lambda, or called from an uncontracted or fallback caller, so the file shows ✅ while a run breaks
+  the post; present since before v0.46.0 (`REFINED-PARAM-UNCHECKED-1`). A pair-destructuring `let`
+  can hang `verify` (`VERIFY-DESTR-LET-HANG-1`).
+- **Tests:** hspec 3677 → 3708, pytest 1478 → 1823 passed, 0 → 1 xfailed (10 skipped).
+
+### Roadmap
+
+- Closed the six rows above (G1).
+- Filed from the plan and the adversary passes: `REFINED-PARAM-UNCHECKED-1`,
+  `PAYLOAD-INTRO-PATH-1`, `PAYLOAD-RETURN-CHECK-1`, `NULLARY-UPPER-CALL-1`,
+  `CALLEE-PRE-CTOR-EQ-1`, `CALLEE-POST-CTOR-TERM-1`, `FQ-TYPE-DASH-SORT-1`,
+  `VERIFY-DESTR-LET-HANG-1`, `B2B-ADV-RESIDUE-1` (G1); `QUAL-CTOR-DEF-1`, `CTOR-NAME-CASE-1`,
+  `TEST-TYPECHECK-1` (G3).
+
 ## v0.46.1: a dead match arm, a re-matched sum parameter and a match inside one branch verify; colliding constructor names fall back instead of stopping the solver; `checker_soundness_version` 15 (2026-12-09)
 
 **`checker_soundness_version` 14 → 15: every sidecar written by v0.45.2 or v0.46.0 is rechecked

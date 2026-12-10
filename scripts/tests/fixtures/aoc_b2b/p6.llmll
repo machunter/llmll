@@ -1,0 +1,4 @@
+(def-shell cnt [L: int k: int] -> int
+  (pre (and (>= k 0) (<= k L)))
+  (post (>= result 0))
+  (if (>= k L) 0 1))

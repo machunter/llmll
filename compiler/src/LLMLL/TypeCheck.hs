@@ -74,7 +74,7 @@ import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
 import Data.Text (Text)
 import qualified Data.Text as T
-import Data.Maybe (mapMaybe, fromMaybe, isJust, isNothing, listToMaybe)
+import Data.Maybe (mapMaybe, fromMaybe, isJust, isNothing, listToMaybe, catMaybes)
 import Data.List (nub, partition, (\\))
 import Data.Char (isDigit)
 import qualified Data.Set as Set
@@ -2144,6 +2144,9 @@ checkStatements rawStmts = do
   -- not (GHC reports "Multiple declarations", measured as case t19).
   checkDuplicateTopLevel stmts
   checkByteStdioConsole stmts
+  -- UPPER-BINDER-VERIFY-1 (QU1): a value binder may not take the name of a
+  -- constructor in scope. Runs after 'tcAliasMap' holds the import closure.
+  checkBinderNames stmts
   withEnv topLevel $ do
     -- Register ADT constructors as callable functions (LLMLL.md §3.3).
     let ctorBindings = collectConstructors stmts
@@ -2223,6 +2226,132 @@ checkStatements rawStmts = do
       case analyzeRespFacts am stmts of
         Left errs  -> forM_ errs (tcErrorK "resp-fact")
         Right plan -> forM_ (rpWarnings plan) tcWarn
+
+-- | UPPER-BINDER-VERIFY-1 (QU1, decided 2026-12-09: refuse at check). A value
+-- binder whose name is a constructor of a user sum in scope is the check error
+-- @binder-names-constructor@. In scope means declared in this module or in any
+-- module of its import closure, which is what 'tcAliasMap' holds here (the
+-- builtin aliases, such as Response, are not user sums and are left out).
+--
+-- Why it is an error and not shadowing: the @llmll test@ interpreter binds such
+-- a name lexically, codegen does not rename it (UPPER-BINDER-1: GHC rejects the
+-- build), and a reader cannot tell @((Bx Oct) ...)@ from a constructor pattern.
+-- The verifier reads binders lexically too (D8), as defence in depth for the
+-- cross-module case this check cannot see (a callee parameter in a module that
+-- does not import the constructor).
+--
+-- The binder sites: function parameters of every definition form, @let@
+-- binders including destructuring patterns, match pattern binders, lambda
+-- parameters, @for-all@ binders (checks and interface laws), @do@ binders and
+-- @where@ (refinement) binders, wherever a type appears. An uppercase binder
+-- that names no constructor (@L@) stays legal. The walk is syntactic, so it sees
+-- every site once, independent of the order 'checkStatement' visits them.
+checkBinderNames :: [Statement] -> TC ()
+checkBinderNames stmts = do
+  ctorTy <- userCtorTypes
+  let refuse x = maybe (pure ()) (binderNamesCtorError x) (Map.lookup x ctorTy)
+      params ps = forM_ ps $ \(x, t) -> refuse x >> ty t
+      ty t = case t of
+        TDependent b base e -> refuse b >> ty base >> expr e
+        TList a             -> ty a
+        TMap k v            -> ty k >> ty v
+        TResult a b         -> ty a >> ty b
+        TPair a b           -> ty a >> ty b
+        TFn as r            -> mapM_ ty as >> ty r
+        TPromise a          -> ty a
+        TSumType cs         -> forM_ cs $ \(_, mt) -> maybe (pure ()) ty mt
+        _                   -> pure ()
+      pat p = case p of
+        PVar x            -> refuse x
+        PConstructor _ ps -> mapM_ pat ps
+        _                 -> pure ()
+      armPat p = case p of
+        PVar _ -> pure ()
+        _      -> pat p
+      contract c = do
+        maybe (pure ()) expr (contractPre c)
+        maybe (pure ()) expr (contractPost c)
+      prop pr = params (propBindings pr) >> expr (propBody pr)
+      hole h = case h of
+        HDelegate s         -> ty (delegateReturnType s) >> maybe (pure ()) expr (delegateOnFailure s)
+        HDelegateAsync s    -> ty (delegateReturnType s) >> maybe (pure ()) expr (delegateOnFailure s)
+        HProofRequired _ me -> maybe (pure ()) expr me
+        _                   -> pure ()
+      expr e = case e of
+        ELet bs body    -> forM_ bs (\(p, mt, rhs) -> pat p >> maybe (pure ()) ty mt >> expr rhs)
+                           >> expr body
+        EIf c a b       -> expr c >> expr a >> expr b
+        -- A whole-arm PVar is the catch-all binder. It is refused where the
+        -- scrutinee type is known, in 'inferExpr (EMatch ...)' via
+        -- 'checkArmCatchAllName': when it names a constructor of the
+        -- scrutinee's own type 'checkPatternExpanded' gives the better advice
+        -- (write ((C) ...), MATCH-NULLARY-1); any other constructor name is
+        -- binder-names-constructor (adversary F1). Payload binders inside a
+        -- constructor pattern are checked here.
+        EMatch s arms   -> expr s >> forM_ arms (\(p, rhs) -> armPat p >> expr rhs)
+        EApp _ as       -> mapM_ expr as
+        EOp _ as        -> mapM_ expr as
+        EPair a b       -> expr a >> expr b
+        EHole h         -> hole h
+        EAwait a        -> expr a
+        ELambda ps body -> params ps >> expr body
+        EDo steps       -> forM_ steps $ \st -> maybe (pure ()) refuse (dsName st) >> expr (dsExpr st)
+        _               -> pure ()
+      defn ps mret c body = params ps >> maybe (pure ()) ty mret >> contract c >> expr body
+      stmt s = case s of
+        SDefLogic _ ps mr c b          -> defn ps mr c b
+        SDef _ ps mr c b               -> defn ps mr c b
+        SDefShell _ ps mr c b ds _     -> defn ps mr c b >> mapM_ expr ds
+        SDefInvariant _ ps mr c b      -> defn ps mr c b
+        SLetrec _ ps mr c d b          -> defn ps mr c b >> expr d
+        SDefInterface _ fns laws       -> mapM_ (ty . snd) fns >> mapM_ prop laws
+        STypeDef _ body                -> ty body
+        SCheck pr                      -> prop pr
+        SExpr x                        -> expr x
+        SDefMain _ mi st md mo mstat   ->
+          mapM_ expr (catMaybes [mi, Just st, md, mo, mstat])
+        _                              -> pure ()
+  -- RESULT-CTOR-CAPTURE (AoC B2b step 9 adversary F1): @result@ is the
+  -- implicit binder of every post, so a constructor spelled @result@ in scope
+  -- names a binder too. The verifier's constructor resolution bound only the
+  -- parameters and read @result@ in a post as the constructor's tag (a false
+  -- proof); refuse the spelling, as QU1 refuses explicit binders.
+  forM_ (Map.lookup "result" ctorTy) $ \tn ->
+    tcErrorK "binder-names-constructor" $
+      "constructor 'result' of type '" <> tn <> "' has the name of the implicit"
+      <> " binder 'result' of every post; rename the constructor (for example 'result_')"
+  unless (Map.null ctorTy) $ mapM_ stmt stmts
+
+-- | QU1: every constructor of a user sum in scope (file or import closure,
+-- both in 'tcAliasMap'), mapped to its type name. Builtin aliases (Response)
+-- are left out: the rule covers user sums only.
+userCtorTypes :: TC (Map Name Name)
+userCtorTypes = do
+  am <- gets tcAliasMap
+  pure $ Map.fromListWith (\_ old -> old)
+    [ (c, tn) | (tn, TSumType cs) <- Map.toList am
+              , not (Map.member tn builtinAliases)
+              , (c, _) <- cs ]
+
+-- | QU1: the binder-names-constructor error for binder @x@, a constructor of
+-- user type @tn@.
+binderNamesCtorError :: Name -> Name -> TC ()
+binderNamesCtorError x tn = tcErrorK "binder-names-constructor" $
+  "binder '" <> x <> "' has the name of constructor '" <> x <> "' of type '"
+  <> tn <> "'; rename the binder (for example '" <> T.toLower x <> "')"
+
+-- | AOC-B2b step 2 (adversary F1): a whole-arm catch-all binder @x@ in a
+-- @match@ whose alias-expanded scrutinee type is @scrutTy@. When @x@ is a
+-- constructor of the scrutinee's own type (seen through refinements),
+-- 'checkPatternExpanded' refuses it with the MATCH-NULLARY-1 advice. Any other
+-- constructor of a user sum in scope is refused here, whatever the scrutinee
+-- type is (int, pair, a refined sum of another type ...).
+checkArmCatchAllName :: Type -> Pattern -> TC ()
+checkArmCatchAllName scrutTy pat = case pat of
+  PVar x | x `notElem` scrutineeCtorNames scrutTy -> do
+    ctorTy <- userCtorTypes
+    maybe (pure ()) (binderNamesCtorError x) (Map.lookup x ctorTy)
+  _ -> pure ()
 
 -- | BYTES-READ-1 / BYTES-WRITE-1, design edge case 6 (Rev 2a item 3): byte
 -- stdio needs :mode cli. In :mode console the harness owns standard input as
@@ -3246,6 +3375,9 @@ inferExpr (EMatch expr cases) = do
   resolvedScrutType <- expandAlias scrutType
   -- Exhaustiveness check: only for TSumType where the full constructor set is known
   checkExhaustive resolvedScrutType cases
+  -- QU1 / adversary F1: a whole-arm catch-all binder may not take a
+  -- constructor's name (see 'checkArmCatchAllName').
+  mapM_ (checkArmCatchAllName resolvedScrutType . fst) cases
   -- Index all cases for reliable pointer paths
   let indexedCases = zip [0 :: Int ..] cases
       nonHoleArms  = [(i, pat, body) | (i, (pat, body)) <- indexedCases, not (isHole body)]
@@ -3815,10 +3947,9 @@ checkPatternExpanded PWildcard _ = pure []
 -- is known, and name the correct form. Hard error, not a rewrite: `((Idle) ...)`
 -- already exists and silently reinterpreting would change a program's meaning.
 checkPatternExpanded (PVar name) ty = do
-  let ctorNames = case ty of
-        TSumType ctorList -> map fst ctorList
-        TResult _ _       -> ["Success", "Error"]
-        _                 -> []
+  -- AOC-B2b step 2 (adversary F1): see through refinements, so a refined-sum
+  -- scrutinee gets this refusal as a bare sum does ('ty' is already expanded).
+  let ctorNames = scrutineeCtorNames ty
   when (name `elem` ctorNames) $
     tcError $ "pattern '" <> name <> "' names a constructor of the scrutinee type ("
            <> typeLabel ty <> "), so it binds as a catch-all instead of matching that "
@@ -3902,6 +4033,16 @@ applySubst _     t                = t  -- TInt, TString, TBool, TUnit, TBytes, T
 stripDep :: Type -> Type
 stripDep (TDependent _ base _) = base
 stripDep t = t
+
+-- | AOC-B2b step 2 (adversary F1): the constructor names of an alias-expanded
+-- scrutinee type, seen through every refinement layer. A refined sum
+-- (@(type Pb (where [b: Btn] true))@) has its sum's constructors.
+scrutineeCtorNames :: Type -> [Name]
+scrutineeCtorNames t = case t of
+  TDependent _ base _ -> scrutineeCtorNames base
+  TSumType ctorList   -> map fst ctorList
+  TResult _ _         -> ["Success", "Error"]
+  _                   -> []
 
 -- | v0.5 U1-full: Check if a type variable occurs in a type (infinite type guard).
 -- Must be structurally total over the Type ADT (Language Team review, 2026-04-21).

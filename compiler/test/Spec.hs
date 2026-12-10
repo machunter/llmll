@@ -136,6 +136,9 @@ import LLMLL.FixpointEmit (scopedContractEnv, localBinderNames, sigmaAutoPred)
 import LLMLL.FixpointEmit (addCongruence, congruenceFact, conjoinAll)
 import LLMLL.FixpointEmit (abstractedBuiltins, exactBitBuiltins, BitExact(..), bitExact, bitExactTerm, wdSiteText, wdGoalInContext, bytesCallNames, bytesParamSorts)
 import LLMLL.FixpointEmit (sccMembership)
+import LLMLL.FixpointEmit (markCtorRefs)                   -- UPPER-BINDER-VERIFY-1
+import LLMLL.FixpointEmit (foldClosedFQ)                   -- DECREASES-LIT-COMPONENT-1
+import LLMLL.TypeAdmissibility (isCtorRef)                 -- UPPER-BINDER-VERIFY-1
 import LLMLL.FixpointEmit (bodyToPredFromRS)
 import Data.Graph (SCC(..))
 import LLMLL.Checkout (bitCharFuncEntries)
@@ -2264,6 +2267,40 @@ main = hspec $ do
                     , "(def-shell od [p: int q: int] -> int (pre (and (>= p 0) (>= q 0))) (post (>= result 0)) (decreases p q) (if (= p 0) 0 (ev (- p 1) q)))" ]))
       descentDischargedFns stmts ["ev", "od"] (Set.fromList ["ev", "od"]) True `shouldBe` Set.fromList ["ev", "od"]
 
+    -- DECREASES-LIT-COMPONENT-1 (AoC B2b step 8, D10): closed measure
+    -- comparisons are decided, not sent to the solver (which stops on a goal
+    -- it simplifies to true: "RHS without single conjunct").
+    let dlRhsByClause emitR clause =
+          [ T.strip (T.drop (T.length "  rhs ") r)
+          | blk <- drop 1 (T.splitOn "constraint:" (erFQText emitR))
+          , let ls = T.lines blk
+          , r  <- take 1 [ l | l <- ls, "  rhs " `T.isPrefixOf` l ]
+          , i  <- take 1 [ T.strip (T.drop (T.length "  id ") l) | l <- ls, "  id " `T.isPrefixOf` l ]
+          , Just o <- [Map.lookup (read (T.unpack i)) (erConstraintTable emitR)]
+          , coClause o == clause ]
+        dlEmit src = emitFixpointWith (defaultEmitOptions { emitBodyVCs = True }) "test.llmll" (parseOrFail src)
+
+    it "B2B-DL-1: i47min (decreases x 0) emits no well-foundedness constraint with rhs 0 >= 0" $ do
+      emitR <- dlEmit "(def-shell f [x: int] -> int (pre (>= x 0)) (post (>= result 0)) (decreases x 0) (if (< x 1) 0 (f (- x 1))))"
+      let wfs = dlRhsByClause emitR "decreases"
+      length wfs `shouldBe` 1                       -- only the x >= 0 floor
+      any (T.isInfixOf "0 >= 0") wfs `shouldBe` False
+      ("f" `elem` erMeasuredFns emitR) `shouldBe` True
+
+    it "B2B-DL-2: dl_zero_self_bad (decreases 0) emits a descent constraint with rhs false" $ do
+      emitR <- dlEmit "(def-shell z [x: int] -> int (pre (>= x 0)) (post (>= result 0)) (decreases 0) (if (= x 0) 0 (z (- x 1))))"
+      let ds = dlRhsByClause emitR "descent"
+      ds `shouldSatisfy` (not . null)
+      all (T.isInfixOf "false") ds `shouldBe` True
+
+    it "B2B-DL-3: foldClosedFQ absorbs closed atoms and leaves an open goal unchanged" $ do
+      let p = FQBinPred FQLt (FQVar "x") (FQVar "y")
+      foldClosedFQ (FQOr [FQTrue, p]) `shouldBe` FQTrue
+      foldClosedFQ (FQAnd [FQFalse, p]) `shouldBe` FQFalse
+      foldClosedFQ (FQAnd [FQBinPred FQGe (FQLit 0) (FQLit 0), p]) `shouldBe` p
+      foldClosedFQ (FQOr [FQBinPred FQLt (FQLit 0) (FQLit 0), p]) `shouldBe` p
+      foldClosedFQ p `shouldBe` p
+
     it "RD2-4: an untranslatable (nonlinear) measure emits no 'descent' constraint (firewall, never silently total)" $ do
       let stmts = parseOrFail "(def-shell f [n: int m: int] -> int (pre (and (>= n 0) (>= m 0))) (post (>= result 0)) (decreases (* n m)) (if (= n 0) 0 (f (- n 1) m)))"
       emitR <- emitFixpointWith (defaultEmitOptions { emitBodyVCs = True }) "test.llmll" stmts
@@ -2379,7 +2416,11 @@ main = hspec $ do
       map diagMessage (dlDiags "W-DECREASES-UNDISCHARGED" er) `shouldBe` []
 
     it "DL-7: W-FQ-FREEVAR carries its code in the JSON diagnostic" $ do
-      er <- dlEmit "(type Tree (| Leaf) (| Node Result[Tree, string])) (def mk [n: int] -> Tree (post (= result (Node (ok Leaf)))) (Node (ok Leaf)))"
+      -- AOC-B2B step 3: the witness is the FREEVAR-PARAM-1 shape (the binder
+      -- t is not in the constraint environment). The earlier witness,
+      -- (Node (ok Leaf)), named an unprinted nullary constructor; step 1
+      -- prints it, and that program now routes on ctor-carrier-collapse.
+      er <- dlEmit "(type T (| Small int) (| Big int)) (type W (| Wrap T)) (def mk [t: T] -> W (post (= result (Wrap (Big 0)))) (Wrap t))"
       case dlDiags "W-FQ-FREEVAR" er of
         [] -> expectationFailure "expected a W-FQ-FREEVAR witness"
         ds -> map diagCode ds `shouldSatisfy` all (== Just "W-FQ-FREEVAR")
@@ -10328,6 +10369,42 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
         erBodyFaithfulFns er `shouldSatisfy` elem "settle"
         erFQText er `shouldNotSatisfy` T.isInfixOf "data Result"
 
+      -- CALLEE-POST-CTOR-EQ-1 (AoC B2b step 6, D1): a callee post's equality
+      -- between a payload-sum parameter and a bare nullary constructor is
+      -- assumed in tag form at a call whose argument is a constructor literal
+      -- or a matched caller parameter; a matched let binder, and an equality
+      -- with a payload constructor term, stay unassumed.
+      let ceBtn = "(type Button (| Append int) (| Oct))\n(def-shell button-arg [bt: Button] -> int (post (=> (= bt Oct) (= result 0))) (match bt ((Append n) n) ((Oct) 0)))\n"
+          ceBtq = "(type Button (| Append int) (| Oct))\n(def-shell button-arg [bt: Button] -> int (post (=> (= bt (Append 3)) (= result 0))) (match bt ((Append n) (if (= n 3) 0 n)) ((Oct) 0)))\n"
+          ceUn  = "(def-shell user [n: int] -> int (post (= result 0)) "
+          ceUbt = "(def-shell user [b: Button] -> int (post (= result 0)) "
+          -- the emitter's mark that becomes post-unassumed:app:button-arg
+          unassumedAt er = Map.elems (erPostUnassumed er)
+      it "B2B-CE-1 a constructor-literal argument: the callee post is assumed, decided, with no ctor_ term" $ do
+        er <- emitA2 (ceBtn ++ ceUn ++ "(button-arg Oct))")
+        erBodyFaithfulFns er `shouldSatisfy` elem "user"
+        unassumedAt er `shouldNotSatisfy` elem "button-arg"
+        -- the post is assumed at the call binder, its antecedent decided
+        let assumed = filter (T.isInfixOf "_bv_call_button_arg_1 = 0") (T.lines (erFQText er))
+        assumed `shouldSatisfy` (not . null)
+        assumed `shouldSatisfy` all (not . T.isInfixOf "ctor_")
+
+      it "B2B-CE-2 a matched caller parameter: the callee post is assumed as (b$tag = 1) => ..." $ do
+        er <- emitA2 (ceBtn ++ ceUbt ++ "(match b ((Oct) (button-arg b)) (_ 0)))")
+        erBodyFaithfulFns er `shouldSatisfy` elem "user"
+        unassumedAt er `shouldNotSatisfy` elem "button-arg"
+        let assumed = filter (T.isInfixOf "_bv_call_button_arg_1 = 0") (T.lines (erFQText er))
+        assumed `shouldSatisfy` any (T.isInfixOf "(not (b_tag = 1)) || _bv_call_button_arg_1 = 0")
+        assumed `shouldSatisfy` all (not . T.isInfixOf "ctor_")
+
+      it "B2B-CE-3 a matched let binder and a payload constructor equality stay post-unassumed" $ do
+        erLet <- emitA2 (ceBtn ++ ceUn ++ "(let [[y (Oct)]] (match y ((Oct) (button-arg y)) (_ 0))))")
+        unassumedAt erLet `shouldSatisfy` elem "button-arg"
+        erPay <- emitA2 (ceBtq ++ ceUn ++ "(button-arg (Append 1)))")
+        unassumedAt erPay `shouldSatisfy` elem "button-arg"
+        -- the callee post keeps its data term
+        erFQText erPay `shouldSatisfy` T.isInfixOf "ctor_append"
+
       -- MATCH-SCRUT-BIND / MATCH-DEAD-PAYLOAD (MATCH-SCRUT-PARAM-1): a user-sum
       -- match proves when its scrutinee is a `let` alias, a pair projection or a
       -- datatype-sorted call result, and when an arm ignores a payload that is not
@@ -13362,6 +13439,214 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
           <> "(match c ((Red) Green) ((Green) Yellow) ((Yellow) Red)))" )
         erBodyFaithfulFns er `shouldSatisfy` elem "nextlight"
         erBodyFallback er    `shouldSatisfy` not . elem "nextlight"
+
+      -- SCRUT-CALL-ENUM-1 (AoC B2b step 7, D9): a match written on an
+      -- enum-returning call is lowered to the let-bound form, so the arm
+      -- guards test the call value; an enum call result carries its tag range.
+      it "B2B-SE-1: an enum match on a call lowers to (let [[_bv_… call]] <EIf chain on it>)" $
+        case desugarCtorValues colorTags Set.empty
+               (EMatch (EApp "pick" [EVar "n"])
+                 [ (PConstructor "Red" [],   ELit (LitInt 100))
+                 , (PConstructor "Green" [], ELit (LitInt 200))
+                 , (PConstructor "Blue" [],  ELit (LitInt 300)) ]) of
+          ELet [(PVar s, Nothing, rhs)] body -> do
+            s `shouldSatisfy` T.isPrefixOf "_bv_"
+            rhs `shouldBe` EApp "pick" [EVar "n"]
+            body `shouldBe`
+              EIf (EOp "=" [EVar s, ELit (LitInt 0)]) (ELit (LitInt 100))
+                (EIf (EOp "=" [EVar s, ELit (LitInt 1)]) (ELit (LitInt 200))
+                  (ELit (LitInt 300)))
+          other -> expectationFailure ("not lowered to a let: " <> show other)
+
+      it "B2B-SE-2: a payload-sum match on a call is left untouched (as CG-9)" $ do
+        let am = Map.fromList [ ("Box", TSumType [("Full", Just (TCustom "int")), ("Empty", Nothing)]) ]
+            m  = EMatch (EApp "mk" [EVar "n"])
+                   [ (PConstructor "Full" [PVar "k"], EVar "k")
+                   , (PConstructor "Empty" [], ELit (LitInt 0)) ]
+        desugarCtorValues (buildCtorTagMap am) Set.empty m `shouldBe` m
+
+      it "B2B-SE-3: an enum call result carries 0 <= v <= n-1 although the callee has no post" $ do
+        er <- emitSrc
+          ( "(type Mode (| Sub) (| Scan) (| Inst))\n"
+          <> "(def mode-free [x: int] -> Mode (if (= x 0) Sub (if (= x 1) Scan Inst)))\n"
+          <> "(def-shell t [x: int] -> int (post (<= result 2)) "
+          <> "(match (mode-free x) ((Sub) 0) ((Scan) 1) ((Inst) 2)))" )
+        let ls = T.lines (erFQText er)
+            binders = nub [ w | l <- ls, ("bind" : _ : w : _) <- [T.words l]
+                              , "_bv_call_mode_free_" `T.isPrefixOf` w ]
+        binders `shouldSatisfy` (not . null)
+        forM_ binders $ \b ->
+          any (\l -> (b <> " >= 0") `T.isInfixOf` l && (b <> " <= 2") `T.isInfixOf` l) ls
+            `shouldBe` True
+
+    -- UPPER-BINDER-VERIFY-1 (AoC B2b step 1, plan D8): the verifier reads a
+    -- name as a constructor only when it is a declared constructor that no
+    -- binder in scope shadows. Before, every uppercase name printed as the
+    -- global constant ctor_<name>: up.llmll's call pre was "proved" by the
+    -- caller's own pre, and arithmetic over ctor_l stopped the solver.
+    describe "B2B-UB: uppercase names in the verifier" $ do
+      let ubEmit src = case parseStatements GrammarCoreInversion "test" src of
+            Left err    -> error ("parse failed: " <> show err)
+            Right stmts -> emitFixpointWith (EmitOptions True Nothing Set.empty False) "test.llmll" stmts
+          ubLines er = T.lines (erFQText er)
+          -- the rhs line of each constraint that follows a given lhs line
+          rhsAfter er lhs = [ r | (l, r) <- zip (ubLines er) (drop 1 (ubLines er))
+                                , T.strip l == lhs ]
+
+      it "B2B-UB-1: up.llmll's call pre is instantiated at the argument (closed false), and no ctor_l is printed" $ do
+        er <- ubEmit (T.unlines
+          [ "(def-shell need [L: int] -> int (pre (> L 10)) (post (> result 10)) 11)"
+          , "(def-shell caller [L: int] -> int (pre (> L 10)) (post (> result 10)) (need 0))" ])
+        let txt = erFQText er
+        -- the substituted goal 0 > 10 is closed, so it is emitted as false
+        rhsAfter er "lhs { v : int | L > 10 }" `shouldBe` ["  rhs { v : int | false }"]
+        txt `shouldSatisfy` not . T.isInfixOf "ctor_l"
+        txt `shouldSatisfy` T.isInfixOf "bind 0 L : { v : int | true }"
+
+      it "B2B-UB-2: an uppercase parameter in decreases and pre prints as the variable (day06_b_p5)" $ do
+        er <- ubEmit (T.unlines
+          [ "(def-shell cnt [L: int k: int] -> int"
+          , "  (pre (and (>= k 0) (<= k L)))"
+          , "  (post (>= result 0))"
+          , "  (decreases (- L k))"
+          , "  (if (>= k L) 0 (+ 1 (cnt L (+ k 1)))))" ])
+        let txt = erFQText er
+        rhsAfter er "lhs { v : int | k >= 0 && k <= L }" `shouldBe` ["  rhs { v : int | (L - k) >= 0 }"]
+        txt `shouldSatisfy` T.isInfixOf "(L - (k + 1)) < (L - k)"
+        txt `shouldSatisfy` not . T.isInfixOf "ctor_l"
+
+      it "B2B-UB-3: a nullary constructor of a mixed sum in a post still prints ctor_oc" $ do
+        er <- ubEmit (T.unlines
+          [ "(type Bt (| Ap int) (| Oc))"
+          , "(def-shell g [n: int] -> Bt (post (= result Oc)) Oc)" ])
+        let txt = erFQText er
+        txt `shouldSatisfy` T.isInfixOf "rhs { result : Bt | result = (ctor_oc ) }"
+        txt `shouldSatisfy` T.isInfixOf "lhs { result : Bt | result = (ctor_oc ) }"
+        erBodyFaithfulFns er `shouldSatisfy` elem "g"
+
+      -- Step 2 (QU1, refuse at check): the checker half of the same row.
+      it "B2B-UB-4: typeCheck refuses a binder named like a constructor in scope (binder-names-constructor) and accepts [L: int]" $ do
+        let ubKinds src = case parseStatements GrammarCoreInversion "test" src of
+              Left err    -> error ("parse failed: " <> show err)
+              Right stmts -> mapMaybe diagKind (reportDiagnostics (typeCheck GrammarCoreInversion emptyEnv stmts))
+            ubMsgs src = case parseStatements GrammarCoreInversion "test" src of
+              Left err    -> error ("parse failed: " <> show err)
+              Right stmts -> map diagMessage (reportDiagnostics (typeCheck GrammarCoreInversion emptyEnv stmts))
+            refused = T.unlines
+              [ "(type Btn (| Ap int) (| Oct))"
+              , "(def-shell f [Oct: int] -> int (post (>= result 0)) (if (>= Oct 0) Oct 0))" ]
+            accepted = T.unlines
+              [ "(type Btn (| Ap int) (| Oct))"
+              , "(def-shell f [L: int] -> int (post (>= result 0)) (if (>= L 0) L 0))" ]
+        ubKinds refused `shouldBe` ["binder-names-constructor"]
+        ubMsgs refused `shouldSatisfy` any (T.isInfixOf
+          "binder 'Oct' has the name of constructor 'Oct' of type 'Btn'; rename the binder (for example 'oct')")
+        ubKinds accepted `shouldBe` []
+
+      it "B2B-UB-5: an uppercase let binder in a body is the let binder _bv_L_k, not ctor_l" $ do
+        er <- ubEmit (T.unlines
+          [ "(def-shell g [n: int] -> int (post (>= result 0)) (let [[L (+ n 0)]] (if (>= L 0) L 0)))"
+          , "(def-shell h [n: int] -> int (pre (>= n 1)) (post (>= result 1)) (let [[L n]] L))" ])
+        let txt = erFQText er
+        txt `shouldSatisfy` T.isInfixOf "result = _bv_L_0"
+        txt `shouldSatisfy` T.isInfixOf "result = _bv_L_1"
+        txt `shouldSatisfy` not . T.isInfixOf "ctor_l"
+        erBodyFaithfulFns er `shouldSatisfy` (\fs -> "g" `elem` fs && "h" `elem` fs)
+
+      it "B2B-UB-6: isCtorRef and markCtorRefs: a constructor only when declared and not bound" $ do
+        let oc = Set.fromList ["Oc"]
+        isCtorRef oc oc "Oc" `shouldBe` False
+        isCtorRef oc Set.empty "Oc" `shouldBe` True
+        isCtorRef Set.empty Set.empty "L" `shouldBe` False
+        -- a constructor reference becomes (Oc); a parameter L stays a variable
+        markCtorRefs oc (Set.fromList ["L"]) (EOp "=" [EVar "L", EVar "Oc"])
+          `shouldBe` EOp "=" [EVar "L", EApp "Oc" []]
+        -- an undeclared uppercase name is a variable, not a constructor
+        markCtorRefs oc Set.empty (EVar "L") `shouldBe` EVar "L"
+        -- a parameter named like the constructor shadows it
+        markCtorRefs oc oc (EVar "Oc") `shouldBe` EVar "Oc"
+        -- a let binder shadows it in the body, not in its own right-hand side
+        markCtorRefs oc Set.empty (ELet [(PVar "Oc", Nothing, EVar "Oc")] (EVar "Oc"))
+          `shouldBe` ELet [(PVar "Oc", Nothing, EApp "Oc" [])] (EVar "Oc")
+        -- a match payload binder shadows it in its arm only
+        markCtorRefs oc Set.empty (EMatch (EVar "b") [ (PConstructor "Bx" [PVar "Oc"], EVar "Oc")
+                                                     , (PWildcard, EVar "Oc") ])
+          `shouldBe` EMatch (EVar "b") [ (PConstructor "Bx" [PVar "Oc"], EVar "Oc")
+                                       , (PWildcard, EApp "Oc" []) ]
+        -- a bound uppercase application head is not read as a constructor
+        markCtorRefs oc (Set.fromList ["F"]) (EApp "F" [EVar "x"])
+          `shouldBe` EApp "bound-head%F" [EVar "x"]
+        markCtorRefs oc Set.empty (EApp "Ap" [EVar "Oc"])
+          `shouldBe` EApp "Ap" [EApp "Oc" []]
+
+    -- Adopted from the step-2 quick adversary (F1, review 3 rule B1): outside
+    -- the exact hspec count.
+    describe "B2B-ADV" $ do
+      it "B2B-ADV-S2-1: a catch-all arm binder named after a constructor is refused over a refined-sum scrutinee" $ do
+        let advKinds src = case parseStatements GrammarCoreInversion "test" src of
+              Left err    -> error ("parse failed: " <> show err)
+              Right stmts -> mapMaybe diagKind (reportDiagnostics (typeCheck GrammarCoreInversion emptyEnv stmts))
+            advMsgs src = case parseStatements GrammarCoreInversion "test" src of
+              Left err    -> error ("parse failed: " <> show err)
+              Right stmts -> map diagMessage (reportDiagnostics (typeCheck GrammarCoreInversion emptyEnv stmts))
+            refined = T.unlines
+              [ "(type Btn (| Ap int) (| Oct))"
+              , "(type Pb (where [b: Btn] true))"
+              , "(def-shell f [x: Pb] -> Btn (post (= result Oct)) (match x (Oct Oct)))" ]
+            otherSum = T.unlines
+              [ "(type Btn (| Ap int) (| Oct))"
+              , "(def-shell g [n: int] -> int (post (>= result 0)) (match n (Oct (if (>= Oct 0) Oct 0))))" ]
+            lowercase = T.unlines
+              [ "(type Btn (| Ap int) (| Oct))"
+              , "(type Pb (where [b: Btn] true))"
+              , "(def-shell f [x: Pb] -> Btn (post (= result Oct)) (match x (oct Oct)))" ]
+        -- own (refined) sum: the MATCH-NULLARY-1 advice, not "rename"
+        advMsgs refined `shouldSatisfy` any (T.isInfixOf "write ((Oct) ...)")
+        advKinds refined `shouldSatisfy` notElem "binder-names-constructor"
+        -- another type's constructor: binder-names-constructor
+        advKinds otherSum `shouldBe` ["binder-names-constructor"]
+        -- a lowercase catch-all stays legal
+        advMsgs lowercase `shouldBe` []
+
+      -- Adopted from the step-7 quick adversary (F1, ARM-BINDER-SHADOW): a
+      -- catch-all arm binder denotes the scrutinee value inside its arm.
+      let s7Tags = buildCtorTagMap (Map.fromList
+                     [ ("Color", TSumType [("Red", Nothing), ("Green", Nothing), ("Blue", Nothing)]) ])
+      it "B2B-ADV-S7-1: an enum match's catch-all binder that shadows a parameter is bound to the scrutinee" $
+        desugarCtorValues s7Tags (Set.fromList ["x", "m"])
+          (EMatch (EVar "m") [ (PConstructor "Red" [], ELit (LitInt 0))
+                             , (PVar "x", EOp "=" [EVar "x", EVar "Blue"]) ])
+          `shouldBe`
+          EIf (EOp "=" [EVar "m", ELit (LitInt 0)]) (ELit (LitInt 0))
+            (ELet [(PVar "x", Nothing, EVar "m")] (EOp "=" [EVar "x", ELit (LitInt 2)]))
+
+      it "B2B-ADV-S7-2: an unused catch-all binder adds no let (output unchanged)" $
+        desugarCtorValues s7Tags (Set.fromList ["x", "m"])
+          (EMatch (EVar "m") [ (PConstructor "Red" [], ELit (LitInt 0)), (PVar "x", ELit (LitInt 1)) ])
+          `shouldBe` EIf (EOp "=" [EVar "m", ELit (LitInt 0)]) (ELit (LitInt 0)) (ELit (LitInt 1))
+
+      it "B2B-ADV-S7-3: an enum match on a call with a catch-all binder arm is not lowered by path (c)" $ do
+        let m = EMatch (EApp "pick" [EVar "n"])
+                  [ (PConstructor "Red" [], ELit (LitInt 0)), (PVar "x", EVar "x") ]
+        desugarCtorValues s7Tags (Set.fromList ["n"]) m `shouldBe` m
+
+      -- Adopted from the step-9 full adversary (L1): the bodyToPredM bound-head
+      -- guard, reached past the JSON parser's '%' refusal.
+      it "B2B-ADV-S9-BH-1: a bound-head% call never resolves to a global of that spelling" $ do
+        let src = T.unlines
+              [ "(def-shell idf [f: (fn [int] -> int)] -> (fn [int] -> int) (post true) f)"
+              , "(def-shell boundzheadzG [k: int] -> int (post (= result 0)) 0)"
+              , "(def-shell user [f: (fn [int] -> int) n: int] -> int (post (= result 0))"
+              , "  (let [[G (idf f)]] (G n)))" ]
+            ren s@SDefShell{} | defShellName s == "boundzheadzG" = s { defShellName = "bound-head%G" }
+            ren s = s
+        case parseStatements GrammarCoreInversion "bh.llmll" src of
+          Left err    -> expectationFailure ("parse failed: " <> show err)
+          Right stmts -> do
+            er <- emitFixpointWith (defaultEmitOptions { emitBodyVCs = True }) "bh.llmll" (map ren stmts)
+            -- control: the global itself is translated, so the emitter ran
+            erBodyFaithfulFns er `shouldSatisfy` elem "bound-head%G"
+            erBodyFaithfulFns er `shouldSatisfy` notElem "user"
 
   -- -----------------------------------------------------------------------
   -- v0.10 Phase 2: GuardClassifier (Sub-task A)
@@ -22992,9 +23277,10 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
       -- "8" (AGP-9), BYTES-MAKE-ALIAS-1 to "9", DIV-VAR-1 step 5 to "10",
       -- DIV-POST-WD-EVIDENCE-1 to "11", DESCENT-SCC-1 step 2b to "12",
       -- SCRUT-SHADOW-TAG-1 / PAYLOAD-REFINE-GUARD-1 to "13", BV-NAME-RESERVE-1
-      -- to "14", AoC B2a to "15" (pinned by T-V24); FS-13 pins "3" as discarded.
-      it "RF-P4 checker_soundness_version is \"15\" (AoC B2a): a sidecar stamped \"1\" or \"2\" is discarded" $ do
-        checkerSoundnessVersion `shouldBe` "15"
+      -- to "14", AoC B2a to "15", AoC B2b to "16" (pinned by T-V24); FS-13 pins
+      -- "3" as discarded.
+      it "RF-P4 checker_soundness_version is \"16\" (AoC B2b): a sidecar stamped \"1\" or \"2\" is discarded" $ do
+        checkerSoundnessVersion `shouldBe` "16"
         sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "2")]) `shouldBe` True
         sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "1")]) `shouldBe` True
 
@@ -28404,7 +28690,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
     -- FQ-NAME-COLLIDE-1 moved it past "7", BYTES-MAKE-ALIAS-1 past "8", DIV-VAR-1
     -- step 5 past "9", DIV-POST-WD-EVIDENCE-1 past "10", DESCENT-SCC-1 step 2b
     -- past "11", SCRUT-SHADOW-TAG-1 / PAYLOAD-REFINE-GUARD-1 past "12",
-    -- BV-NAME-RESERVE-1 past "13", AoC B2a past "14" (T-V24 pins "15").
+    -- BV-NAME-RESERVE-1 past "13", AoC B2a past "14", AoC B2b past "15" (T-V24 pins "16").
     it "AGP-9 a sidecar stamped \"5\" or \"7\" is discarded" $ do
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "5")]) `shouldBe` True
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "7")]) `shouldBe` True
@@ -28934,7 +29220,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
 
     it "A4 the writer emits the epoch member" $ do
       let js = BLC.unpack (encode liveComposedVersions)
-      js `shouldSatisfy` isInfixOf "\"checker_soundness_version\":\"15\""
+      js `shouldSatisfy` isInfixOf "\"checker_soundness_version\":\"16\""
 
     it "A5 proof_artifact_version is 0.4.0 (BYTES-TABULATE-1)" $
       proofArtifactVersion `shouldBe` "0.4.0"
@@ -30900,14 +31186,18 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "10")]) `shouldBe` True
     it "T-V23 a sidecar stamped \"11\" (v0.44.0) is discarded (DESCENT-SCC-1 step 2b)" $
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "11")]) `shouldBe` True
-    it "T-V24 checker_soundness_version is \"15\" (AoC B2a): a sidecar stamped \"12\", \"13\" or \"14\" is discarded" $ do
-      checkerSoundnessVersion `shouldBe` "15"
+    it "T-V24 checker_soundness_version is \"16\" (AoC B2b): a sidecar stamped \"12\", \"13\", \"14\" or \"15\" is discarded" $ do
+      checkerSoundnessVersion `shouldBe` "16"
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "12")]) `shouldBe` True
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "13")]) `shouldBe` True
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "14")]) `shouldBe` True
-    it "T-V25 a sidecar stamped \"15\" is not revalidated; one stamped \"14\" (v0.45.2 to v0.46.0) is (AoC B2a)" $ do
-      sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "15")]) `shouldBe` False
+      sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "15")]) `shouldBe` True
+    it "T-V25 a sidecar stamped \"15\" (AoC B2a) is now revalidated, as is one stamped \"14\" (v0.45.2 to v0.46.0)" $ do
+      sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "15")]) `shouldBe` True
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "14")]) `shouldBe` True
+    it "T-V26 a sidecar stamped \"16\" is not revalidated; one stamped \"15\" (v0.46.1) is (AoC B2b)" $ do
+      sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "16")]) `shouldBe` False
+      sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "15")]) `shouldBe` True
 
   -- -----------------------------------------------------------------------
   -- BYTE-IO step 3, S6 (BYTES-READ-1): the sixth Response arm, RBytes. It sits

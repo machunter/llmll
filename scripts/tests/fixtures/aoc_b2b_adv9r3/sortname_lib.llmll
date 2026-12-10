@@ -1,0 +1,2 @@
+(type Lst (| Only))
+(def-shell mk [n: int] -> Lst (post true) Only)

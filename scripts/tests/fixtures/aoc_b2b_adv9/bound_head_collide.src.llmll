@@ -1,0 +1,5 @@
+(def-shell idf [f: (fn [int] -> int)] -> (fn [int] -> int) (post true) f)
+(def-shell boundzheadzG [k: int] -> int (post (= result 0)) 0)
+(def-shell user [f: (fn [int] -> int) n: int] -> int (post (= result 0))
+  (let [[G (idf f)]] (G n)))
+(check "user is zero" (for-all [n: int] (= (user (fn [z: int] (+ z 1)) n) 0)))

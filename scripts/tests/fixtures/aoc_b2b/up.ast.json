@@ -1,0 +1,110 @@
+{
+  "llmll_version": "0.46.1",
+  "schemaVersion": "0.16.0",
+  "statements": [
+    {
+      "body": {
+        "kind": "lit-int",
+        "value": 11
+      },
+      "kind": "def-shell",
+      "name": "need",
+      "params": [
+        {
+          "name": "L",
+          "param_type": {
+            "kind": "primitive",
+            "name": "int"
+          }
+        }
+      ],
+      "post": {
+        "args": [
+          {
+            "kind": "var",
+            "name": "result"
+          },
+          {
+            "kind": "lit-int",
+            "value": 10
+          }
+        ],
+        "kind": "op",
+        "op": ">"
+      },
+      "pre": {
+        "args": [
+          {
+            "kind": "var",
+            "name": "L"
+          },
+          {
+            "kind": "lit-int",
+            "value": 10
+          }
+        ],
+        "kind": "op",
+        "op": ">"
+      },
+      "return_type": {
+        "kind": "primitive",
+        "name": "int"
+      }
+    },
+    {
+      "body": {
+        "args": [
+          {
+            "kind": "lit-int",
+            "value": 0
+          }
+        ],
+        "fn": "need",
+        "kind": "app"
+      },
+      "kind": "def-shell",
+      "name": "caller",
+      "params": [
+        {
+          "name": "L",
+          "param_type": {
+            "kind": "primitive",
+            "name": "int"
+          }
+        }
+      ],
+      "post": {
+        "args": [
+          {
+            "kind": "var",
+            "name": "result"
+          },
+          {
+            "kind": "lit-int",
+            "value": 10
+          }
+        ],
+        "kind": "op",
+        "op": ">"
+      },
+      "pre": {
+        "args": [
+          {
+            "kind": "var",
+            "name": "L"
+          },
+          {
+            "kind": "lit-int",
+            "value": 10
+          }
+        ],
+        "kind": "op",
+        "op": ">"
+      },
+      "return_type": {
+        "kind": "primitive",
+        "name": "int"
+      }
+    }
+  ]
+}

@@ -828,6 +828,10 @@ data CtorSymRole
   = CtorSymCtor        -- ^ the constructor itself (@ctor_mu@)
   | CtorSymTester      -- ^ its tester (@is$ctor_mu@)
   | CtorSymField Int   -- ^ the selector of field @i@ (@ctor_mu_0@)
+  | CtorSymTypeName    -- ^ XMOD-CTOR-POST-1 (D4): the datatype name itself
+                       --   (@B-t@ prints @B_t@); its source is (type, type)
+  | CtorSymReserved    -- ^ SORT-NAME-CAPTURE: a sort name the emitter or the
+                       --   solver already owns ('reservedSortImages')
   deriving (Show, Eq, Ord)
 
 -- | One source of a printed datatype symbol: the datatype, the constructor's
@@ -847,11 +851,16 @@ data CtorSymSource = CtorSymSource
 -- image is @is$@ before a constructor image, so testers collide exactly when
 -- their constructors do; they are listed for completeness. A file with no
 -- collision returns @[]@. The images come back in ascending order.
+--
+-- XMOD-CTOR-POST-1 (D4): the printed datatype name is an image too
+-- ('CtorSymTypeName', @sanitizeFQId@ of the name), so two sums named @B-t@ and
+-- @B_t@ (one local and one imported, or two imported) are one collision, and
+-- both are dropped rather than declared as one datatype.
 fqCtorSymCollisions :: [FQDataDecl] -> [(Text, [CtorSymSource])]
 fqCtorSymCollisions ds =
     [ (img, Set.toList srcs) | (img, srcs) <- Map.toList byImage, Set.size srcs > 1 ]
   where
-    byImage = Map.fromListWith Set.union
+    byImage = Map.fromListWith Set.union $
       [ (img, Set.singleton src)
       | d <- ds, (c, flds) <- ddCtors d
       , let cs = fqCtorSym c
@@ -860,6 +869,35 @@ fqCtorSymCollisions ds =
                       : ("is$" <> cs, mk CtorSymTester)
                       : [ (cs <> "_" <> T.pack (show i), mk (CtorSymField i))
                         | i <- [0 .. length flds - 1] ] ]
+      ++
+      [ (sanitizeFQId (ddName d), Set.singleton (CtorSymSource (ddName d) (ddName d) CtorSymTypeName))
+      | d <- ds ]
+      ++
+      -- SORT-NAME-CAPTURE (AoC B2b step 9 adversary F1): a user sum whose
+      -- printed name is a sort the emitter or the solver already uses (Lst,
+      -- the list carrier) would redefine that sort, so every list became one
+      -- constructor and a false post verified. The reserved name is a second
+      -- source of the image, so such a sum collides and is dropped (fail closed).
+      [ (r, Set.singleton (CtorSymSource r r CtorSymReserved))
+      | r <- Set.toList reservedSortImages
+      , any (\d -> sanitizeFQId (ddName d) == r && d `notElem` builtinDataDecls) ds ]
+
+-- | SORT-NAME-CAPTURE: the emitter's own datatype declarations, which hold a
+-- reserved name by right (FixpointEmit adds them when a module uses pairs or
+-- builds a Result).
+builtinDataDecls :: [FQDataDecl]
+builtinDataDecls =
+  [ FQDataDecl "Pair2" 2 [("pair2", [FQTyVar 0, FQTyVar 1])]
+  , FQDataDecl "Result" 2 [("ok", [FQTyVar 0]), ("err", [FQTyVar 1])] ]
+
+-- | SORT-NAME-CAPTURE: the sort names a user datatype may not print as. The
+-- emitter's carrier and builtin sorts ('emitSort': Str, Lst, Flt, Jsn, Map_t;
+-- the builtin datatypes Pair2 and Result) and liquid-fixpoint's own sort
+-- names (int, bool, real, Bool, Int, Real, BitVec, Set_Set, Map_t, Str).
+reservedSortImages :: Set.Set Text
+reservedSortImages = Set.fromList
+  [ "Lst", "Str", "Flt", "Jsn", "Map_t", "Pair2", "Result"
+  , "int", "bool", "unit", "real", "Int", "Bool", "Real", "BitVec", "Set_Set", "Map", "Set" ]
 
 -- | FQ-CTOR-SYM-COLLIDE-1: the datatypes to drop and the symbols they declare.
 data DataTouch = DataTouch

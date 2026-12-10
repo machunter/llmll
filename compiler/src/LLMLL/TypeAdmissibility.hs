@@ -208,6 +208,9 @@ module LLMLL.TypeAdmissibility
   , isStrLike
   , isScalarLike
   , nullaryEnumArity
+    -- * Constructor names (UPPER-BINDER-VERIFY-1)
+  , aliasCtorNames
+  , isCtorRef
     -- * Fact-injection type gates
   , bytesLenOf
   , isBytesTy
@@ -608,6 +611,20 @@ nullaryEnumArity am = go Set.empty
       , not (null ctors)    = Just (length ctors)
       | otherwise           = Nothing
     go _    _               = Nothing
+
+-- | UPPER-BINDER-VERIFY-1 (D8): the constructor names of every sum in the
+-- alias map. The emitter's map is cache-aware ('cacheAwareAliasMap'), so an
+-- imported sum's constructors are in it, declared in the @.fq@ or not.
+aliasCtorNames :: AliasMap -> Set.Set Name
+aliasCtorNames am = Set.fromList [ c | TSumType cs <- Map.elems am, (c, _) <- cs ]
+
+-- | UPPER-BINDER-VERIFY-1 (D8): a name refers to a constructor iff it is a
+-- declared constructor (@ctors@) and no binder in scope (@bound@) has it.
+-- The spelling of a name decides nothing: an uppercase parameter @L@ is a
+-- variable, and before this rule the verifier printed it as the global
+-- constant @ctor_l@, which a call site's substitution missed.
+isCtorRef :: Set.Set Name -> Set.Set Name -> Name -> Bool
+isCtorRef ctors bound v = v `Set.member` ctors && not (v `Set.member` bound)
 
 -- ---------------------------------------------------------------------------
 -- Fact-injection type gates

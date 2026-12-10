@@ -1,0 +1,2 @@
+(type T (| result) (| other))
+(def-shell f [x: int] -> int (post (= result 0)) 5)
