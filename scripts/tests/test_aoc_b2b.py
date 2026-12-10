@@ -52,6 +52,12 @@ a call result of an enum had no upper bound (the descent of `run1`/`run3`
 failed). Such a match is now lowered to the let-bound form, and an enum call
 result carries its tag range 0..n-1 whether or not the callee post is assumed.
 
+Step 8, DECREASES-LIT-COMPONENT-1 (D10): a literal measure component sent the
+closed goal `0 >= 0` (or a closed descent such as `0 < 1`) to the solver, which
+stopped ("RHS without single conjunct"). Closed comparisons are now decided:
+a true one emits nothing, a false one keeps its constraint with rhs `false`.
+A literal or variable component that does not decrease still fails descent.
+
 Expectation kinds (plan "Test harness"):
 - SAFE: exit 0, "— SAFE", none of NOT_IN_SAFE.
 - REFUTED: exit 1, "— REFUTED", no SOLVER ERROR.
@@ -401,6 +407,26 @@ CELLS.update({
     "se_rep_d7": ("@fixture:day07_solution_b_core.llmll", SAFE),
 })
 
+# Step 8, DECREASES-LIT-COMPONENT-1 (D10): 10 cells, no PBT (recursive cells).
+I47 = _fixture("i47min.llmll")
+PDEC0 = _fixture("pdec0.llmll")
+DLZ = ("(def-shell z [x: int] -> int (pre (>= x 0)) (post (>= result 0)) (decreases 0 x) "
+       "(if (= x 0) 0 (z (- x 1))))")
+CELLS.update({
+    "dl_min": ("@fixture:i47min.llmll", SAFE),                                # [SOLVER ERROR]
+    "dl_min_bad": (_edit(I47, "(f (- x 1))", "(f x)"), NOTVER),             # [SOLVER ERROR]
+    "dl_lit": ("@fixture:pdec0.llmll", SAFE),                                 # [SOLVER ERROR]
+    "dl_lit_pdec1": ("@fixture:pdec1.llmll", SAFE),                           # [SAFE] regression pin
+    "dl_lit_bad": (_edit(PDEC0, "(ping (- x 1))", "(ping x)"), NOTVER),
+    "dl_lit_first_bad": (_edit(_edit(PDEC0, "(decreases x 1)", "(decreases 1 x)"),
+                               "(decreases x 0)", "(decreases 0 x)"), NOTVER),
+    "dl_lit_first_self": (DLZ, SAFE),
+    "dl_lit_first_self_bad": (_edit(DLZ, "(z (- x 1))", "(z x)"), NOTVER),
+    "dl_zero_self_bad": (_edit(DLZ, "(decreases 0 x)", "(decreases 0)"), NOTVER),  # [SOLVER ERROR]
+    "dl_neg_lit_bad": ("(def-shell f [x: int] -> int (pre (>= x 0)) (post (>= result 0)) "
+                       "(decreases x (- 0 1)) (if (< x 1) 0 (f (- x 1))))", NOTVER),
+})
+
 # Cells run with --strict-verified-core besides the STRICT and NOTVER kinds
 # (review S4). The kind's assertions do not change under the flag.
 STRICT_CELLS = {"ub_up", "se_i36", "se_i42", "se_rep_d6", "se_rep_d7"}
@@ -408,10 +434,13 @@ STRICT_CELLS = {"ub_up", "se_i36", "se_i42", "se_rep_d6", "se_rep_d7"}
 # Extra text a cell's output must hold.
 OUT_TEXT = {
     "ub_up": "call-site precondition of 'need' not satisfied in 'caller'",
+    "dl_neg_lit_bad": "may be negative",
 }
 
 # TERM: functions whose sidecar entry must have termination_verified.
-TERM_FNS = {"ub_p5": ["cnt"], "se_i42": ["run1", "run2", "run3"]}
+TERM_FNS = {"ub_p5": ["cnt"], "se_i42": ["run1", "run2", "run3"],
+            "dl_min": ["f"], "dl_lit": ["ping", "pong"], "dl_lit_pdec1": ["ping", "pong"],
+            "dl_lit_first_self": ["z"]}
 
 # FAITHFUL: functions that must be body-faithful (filled by later steps).
 FAITHFUL = {"ce_lit": ["user"],

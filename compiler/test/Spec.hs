@@ -137,6 +137,7 @@ import LLMLL.FixpointEmit (addCongruence, congruenceFact, conjoinAll)
 import LLMLL.FixpointEmit (abstractedBuiltins, exactBitBuiltins, BitExact(..), bitExact, bitExactTerm, wdSiteText, wdGoalInContext, bytesCallNames, bytesParamSorts)
 import LLMLL.FixpointEmit (sccMembership)
 import LLMLL.FixpointEmit (markCtorRefs)                   -- UPPER-BINDER-VERIFY-1
+import LLMLL.FixpointEmit (foldClosedFQ)                   -- DECREASES-LIT-COMPONENT-1
 import LLMLL.TypeAdmissibility (isCtorRef)                 -- UPPER-BINDER-VERIFY-1
 import LLMLL.FixpointEmit (bodyToPredFromRS)
 import Data.Graph (SCC(..))
@@ -2265,6 +2266,40 @@ main = hspec $ do
                     [ "(def-shell ev [m: int n: int] -> int (pre (and (>= m 0) (>= n 0))) (post (>= result 0)) (decreases m n) (if (= m 0) 0 (od (- m 1) n)))"
                     , "(def-shell od [p: int q: int] -> int (pre (and (>= p 0) (>= q 0))) (post (>= result 0)) (decreases p q) (if (= p 0) 0 (ev (- p 1) q)))" ]))
       descentDischargedFns stmts ["ev", "od"] (Set.fromList ["ev", "od"]) True `shouldBe` Set.fromList ["ev", "od"]
+
+    -- DECREASES-LIT-COMPONENT-1 (AoC B2b step 8, D10): closed measure
+    -- comparisons are decided, not sent to the solver (which stops on a goal
+    -- it simplifies to true: "RHS without single conjunct").
+    let dlRhsByClause emitR clause =
+          [ T.strip (T.drop (T.length "  rhs ") r)
+          | blk <- drop 1 (T.splitOn "constraint:" (erFQText emitR))
+          , let ls = T.lines blk
+          , r  <- take 1 [ l | l <- ls, "  rhs " `T.isPrefixOf` l ]
+          , i  <- take 1 [ T.strip (T.drop (T.length "  id ") l) | l <- ls, "  id " `T.isPrefixOf` l ]
+          , Just o <- [Map.lookup (read (T.unpack i)) (erConstraintTable emitR)]
+          , coClause o == clause ]
+        dlEmit src = emitFixpointWith (defaultEmitOptions { emitBodyVCs = True }) "test.llmll" (parseOrFail src)
+
+    it "B2B-DL-1: i47min (decreases x 0) emits no well-foundedness constraint with rhs 0 >= 0" $ do
+      emitR <- dlEmit "(def-shell f [x: int] -> int (pre (>= x 0)) (post (>= result 0)) (decreases x 0) (if (< x 1) 0 (f (- x 1))))"
+      let wfs = dlRhsByClause emitR "decreases"
+      length wfs `shouldBe` 1                       -- only the x >= 0 floor
+      any (T.isInfixOf "0 >= 0") wfs `shouldBe` False
+      ("f" `elem` erMeasuredFns emitR) `shouldBe` True
+
+    it "B2B-DL-2: dl_zero_self_bad (decreases 0) emits a descent constraint with rhs false" $ do
+      emitR <- dlEmit "(def-shell z [x: int] -> int (pre (>= x 0)) (post (>= result 0)) (decreases 0) (if (= x 0) 0 (z (- x 1))))"
+      let ds = dlRhsByClause emitR "descent"
+      ds `shouldSatisfy` (not . null)
+      all (T.isInfixOf "false") ds `shouldBe` True
+
+    it "B2B-DL-3: foldClosedFQ absorbs closed atoms and leaves an open goal unchanged" $ do
+      let p = FQBinPred FQLt (FQVar "x") (FQVar "y")
+      foldClosedFQ (FQOr [FQTrue, p]) `shouldBe` FQTrue
+      foldClosedFQ (FQAnd [FQFalse, p]) `shouldBe` FQFalse
+      foldClosedFQ (FQAnd [FQBinPred FQGe (FQLit 0) (FQLit 0), p]) `shouldBe` p
+      foldClosedFQ (FQOr [FQBinPred FQLt (FQLit 0) (FQLit 0), p]) `shouldBe` p
+      foldClosedFQ p `shouldBe` p
 
     it "RD2-4: an untranslatable (nonlinear) measure emits no 'descent' constraint (firewall, never silently total)" $ do
       let stmts = parseOrFail "(def-shell f [n: int m: int] -> int (pre (and (>= n 0) (>= m 0))) (post (>= result 0)) (decreases (* n m)) (if (= n 0) 0 (f (- n 1) m)))"

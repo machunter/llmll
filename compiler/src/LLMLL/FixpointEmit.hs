@@ -77,6 +77,7 @@ module LLMLL.FixpointEmit
   , classifyResultArms            -- SHELL-FALLBACK-SILENT-1: re-export, defined in Syntax
   , classifyNArmAdtArms           -- SHELL-FALLBACK-SILENT-1: re-export, defined in Syntax
   , evalClosedFQ                  -- POST-SELF-EQ-1: the closed and reflexive goal decider (unit tests)
+  , foldClosedFQ                  -- DECREASES-LIT-COMPONENT-1: the descent goal folder (unit tests)
     -- * Alias map (v0.8.0)
   , AliasMap
   , buildAliasMap
@@ -2401,10 +2402,17 @@ emitFnConstraints opts srcFile freshCid freshBid addBind addConst0 addQuals
     forM_ wfMeasures $ \decE ->
       case measureToPred decE of
         Nothing      -> addSkip name  -- untranslatable component: skip (SCC stays partial)
+        -- DECREASES-LIT-COMPONENT-1 (D10): a closed component is decided
+        -- here. A true floor (a literal @0 >= 0@) emits no constraint:
+        -- liquid-fixpoint simplifies it to @true@ and stops ("RHS without
+        -- single conjunct"). A false floor keeps the constraint, rhs
+        -- @false@, same origin, so it is refuted with the same message.
+        Just decPred | evalClosedFQ (FQBinPred FQGe decPred (FQLit 0)) == Just True -> pure ()
         Just decPred -> do
           cid  <- freshCid
-          let lhs = FQReft "v" FQInt (fromMaybe FQTrue mWfPre)
-              rhs = FQReft "v" FQInt (FQBinPred FQGe decPred (FQLit 0))
+          let wfGoal = FQBinPred FQGe decPred (FQLit 0)
+              lhs = FQReft "v" FQInt (fromMaybe FQTrue mWfPre)
+              rhs = FQReft "v" FQInt (if evalClosedFQ wfGoal == Just False then FQFalse else wfGoal)
               c   = FQConstraint cid envIds lhs rhs [name, "decreases"]
           addConst c
           let ptr = "/statements/" <> T.pack (show stmtIdx) <> "/decreases"
@@ -3184,6 +3192,12 @@ emitFnConstraints opts srcFile freshCid freshBid addBind addConst0 addQuals
                                     -- undefined; refuse cleanly (SCC stays partial). NEVER
                                     -- prefix-compare/truncate — that is the one unsound move.
                                     | length gMeasPreds /= length fMeasPreds -> pure ()
+                                    -- DECREASES-LIT-COMPONENT-1 (D10): a descent
+                                    -- whose closed comparisons fold to true is
+                                    -- discharged here (liquid-fixpoint rejects a
+                                    -- goal it simplifies to true).
+                                    | foldClosedFQ (lexLess (map (applySubst (Map.fromList (zip gParams cArgs))) gMeasPreds) fMeasPreds) == FQTrue
+                                      -> pure ()
                                     | otherwise -> do
                                     let subst       = Map.fromList (zip gParams cArgs)
                                         gMeasSubsts = map (applySubst subst) gMeasPreds
@@ -3216,8 +3230,10 @@ emitFnConstraints opts srcFile freshCid freshBid addBind addConst0 addQuals
                                                              ++ maybe [] (:[]) mPre
                                                              ++ ctxPosts
                                         lhs = FQReft "v" FQInt lhsPred
-                                        -- callee tuple <_lex caller tuple (k=1 → bare '<')
-                                        rhs = FQReft "v" FQInt (lexLess gMeasSubsts fMeasPreds)
+                                        -- callee tuple <_lex caller tuple (k=1 → bare '<').
+                                        -- DECREASES-LIT-COMPONENT-1: closed comparisons
+                                        -- folded; a closed-false descent is rhs false.
+                                        rhs = FQReft "v" FQInt (foldClosedFQ (lexLess gMeasSubsts fMeasPreds))
                                         dc  = FQConstraint dcid (envIds ++ extraBindIds ++ ctxBindIds ++ lbCtxBindIds) lhs rhs [name, "descent"]
                                     -- CALL-RESULT-MARK-1 (C1): as at the call-pre site.
                                     addConeRec dcid emptyConeRec
@@ -8389,6 +8405,47 @@ evalClosedFQ p = case p of
         FQSub -> Just (x - y)
         _     -> Nothing
     closedInt _ = Nothing
+
+-- | DECREASES-LIT-COMPONENT-1 (D10): fold the CLOSED comparisons of a goal
+-- (both sides integer literals, @+@/@-@ only) to @true@/@false@ and absorb
+-- them: a true conjunct and a false disjunct are dropped, a false conjunct
+-- makes its conjunction false, a true disjunct makes its disjunction true; an
+-- empty conjunction is true and an empty disjunction false. An open atom is
+-- left as it is (@x < x@ stays: only literal comparisons are decided here),
+-- and a predicate with no closed atom is returned unchanged, so a descent
+-- with no closed measure component prints byte-identically.
+foldClosedFQ :: FQPred -> FQPred
+foldClosedFQ p = case p of
+  FQAnd ps ->
+    let qs = map foldClosedFQ ps
+    in if FQFalse `elem` qs then FQFalse
+       else if qs == ps then p
+       else case filter (/= FQTrue) qs of
+              []  -> FQTrue
+              [q] -> q
+              rs  -> FQAnd rs
+  FQOr ps ->
+    let qs = map foldClosedFQ ps
+    in if FQTrue `elem` qs then FQTrue
+       else if qs == ps then p
+       else case filter (/= FQFalse) qs of
+              []  -> FQFalse
+              [q] -> q
+              rs  -> FQOr rs
+  FQNot q -> case foldClosedFQ q of
+    FQTrue  -> FQFalse
+    FQFalse -> FQTrue
+    q'      -> FQNot q'
+  FQBinPred _ a b
+    | closedT a, closedT b -> case evalClosedFQ p of
+        Just True  -> FQTrue
+        Just False -> FQFalse
+        Nothing    -> p
+  _ -> p
+  where
+    closedT (FQLit _) = True
+    closedT (FQBinArith op a b) = op `elem` [FQAdd, FQSub] && closedT a && closedT b
+    closedT _ = False
 
 -- | Lexicographic strict-less predicate: gs <_lex fs (callee tuple strictly below
 -- caller tuple). REC-DESCENT lexicographic (k>1). k=1 collapses to a bare '<' so a
