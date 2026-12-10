@@ -65,7 +65,7 @@ KNOWN_INVALID: dict[str, tuple[str, str]] = {
     "scripts/tests/fixtures/aoc_b2b_adv9/respfact_ctor_v.llmll":
         ("CTOR-NAME-CASE-1", "does not match '^[A-Z][a-zA-Z0-9_]*$'"),
     "scripts/tests/fixtures/aoc_b2b_adv9/result_ctor.src.llmll":
-        ("CTOR-NAME-CASE-1", "constructor: 'result' does not match"),
+        ("CTOR-NAME-CASE-1", "does not match '^[A-Z][a-zA-Z0-9_]*$'"),
 }
 
 # MODE-HTTP-1 defect (iii), the proposal's section 7.2 witness. The emitter used
