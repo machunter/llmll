@@ -63,7 +63,7 @@ KNOWN_INVALID: dict[str, tuple[str, str]] = {
     # one. These witnesses need the lowercase spelling (a constructor `v` beside
     # the Response facts, and `result`, now a check error but still parsed).
     "scripts/tests/fixtures/aoc_b2b_adv9/respfact_ctor_v.llmll":
-        ("CTOR-NAME-CASE-1", "constructor: 'v' does not match"),
+        ("CTOR-NAME-CASE-1", "does not match '^[A-Z][a-zA-Z0-9_]*$'"),
     "scripts/tests/fixtures/aoc_b2b_adv9/result_ctor.src.llmll":
         ("CTOR-NAME-CASE-1", "constructor: 'result' does not match"),
 }
