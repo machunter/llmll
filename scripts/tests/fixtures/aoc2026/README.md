@@ -18,7 +18,7 @@ They are frozen witnesses: a row's fix should turn its witness into a test.
 `verifier/i24_*` files (`POST-SELF-EQ-1`) the `pbt/i25/` files (`PBT-XMOD-CTOR-1`) and the `verifier/i21_*` files
 (`ARM-CALL-FREEVAR-1`). `scripts/tests/test_aoc_batch4_adversary.py` reads the
 `verifier/adv4/` files (`SCRUT-SHADOW-TAG-1`, `PAYLOAD-REFINE-GUARD-1`) and
-`scripts/tests/test_aoc_batch4_adversary_r2.py` the `verifier/adv4/r2/` files (`SCRUT-UNSEEDED-TAG-1`). No test reads the others yet. Some files fail `check` on purpose (B1, B4, B9, B10, F8).
+`scripts/tests/test_aoc_batch4_adversary_r2.py` the `verifier/adv4/r2/` files (`SCRUT-UNSEEDED-TAG-1`). `scripts/tests/test_aoc_b2c.py` (`PAYLOAD-RETURN-CHECK-1`, AoC B2c) reads the `day05/` files, byte copies of the AoC 2026 Day 5 cores (`solution-{a,b,c}-core.llmll`). No test reads the others yet. Some files fail `check` on purpose (B1, B4, B9, B10, F8).
 
 The filename prefix is the report's item ID. The `verifier/i*` files are from the
 report's Day 3 section (I1 to I10). They were run on `main` `c019d1b4` (v0.44.0 plus

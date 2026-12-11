@@ -4,6 +4,71 @@
 
 <a id="Latest"></a>
 
+## v0.47.1: a sum returned by a call is passed on and matched without falling back; sum and `Result` returns are checked against their payload refinement; `checker_soundness_version` 17 (2026-12-11)
+
+**`checker_soundness_version` 16 → 17: every sidecar written by v0.47.0 or earlier is rechecked
+once. A stamp-16 sidecar can hold a `verified` for a function that returns a constructor whose
+payload breaks its declared refinement, which this release refutes. `verify_json_version` (1.4.0),
+`trust_report_version` (1.13.0), `proof_artifact_version` (0.4.0), `codegen_semantics_version`
+(`int-unbounded-1`), `pbtGeneratorTag` (gen5) and the JSON-AST schema are unchanged.**
+
+### Regression in v0.47.0 fixed
+
+- **A sum value returned by a call and passed to another function no longer sends the caller to
+  fallback** (`CALLRES-PAYLOAD-SUB-1`). On v0.47.0, `(let [[b (mk a)]] (kind b))` and
+  `(kind (mk a))`, with `mk` returning a sum that has a refined payload arm (`(| Div Divisor)`),
+  fell back with `Refused by: payload-sub`, so `--strict-verified-core` failed. The Advent of Code
+  Day 5 cores passed strict on v0.46.1 and failed on v0.47.0 for this reason, and so did
+  two-arm sums such as `(| Radd Nat) (| Rsub Nat)` (Advent of Code I50). Such an argument is
+  now reflexive when its callee has a `post`, is a top-level function (not a function-typed
+  parameter) and declares the same payload refinement for its return; the call result may also
+  pass through `let` aliases. Any other argument still falls back as on v0.47.0
+  (`PAYLOAD-INTRO-PATH-1`).
+
+### False `verified` closed
+
+- **A sum or `Result` return is checked against its declared payload refinement**
+  (`PAYLOAD-RETURN-CHECK-1`, pre-existing). `(def-shell mk [n: int] -> Box (post true) (B n))` with
+  `Box = (| B Pos) (| E)`, and `(ok n)` returned as `Result[Pos, int]`, verified. Each return leaf
+  now owes the payload refinement of the constructor it returns, under that leaf's path condition
+  and the pre: `error: body verification of 'mk' failed — the payload of the returned 'B' does not
+  satisfy its declared refinement`. A parameter or call result whose declared type carries the
+  same refinement owes nothing. A leaf the verifier cannot place (a projection, a payload that is
+  not an admissible scalar, an untranslatable refinement, an arm whose type is not the return
+  type) falls back with `Refused by: payload-return`, never a refutation of a correct body. This
+  rule is what makes the call-result rule above sound.
+
+### Verifier
+
+- **A `match` on a call result knows the payload refinement inside each arm**
+  (`CALLRES-MATCH-PAYLOAD-1`). When the callee passes the same three conditions, a payload binder
+  of a refined arm gets that arm's declared refinement, only inside the arm. `(match (mk a) ((Div
+  d) (Div d)) …)` verifies (the return check alone would have refuted it), and so does
+  `(match (mk a) ((Div d) d) …)` against `(post (>= result 1))`, which was refuted on every earlier
+  release (Advent of Code I49). A callee with no `post`, a function-typed parameter, a hole or an
+  unproved import gives no fact; a refuted or unproved callee is disclosed on the caller as for any
+  callee post.
+
+### Notes
+
+- **Census:** 0 lost and 0 new strict passes (117), ratio 0.927 unchanged. Examples: 0 changed
+  verdict lines over 144 files against v0.47.0.
+- **Witnesses:** `scripts/tests/test_aoc_b2c.py` (a pinned CI step, 48 cells, including the Day 5
+  cores under `scripts/tests/fixtures/aoc2026/day05/`); unpinned adversary cells in
+  `test_aoc_b2c_adv_s2.py`. `test_aoc_batch4_adversary_r2.py`'s `f2_linked_leaf` probe returns an
+  `int` from a function declared `-> S`; it now falls back under `--strict-verified-core` and its
+  refutation is pinned under plain `verify`.
+- **Still open, found by this batch:** a refined payload nested inside an unrefined payload arm
+  (`(W1 (B 0))`, `(ok (B 0))` as `Result[Box, int]`) is not checked at the return; no consumer
+  assumes it today (`PAYLOAD-NESTED-RETURN-1`).
+- **Tests:** hspec 3708 → 3715, pytest 1823 → 1889 passed, 1 xfailed (10 skipped).
+
+### Roadmap
+
+- Closed `PAYLOAD-RETURN-CHECK-1`; filed and closed `CALLRES-PAYLOAD-SUB-1` and
+  `CALLRES-MATCH-PAYLOAD-1` (G1).
+- Filed `PAYLOAD-NESTED-RETURN-1` (G1); evidence on `B2B-ADV-RESIDUE-1`.
+
 ## v0.47.0: uppercase binders are variables; imported sums, enum call results and literal measure components verify; six false `verified` results closed; `checker_soundness_version` 16 (2026-12-10)
 
 **`checker_soundness_version` 15 → 16: every sidecar written by v0.46.1 or earlier is rechecked

@@ -1,0 +1,562 @@
+;; Advent of Code 2026 Day 5, solution C: proved core.
+;;
+;; Algorithm: depth-first search with memoised pruning. dfs(v, rem) records v, then for each
+;; button j recurses on (apply button-j v, rem - 1). A state (v, rem) is skipped when v was already
+;; explored with at least rem presses left (memo: value -> best remaining seen). Distinct values are
+;; summed the first time each is inserted into the memo.
+;;
+;; Representation (all maps are map[int,int], the class the verifier reflects exactly):
+;; - Buttons: btns[j] = arg * 8 + kind for j = 0..count-1; btns[-1] = count. `decode` turns the
+;;   int back into a `Button`. (A map[int,Button] would leave the reflected map class.)
+;; - Memo: memo[v] = best remaining presses seen at value v (v >= 0); the sentinel keys
+;;   memo[-1] = running sum of distinct values and memo[-2] = number of distinct values.
+;;   Values are `Value` (>= 0), so the negative sentinel keys never collide with a value.
+;; Termination: dfs/loop is a mutual recursion with the lexicographic measure
+;;   dfs: (rem, nb + 1)   loop: (rem, nb - j)
+;; dfs -> loop keeps rem and drops the second component; loop -> dfs drops rem; loop -> loop
+;; keeps rem and increments j.
+
+;; ─── Domain types ──────────────────────────────────────────────────────────
+
+;; A decimal digit.
+(type Digit (where [d: int] (and (>= d 0) (<= d 9))))
+;; Presses still allowed.
+(type Depth (where [r: int] (and (>= r 0) (<= r 3))))
+;; A display value / non-negative operand.
+(type Value (where [v: int] (>= v 0)))
+;; An input byte.
+(type ByteCode (where [c: int] (and (>= c 0) (<= c 255))))
+;; An index into the byte buffer or the button table.
+(type Ix (where [i: int] (>= i 0)))
+;; A button. Payloads are non-negative operands (Repl: a * 10 + b).
+(type Button (| Append Value) (| Mul Value) (| Div Value) (| Repl Value) (| Oct) (| Bksp))
+;; A button kind tag (0 append, 1 mul, 2 div, 3 repl, 4 oct, 5 bksp).
+(type Kind (where [k: int] (and (>= k 0) (<= k 5))))
+
+;; ─── Digit arithmetic ──────────────────────────────────────────────────────
+
+;; Number of decimal digits of a (0 has one digit).
+(def-shell ndigits [a: Value] -> int
+  (post (>= result 1))
+  (decreases a)
+  (if (< a 10) 1 (+ 1 (ndigits (/ a 10)))))
+
+;; 10^k.
+(def-shell pow10 [k: Value] -> int
+  (post (>= result 1))
+  (decreases k)
+  (if (= k 0) 1 (* 10 (pow10 (- k 1)))))
+
+;; v * w for non-negative v, w. Non-linear: only the sign is stated.
+(def-shell times [v: Value w: Value] -> Value
+  (post (>= result 0))
+  (* v w))
+
+;; [A]: append the digits of a to v (0 becomes a).
+(def-shell append-num [v: Value a: Value] -> Value
+  (post (>= result a))
+  (+ (times v (pow10 (ndigits a))) a))
+
+;; d * p for a small d (an octal digit) by repeated addition: linear, so the exact value is proved.
+(def-shell small-times [d: Value p: Value] -> Value
+  (pre (<= d 7))
+  (post (and (>= result 0) (=> (= d 0) (= result 0))))
+  (decreases d)
+  (if (= d 0) 0 (+ p (small-times (- d 1) p))))
+
+;; [oct]: octal digits of v read as decimal, by mod 8 with a place-value accumulator.
+(def-shell oct-acc [v: Value place: Value acc: Value] -> Value
+  (post (>= result acc))
+  (decreases v)
+  (if (= v 0)
+      acc
+      (oct-acc (/ v 8) (* place 10) (+ acc (small-times (mod v 8) place)))))
+
+(def-shell oct [v: Value] -> Value
+  (post (>= result 0))
+  (oct-acc v 1 0))
+
+;; One digit replaced: d -> (d = a ? b : d).
+(def swap-digit [d: Digit a: Digit b: Digit] -> Digit
+  (post (and (=> (= d a) (= result b)) (=> (not (= d a)) (= result d))))
+  (if (= d a) b d))
+
+;; [a->b]: replace every digit a of v by b (the value is a number, so leading zeros vanish).
+(def-shell repl [v: Value a: Digit b: Digit] -> Value
+  (post (and (and (>= result 0) (=> (< v 10) (and (=> (= v a) (= result b)) (=> (not (= v a)) (= result v)))))
+             (and (and (=> (< v 100) (< result 100)) (=> (< v 1000) (< result 1000)))
+                  (=> (< v 10000) (< result 10000)))))
+  (decreases v)
+  (if (< v 10)
+      (swap-digit v a b)
+      (+ (* 10 (repl (/ v 10) a b)) (swap-digit (mod v 10) a b))))
+
+;; ─── Buttons ───────────────────────────────────────────────────────────────
+
+(def kind-button [k: Kind arg: Value] -> Button
+  (post (and (=> (= k 4) (= result Oct)) (=> (= k 5) (= result Bksp))))
+  (if (= k 0) (Append arg)
+    (if (= k 1) (Mul arg)
+      (if (= k 2) (Div arg)
+        (if (= k 3) (Repl arg)
+          (if (= k 4) Oct Bksp))))))
+
+;; Table entry -> Button (a negative or unknown entry decodes to Bksp; the scanner never stores one).
+(def-shell decode [c: int] -> Button
+  (post (=> (< c 0) (= result Bksp)))
+  (if (< c 0)
+      Bksp
+      (let [[k (mod c 8)]]
+        (if (> k 5) Bksp (kind-button k (/ c 8))))))
+
+;; One helper per button kind, so each match arm is a single call on its payload.
+(def-shell press-append [v: Value a: Value] -> Value
+  (post (>= result a))
+  (append-num v a))
+
+(def-shell press-mul [v: Value a: Value] -> Value
+  (post (>= result 0))
+  (times v a))
+
+(def-shell press-div [v: Value d: Value] -> Value
+  (post (and (>= result 0) (<= result v)))
+  (if (>= d 1) (/ v d) v))
+
+(def-shell press-repl [v: Value r: Value] -> Value
+  (post (and (>= result 0) (=> (< v 10000) (< result 10000))))
+  (repl v (mod (/ r 10) 10) (mod r 10)))
+
+(def button-kind [bt: Button] -> Kind
+  (post (and (>= result 0) (<= result 5)))
+  (match bt
+    ((Append a) 0) ((Mul a) 1) ((Div d) 2) ((Repl r) 3) ((Oct) 4) ((Bksp) 5)))
+
+(def button-arg [bt: Button] -> Value
+  (post (>= result 0))
+  (match bt
+    ((Append a) a) ((Mul a) a) ((Div d) d) ((Repl r) r) ((Oct) 0) ((Bksp) 0)))
+
+(def-shell apply-kind [k: Kind arg: Value v: Value] -> Value
+  (post (>= result 0))
+  (if (= k 0) (press-append v arg)
+    (if (= k 1) (press-mul v arg)
+      (if (= k 2) (press-div v arg)
+        (if (= k 3) (press-repl v arg)
+          (if (= k 4) (oct v) (/ v 10)))))))
+
+;; A call inside a `match` arm over Button makes the body fall back (W-FQ-FREEVAR bt_tag), so
+;; the Button is taken apart by two call-free matches and dispatched on its kind.
+(def-shell apply [bt: Button v: Value] -> Value
+  (post (>= result 0))
+  (apply-kind (button-kind bt) (button-arg bt) v))
+
+;; Press table entry j on v (a missing entry leaves v unchanged).
+(def-shell press [btns: map[int,int] j: int v: Value] -> Value
+  (post (>= result 0))
+  (if (map-has btns j) (apply (decode (map-get btns j)) v) v))
+
+;; ─── Byte tokenizer ────────────────────────────────────────────────────────
+
+(def is-digit [c: ByteCode] -> bool
+  (post (= result (and (>= c 48) (<= c 57))))
+  (and (>= c 48) (<= c 57)))
+
+;; First offset >= i holding byte c, or n.
+(def-shell find-byte [b: bytes n: int i: Ix c: ByteCode] -> Ix
+  (pre (and (= n (bytes-length b)) (<= i n)))
+  (post (and (>= result i) (<= result n)))
+  (decreases (- n i))
+  (if (>= i n)
+      n
+      (if (= (bytes-get b i) c) i (find-byte b n (+ i 1) c))))
+
+;; Decimal number from the digits in [i, e) (non-digits are skipped).
+(def-shell number [b: bytes n: int i: Ix e: Ix acc: Value] -> Value
+  (pre (and (= n (bytes-length b)) (and (<= i e) (<= e n))))
+  (post (>= result acc))
+  (decreases (- e i))
+  (if (>= i e)
+      acc
+      (let [[c (bytes-get b i)]]
+        (if (is-digit c)
+            (number b n (+ i 1) e (+ (* 10 acc) (- c 48)))
+            (number b n (+ i 1) e acc)))))
+
+;; Table code of the token inside brackets [s, e), or -1 if it is not a button.
+(def-shell token-code [b: bytes n: int s: Ix e: Ix] -> int
+  (pre (and (= n (bytes-length b)) (and (<= s e) (<= e n))))
+  (post (>= result -1))
+  (if (>= s e)
+      -1
+      (let [[c0 (bytes-get b s)]]
+        (if (= c0 42) (+ (* 8 (number b n (+ s 1) e 0)) 1)
+          (if (= c0 47) (+ (* 8 (number b n (+ s 1) e 0)) 2)
+            (if (= c0 111) 4
+              (if (= c0 98) 5
+                (if (not (is-digit c0))
+                    -1
+                    (if (and (= (- e s) 4) (= (bytes-get b (+ s 1)) 45))
+                        (let [[c3 (bytes-get b (+ s 3))]]
+                          (if (is-digit c3)
+                              (+ (* 8 (+ (* 10 (- c0 48)) (- c3 48))) 3)
+                              -1))
+                        (* 8 (number b n s e 0)))))))))))
+
+;; ─── DFS with memo (explicit stack) ───────────────────────────────────────
+;; A recursive shell that returns a map, or has an `if` returning a map, falls back (feedback I4),
+;; so dfs(v, rem) cannot return its memo to the caller. The DFS is therefore run as one tail
+;; recursion over an explicit 3-frame stack, with the memo passed DOWN and the answer (an int)
+;; produced at the bottom. Frame k (depth k, rem = 3 - k) holds value vk and next button jk.
+;; Expanding frame d: child value w = press jd on vd with rem 2 - d. If memo[w] >= 2 - d the child
+;; is pruned; else it is recorded and, if it has presses left (d < 2), pushed as frame d + 1.
+
+;; What to return at the end.
+(type Answer (| SumOfValues) (| ValueCount) (| CappedClosureSum))
+;; Current frame depth.
+(type Level (where [d: int] (and (>= d 0) (<= d 2))))
+
+;; xs[d] for a 3-frame stack.
+(def sel [d: Level x0: int x1: int x2: int] -> int
+  (post (and (and (=> (= d 0) (= result x0)) (=> (= d 1) (= result x1))) (=> (= d 2) (= result x2))))
+  (if (= d 0) x0 (if (= d 1) x1 x2)))
+
+;; True iff w was already explored with at least rem presses left.
+(def-shell seen [memo: map[int,int] w: Value rem: Depth] -> bool
+  (post (= result (and (map-has memo w) (>= (map-get memo w) rem))))
+  (and (map-has memo w) (>= (map-get memo w) rem)))
+
+;; Record w with rem presses left.
+(def-shell visit [memo: map[int,int] w: Value rem: Depth] -> map[int,int]
+  (post (and (map-has result w) (= (map-get result w) rem)))
+  (map-put memo w rem))
+
+;; Contribution of w to the sum: w the first time it is seen, else 0.
+(def-shell gain [memo: map[int,int] w: Value] -> Value
+  (post (and (=> (map-has memo w) (= result 0)) (=> (not (map-has memo w)) (= result w))))
+  (if (map-has memo w) 0 w))
+
+;; 1 the first time w is seen, else 0.
+(def-shell fresh [memo: map[int,int] w: Value] -> int
+  (post (and (and (>= result 0) (<= result 1)) (= (= result 1) (not (map-has memo w)))))
+  (if (map-has memo w) 0 1))
+
+(def-shell answer [want: Answer sum: Value cnt: Ix] -> int
+  (post (>= result 0))
+  (match want
+    ((SumOfValues) sum)
+    ((ValueCount) cnt)
+    ((CappedClosureSum) sum)))
+
+(def-shell walk [btns: map[int,int] nb: Ix want: Answer d: Level
+                 j0: Ix j1: Ix j2: Ix v0: Value v1: Value v2: Value
+                 memo: map[int,int] sum: Value cnt: Ix] -> int
+  (pre (and (and (<= j0 nb) (and (<= j1 (+ nb 1)) (<= j2 (+ nb 1))))
+            (and (=> (>= d 1) (<= j1 nb)) (=> (>= d 2) (<= j2 nb)))))
+  (post (>= result 0))
+  (decreases (- (+ nb 1) j0) (- (+ nb 1) j1) (- (+ nb 1) j2))
+  (let [[j (sel d j0 j1 j2)]]
+    (if (>= j nb)
+        (if (= d 0)
+            (answer want sum cnt)
+            (if (= d 1)
+                (walk btns nb want 0 j0 (+ nb 1) j2 v0 v1 v2 memo sum cnt)
+                (walk btns nb want 1 j0 j1 (+ nb 1) v0 v1 v2 memo sum cnt)))
+        (let [[w (press btns j (sel d v0 v1 v2))]]
+          (let [[crem (- 2 d)]]
+            (if (seen memo w crem)
+                (if (= d 0)
+                    (walk btns nb want 0 (+ j0 1) j1 j2 v0 v1 v2 memo sum cnt)
+                    (if (= d 1)
+                        (walk btns nb want 1 j0 (+ j1 1) j2 v0 v1 v2 memo sum cnt)
+                        (walk btns nb want 2 j0 j1 (+ j2 1) v0 v1 v2 memo sum cnt)))
+                (let [[s2 (+ sum (gain memo w))]]
+                  (let [[c2 (+ cnt (fresh memo w))]]
+                    (let [[m2 (visit memo w crem)]]
+                      (if (= d 0)
+                          (walk btns nb want 1 (+ j0 1) 0 j2 v0 w v2 m2 s2 c2)
+                          (if (= d 1)
+                              (walk btns nb want 2 j0 (+ j1 1) 0 v0 v1 w m2 s2 c2)
+                              (walk btns nb want 2 j0 j1 (+ j2 1) v0 v1 v2 m2 s2 c2))))))))))))
+
+;; Initial memo: 0 seen with all 3 presses left.
+(def-shell memo0 [r: Depth] -> map[int,int]
+  (post (map-has result 0))
+  (map-put (map-empty) 0 r))
+
+(def-shell run-dfs [btns: map[int,int] nb: Ix want: Answer] -> int
+  (post (>= result 0))
+  (walk btns nb want 0 0 0 0 0 0 0 (memo0 3) 0 1))
+
+
+;; ═══ Part 2: closure under capped presses ═════════════════════════════════
+;; Every press whose result would exceed 9999 does nothing. Depth-first search with an explicit
+;; LIFO stack: stk[0..sp-1] holds values still to expand (an index map plus a stack pointer),
+;; vis marks values already reached. The current value `cur` is expanded button by button
+;; (j = 0..nb-1); each unvisited result is marked, added to the sum and pushed. When cur is done
+;; the top of the stack is popped.
+;;
+;; The cap is checked BEFORE the press is computed (no intermediate above the cap is built):
+;; - [*A]:  v * A <= 9999  iff  v <= 9999 / A           (A >= 1; A = 0 gives 0)
+;; - [A]:   v * 10^len(A) + A <= 9999  iff  A <= 9999 and v <= (9999 - A) / 10^len(A)
+;; - [oct]: only v < 4096 = 8^4 (four octal digits, so at most 7777); v >= 4096 has five
+;; - [/A], [bksp], [A->B]: never exceed v (repl keeps the digit count; proved by its post).
+;; The non-linear "v <= M / p implies v * p <= M" is proved by liquid-fixpoint.
+
+;; A capped display value.
+(type Display (where [v: int] (and (>= v 0) (<= v 9999))))
+
+;; v * p if it is at most m, else -1 (decided before multiplying).
+(def-shell mul-within [v: Value p: Value m: Value] -> int
+  (post (and (>= result -1) (<= result m)))
+  (if (= p 0)
+      0
+      (if (<= v (/ m p)) (* v p) -1)))
+
+;; Octal digits read as decimal, by plain recursion (no accumulator), for the capped press.
+;; Its posts bound the digit count; checked equal to `oct` on 0..4095 below.
+(def-shell oct-digits [v: Value] -> Value
+  (post (and (and (>= result 0) (=> (< v 8) (= result v)))
+             (and (and (=> (< v 64) (< result 100)) (=> (< v 512) (< result 1000)))
+                  (=> (< v 4096) (< result 10000)))))
+  (decreases v)
+  (if (< v 8) v (+ (* 10 (oct-digits (/ v 8))) (mod v 8))))
+
+;; The capped presses. Each returns the new display value (v itself when the press does nothing).
+(def-shell cap-append [v: Display a: Value] -> Display
+  (post (>= result 0))
+  (if (> a 9999)
+      v
+      (let [[r (mul-within v (pow10 (ndigits a)) (- 9999 a))]]
+        (if (< r 0) v (+ r a)))))
+
+(def-shell cap-mul [v: Display a: Value] -> Display
+  (post (>= result 0))
+  (let [[r (mul-within v a 9999)]]
+    (if (< r 0) v r)))
+
+(def-shell cap-oct [v: Display] -> Display
+  (post (>= result 0))
+  (if (< v 4096) (oct-digits v) v))
+
+(def-shell cap-kind [k: Kind arg: Value v: Display] -> Display
+  (post (>= result 0))
+  (if (= k 0) (cap-append v arg)
+    (if (= k 1) (cap-mul v arg)
+      (if (= k 2) (press-div v arg)
+        (if (= k 3) (press-repl v arg)
+          (if (= k 4) (cap-oct v) (/ v 10)))))))
+
+(def-shell cap-apply [bt: Button v: Display] -> Display
+  (post (>= result 0))
+  (cap-kind (button-kind bt) (button-arg bt) v))
+
+;; Capped press of table entry j on v.
+(def-shell cap-press [btns: map[int,int] j: int v: Display] -> Display
+  (post (>= result 0))
+  (if (map-has btns j) (cap-apply (decode (map-get btns j)) v) v))
+
+;; Uncapped result of the same press, for the equivalence checks.
+(def-shell plain-or-stay [bt: Button v: Display] -> Value
+  (post (>= result 0))
+  (let [[r (apply bt v)]]
+    (if (<= r 9999) r v)))
+
+;; Top of the stack at index k (0 if absent or out of range; the walk only stores Display values).
+(def-shell peek [stk: map[int,int] k: int] -> Display
+  (post (>= result 0))
+  (if (map-has stk k)
+      (let [[x (map-get stk k)]]
+        (if (and (>= x 0) (<= x 9999)) x 0))
+      0))
+
+(def-shell put-at [m: map[int,int] k: int x: Display] -> map[int,int]
+  (post (and (map-has result k) (= (map-get result k) x)))
+  (map-put m k x))
+
+;; The closure walk. Measure: (unvisited budget, stack depth, buttons left for cur).
+;; A push spends budget; a pop shrinks the stack; a skip advances j.
+;; `cnt` counts reached values, all distinct in 0..9999, so cnt <= 10000 always; the `cnt >= 10000`
+;; guard can never block a push of an unvisited value (there is none left then), but the verifier
+;; cannot count map keys, so the guard is what makes the budget component provably non-negative.
+(def-shell closure [btns: map[int,int] nb: Ix stk: map[int,int] sp: Ix vis: map[int,int]
+                    cur: Display j: Ix sum: Value cnt: Ix] -> int
+  (pre (and (and (<= j nb) (<= cnt 10000)) (<= sum (* 9999 cnt))))
+  (post (and (>= result 0) (<= result 99990000)))
+  (decreases (- 10000 cnt) sp (- nb j))
+  (if (< j nb)
+      (let [[w (cap-press btns j cur)]]
+        (if (or (map-has vis w) (>= cnt 10000))
+            (closure btns nb stk sp vis cur (+ j 1) sum cnt)
+            (closure btns nb (put-at stk sp w) (+ sp 1) (put-at vis w 1) cur (+ j 1) (+ sum w) (+ cnt 1))))
+      (if (= sp 0)
+          sum
+          (closure btns nb stk (- sp 1) vis (peek stk (- sp 1)) 0 sum cnt))))
+
+(def-shell run-closure [btns: map[int,int] nb: Ix] -> int
+  (post (and (>= result 0) (<= result 99990000)))
+  (closure btns nb (empty-table 0) 0 (memo0 1) 0 0 0 1))
+
+(def-shell finish [btns: map[int,int] nb: Ix want: Answer] -> int
+  (post (>= result 0))
+  (match want
+    ((SumOfValues) (run-dfs btns nb want))
+    ((ValueCount) (run-dfs btns nb want))
+    ((CappedClosureSum) (run-closure btns nb))))
+
+;; ─── Scanning + entry points ──────────────────────────────────────────────
+
+;; Table after adding code at slot nb (-1 codes are dropped).
+(def-shell add-button [btns: map[int,int] nb: Ix code: int] -> map[int,int]
+  (post (=> (>= code 0) (map-has result nb)))
+  (if (< code 0) btns (map-put btns nb code)))
+
+(def-shell bump [nb: Ix code: int] -> Ix
+  (post (and (=> (< code 0) (= result nb)) (=> (>= code 0) (= result (+ nb 1)))))
+  (if (< code 0) nb (+ nb 1)))
+
+;; Walk the bytes from i, adding every bracketed button, then run the DFS on the table.
+(def-shell scan [b: bytes n: int i: Ix btns: map[int,int] nb: Ix want: Answer] -> int
+  (pre (and (= n (bytes-length b)) (<= i (+ n 1))))
+  (post (>= result 0))
+  (decreases (- (+ n 1) i))
+  (if (>= i n)
+      (finish btns nb want)
+      (if (= (bytes-get b i) 91)
+          (let [[e (find-byte b n (+ i 1) 93)]]
+            (let [[code (token-code b n (+ i 1) e)]]
+              (scan b n (+ e 1) (add-button btns nb code) (bump nb code) want)))
+          (scan b n (+ i 1) btns nb want))))
+
+(def-shell empty-table [k: int] -> map[int,int]
+  (post (map-has result -1))
+  (map-put (map-empty) -1 k))
+
+(def-shell run [b: bytes want: Answer] -> int
+  (post (>= result 0))
+  (let [[n (bytes-length b)]]
+    (scan b n 0 (empty-table 0) 0 want)))
+
+;; Part 1: sum of distinct values reachable in <= 3 presses.
+(def-shell solve [b: bytes] -> int
+  (post (>= result 0))
+  (run b SumOfValues))
+
+;; Part 2: sum of the closure from 0 under capped presses.
+(def-shell solve2 [b: bytes] -> int
+  (post (>= result 0))
+  (run b CappedClosureSum))
+
+;; Number of distinct reachable values (0 included).
+(def-shell reachable-count [b: bytes] -> int
+  (post (>= result 0))
+  (run b ValueCount))
+
+;; ─── Tests ─────────────────────────────────────────────────────────────────
+
+(check "published example sums to 4268" :subject solve
+  (for-all [k: int] (= (solve (bytes-from-string "[9] [*9] [/2] [1->9] [oct] [bksp]\n")) 4268)))
+(check "published example reaches 22 values" :subject reachable-count
+  (for-all [k: int] (= (reachable-count (bytes-from-string "[9] [*9] [/2] [1->9] [oct] [bksp]\n")) 22)))
+(check "empty input" :subject solve
+  (for-all [k: int] (= (solve (bytes-from-string "")) 0)))
+(check "app0" :subject solve
+  (for-all [k: int] (= (solve (bytes-from-string "[0]\n")) 0)))
+(check "app3" :subject solve
+  (for-all [k: int] (= (solve (bytes-from-string "[3]\n")) 369)))
+(check "dup-multiline" :subject solve
+  (for-all [k: int] (= (solve (bytes-from-string "[3]\n\n[3]   \n")) 369)))
+(check "stuck-at-zero" :subject solve
+  (for-all [k: int] (= (solve (bytes-from-string "[*5] [/3] [bksp] [oct]\n")) 0)))
+(check "rep0" :subject solve
+  (for-all [k: int] (= (solve (bytes-from-string "[0->8]\n")) 8)))
+(check "leading-zero" :subject solve
+  (for-all [k: int] (= (solve (bytes-from-string "[12] [1->0]\n")) 122852)))
+(check "oct example file" :subject solve
+  (for-all [k: int] (= (solve (bytes-from-string "[8] [oct]\n")) 1244)))
+(check "token order does not matter" :subject solve
+  (for-all [k: int] (= (solve (bytes-from-string "[bksp] [oct] [1->9] [/2] [*9] [9]"))
+                       (solve (bytes-from-string "[9] [*9] [/2] [1->9] [oct] [bksp]")))))
+(check "app3 reaches 4 values" :subject reachable-count
+  (for-all [k: int] (= (reachable-count (bytes-from-string "[3]")) 4)))
+
+(check "[3] twice gives 33" :subject apply
+  (for-all [k: int] (= (apply (Append 3) (apply (Append 3) 0)) 33)))
+(check "123 [*11] = 1353" :subject apply
+  (for-all [k: int] (= (apply (Mul 11) 123) 1353)))
+(check "118 [/7] -> 16 -> 2" :subject apply
+  (for-all [k: int] (and (= (apply (Div 7) 118) 16) (= (apply (Div 7) 16) 2))))
+(check "101 [1->8] = 808" :subject apply
+  (for-all [k: int] (= (apply (Repl 18) 101) 808)))
+(check "0 [0->8] = 8" :subject apply
+  (for-all [k: int] (= (apply (Repl 8) 0) 8)))
+(check "12 [1->0] = 2" :subject repl
+  (for-all [k: int] (= (repl 12 1 0) 2)))
+(check "123 [oct] -> 173 -> 255" :subject oct
+  (for-all [k: int] (and (= (oct 123) 173) (= (oct 173) 255))))
+(check "26 [bksp] -> 2 -> 0 -> 0" :subject apply
+  (for-all [k: int] (and (= (apply Bksp 26) 2) (and (= (apply Bksp 2) 0) (= (apply Bksp 0) 0)))))
+(check "append multi-digit" :subject append-num
+  (for-all [k: int] (and (= (append-num 0 12) 12) (and (= (append-num 5 0) 50) (= (append-num 12 345) 12345)))))
+(check "append is decimal concatenation" :subject append-num
+  (for-all [k: int] (=> (and (>= k 1) (<= k 999))
+                        (= (append-num k 7) (+ (* 10 k) 7)))))
+(check "bksp undoes a one-digit append" :subject apply
+  (for-all [k: int] (=> (>= k 0) (= (apply Bksp (append-num k 4)) k))))
+(check "oct of a value below 8 is itself" :subject oct
+  (for-all [k: int] (=> (and (>= k 0) (<= k 7)) (= (oct k) k))))
+(check "replace a digit by itself is identity" :subject repl
+  (for-all [k: int] (=> (>= k 0) (= (repl k 3 3) k))))
+(check "ints are arbitrary precision (10^19, 10^30)" :subject pow10
+  (for-all [k: int] (and (= (pow10 19) 10000000000000000000)
+                         (= (/ (pow10 30) (pow10 29)) 10))))
+(check "ndigits" :subject ndigits
+  (for-all [k: int] (and (= (ndigits 0) 1) (and (= (ndigits 9) 1) (= (ndigits 100) 3)))))
+(check "token codes" :subject token-code
+  (for-all [k: int] (let [[b (bytes-from-string "[*12][1->9][oct][x]")]]
+                      (and (and (= (token-code b 19 1 4) 97) (= (token-code b 19 6 10) 155))
+                           (and (= (token-code b 19 12 15) 4) (= (token-code b 19 17 18) -1))))))
+(check "decode round trip" :subject decode
+  (for-all [k: int] (=> (and (>= k 0) (<= k 1000))
+                        (= (decode (+ (* 8 k) 1)) (Mul k)))))
+
+;; ─── Part 2 tests ─────────────────────────────────────────────────────────
+
+(check "part 2: empty" :subject solve2
+  (for-all [k: int] (= (solve2 (bytes-from-string "")) 0)))
+(check "part 2: app0" :subject solve2
+  (for-all [k: int] (= (solve2 (bytes-from-string "[0]\n")) 0)))
+(check "part 2: app3" :subject solve2
+  (for-all [k: int] (= (solve2 (bytes-from-string "[3]\n")) 3702)))
+(check "part 2: dup-multiline" :subject solve2
+  (for-all [k: int] (= (solve2 (bytes-from-string "[3]\n\n[3]   \n")) 3702)))
+(check "part 2: stuck-at-zero" :subject solve2
+  (for-all [k: int] (= (solve2 (bytes-from-string "[*5] [/3] [bksp] [oct]\n")) 0)))
+(check "part 2: rep0" :subject solve2
+  (for-all [k: int] (= (solve2 (bytes-from-string "[0->8]\n")) 8)))
+(check "part 2: leading-zero" :subject solve2
+  (for-all [k: int] (= (solve2 (bytes-from-string "[12] [1->0]\n")) 1640)))
+(check "part 2: [8] [bksp] (oracle)" :subject solve2
+  (for-all [k: int] (= (solve2 (bytes-from-string "[8] [bksp]")) 9872)))
+(check "part 2: [7] [oct] (oracle)" :subject solve2
+  (for-all [k: int] (= (solve2 (bytes-from-string "[7] [oct]")) 75019)))
+(check "part 2: 4096 [*2] -> 8192 -> 8192" :subject cap-apply
+  (for-all [k: int] (and (= (cap-apply (Mul 2) 4096) 8192) (= (cap-apply (Mul 2) 8192) 8192))))
+(check "part 2: cap-before equals compute-then-compare (mul)" :subject cap-apply
+  (for-all [k: int] (=> (and (>= k 0) (<= k 9999))
+                        (and (and (= (cap-apply (Mul 3) k) (plain-or-stay (Mul 3) k)) (= (cap-apply (Mul 0) k) 0))
+                             (= (cap-apply (Mul 77) k) (plain-or-stay (Mul 77) k))))))
+(check "part 2: cap-before equals compute-then-compare (append)" :subject cap-apply
+  (for-all [k: int] (=> (and (>= k 0) (<= k 9999))
+                        (and (and (= (cap-apply (Append 7) k) (plain-or-stay (Append 7) k))
+                                  (= (cap-apply (Append 0) k) (plain-or-stay (Append 0) k)))
+                             (and (= (cap-apply (Append 123) k) (plain-or-stay (Append 123) k))
+                                  (= (cap-apply (Append 12345) k) k))))))
+(check "part 2: cap-before equals compute-then-compare (oct, repl, div, bksp)" :subject cap-apply
+  (for-all [k: int] (=> (and (>= k 0) (<= k 9999))
+                        (and (and (= (cap-apply Oct k) (plain-or-stay Oct k)) (= (cap-apply (Repl 19) k) (plain-or-stay (Repl 19) k)))
+                             (and (= (cap-apply (Div 7) k) (plain-or-stay (Div 7) k)) (= (cap-apply Bksp k) (plain-or-stay Bksp k)))))))
+(check "part 2: oct-digits equals oct below 4096, and 4096 needs five digits" :subject oct-digits
+  (for-all [k: int] (and (=> (and (>= k 0) (<= k 4095)) (= (oct-digits k) (oct k)))
+                         (and (= (oct 4095) 7777) (= (oct 4096) 10000)))))
+(check "part 2: closure sum is at least the part-1-free single press" :subject solve2
+  (for-all [k: int] (= (solve2 (bytes-from-string "[9999] [*2]")) 9999)))

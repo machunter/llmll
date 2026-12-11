@@ -104,7 +104,6 @@ F2_PROBES = [
     "f2_nested.llmll",       # nested sums
     "f2_both.llmll",         # both arms
     "f2_descent.llmll",      # descent
-    "f2_linked_leaf.llmll",  # SUM-VALUE-1-linked scrutinee: kills S5-nlink
 ]
 
 
@@ -112,6 +111,23 @@ F2_PROBES = [
 def test_f2_probe_refuted(tmp_path, rel):
     p, out = _verify_fixture(tmp_path, rel, "--strict-verified-core")
     assert p.returncode == 1 and "REFUTED" in out and "SAFE (liquid-fixpoint)" not in out, out
+
+
+def test_f2_linked_leaf_plain_refuted(tmp_path):
+    """SUM-VALUE-1-linked scrutinee: kills S5-nlink.
+
+    The Good arm returns an int from a function declared -> S, so since
+    PAYLOAD-RETURN-CHECK-1 that return leaf is unplaced and f falls back
+    (payload-return). Plain verify still runs the solver, so the payload-guard
+    mutant is still caught by the call-pre refutation of h2; under
+    --strict-verified-core the fallback check fails first.
+    """
+    p, out = _verify_fixture(tmp_path, "f2_linked_leaf.llmll")
+    assert p.returncode == 1 and "REFUTED" in out and "SAFE (liquid-fixpoint)" not in out, out
+    q, out2 = _verify_fixture(tmp_path / "strict", "f2_linked_leaf.llmll",
+                              "--strict-verified-core")
+    assert q.returncode != 0, out2
+    assert "REFUTED" in out2 or "Refused by: payload-return" in out2, out2
 
 
 # --- Stamp: a "12" sidecar's positive record is not trusted -------------------
@@ -122,7 +138,7 @@ def test_stamp12_sidecar_downgraded(tmp_path):
     assert p.returncode == 0, out
     sc = tmp_path / "t.llmll.verified.json"
     d = json.loads(sc.read_text())
-    assert d["checker_soundness_version"] == "16"
+    assert d["checker_soundness_version"] == "17"
     d["checker_soundness_version"] = "12"
     sc.write_text(json.dumps(d))
     r, o = _run(tmp_path, "trust-report", "t.llmll")

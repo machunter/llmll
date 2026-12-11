@@ -484,8 +484,18 @@ reservedCallerObligationsKey = "caller_obligations"
 -- (CALLEE-POST-CTOR-EQ-1). verified -> fallback: a colliding imported sum.
 -- verified -> check error: a binder named like a constructor. Every one is
 -- rechecked.
+--
+-- "17" (AoC B2c, plan D7): a "16" sidecar can record a verdict this batch
+-- changes. verified -> refuted: a sum or Result return whose constructor's
+-- payload breaks the declared payload refinement (PAYLOAD-RETURN-CHECK-1).
+-- verified -> fallback: a return leaf the checker cannot place
+-- (payload-return). fallback -> verified: a call result passed on to a
+-- refined-payload parameter whose callee declares the same refinement. It is
+-- also load-bearing for that call-result rule: an imported library verified
+-- with a "16" stamp never had its returns checked, so its call results must
+-- not be trusted until it is rechecked. Every one is rechecked.
 checkerSoundnessVersion :: Text
-checkerSoundnessVersion = "16"
+checkerSoundnessVersion = "17"
 
 -- | SAFE-ARG: reserved top-level sidecar key carrying 'checkerSoundnessVersion'.
 reservedCheckerSoundnessKey :: Text

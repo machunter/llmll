@@ -13649,6 +13649,100 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
             erBodyFaithfulFns er `shouldSatisfy` notElem "user"
 
   -- -----------------------------------------------------------------------
+  -- AoC B2c step 1: PAYLOAD-RETURN-CHECK-1 (plan Rev 4, D2/D5). Every program
+  -- starts with the harness header H, whose `Pos` is (>= x 1).
+  -- -----------------------------------------------------------------------
+  describe "B2C: return payload" $ do
+    let b2cH = T.unlines
+          [ "(type Nat (where [x: int] (>= x 0)))"
+          , "(type Pos (where [x: int] (>= x 1)))"
+          , "(type Divisor (where [x: int] (>= x 1)))"
+          , "(type Button (| Append Nat) (| Div Divisor) (| Oct))"
+          , "(type Box (| B Pos) (| E))"
+          , "(def-shell kind [btn: Button] -> int (post (and (>= result 0) (<= result 2))) (match btn ((Append a) 0) ((Div a) 1) ((Oct) 2)))"
+          , "(def-shell divby [x: Nat btn: Button] -> int (post (>= result 0)) (match btn ((Append a) 0) ((Div a) (/ x a)) ((Oct) 0)))"
+          , "(def-shell g [r: Result[Pos, int]] -> int (post (>= result 1)) (match r ((Success p) p) ((Error e) 1)))"
+          , "(def-shell mk [a: Nat] -> Button (post (>= a 0)) (if (>= a 1) (Div a) (Append a)))" ]
+        b2cEmit extra = case parseStatements GrammarCoreInversion "b2c.llmll" (b2cH <> extra) of
+          Left err    -> error ("parse failed: " <> show err)
+          Right stmts -> emitFixpointWith (defaultEmitOptions { emitBodyVCs = True }) "b2c.llmll" stmts
+        -- (constraint, origin) pairs of one function whose clause has a prefix
+        rpCons er fn = [ (c, o) | c <- fqConstraints (erFQFile er)
+                                , Just o <- [Map.lookup (conId c) (erConstraintTable er)]
+                                , coFunction o == fn
+                                , "return-payload:" `T.isPrefixOf` coClause o ]
+        reftText r = emitFQFile emptyFQFile { fqConstraints =
+                       [FQConstraint 0 [] r r ["x", "y"]] }
+        lhsLine c = head [ l | l <- T.lines (reftText (conLhs c)), "  lhs " `T.isPrefixOf` l ]
+        rhsLine c = head [ l | l <- T.lines (reftText (conRhs c)), "  rhs " `T.isPrefixOf` l ]
+
+    it "B2C-RC-1: a constructor return owes its payload refinement over _bv_payload, with no result equation" $ do
+      er <- b2cEmit "(def-shell mkb [n: int] -> Box (post true) (B n))"
+      let cs = rpCons er "mkb"
+      map (coClause . snd) cs `shouldBe` ["return-payload:B"]
+      let c = fst (head cs)
+      rhsLine c `shouldSatisfy` T.isInfixOf "_bv_payload >= 1"
+      lhsLine c `shouldSatisfy` T.isInfixOf "_bv_payload = n"
+      lhsLine c `shouldNotSatisfy` T.isInfixOf "result"
+      erBodyFaithfulFns er `shouldSatisfy` elem "mkb"
+
+    it "B2C-RC-2: the obligation carries the leaf's path guard; a nullary leaf owes nothing" $ do
+      er <- b2cEmit "(def-shell mkg [n: int] -> Box (post true) (if (> n 0) (B n) E))"
+      let cs = rpCons er "mkg"
+      map (coClause . snd) cs `shouldBe` ["return-payload:B"]
+      lhsLine (fst (head cs)) `shouldSatisfy` T.isInfixOf "n > 0"
+
+    it "B2C-RC-3: a parameter leaf with a different payload refinement is unplaced (fallback payload-return)" $ do
+      er <- b2cEmit "(def-shell fw2 [r: Result[Nat, int]] -> Result[Pos, int] (post true) r)"
+      lookup "fw2" (erFallbackConstructs er) `shouldBe` Just ["payload-return"]
+      erBodyFaithfulFns er `shouldSatisfy` notElem "fw2"
+      map (coClause . snd) (rpCons er "fw2") `shouldBe` []
+
+    it "B2C-RC-4: a sum return with no post stays no-post fallback and owes nothing" $ do
+      er <- b2cEmit "(def-shell mkn [a: Nat] -> Button (Div a))"
+      lookup "mkn" (erBodyFallbackCauses er) `shouldBe` Just FallbackNoPost
+      -- H's own `mk` (post, Button return) owes its two payload arms; the
+      -- no-post `mkn` owes nothing.
+      [ coClause o | o <- Map.elems (erConstraintTable er), coFunction o == "mkn"
+                   , "return-payload:" `T.isPrefixOf` coClause o ] `shouldBe` []
+      [ coClause o | o <- Map.elems (erConstraintTable er), coFunction o == "mk"
+                   , "return-payload:" `T.isPrefixOf` coClause o ]
+        `shouldMatchList` ["return-payload:Div", "return-payload:Append"]
+
+  -- -----------------------------------------------------------------------
+  -- AoC B2c step 2 (plan Rev 4, D3/D6): a call result whose callee declares
+  -- the same payload refinement (and has a post) is reflexive at a call site.
+  -- Header H as in step 1.
+  -- -----------------------------------------------------------------------
+  describe "B2C: call results" $ do
+    let b2cH = T.unlines
+          [ "(type Nat (where [x: int] (>= x 0)))"
+          , "(type Pos (where [x: int] (>= x 1)))"
+          , "(type Divisor (where [x: int] (>= x 1)))"
+          , "(type Button (| Append Nat) (| Div Divisor) (| Oct))"
+          , "(type Box (| B Pos) (| E))"
+          , "(def-shell kind [btn: Button] -> int (post (and (>= result 0) (<= result 2))) (match btn ((Append a) 0) ((Div a) 1) ((Oct) 2)))"
+          , "(def-shell divby [x: Nat btn: Button] -> int (post (>= result 0)) (match btn ((Append a) 0) ((Div a) (/ x a)) ((Oct) 0)))"
+          , "(def-shell g [r: Result[Pos, int]] -> int (post (>= result 1)) (match r ((Success p) p) ((Error e) 1)))"
+          , "(def-shell mk [a: Nat] -> Button (post (>= a 0)) (if (>= a 1) (Div a) (Append a)))" ]
+        b2cEmit extra = case parseStatements GrammarCoreInversion "b2c.llmll" (b2cH <> extra) of
+          Left err    -> error ("parse failed: " <> show err)
+          Right stmts -> emitFixpointWith (defaultEmitOptions { emitBodyVCs = True }) "b2c.llmll" stmts
+        clausesOf er fn = [ coClause o | o <- Map.elems (erConstraintTable er), coFunction o == fn ]
+
+    it "B2C-CS-1: the repro's call result is reflexive at kind's parameter, so user stays body-faithful" $ do
+      er <- b2cEmit "(def-shell user [a: Nat] -> int (post (>= result 0)) (let [[b (mk a)]] (kind b)))"
+      filter ("payload-sub" `T.isPrefixOf`) (clausesOf er "user") `shouldBe` []
+      erBodyFaithfulFns er `shouldSatisfy` elem "user"
+
+    it "B2C-CS-2: a no-post callee's result stays blind (payload-sub-blind, fallback payload-sub)" $ do
+      er <- b2cEmit (T.unlines
+              [ "(def-shell mkn [a: Nat] -> Button (Div a))"
+              , "(def-shell use-n [x: Nat a: Nat] -> int (post (>= result 0)) (divby x (mkn a)))" ])
+      clausesOf er "use-n" `shouldSatisfy` elem "payload-sub-blind:divby"
+      lookup "use-n" (erFallbackConstructs er) `shouldBe` Just ["payload-sub"]
+
+  -- -----------------------------------------------------------------------
   -- v0.10 Phase 2: GuardClassifier (Sub-task A)
   -- -----------------------------------------------------------------------
 
@@ -23277,10 +23371,10 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
       -- "8" (AGP-9), BYTES-MAKE-ALIAS-1 to "9", DIV-VAR-1 step 5 to "10",
       -- DIV-POST-WD-EVIDENCE-1 to "11", DESCENT-SCC-1 step 2b to "12",
       -- SCRUT-SHADOW-TAG-1 / PAYLOAD-REFINE-GUARD-1 to "13", BV-NAME-RESERVE-1
-      -- to "14", AoC B2a to "15", AoC B2b to "16" (pinned by T-V24); FS-13 pins
-      -- "3" as discarded.
-      it "RF-P4 checker_soundness_version is \"16\" (AoC B2b): a sidecar stamped \"1\" or \"2\" is discarded" $ do
-        checkerSoundnessVersion `shouldBe` "16"
+      -- to "14", AoC B2a to "15", AoC B2b to "16", AoC B2c to "17" (pinned by
+      -- T-V24); FS-13 pins "3" as discarded.
+      it "RF-P4 checker_soundness_version is \"17\" (AoC B2c): a sidecar stamped \"1\" or \"2\" is discarded" $ do
+        checkerSoundnessVersion `shouldBe` "17"
         sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "2")]) `shouldBe` True
         sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "1")]) `shouldBe` True
 
@@ -28690,7 +28784,8 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
     -- FQ-NAME-COLLIDE-1 moved it past "7", BYTES-MAKE-ALIAS-1 past "8", DIV-VAR-1
     -- step 5 past "9", DIV-POST-WD-EVIDENCE-1 past "10", DESCENT-SCC-1 step 2b
     -- past "11", SCRUT-SHADOW-TAG-1 / PAYLOAD-REFINE-GUARD-1 past "12",
-    -- BV-NAME-RESERVE-1 past "13", AoC B2a past "14", AoC B2b past "15" (T-V24 pins "16").
+    -- BV-NAME-RESERVE-1 past "13", AoC B2a past "14", AoC B2b past "15", AoC B2c
+    -- past "16" (T-V24 pins "17").
     it "AGP-9 a sidecar stamped \"5\" or \"7\" is discarded" $ do
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "5")]) `shouldBe` True
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "7")]) `shouldBe` True
@@ -29220,7 +29315,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
 
     it "A4 the writer emits the epoch member" $ do
       let js = BLC.unpack (encode liveComposedVersions)
-      js `shouldSatisfy` isInfixOf "\"checker_soundness_version\":\"16\""
+      js `shouldSatisfy` isInfixOf "\"checker_soundness_version\":\"17\""
 
     it "A5 proof_artifact_version is 0.4.0 (BYTES-TABULATE-1)" $
       proofArtifactVersion `shouldBe` "0.4.0"
@@ -31186,18 +31281,22 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "10")]) `shouldBe` True
     it "T-V23 a sidecar stamped \"11\" (v0.44.0) is discarded (DESCENT-SCC-1 step 2b)" $
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "11")]) `shouldBe` True
-    it "T-V24 checker_soundness_version is \"16\" (AoC B2b): a sidecar stamped \"12\", \"13\", \"14\" or \"15\" is discarded" $ do
-      checkerSoundnessVersion `shouldBe` "16"
+    it "T-V24 checker_soundness_version is \"17\" (AoC B2c): a sidecar stamped \"12\", \"13\", \"14\", \"15\" or \"16\" is discarded" $ do
+      checkerSoundnessVersion `shouldBe` "17"
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "12")]) `shouldBe` True
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "13")]) `shouldBe` True
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "14")]) `shouldBe` True
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "15")]) `shouldBe` True
+      sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "16")]) `shouldBe` True
     it "T-V25 a sidecar stamped \"15\" (AoC B2a) is now revalidated, as is one stamped \"14\" (v0.45.2 to v0.46.0)" $ do
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "15")]) `shouldBe` True
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "14")]) `shouldBe` True
-    it "T-V26 a sidecar stamped \"16\" is not revalidated; one stamped \"15\" (v0.46.1) is (AoC B2b)" $ do
-      sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "16")]) `shouldBe` False
+    it "T-V26 a sidecar stamped \"16\" (v0.47.0) is revalidated, as is one stamped \"15\"" $ do
+      sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "16")]) `shouldBe` True
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "15")]) `shouldBe` True
+    it "T-V27 a sidecar stamped \"17\" is not revalidated; one stamped \"16\" is (AoC B2c)" $ do
+      sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "17")]) `shouldBe` False
+      sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "16")]) `shouldBe` True
 
   -- -----------------------------------------------------------------------
   -- BYTE-IO step 3, S6 (BYTES-READ-1): the sixth Response arm, RBytes. It sits
