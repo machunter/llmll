@@ -1,0 +1,3 @@
+(def-shell g [x: int] -> int (pre (>= x 0)) (post (>= result 0)) x)
+(def-shell f [n: int] -> int (pre (>= n 0)) (post (>= result 0)) (+ 1 (if (> n 0) (g (- n 2)) 0)))
+(check "f at 1" (for-all [z: int] (>= (f 1) 0)))

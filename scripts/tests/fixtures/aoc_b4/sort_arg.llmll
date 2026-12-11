@@ -1,0 +1,3 @@
+(def-shell sa [c: bool s: string t: string] -> int (post (>= result 0)) (string-length (if c s t)))
+(def-shell ba [c: bool b: bytes o: bytes] -> int (post (>= result 0)) (bytes-length (if c b o)))
+(def-shell ma [c: bool m: map[int,int] m2: map[int,int] k: int] -> bool (post (or result (not result))) (map-has (if c m m2) k))

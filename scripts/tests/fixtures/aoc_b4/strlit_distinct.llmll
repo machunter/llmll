@@ -1,0 +1,1 @@
+(def f [c: bool] -> bool (post (= result false)) (let [(a "x") (b "y")] (= a b)))

@@ -1,0 +1,5 @@
+(type Nat (where [x: int] (>= x 0)))
+(type Pos (where [x: int] (>= x 1)))
+(type Box (| B Pos) (| E))
+(def-shell pk [a: Nat] -> Box (post (>= a 0)) (let [[r (if (>= a 2) E (B a))]] r))
+(check "pk 0" (for-all [z: int] (match (pk 0) ((B p) (>= p 1)) ((E) true))))

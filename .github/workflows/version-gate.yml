@@ -819,6 +819,37 @@ jobs:
           grep -q ' 48 passed' "$RUNNER_TEMP/aoc-b2c.log" \
             || { echo "AoC B2c: expected 48 passed cells"; exit 1; }
 
+      # AoC B4 (IF-TERM). Step 1, R1 (IF-ARG-1): an `if` in argument or
+      # operand position is lifted to a fresh let whose right side is the
+      # whole `if`, so the existing path split translates it; an arm is never
+      # hoisted and a lambda body is never entered. Same skip and count guards
+      # as B2a.
+      - name: Run AoC B4 cells (pytest, needs the solver)
+        run: |
+          set -euo pipefail
+          SUBJECT="$(cd compiler && stack path --local-install-root)/bin/llmll"
+          LLMLL_BIN="$SUBJECT" python3 -m pytest scripts/tests/test_aoc_b4.py -v -rs \
+            | tee "$RUNNER_TEMP/aoc-b4.log"
+          if grep -q SKIPPED "$RUNNER_TEMP/aoc-b4.log"; then
+            echo "an AoC B4 cell skipped; LLMLL_BIN must be set here"; exit 1
+          fi
+          grep -q ' 26 passed' "$RUNNER_TEMP/aoc-b4.log" \
+            || { echo "AoC B4: expected 26 passed cells"; exit 1; }
+
+      # AoC B4 step 1, STRLIT-LET-FACT-1: a let-bound or lifted string literal
+      # gets its length and distinctness facts and the Str sort.
+      - name: Run AoC B4 STRLIT-LET-FACT-1 cells (pytest, needs the solver)
+        run: |
+          set -euo pipefail
+          SUBJECT="$(cd compiler && stack path --local-install-root)/bin/llmll"
+          LLMLL_BIN="$SUBJECT" python3 -m pytest scripts/tests/test_aoc_b4_strlit.py -v -rs \
+            | tee "$RUNNER_TEMP/aoc-b4-strlit.log"
+          if grep -q SKIPPED "$RUNNER_TEMP/aoc-b4-strlit.log"; then
+            echo "an AoC B4 strlit cell skipped; LLMLL_BIN must be set here"; exit 1
+          fi
+          grep -q ' 14 passed' "$RUNNER_TEMP/aoc-b4-strlit.log" \
+            || { echo "AoC B4 strlit: expected 14 passed cells"; exit 1; }
+
       # AoC 2026 batch 4: POST-SELF-EQ-1 (PS), PBT-XMOD-CTOR-1 (PX),
       # ARM-CALL-FREEVAR-1 (AC). Needs fixpoint and stack on PATH. Same skip
       # and count guards as batch 3.

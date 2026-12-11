@@ -4005,9 +4005,9 @@ main = hspec $ do
       r <- ledgerPatch "2" outsideBody
       case r of
         PatchSuccess _ fns -> fns `shouldBe`
-          -- FALLBACK-ATTRIB-1: the `if` inside `ok` refuses too ((ok (if …))
-          -- alone falls back), so both refused terms are named.
-          [PatchedFn "clamp-withdrawal" False (Just "body-outside-fragment") ["app:unwrap-or", "if"]]
+          -- FALLBACK-ATTRIB-1: the refused term is named. IF-ARG-1 (AoC B4
+          -- R1): the `if` inside `ok` is lifted to a let, so it is not named.
+          [PatchedFn "clamp-withdrawal" False (Just "body-outside-fragment") ["app:unwrap-or"]]
         PatchVerifyUnavailable SolverNotFound -> pendingWith "fixpoint not installed"
         other -> expectationFailure ("expected PatchSuccess, got: " ++ show other)
 
@@ -28616,9 +28616,11 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
         , "(def-shell c3 [x: int y: int] -> int (post (>= result 0)) (+ (min x y) (/ x 0)))" ]
       map (`consOf` er) ["c1", "c2", "c3"] `shouldBe` replicate 3 (Just ["nonlinear:/"])
 
-    it "FAT-5 an if in argument position is named; with nothing inner refused the root is kept" $ do
+    -- IF-ARG-1 (AoC B4 R1): an argument-position `if` is lifted to a let, so
+    -- f is body-faithful now; the root label stays the last resort.
+    it "FAT-5 an if in argument position is lifted; with nothing inner refused the root is kept" $ do
       er <- emitF [ "(def-shell f [x: int] -> int (post (>= result 0)) (+ (if (> x 0) 1 2) 3))" ]
-      consOf "f" er `shouldBe` Just ["if"]
+      consOf "f" er `shouldBe` Nothing
       let body = EIf (EVar "c") (ELit (LitInt 1)) (ELit (LitInt 2))
       bodyRefusalLabels Map.empty [] Set.empty body `shouldBe` ["if"]
 
@@ -28626,7 +28628,8 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
       er <- emitF
         [ "(def-shell u [a: int b: int] -> int (post (>= result 0)) (unwrap-or (ok (if (<= a b) a b)) 0))"
         , "(def-shell sl [s: string] -> int (post (>= result 0)) (string-length (string-slice s 0 1)))" ]
-      consOf "u" er `shouldBe` Just ["app:unwrap-or", "if"]
+      -- IF-ARG-1 (AoC B4 R1): the lifted `if` is not named, unwrap-or is.
+      consOf "u" er `shouldBe` Just ["app:unwrap-or"]
       consOf "sl" er `shouldBe` Just ["app:string-slice"]
 
     it "FAT-6 a post that calls a function warns with contract-post-outside-fragment" $ do
@@ -28699,6 +28702,41 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
     it "LCC-6 a sidecar stamped \"4\" (before LET-CALL-CONT-1) is discarded" $ do
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "4")]) `shouldBe` True
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String checkerSoundnessVersion)]) `shouldBe` False
+
+  -- IF-ARG-1 (AoC B4 R1): an `if` in argument or operand position is lifted
+  -- to a fresh `let` whose right side is the whole `if` in tail form. The
+  -- condition's calls are bound inside that right side, an arm is never
+  -- atomized (risk 1a), a lambda body is never entered, and a short-circuit
+  -- operator whose later operand holds an `if` is lowered first.
+  describe "IF-TERM R1: an if in argument position is lifted" $ do
+    let exprR src = case parseExpr "<r1>" src of
+          Left err -> error ("IF-TERM R1 test expr failed to parse: " ++ show err)
+          Right e  -> e
+        normR calls src = evalState (aNormalizeBody (Set.fromList calls) (exprR src)) (0 :: Int)
+        anf n = "_bv_anf_" <> T.pack (show (n :: Int))
+        lit n = ELit (LitInt n)
+    it "R1-1 the if is bound whole to a fresh let; the call stays inside the then arm" $
+      normR ["g"] "(+ 1 (if (> n 0) (g (- n 1)) 0))" `shouldBe`
+        ELet [(PVar (anf 0), Nothing, EIf (exprR "(> n 0)") (exprR "(g (- n 1))") (lit 0))]
+             (EOp "+" [lit 1, EVar (anf 0)])
+    it "R1-2 no lift crosses a lambda" $ do
+      let src = "(h (fn [x: int] (+ x (if (> x 0) 1 0))))"
+      normR ["h"] src `shouldBe` exprR src
+    it "R1-3 the condition's call is bound before the if, inside the lifted right side" $
+      normR ["g"] "(+ 1 (if (> (g n) 0) 1 0))" `shouldBe`
+        ELet [(PVar (anf 1), Nothing,
+               ELet [(PVar (anf 0), Nothing, EApp "g" [EVar "n"])]
+                    (EIf (EOp ">" [EVar (anf 0), lit 0]) (lit 1) (lit 0)))]
+             (EOp "+" [lit 1, EVar (anf 1)])
+    it "R1-4 an and whose later operand holds an if is lowered to an if before the lift" $
+      normR ["g"] "(and (> x 0) (> (+ 1 (if (> y 0) (g x) 0)) 0))" `shouldBe`
+        EIf (exprR "(> x 0)")
+            (ELet [(PVar (anf 0), Nothing, EIf (exprR "(> y 0)") (exprR "(g x)") (lit 0))]
+                  (EOp ">" [EOp "+" [lit 1, EVar (anf 0)], lit 0]))
+            (ELit (LitBool False))
+    it "R1-5 an argument-position if is not named; the refused parent is" $
+      bodyRefusalLabels Map.empty [] Set.empty (exprR "(unwrap-or (ok (if c a b)) 0)")
+        `shouldBe` ["app:unwrap-or"]
 
   -- AND-GUARD-PRE-1: a call in a later operand of `and`, `or` or `=>` was
   -- hoisted above the operator, so its pre was required, and its post

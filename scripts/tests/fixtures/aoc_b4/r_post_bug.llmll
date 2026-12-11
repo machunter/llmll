@@ -1,0 +1,6 @@
+(def-shell r [n: int i: int acc: int] -> int
+  (pre (and (<= 0 i) (and (<= i n) (>= acc 0))))
+  (post (>= result 1))
+  (decreases (- n i))
+  (if (>= i n) acc (r n (+ i 1) (+ acc (if (> i 2) 1 0)))))
+(check "r 0 0 0" (for-all [z: int] (>= (r 0 0 0) 1)))

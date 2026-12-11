@@ -3,6 +3,8 @@
 ;; MUL-VAR-1 and DIV-VAR-1: a product (* x x) and a variable divisor are inside
 ;; the fragment now, so the refused term here is a ground zero divisor, which
 ;; still refuses (nonlinear:/).
+;; IF-ARG-1 (AoC B4 R1): if-arg is body-faithful now (its argument-position
+;; `if` is lifted to a let); it stays as the regression witness.
 (def-shell div-pos [x: int] -> int (post (>= result 0)) (if (>= x 0) (/ x 0) 0))
 (def-shell div-let [x: int] -> int (post (>= result 0)) (if (>= x 0) (let [[y (/ x 0)]] y) 0))
 (def-shell first-len [s: string] -> int (post (>= result 0)) (if (= s "a") (string-length (string-slice s 0 1)) 0))

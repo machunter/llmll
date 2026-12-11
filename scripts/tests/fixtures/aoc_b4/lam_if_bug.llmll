@@ -1,0 +1,3 @@
+(def-shell h [f: (fn [int] -> int)] -> int (post (>= result 0)) 0)
+(def-shell u [n: int] -> int (post (>= result 1)) (h (fn [x: int] (+ x (if (> x 0) 1 0)))))
+(check "u 0" (for-all [z: int] (>= (u 0) 1)))

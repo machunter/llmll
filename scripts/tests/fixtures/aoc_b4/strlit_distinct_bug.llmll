@@ -1,0 +1,2 @@
+(def f [c: bool] -> bool (post (= result true)) (let [(a "x") (b "y")] (= a b)))
+(check "f is true" (for-all [c: bool] (= (f c) true)))

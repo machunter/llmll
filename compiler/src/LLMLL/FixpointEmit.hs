@@ -1179,7 +1179,12 @@ emitFixpointWithCache opts0 srcFile cache retTypes stmts = do
         bmap <- readIORef bindMapRef
         let extra = envMeasureTerms bmap c
             (c', labels) = injectRangeFactsLabeledWith extra bytesArrs c
-            cFinal = injectStrLitLen (injectStrLitDistinct c')
+            -- STRLIT-LET-FACT-1: a string literal that sits in an env binder
+            -- the constraint reads (a let-bound or lifted literal, `bind _bv_s
+            -- : {v:Str | v = strlit_…}`) gets its length and distinctness facts
+            -- too, read from the same reached binders as 'envMeasureTerms'.
+            envLits = [ n | FQApp n [] <- extra, "strlit_" `T.isPrefixOf` n ]
+            cFinal = injectStrLitLen envLits (injectStrLitDistinct envLits c')
         unless (null labels) $
           modifyIORef' groundFactsRef (++ [(fnTagOf c, labels)])
         -- CALL-RESULT-MARK-1 (Rev 2b item 2.3): a ground fact counts as a
@@ -5702,7 +5707,9 @@ bodyRefusalLabels aliases params callees body =
 -- In a tail position (the body, a branch, a `let` binding or body, an arm, a
 -- pair component), `if`, `let`, `match` and `pair` are walked through, because
 -- 'bodyToPredM' admits them there and 'exprToPred' does not. In an argument
--- position they are not, so `(+ (if c 1 2) 3)` names the `if`. A call that
+-- position `let`, `match` and `pair` are not; an `if` is walked through there
+-- too, since 'aNormalizeBody' lifts it to a fresh `let` (IF-ARG-1, AoC B4 R1),
+-- so `(+ (if c 1 2) 3)` names nothing and its root label is the last resort. A call that
 -- 'bodyToPredM' admits and 'exprToPred' refuses is walked through anywhere: a
 -- callee of the contract environment (which holds the function-typed
 -- parameters, FN-PARAM-UF-1) and a builtin 'markIntBuiltins' marked, `compare`
@@ -5718,21 +5725,36 @@ innerRefusals callees = tailR
       EPair a b      -> tailR a ++ tailR b
       _              -> argR e
     argR e = case e of
+      -- IF-ARG-1 (AoC B4 R1): an `if` in argument position is lifted to a
+      -- fresh `let`, so it is walked like a tail `if` and is not itself named.
+      EIf c t f -> argR c ++ tailR t ++ tailR f
       EApp f as | admitted f -> concatMap argR as
       EOp  f as | admitted f -> concatMap argR as
       _ | isJust (exprToPred e) -> []
         | otherwise ->
             let rs = concatMap argR (subExprs e)
-            in [ constructLabel e | null rs || isNothing (exprToPred (plugArgs e)) ] ++ rs
+                silent = null rs && not (any holdsArgIf (subExprs e))
+            in [ constructLabel e | silent || isNothing (exprToPred (plugArgs e)) ] ++ rs
     -- A node is named beside its refused arguments when it still refuses with
     -- each of them replaced by a variable: `(unwrap-or (ok (if c a b)) 0)`
-    -- names `unwrap-or` and the `if`, `(+ (if c 1 2) 3)` names only the `if`.
+    -- names only `unwrap-or`, since the lifted `if` is a variable after R1
+    -- (IF-ARG-1), and `(ok (if c a b))` alone names nothing. An argument that
+    -- holds an argument-position `if` refuses 'exprToPred' without a label of
+    -- its own, so it does not by itself name its parent.
     plugArgs e = case e of
       EApp f as -> EApp f (map plug as)
       EOp  f as -> EOp f (map plug as)
       _         -> e
-    plug a | isJust (exprToPred a) = a
-           | otherwise             = EVar "fat$arg"
+    plug a = case a of
+      EIf{} -> EVar "fat$arg"
+      _ | isJust (exprToPred a) -> a
+        | otherwise             -> EVar "fat$arg"
+    holdsArgIf a = case a of
+      EIf{}     -> True
+      EApp _ as -> any holdsArgIf as
+      EOp  _ as -> any holdsArgIf as
+      EPair x y -> holdsArgIf x || holdsArgIf y
+      _         -> False
     admitted f = f `Set.member` callees || intBuiltinTag `T.isPrefixOf` f
                  || isReflectedCompare f
 
@@ -6256,6 +6278,16 @@ localBinderNames = go
 -- DIV-VAR-1: a `/` or `mod` by a divisor that is not ground is hoisted as a
 -- call is, so its `d >= 1` is owed where it is evaluated. Each node decides
 -- for itself ('isVarDivNode'): a constant divisor is never hoisted.
+--
+-- IF-ARG-1 (AoC B4 R1): an `if` in argument or operand position is lifted to
+-- a fresh `let` whose right side is the whole `if` in tail form, so an `if`
+-- reaches 'bodyToPredM' only at a tail position or as a `let` right side, and
+-- the existing path split translates it. The lift never atomizes an arm (risk
+-- 1a: hoisting a call out of an arm would owe its pre, and assume its post, on
+-- the path that does not take that arm), and it never enters an 'ELambda': a
+-- lambda body is opaque, and an `if` lifted out of it would name the lambda's
+-- own parameter outside its binder. A short-circuit operator whose later
+-- operand holds an `if` is lowered to nested `if`s first ('hoists').
 aNormalizeBody :: Set.Set Name -> Expr -> State Int Expr
 aNormalizeBody calls = normTail
   where
@@ -6270,6 +6302,9 @@ aNormalizeBody calls = normTail
       EApp _ args -> any hoists args
       EOp  _ args -> any hoists args
       EPair a b   -> hoists a || hoists b
+      -- IF-ARG-1 (AoC B4 R1): an `if` in argument position is lifted, so a
+      -- short-circuit operator whose later operand holds one is lowered first.
+      EIf{}       -> True
       _           -> False
 
     -- The parser spells an operator 'EOp' and a call 'EApp'; both are read.
@@ -6354,6 +6389,14 @@ aNormalizeBody calls = normTail
       -- is bound to a fresh let, so no `if` lands in argument position.
       _ | Just e' <- lowerValue e -> do
         rhs <- normTail e'
+        t <- freshName "anf"
+        pure ([(PVar t, Nothing, rhs)], EVar t)
+      -- IF-ARG-1 (AoC B4 R1): an `if` in argument position is bound to a fresh
+      -- let. The whole `if` goes through 'normTail', so its condition is
+      -- atomized and each arm is normalized in tail context; an arm is never
+      -- atomized, so a call in an arm stays under its own branch.
+      EIf{} -> do
+        rhs <- normTail e
         t <- freshName "anf"
         pure ([(PVar t, Nothing, rhs)], EVar t)
       EApp f args | isCall f || isVarDivNode f args -> do
@@ -7367,10 +7410,16 @@ bodyToPredM env se cenv sccSet (ELet [(PVar v, _mType, rhs)] body) = do
               Just s@(FQDataApp _ _) -> Just s
               _                    -> Nothing
             _ -> Nothing
+          -- STRLIT-LET-FACT-1 (F3): a string-literal RHS is sorted at Str, as
+          -- 'leafSort' sorts it on the branch path. 'predSortOf' made it int,
+          -- and the solver rejected `{v:int | v = strlit_…}`.
+          strSort = case rhsPred of
+            FQApp n [] | "strlit_" `T.isPrefixOf` n -> Just FQStr
+            _ -> Nothing
       -- Alpha-rename the bound variable
       renamed <- freshName v
       let env'  = Map.insert v renamed env
-          sort  = fromMaybe (predSortOf rhsPred) (projSort <|> dataSort)
+          sort  = fromMaybe (predSortOf rhsPred) (projSort <|> dataSort <|> strSort)
           se'   = Map.insert renamed sort se
           lb    = LetBinding renamed sort rhsPred
       -- AoC B2c (CALLRES-MATCH-PAYLOAD-1): a let alias of a path-local
@@ -9203,11 +9252,15 @@ injectBoolValRangeFactsLabeled bva c
 -- pairs get no fact by construction — only @strlit_@ constants are paired.
 -- Byte-inert when fewer than two distinct literals occur (deterministic order via
 -- 'Set.toAscList'), so string-literal-free @.fq@ is byte-identical.
-injectStrLitDistinct :: FQConstraint -> FQConstraint
-injectStrLitDistinct c =
+--
+-- STRLIT-LET-FACT-1: @envLits@ adds the literals in the env binders the
+-- constraint reads. Each fact is a true ground disequation, so the extra names
+-- can only close a refutation. With no extra name the output is the base's.
+injectStrLitDistinct :: [Text] -> FQConstraint -> FQConstraint
+injectStrLitDistinct envLits c =
   let apps  = collectApps (reftPred (conLhs c)) ++ collectApps (reftPred (conRhs c))
       names = Set.toAscList (Set.fromList
-                [ n | FQApp n [] <- apps, "strlit_" `T.isPrefixOf` n ])
+                ([ n | FQApp n [] <- apps, "strlit_" `T.isPrefixOf` n ] ++ envLits))
       facts = [ FQBinPred FQNeq (FQApp a []) (FQApp b [])
               | (a, rest) <- pairsTail names, b <- rest ]
   in if null facts
@@ -9233,11 +9286,13 @@ injectStrLitDistinct c =
 -- Byte-inert without string literals; mirrors 'injectStrLitDistinct''s occurring-set
 -- discipline. Idempotent w.r.t. 'injectStrLitDistinct' order: neither introduces a
 -- new @strlit_@ name the other must pair.
-injectStrLitLen :: FQConstraint -> FQConstraint
-injectStrLitLen c =
+--
+-- STRLIT-LET-FACT-1: @envLits@ as in 'injectStrLitDistinct'.
+injectStrLitLen :: [Text] -> FQConstraint -> FQConstraint
+injectStrLitLen envLits c =
   let apps  = collectApps (reftPred (conLhs c)) ++ collectApps (reftPred (conRhs c))
       names = Set.toAscList (Set.fromList
-                [ n | FQApp n [] <- apps, "strlit_" `T.isPrefixOf` n ])
+                ([ n | FQApp n [] <- apps, "strlit_" `T.isPrefixOf` n ] ++ envLits))
       facts = [ FQBinPred FQEq (FQApp "strLen" [FQApp n []]) (FQLit (strlitLen n))
               | n <- names ]
   in if null facts
