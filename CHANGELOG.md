@@ -18,7 +18,8 @@ payload breaks its declared refinement, which this release refutes. `verify_json
   fallback** (`CALLRES-PAYLOAD-SUB-1`). On v0.47.0, `(let [[b (mk a)]] (kind b))` and
   `(kind (mk a))`, with `mk` returning a sum that has a refined payload arm (`(| Div Divisor)`),
   fell back with `Refused by: payload-sub`, so `--strict-verified-core` failed. The Advent of Code
-  Day 5 cores passed strict on v0.46.1 and failed on v0.47.0 for this reason. Such an argument is
+  Day 5 cores passed strict on v0.46.1 and failed on v0.47.0 for this reason, and so did
+  two-arm sums such as `(| Radd Nat) (| Rsub Nat)` (Advent of Code I50). Such an argument is
   now reflexive when its callee has a `post`, is a top-level function (not a function-typed
   parameter) and declares the same payload refinement for its return; the call result may also
   pass through `let` aliases. Any other argument still falls back as on v0.47.0
