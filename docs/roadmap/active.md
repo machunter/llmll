@@ -1062,19 +1062,19 @@
 
 **PLAN:** Emit the payload obligation inside the caller's body VC, under the call's path condition and pre, so a correct construction verifies and a wrong one is refuted; then drop the `payload-sub-blind` routing and restore `forward-bad` to REFUTED.
 
-### PAYLOAD-RETURN-CHECK-1
+### PAYLOAD-NESTED-RETURN-1
 
-**PAYLOAD-RETURN-CHECK-1** (a sum or `Result` return value is not checked against its declared payload refinement) `[CT]`
+**PAYLOAD-NESTED-RETURN-1** (a refined payload nested inside an unrefined payload arm is not checked at a sum or `Result` return) `[CT]`
 
-**Group:** G1 (P1) — The verdict: soundness and disclosure · **Marker:** PLAN · **Filed:** 2026-12-10
+**Group:** G1 (P1) — The verdict: soundness and disclosure · **Marker:** PLAN · **Filed:** 2026-12-11
 
 #### Status
 
-**OPEN, low.** Filed 2026-12-10 from the soundness-adversary pass on AoC batch B2b (step 9, run 6, L1), pre-existing. `(def-shell mk [n: int] -> Box (post true) (B n))` with `Box = (| B Pos) (| E)`, and `(def-shell mk3 [n: int] -> Result[Pos, int] (post true) (ok n))`, are SAFE on v0.46.1 and v0.47.0; the scalar twin `-> Pos` returning `n` is REFUTED. No consumer assumes a call result's payload refinement (a match on `(mk n)` is REFUTED for `(> result 0)`), so no verdict depends on it today.
+**OPEN, low.** Filed 2026-12-11 from the soundness-adversary quick pass on AoC batch B2c (step 1, F2), pre-existing. `PAYLOAD-RETURN-CHECK-1` (v0.47.1) checks the payload of the returned constructor only. With `Box = (| B Pos) (| E)`, `(type W (| W1 Box) (| W0))` and `(def-shell mw [n: int] -> W (post true) (W1 (B 0)))` is SAFE, and so is `(def-shell mo [n: int] -> Result[Box, int] (post true) (ok (B 0)))`. No consumer assumes the inner refinement today: a match that unwraps `W1` or `Success` and uses the inner `Box` falls back (`match-payload-sort`, `payload-return`, `payload-sub`), so no false `verified` follows. Proposed cell: `test_advq_nested_refined_payload_return_checked` (strict xfail), in `loop-runs/aoc-b2c/step-1/attempt-2/adversary-quick/tests/`.
 
 #### Next action
 
-**PLAN:** Oblige the declared payload refinement at a sum or `Result` return site, beside `PAYLOAD-INTRO-PATH-1`, before any consumer starts to assume it.
+**PLAN:** Extend the return check to constructors nested in a payload, before any consumer assumes the inner refinement.
 
 ### NULLARY-UPPER-CALL-1
 
@@ -1154,7 +1154,7 @@
 
 #### Status
 
-**OPEN, low.** Filed 2026-12-10 from the soundness-adversary passes on AoC batch B2b; behaviour correct or fails safe. (1) The adopted files `test_aoc_b2b_adv_s2.py`, `test_aoc_b2b_adv_s7.py`, `test_aoc_b2b_s3_extra.py`, `test_aoc_b2b_adv9_bound_head.py` and the `test_aoc_b2b_adv_s9*.py` files are in no `version-gate.yml` step. (2) The step-6 guard `not (callerBound c')` in `desugarCallCtorEq` and the `bodyToPredM` bound-head guard survive deletion end to end, because `checkBinderNames` and the `%` refusal stop every program first (the second is killed by hspec B2B-ADV-S9-BH-1 only); the proposed unit cell for the first needs `desugarCallCtorEq` and `CallCtorEqCtx(..)` exported. (3) The `CALLEE-POST-CTOR-EQ-1` (b) rewrite keys on the syntactic scrutinee name, so a parameter matched only after a `let` shadows it gives `q$tag` and falls back with `W-FQ-FREEVAR` (fails safe). (4) A `match` on an enum call inside an operator argument, `(+ (match (mode-free x) …) …)`, falls back (`Refused by: match`); the `let`-bound form verifies.
+**OPEN, low.** Filed 2026-12-10 from the soundness-adversary passes on AoC batch B2b; behaviour correct or fails safe. (1) The adopted files `test_aoc_b2b_adv_s2.py`, `test_aoc_b2b_adv_s7.py`, `test_aoc_b2b_s3_extra.py`, `test_aoc_b2b_adv9_bound_head.py` and the `test_aoc_b2b_adv_s9*.py` files are in no `version-gate.yml` step. (2) The step-6 guard `not (callerBound c')` in `desugarCallCtorEq` and the `bodyToPredM` bound-head guard survive deletion end to end, because `checkBinderNames` and the `%` refusal stop every program first (the second is killed by hspec B2B-ADV-S9-BH-1 only); the proposed unit cell for the first needs `desugarCallCtorEq` and `CallCtorEqCtx(..)` exported. (3) The `CALLEE-POST-CTOR-EQ-1` (b) rewrite keys on the syntactic scrutinee name, so a parameter matched only after a `let` shadows it gives `q$tag` and falls back with `W-FQ-FREEVAR` (fails safe). (4) A `match` on an enum call inside an operator argument, `(+ (match (mode-free x) …) …)`, falls back (`Refused by: match`); the `let`-bound form verifies. **Evidence 2026-12-11** (AoC batch B2c adversary passes; behaviour correct): (5) four mutants of the B2c code survive the suite and cannot be reached end to end, because an earlier check removes their input: `RootCall` guard removed in the call-site alias rule (a `let` alias of a sum parameter is refused first, `Refused by: let`); the outer `_ -> Nothing` of `classifyReturnLeaf` (no other leaf shape reaches it); R1 in the call-site rule and in `callRetRefs` (R3 excludes a function-typed parameter, whose contract has no post); `returnPayloadUnplaced` dropped from the path-loop guard (no return constraint is emitted for an unplaced path, and the fallback still fires). Unit cells that call `classifyReturnLeaf` and `payloadSourceReflexive` directly would kill them. `test_aoc_b2c_adv_s2.py` is in no CI step either.
 
 #### Next action
 
