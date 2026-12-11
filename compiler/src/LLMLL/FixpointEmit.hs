@@ -2963,6 +2963,32 @@ emitFnConstraints opts srcFile freshCid freshBid addBind addConst0 addQuals
                     -- back keeps the post on the assumption channel at tier
                     -- `asserted`, which is what the adjacent shapes already do.
                     let unboundMapResult = not mapRetMode && mentionsResultComponents postPred
+                    -- PAYLOAD-RETURN-CHECK-1 (AoC B2c, plan D1/D5): a sum or
+                    -- Result return with a refined payload arm owes that
+                    -- refinement at each return leaf, under the leaf's path
+                    -- and the pre. One plan per path, in 'taggedPaths' order,
+                    -- decided before any constraint of the function is
+                    -- emitted: a leaf the classifier cannot place sends the
+                    -- whole function to fallback (construct payload-return),
+                    -- never to a refutation. A function whose return type has
+                    -- no refined payload arm owes nothing (byte-identical .fq).
+                    let retPayloadTy = case mRet of
+                          Just rt | any (isJust . payloadRefinement aliases . snd)
+                                        (payloadArms aliases rt) -> Just rt
+                          _ -> Nothing
+                        rpCalls = callResultCallees bvc
+                        rpLets  = letAliasRhs bvc
+                        rpRoot  = aliasRoot (Set.fromList (map fst params)) rpCalls rpLets
+                        returnPayloadPlans = case retPayloadTy of
+                          Nothing -> map (const (Just [])) taggedPaths
+                          Just rt ->
+                            [ classifyReturnLeaf aliases rt rpRoot
+                                (payloadSourceReflexive aliases params cenv
+                                   (Map.keysSet (fnParamCallees aliases params))
+                                   rpCalls rpLets rt)
+                                resultPred
+                            | ((_, _, resultPred), _, _) <- taggedPaths ]
+                        returnPayloadUnplaced = any isNothing returnPayloadPlans
                     -- IMAGE-LIB-1 (Part D, "Exact posts"): the determinacy VC,
                     -- once per function, from the same 'mPre' and 'postPred'
                     -- as the per-path constraints below and the same parameter
@@ -2971,13 +2997,13 @@ emitFnConstraints opts srcFile freshCid freshBid addBind addConst0 addQuals
                     -- constraint, so its post is not exact (fail-closed). A
                     -- closed-true post emits no body-post constraint and is
                     -- not exact either.
-                    unless (mapRetMode || unboundMapResult
+                    unless (mapRetMode || unboundMapResult || returnPayloadUnplaced
                             || retSort `notElem` [FQInt, FQBool]
                             || evalClosedFQ postPred == Just True) $
                       addDet DetPending
                         { dpName = name, dpEnv = envIds, dpSort = retSort
                         , dpPre = mPre, dpPost = postPred, dpStmt = stmtIdx }
-                    unless unboundMapResult $ forM_ (zip provs taggedPaths) $ \(prov, ((guard, lbs, resultPred), guardAtoms, postAtoms)) -> do
+                    unless (unboundMapResult || returnPayloadUnplaced) $ forM_ (zip3 provs taggedPaths returnPayloadPlans) $ \(prov, ((guard, lbs, resultPred), guardAtoms, postAtoms), rpPlan) -> do
                       -- Emit binders for each let-binding in this path
                       lbBindIds <- mapM (\lb -> do
                         bid <- freshBid
@@ -3047,6 +3073,35 @@ emitFnConstraints opts srcFile freshCid freshBid addBind addConst0 addQuals
                         addConst c
                         let ptr = "/statements/" <> T.pack (show stmtIdx) <> "/body"
                         addOrigin cid (ConstraintOrigin name tag ptr srcFile Nothing)
+                      -- PAYLOAD-RETURN-CHECK-1 (plan D2): one constraint per
+                      -- refined constructor leaf, beside the post (never
+                      -- conjoined to it) and emitted even when the post is
+                      -- closed-true. Its lhs is this path's guard, the pre and
+                      -- the payload equation, with no `result` equation (S2).
+                      -- The value variable is the reserved `_bv_payload`,
+                      -- never `v`: guard, pre and payload are over source
+                      -- parameter names, and a parameter named `v` would be
+                      -- captured (B1). Same environment and cone record as the
+                      -- body-post constraint of this path.
+                      forM_ (fromMaybe [] rpPlan) $ \(rpCtor, psort, rpE, pFQ) -> do
+                        rcid <- freshCid
+                        let rpTag = "return-payload:" <> rpCtor
+                            rpLhs = conjoinAll $ [guard | guard /= FQTrue]
+                                               ++ maybe [] (:[]) mPre
+                                               ++ [FQBinPred FQEq (FQVar "_bv_payload") rpE]
+                            rc = FQConstraint rcid allEnvIds
+                                   (FQReft "_bv_payload" psort rpLhs)
+                                   (FQReft "_bv_payload" psort pFQ)
+                                   [name, rpTag]
+                        addConeRec rcid emptyConeRec
+                          { crFacts    = postAtoms
+                          , crGuards   = guardAtoms ++ maybe [] atomsOf mPre
+                          , crLetBinds = Set.fromList lbBindIds
+                          , crParams   = coneParams
+                          , crLenDefs  = coneLenDefs }
+                        addConst rc
+                        let rptr = "/statements/" <> T.pack (show stmtIdx) <> "/body"
+                        addOrigin rcid (ConstraintOrigin name rpTag rptr srcFile Nothing)
                       -- CLAUSE-WELLDEF-1: the post's definedness on this path,
                       -- with the truth constraint's environment and hypotheses.
                       forM_ wdPostObls $ emitWd "wd-post" allEnvIds [lhsPred]
@@ -3058,6 +3113,13 @@ emitFnConstraints opts srcFile freshCid freshBid addBind addConst0 addQuals
                         -- FALLBACK-ATTRIB-1: every assumed post is said.
                         addDiag (mkBodyFallbackWarning name
                                    (renderFallbackCause FallbackUnboundMapResult) [] [])
+                      -- PAYLOAD-RETURN-CHECK-1 (plan D5): a return leaf the
+                      -- classifier could not place.
+                      else if returnPayloadUnplaced
+                      then do
+                        addBodyFallback name FallbackBody ["payload-return"]
+                        addDiag (mkBodyFallbackWarning name
+                                   (renderFallbackCause FallbackBody) ["payload-return"] [])
                       else addBodyFaithful name
 
                     -- INT-1 (v0.10.8): tagged body-faithful fns whose body used
@@ -8099,6 +8161,120 @@ collectCallSites :: BodyVC -> [(Name, [FQPred])]
 collectCallSites (SimpleVC _ _)               = []
 collectCallSites (BranchVC _ _ t e)           = collectCallSites t ++ collectCallSites e
 collectCallSites (CallVC c args _ _ _ _ _ _ cont _ _ _) = (c, args) : collectCallSites cont
+
+-- ---------------------------------------------------------------------------
+-- PAYLOAD-RETURN-CHECK-1 (AoC B2c, plan Rev 4 D3/D5): a sum or Result return
+-- owes its declared payload refinement at each return leaf.
+-- ---------------------------------------------------------------------------
+
+-- | Every call-result binder of the tree, mapped to its callee. Binder names
+-- are fresh and unique across the tree, so one whole-tree map is sound.
+callResultCallees :: BodyVC -> Map Name Name
+callResultCallees (SimpleVC _ _)     = Map.empty
+callResultCallees (BranchVC _ _ t e) = Map.union (callResultCallees t) (callResultCallees e)
+callResultCallees (CallVC c _ _ _ _ _ rv _ cont _ _ _) = Map.insert rv c (callResultCallees cont)
+
+-- | Every let binder of the tree ('LetBinding' only, never a 'LetFact'),
+-- mapped to its right-hand side.
+letAliasRhs :: BodyVC -> Map Name FQPred
+letAliasRhs bvc = Map.fromList
+  [ (lbName lb, lbRhs lb)
+  | ((_, lbs, _), _, _) <- flattenBodyVCTagged bvc
+  , lb@LetBinding{} <- lbs ]
+
+-- | Where a value's alias chain ends (D3).
+data AliasRoot
+  = RootParam Name    -- ^ a parameter of the current function
+  | RootCall Name     -- ^ the result of a call to this callee
+  | RootCtor FQPred   -- ^ a let binder bound to a constructor term
+  | RootNone          -- ^ anything else
+  deriving (Show, Eq)
+
+-- | D3 root resolution: a call-result binder is a CALL root, a parameter a
+-- PARAM root, a let alias @x = y@ continues at @y@ (visited set; a self-equal
+-- binder stops), a let binder bound to an application is a CTOR root.
+aliasRoot :: Set.Set Name -> Map Name Name -> Map Name FQPred -> Name -> AliasRoot
+aliasRoot paramSet calls lets = go Set.empty
+  where
+    go seen x
+      | Just c <- Map.lookup x calls  = RootCall c
+      | x `Set.member` paramSet       = RootParam x
+      | x `Set.member` seen           = RootNone
+      | otherwise = case Map.lookup x lets of
+          Just (FQVar y) | y /= x -> go (Set.insert x seen) y
+          Just t@(FQApp _ _)      -> RootCtor t
+          _                       -> RootNone
+
+-- | Does a value of type @src@ carry, for every refined payload arm of
+-- @target@, the identical refinement (the v0.47.0 intro-loop comparison)?
+payloadArmsCarried :: AliasMap -> Type -> Type -> Bool
+payloadArmsCarried aliases target src = all carried
+  [ (k, r) | (k, payT) <- payloadArms aliases target
+           , Just r <- [payloadRefinement aliases payT] ]
+  where
+    carried (k, (xT, pT)) =
+      case lookup k (payloadArms aliases src) >>= payloadRefinement aliases of
+        Just (xA, pA) -> renameVar xA "v" pA == renameVar xT "v" pT
+        Nothing       -> False
+
+-- | D3: is the value named @x@ (resolved to its alias root) known to carry the
+-- payload refinements of @target@ already? A PARAM root by its declared type;
+-- a CALL root only for a callee in @cenv@ (R1: not a function-typed
+-- parameter) whose declared return type carries the same refinements (R2)
+-- and whose contract has a post (R3), so the callee's own body VC obliged its
+-- return (PAYLOAD-RETURN-CHECK-1). Every other root is not reflexive.
+payloadSourceReflexive
+  :: AliasMap -> [(Name, Type)] -> ContractEnv -> Set.Set Name
+  -> Map Name Name -> Map Name FQPred -> Type -> Name -> Bool
+payloadSourceReflexive aliases params cenv fnParamNames calls lets target x =
+  case aliasRoot (Set.fromList (map fst params)) calls lets x of
+    RootParam p -> maybe False (payloadArmsCarried aliases target) (lookup p params)
+    RootCall c
+      | c `Set.member` fnParamNames -> False                      -- R1
+      | Just (_, ct, Just rt) <- Map.lookup c cenv
+      , isJust (contractPost ct)                                   -- R3
+      -> payloadArmsCarried aliases target rt                      -- R2
+      | otherwise -> False
+    _ -> False
+
+-- | D5: what one return leaf owes. @Nothing@ = unplaced (the function falls
+-- back, construct @payload-return@); @Just []@ = nothing owed; otherwise one
+-- @(C, payload sort, payload term e, p_C over _bv_payload)@ per refined
+-- constructor leaf. Constructor symbols are compared after 'fqCtorSym' (and
+-- Success/Error → ok/err), so a symbol this table does not know is unplaced,
+-- never a silent pass.
+classifyReturnLeaf
+  :: AliasMap -> Type -> (Name -> AliasRoot) -> (Name -> Bool) -> FQPred
+  -> Maybe [(Text, FQSort, FQPred, FQPred)]
+classifyReturnLeaf aliases rt rootOf reflexive leaf = case leaf of
+  FQApp sym args -> ctorLeaf sym args
+  FQVar x -> case rootOf x of
+    RootCtor (FQApp sym args) -> ctorLeaf sym args
+    RootParam _ | reflexive x -> Just []
+    RootCall _  | reflexive x -> Just []
+    _ -> Nothing
+  _ -> Nothing
+  where
+    normSym "Success" = "ok"
+    normSym "Error"   = "err"
+    normSym s         = fqCtorSym s
+    ctorTable = case resolveAliasTy aliases rt of
+      TResult okT errT -> [ ("ok", ("ok", Just okT)), ("err", ("err", Just errT)) ]
+      TSumType cs      -> [ (fqCtorSym c, (c, mpt)) | (c, mpt) <- cs ]
+      _                -> []
+    ctorLeaf sym args = case lookup (normSym sym) ctorTable of
+      Nothing -> Nothing
+      Just (_, Nothing)
+        | null args -> Just []
+        | otherwise -> Nothing
+      Just (c, Just payT) -> case payloadRefinement aliases payT of
+        Nothing -> Just []
+        Just (xb, p)
+          | not (admissiblePayload aliases payT) -> Nothing
+          | [e] <- args
+          , Just pFQ <- exprToPred (renameVar xb "_bv_payload" p)
+          -> Just [(c, typeToSort (resolveAliasTy aliases payT), e, pFQ)]
+          | otherwise -> Nothing
 
 -- | TRUST-AXIOM: the sealed-builtin axioms this body VC assumed.
 --

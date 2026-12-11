@@ -40,7 +40,7 @@
 --   * The bit is set when a symbol of D occurs in the goal or in a path atom.
 --   * Fail-closed: the bit is set when the constraint holds a kvar, or when
 --     the emitter wrote no record for it (every constraint kind other than
---     body-post, call-pre and descent: well-definedness, payload subtyping,
+--     body-post, call-pre, descent and return-payload: well-definedness, payload subtyping,
 --     measure well-foundedness, the closed RESP-FACT pre).
 --
 -- When the environment holds no clause-1 result, clause 1 does not run, so

@@ -13649,6 +13649,67 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
             erBodyFaithfulFns er `shouldSatisfy` notElem "user"
 
   -- -----------------------------------------------------------------------
+  -- AoC B2c step 1: PAYLOAD-RETURN-CHECK-1 (plan Rev 4, D2/D5). Every program
+  -- starts with the harness header H, whose `Pos` is (>= x 1).
+  -- -----------------------------------------------------------------------
+  describe "B2C: return payload" $ do
+    let b2cH = T.unlines
+          [ "(type Nat (where [x: int] (>= x 0)))"
+          , "(type Pos (where [x: int] (>= x 1)))"
+          , "(type Divisor (where [x: int] (>= x 1)))"
+          , "(type Button (| Append Nat) (| Div Divisor) (| Oct))"
+          , "(type Box (| B Pos) (| E))"
+          , "(def-shell kind [btn: Button] -> int (post (and (>= result 0) (<= result 2))) (match btn ((Append a) 0) ((Div a) 1) ((Oct) 2)))"
+          , "(def-shell divby [x: Nat btn: Button] -> int (post (>= result 0)) (match btn ((Append a) 0) ((Div a) (/ x a)) ((Oct) 0)))"
+          , "(def-shell g [r: Result[Pos, int]] -> int (post (>= result 1)) (match r ((Success p) p) ((Error e) 1)))"
+          , "(def-shell mk [a: Nat] -> Button (post (>= a 0)) (if (>= a 1) (Div a) (Append a)))" ]
+        b2cEmit extra = case parseStatements GrammarCoreInversion "b2c.llmll" (b2cH <> extra) of
+          Left err    -> error ("parse failed: " <> show err)
+          Right stmts -> emitFixpointWith (defaultEmitOptions { emitBodyVCs = True }) "b2c.llmll" stmts
+        -- (constraint, origin) pairs of one function whose clause has a prefix
+        rpCons er fn = [ (c, o) | c <- fqConstraints (erFQFile er)
+                                , Just o <- [Map.lookup (conId c) (erConstraintTable er)]
+                                , coFunction o == fn
+                                , "return-payload:" `T.isPrefixOf` coClause o ]
+        reftText r = emitFQFile emptyFQFile { fqConstraints =
+                       [FQConstraint 0 [] r r ["x", "y"]] }
+        lhsLine c = head [ l | l <- T.lines (reftText (conLhs c)), "  lhs " `T.isPrefixOf` l ]
+        rhsLine c = head [ l | l <- T.lines (reftText (conRhs c)), "  rhs " `T.isPrefixOf` l ]
+
+    it "B2C-RC-1: a constructor return owes its payload refinement over _bv_payload, with no result equation" $ do
+      er <- b2cEmit "(def-shell mkb [n: int] -> Box (post true) (B n))"
+      let cs = rpCons er "mkb"
+      map (coClause . snd) cs `shouldBe` ["return-payload:B"]
+      let c = fst (head cs)
+      rhsLine c `shouldSatisfy` T.isInfixOf "_bv_payload >= 1"
+      lhsLine c `shouldSatisfy` T.isInfixOf "_bv_payload = n"
+      lhsLine c `shouldNotSatisfy` T.isInfixOf "result"
+      erBodyFaithfulFns er `shouldSatisfy` elem "mkb"
+
+    it "B2C-RC-2: the obligation carries the leaf's path guard; a nullary leaf owes nothing" $ do
+      er <- b2cEmit "(def-shell mkg [n: int] -> Box (post true) (if (> n 0) (B n) E))"
+      let cs = rpCons er "mkg"
+      map (coClause . snd) cs `shouldBe` ["return-payload:B"]
+      lhsLine (fst (head cs)) `shouldSatisfy` T.isInfixOf "n > 0"
+
+    it "B2C-RC-3: a parameter leaf with a different payload refinement is unplaced (fallback payload-return)" $ do
+      er <- b2cEmit "(def-shell fw2 [r: Result[Nat, int]] -> Result[Pos, int] (post true) r)"
+      lookup "fw2" (erFallbackConstructs er) `shouldBe` Just ["payload-return"]
+      erBodyFaithfulFns er `shouldSatisfy` notElem "fw2"
+      map (coClause . snd) (rpCons er "fw2") `shouldBe` []
+
+    it "B2C-RC-4: a sum return with no post stays no-post fallback and owes nothing" $ do
+      er <- b2cEmit "(def-shell mkn [a: Nat] -> Button (Div a))"
+      lookup "mkn" (erBodyFallbackCauses er) `shouldBe` Just FallbackNoPost
+      -- H's own `mk` (post, Button return) owes its two payload arms; the
+      -- no-post `mkn` owes nothing.
+      [ coClause o | o <- Map.elems (erConstraintTable er), coFunction o == "mkn"
+                   , "return-payload:" `T.isPrefixOf` coClause o ] `shouldBe` []
+      [ coClause o | o <- Map.elems (erConstraintTable er), coFunction o == "mk"
+                   , "return-payload:" `T.isPrefixOf` coClause o ]
+        `shouldMatchList` ["return-payload:Div", "return-payload:Append"]
+
+  -- -----------------------------------------------------------------------
   -- v0.10 Phase 2: GuardClassifier (Sub-task A)
   -- -----------------------------------------------------------------------
 

@@ -608,6 +608,9 @@ toDiag fp table wctx cid =
                   clause | Just t <- divisionObligationText fn clause -> t <> tl
                   clause | "call-pre:" `T.isPrefixOf` clause ->
                     "call-site precondition of '" <> T.drop 9 clause <> "' may not hold in '" <> fn <> "'" <> tl
+                  -- PAYLOAD-RETURN-CHECK-1 (AoC B2c): a returned constructor's payload.
+                  clause | Just c <- T.stripPrefix "return-payload:" clause ->
+                    "the payload of the returned '" <> c <> "' in '" <> fn <> "' may not satisfy its declared refinement" <> tl
                   clause -> clause <> "-condition of '" <> fn <> "' may fail" <> tl
       in Just (mkWarning Nothing msg) { diagPointer = Just (coJsonPtr orig), diagKind = Just "lh-may-fail" }
     Just orig ->
@@ -627,6 +630,12 @@ toDiag fp table wctx cid =
                     in "call-site precondition of '" <> callee
                        <> "' not satisfied in '" <> coFunction orig
                        <> "' — caller does not prove callee's precondition"
+                  -- PAYLOAD-RETURN-CHECK-1 (AoC B2c): a returned constructor's
+                  -- payload does not satisfy the declared payload refinement.
+                  clause | Just c <- T.stripPrefix "return-payload:" clause ->
+                    "body verification of '" <> coFunction orig
+                    <> "' failed — the payload of the returned '" <> c
+                    <> "' does not satisfy its declared refinement"
                   clause | "payload-sub:" `T.isPrefixOf` clause ->
                     let callee = T.drop 12 clause  -- drop "payload-sub:"
                     in "payload subtyping for call to '" <> callee
