@@ -1,0 +1,2 @@
+(def-shell put1 [g: map[int,int] k: int d: int] -> map[int,int] (pre (>= k 0)) (post (map-has result k)) (map-put g k d))
+(def-shell up [c: bool g: map[int,int] k: int d: int] -> map[int,int] (pre (and (>= k 0) (map-has g k))) (post (map-has result k)) (if c g (put1 g k d)))

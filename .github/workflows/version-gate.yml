@@ -826,7 +826,9 @@ jobs:
       # (PATH-CAP-TERM-1): a let-bound `if` of pure int or bool parts is one
       # binding, not two paths. Step 3 (CONTRACT-IF-1): an `if` in a pre or
       # post translates at int and bool, each arm's definedness owed under its
-      # own branch. Same skip and count guards as B2a.
+      # own branch. Step 4 (MAP-IF-1, maps): the array encoding is gated on
+      # map and bytes types too, and a map parameter tail leaf beside a call
+      # leaf pins its own components. Same skip and count guards as B2a.
       - name: Run AoC B4 cells (pytest, needs the solver)
         run: |
           set -euo pipefail
@@ -836,8 +838,8 @@ jobs:
           if grep -q SKIPPED "$RUNNER_TEMP/aoc-b4.log"; then
             echo "an AoC B4 cell skipped; LLMLL_BIN must be set here"; exit 1
           fi
-          grep -q ' 83 passed' "$RUNNER_TEMP/aoc-b4.log" \
-            || { echo "AoC B4: expected 83 passed cells"; exit 1; }
+          grep -q ' 96 passed' "$RUNNER_TEMP/aoc-b4.log" \
+            || { echo "AoC B4: expected 96 passed cells"; exit 1; }
 
       # AoC B4 step 1, STRLIT-LET-FACT-1: a let-bound or lifted string literal
       # gets its length and distinctness facts and the Str sort.

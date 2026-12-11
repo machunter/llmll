@@ -1,0 +1,1 @@
+(def-shell eqm [m: map[int,int] m2: map[int,int]] -> bool (post (or result (not result))) (= m m2))

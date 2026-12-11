@@ -137,6 +137,7 @@ import LLMLL.FixpointEmit (addCongruence, congruenceFact, conjoinAll)
 import LLMLL.FixpointEmit (abstractedBuiltins, exactBitBuiltins, BitExact(..), bitExact, bitExactTerm, wdSiteText, wdGoalInContext, bytesCallNames, bytesParamSorts)
 import LLMLL.FixpointEmit (sccMembership)
 import LLMLL.FixpointEmit (isPureIfArm, joinPureIf)      -- AoC B4 R2 (PATH-CAP-TERM-1)
+import LLMLL.FixpointEmit (markTailArrLeaves)              -- AoC B4 MAP-IF-1 (D9 (a))
 import LLMLL.FixpointEmit (markCtorRefs)                   -- UPPER-BINDER-VERIFY-1
 import LLMLL.FixpointEmit (foldClosedFQ)                   -- DECREASES-LIT-COMPONENT-1
 import LLMLL.TypeAdmissibility (isCtorRef)                 -- UPPER-BINDER-VERIFY-1
@@ -10180,9 +10181,10 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
           (sumT ++ "(def pre-t [t: T] -> int (pre (match t ((Big n) (> n 0)) (_ false))) (post (> result 0)) (match t ((Big n) n) ((Small n) 1)))")
           (sumT ++ "(def pre-t [t: T] -> int (pre (match t ((Big n) (> n 0)) (_ true))) (post (> result 0)) (match t ((Big n) n) ((Small n) n)))")
 
-      it "MP-3 MATCH-POST-1 refuses a scrutinee without a datatype sort: an enum match post falls back" $ do
-        er1 <- emitA2 "(type Col (| Red) (| Green)) (def col [c: Col] -> int (post (match c ((Red) (= result 1)) ((Green) (= result 2)))) (match c ((Red) 1) ((Green) 2)))"
-        erBodyFallback er1 `shouldSatisfy` elem "col"
+      it "MP-3 MATCH-POST-1 an enum match post now verifies (CONTRACT-IF-1): (Green) 2 SAFE; (Green) 3 REFUTED" $
+        sbPair "col"
+          "(type Col (| Red) (| Green)) (def col [c: Col] -> int (post (match c ((Red) (= result 1)) ((Green) (= result 2)))) (match c ((Red) 1) ((Green) 2)))"
+          "(type Col (| Red) (| Green)) (def col [c: Col] -> int (post (match c ((Red) (= result 1)) ((Green) (= result 2)))) (match c ((Red) 1) ((Green) 3)))"
 
       -- POST-TRUE-1: a closed-true post emits no body-post constraint (the
       -- solver rejects a `true` RHS), but the call-pre obligations stay.
@@ -10621,7 +10623,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
           Nothing  -> pendingWith "solver not installed"
           Just out -> out `shouldSatisfy` T.isInfixOf "\"tag\":\"Unsafe\""
 
-      it "A2S-13 MAP-RET-CALL scope: the int-map tail call verifies too; a MIXED tail (call arm + param arm) still falls back whole" $ do
+      it "A2S-13 MAP-RET-CALL scope: the int-map tail call verifies too; a MIXED tail (call arm + param arm) pins each leaf (MAP-IF-1)" $ do
         erInt <- emitA2 (unlines
           [ "(def bump [m: map[int,int] k: int] -> map[int,int]"
           , "  (pre (map-has m k))"
@@ -10636,7 +10638,9 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
         case m of
           Nothing  -> pendingWith "solver not installed"
           Just out -> out `shouldSatisfy` T.isInfixOf "\"tag\":\"Safe\""
-        -- refuse-not-pad: a param-tail arm alongside the call arm → fallback whole
+        -- MAP-IF-1 (AoC B4, D9): a param-tail arm alongside the call arm pins
+        -- its own components, so the mixed tail is body-faithful (was: fallback
+        -- whole). D9 fallback -> faithful, verdict SAFE.
         erMix <- emitA2 (unlines
           [ "(def bump [m: map[int,int] k: int] -> map[int,int]"
           , "  (pre (map-has m k))"
@@ -10646,7 +10650,8 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
           , "  (pre (map-has m k))"
           , "  (post (map-has result k))"
           , "  (if c (bump m k) m))" ])
-        erBodyFallback erMix `shouldSatisfy` elem "mixed"
+        erBodyFaithfulFns erMix `shouldSatisfy` elem "mixed"
+        erBodyFallback erMix `shouldNotSatisfy` elem "mixed"
 
       -- A2.2-string KEYS (the final Lever-A item): {int, string} is the
       -- admissible key class. Literal keys reflect via the STRLIT interned
@@ -10870,7 +10875,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
           Nothing  -> pendingWith "liquid-fixpoint/fixpoint not installed"
           Just out -> out `shouldSatisfy` T.isInfixOf "\"tag\":\"Unsafe\""
 
-      it "F011.3-5 refuse-not-pad: an `if` whose arm is a contracted call falls back WHOLE (no partial reflection)" $ do
+      it "F011.3-5 an `if` whose arms are a contracted call and a map param is body-faithful (MAP-IF-1: each leaf pins its own components)" $ do
         er <- emitA2 (unlines
           [ "(def helper [m: map[int,int] k: int] -> map[int,int]"
           , "  (pre (map-has m k))"
@@ -10880,8 +10885,8 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
           , "  (pre (map-has bal a))"
           , "  (post (map-has result a))"
           , "  (if (> (map-get bal a) limit) (helper bal a) bal))" ])
-        erBodyFallback er    `shouldSatisfy`    elem "clamp-call"
-        erBodyFaithfulFns er `shouldNotSatisfy` elem "clamp-call"
+        erBodyFallback er    `shouldNotSatisfy` elem "clamp-call"
+        erBodyFaithfulFns er `shouldSatisfy`    elem "clamp-call"
 
       it "F011.3-6 if-floating byte-identical: (map-put bal a (if c 0 newbal)) emits the SAME .fq as the hand-floated (if c (map-put bal a 0) (map-put bal a newbal))" $ do
         floated <- emitA2 (unlines
@@ -28876,6 +28881,63 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
           a5Post  = EOp ">=" [EIf (EOp ">" [EVar "x", lit 0]) (EOp "*" [EVar "x", EVar "w"]) (lit 0), lit 0]
       classifyContractFragment (post cifPost) `shouldBe` "qf_lia"
       classifyContractFragment (post a5Post) `shouldBe` "non_qf_lia"
+
+  -- MAP-IF-1 (AoC B4, step 4): the array gate is on from the signature (D8,
+  -- 'arrTypeRelevant', one predicate for the emitter and both classifier
+  -- mirrors), and a split map parameter at a TAIL leaf ('markTailArrLeaves')
+  -- pins its own components beside a call leaf (D9). A scalar leaf, or a map
+  -- leaf the split encoding refuses, still falls back.
+  describe "IF-TERM MAP-IF-1: maps" $ do
+    let emitM src = case parseStatements GrammarCoreInversion "<mapif>" (T.pack src) of
+          Left err    -> error ("IF-TERM MAP-IF-1 source failed to parse: " ++ show err)
+          Right stmts -> emitFixpointWith (defaultEmitOptions { emitBodyVCs = True }) "<mapif>.llmll" stmts
+        causeM n er = lookup n (erBodyFallbackCauses er)
+        parseM src = case parseStatements GrammarCoreInversion "<mapif>" (T.pack src) of
+          Left err    -> error ("IF-TERM MAP-IF-1 source failed to parse: " ++ show err)
+          Right stmts -> stmts
+        exprM src = case parseExpr "<mapif>" src of
+          Left err -> error ("IF-TERM MAP-IF-1 expr failed to parse: " ++ show err)
+          Right e  -> e
+        markM = markTailArrLeaves (Set.fromList ["m"]) . exprM
+        sameSrc = "(def-shell same [m: map[int,int] m2: map[int,int]] -> map[int,int] (post (= result m)) m)"
+    it "M-1 a map parameter with no map op gets split binders from its type and is body-faithful" $ do
+      er <- emitM "(def-shell idm2 [m: map[int,int] k: int] -> map[int,int] (pre (>= k 0)) (post (>= k 0)) m)"
+      erBodyFaithfulFns er `shouldSatisfy` elem "idm2"
+      [ l | l <- T.lines (erFQText er), "bind " `T.isPrefixOf` l, " m_has : " `T.isInfixOf` l ]
+        `shouldSatisfy` (not . null)
+    it "M-2 a scalar leaf, or a map leaf the split encoding refuses, beside a call leaf still falls back" $ do
+      er1 <- emitM (unlines
+        [ "(def-shell mk [m: map[int,int] k: int] -> map[int,int] (post (map-has result k)) (map-put m k 0))"
+        , "(def-shell pick [m: map[int,int] k: int b: bool] -> map[int,int]"
+        , "  (post (map-has result k))"
+        , "  (if b (mk m k) 0))" ])
+      causeM "pick" er1 `shouldBe` Just FallbackMixedMapTail
+      er2 <- emitM (unlines
+        [ "(def-shell mk [m: map[int,(int,int)] k: int] -> map[int,(int,int)] (post (map-has result k)) m)"
+        , "(def-shell pick [m: map[int,(int,int)] k: int b: bool] -> map[int,(int,int)]"
+        , "  (post (map-has result k))"
+        , "  (if b m (mk m k)))" ])
+      causeM "pick" er2 `shouldSatisfy` isJust
+      erBodyFaithfulFns er2 `shouldNotSatisfy` elem "pick"
+    it "M-3 the gate is on from the types, so the array guards demote a whole-map = post" $ do
+      er <- emitM sameSrc
+      causeM "same" er `shouldBe` Just FallbackContractPost
+    it "M-4 both classifier mirrors agree with the emitter on same" $ do
+      let stmts = parseM sameSrc
+      case [ (ps, r, c, b) | st <- stmts, Just (_, ps, r, c, b) <- [normalizeDefStmt st] ] of
+        ((ps, r, c, b):_) ->
+          classifyContractFragmentTyped (buildAliasMap stmts) ps r (Just b) c `shouldBe` "non_qf_lia"
+        [] -> expectationFailure "no def"
+      clauseStrength "same" "post" stmts `shouldNotBe` Verified
+    it "M-5 markTailArrLeaves marks only unshadowed tail occurrences" $ do
+      markM "m" `shouldBe` EVar "m$tail"
+      markM "(if c m (put1 m k 1))" `shouldBe`
+        EIf (EVar "c") (EVar "m$tail") (exprM "(put1 m k 1)")
+      map markM ["(= m m2)", "(map-has m k)", "(let [[h m]] h)", "(let [[m (put1 m k 1)]] m)"]
+        `shouldBe` map exprM ["(= m m2)", "(map-has m k)", "(let [[h m]] h)", "(let [[m (put1 m k 1)]] m)"]
+      markM "(match o ((Some m) m) ((None) m))" `shouldBe`
+        EMatch (EVar "o") [ (PConstructor "Some" [PVar "m"], EVar "m")
+                          , (PConstructor "None" [], EVar "m$tail") ]
 
   -- AND-GUARD-PRE-1: a call in a later operand of `and`, `or` or `=>` was
   -- hoisted above the operator, so its pre was required, and its post

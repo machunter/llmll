@@ -77,6 +77,8 @@ module LLMLL.FixpointEmit
   , isPureIfArm                   -- AoC B4 R2 (PATH-CAP-TERM-1): the one purity predicate (unit tests)
   , joinPureIf                    -- AoC B4 R2: the join of a pure let-bound if (unit tests)
   , anfCallNames                  -- AoC B4 R2: the call set aNormalizeBody and isPureIfArm share
+  , arrTypeRelevant               -- AoC B4 MAP-IF-1 (D8): the gate's type leg, shared with the classifier mirrors
+  , markTailArrLeaves             -- AoC B4 MAP-IF-1 (D9 (a)): the tail-leaf marker (unit tests)
   , classifyResultArms            -- SHELL-FALLBACK-SILENT-1: re-export, defined in Syntax
   , classifyNArmAdtArms           -- SHELL-FALLBACK-SILENT-1: re-export, defined in Syntax
   , evalClosedFQ                  -- POST-SELF-EQ-1: the closed and reflexive goal decider (unit tests)
@@ -2133,17 +2135,18 @@ emitFnConstraints opts srcFile freshCid freshBid addBind addConst0 addQuals
   let intParams = [ (n, t) | (n, t) <- params, isScalarLike aliases t ]
   -- LEVER-A1: the per-function activation gate (§5). When on, bytes[n] params
   -- join the binder set at the array sort (family-1 fact in the binder reft),
-  -- and the result sort of a bytes return is the array sort. When off — every
-  -- function that neither mentions an array-class op nor calls an
-  -- array-op-contracted callee, i.e. the whole pre-existing corpus — arrParams
-  -- and mapParams are empty and sortA1 coincides with typeToSortA:
-  -- byte-identical .fq.
+  -- and the result sort of a bytes return is the array sort. When off — a
+  -- function that neither mentions an array-class op, nor calls an
+  -- array-op-contracted callee, nor (MAP-IF-1, AoC B4 D8) has an
+  -- array-encodable map or bytes parameter or return type — arrParams and
+  -- mapParams are empty and sortA1 coincides with typeToSortA: byte-identical
+  -- .fq. A map- or bytes-typed function is now always gated on.
   -- LEVER-A2: the gate's mention set widens to the map ops, and admissible
   -- map[int,int] params split into the two-array encoding (m$has / m$val,
   -- proposal §5 Rev 1.1: presence is an int-0/1 array). A map param at any
   -- other key/value sort is NOT split — the reflection cases require split
   -- binders (mapPairTermsB roots on them), so obligations over it fall back.
-  let arrGate = arrGateActive cenv contract mBody
+  let arrGate = arrGateActive cenv contract mBody || arrTypeRelevant aliases params mRet
       arrParams = if arrGate
                     then [ (n, t) | (n, t) <- params, isBytesTy aliases t ]
                     else []
@@ -2761,8 +2764,9 @@ emitFnConstraints opts srcFile freshCid freshBid addBind addConst0 addQuals
                   if isJust mMapRetPair
                     then (seed, Nothing)
                     else bodyToPredFromRSC seed sortEnv bodyRefEnv scrutTagMap calleeSorts (buildCtorSums aliases declaredSums, Map.union (pairParamSorts aliases params) (bytesParamSorts arrParams), buildDeclTags aliases, buildCtorData aliases declaredSums) provedCallees ((buildCallCtorEqCtx aliases params scrutTagMap) { cceEnumArity = buildCallEnumArity aliases cenv }) cenv sccSet
-                           (markIntBuiltins (Set.fromList (map fst params) `Set.union` Map.keysSet cenv)
-                                            (reifyBytesZeroLen mRet body'))
+                           (markTailArrLeaves (Set.fromList (map fst mapParams))
+                             (markIntBuiltins (Set.fromList (map fst params) `Set.union` Map.keysSet cenv)
+                                              (reifyBytesZeroLen mRet body')))
             writeIORef bodyCounterRef newSeed
             -- CALL-CONGRUENCE-1: the facts go in once, here, so every reader
             -- of the tree below (paths, call-pre, descent, binder map) agrees.
@@ -2902,11 +2906,14 @@ emitFnConstraints opts srcFile freshCid freshBid addBind addConst0 addQuals
                   -- extended to call tails). The callee's post is already on the
                   -- path, component-substituted (resultCompSubst), and rVar's
                   -- components are declared (compLBs) — only the final equation
-                  -- was missing. Mixed tails (a param/pure-map arm alongside a
-                  -- call arm) still fall back whole (refuse-not-pad, §6.1).
-                  else if maybe FQInt sortA1 mRet == FQInt && arrayResultPath bvc
+                  -- was missing. MAP-IF-1 (AoC B4, D9): a split map PARAMETER
+                  -- leaf ('markTailArrLeaves') beside a call leaf pins too, each
+                  -- leaf to its own components under its own path guard. A
+                  -- scalar leaf, or a map leaf the split encoding refuses, still
+                  -- falls back whole (refuse-not-pad, §6.1).
+                  else if maybe FQInt sortA1 mRet == FQInt && arrayResultPath sortEnv bvc
                           && not (arrGate && maybe False (mapArrEncodableTy aliases) mRet
-                                  && all pinnableTail (flattenBodyVC bvc))
+                                  && all (pinnableTail sortEnv) (flattenBodyVC bvc))
                     then do
                       addBodyFallback name FallbackMixedMapTail []
                       -- FALLBACK-ATTRIB-1: every assumed post is said.
@@ -2966,7 +2973,7 @@ emitFnConstraints opts srcFile freshCid freshBid addBind addConst0 addQuals
                     -- result is pinned COMPONENT-wise; a bare `result` binder is
                     -- neither needed nor meaningful (mapRetChain's convention:
                     -- the constraint reft var "result" at FQInt is unused).
-                    let mapRetMode = maybe FQInt sortA1 mRet == FQInt && arrayResultPath bvc
+                    let mapRetMode = maybe FQInt sortA1 mRet == FQInt && arrayResultPath sortEnv bvc
                     -- MAP-RET-POST-1: the post may read `result` through the
                     -- split map components only when this path emits them.
                     -- 'mapRetMode' is exactly that decision, and it follows the
@@ -3738,7 +3745,10 @@ clauseMatchUnsafe am params mRet (Just clause) = any (not . okScrut) (scruts cla
 -- mentions an array-class op (bytes or, since A2, map), or its body calls a
 -- contracted callee whose contract does (the callee's pre/post is translated
 -- at the call site, so the CALLER's VC carries the reflected terms and needs
--- the array binders). Off — the entire pre-existing corpus — nothing changes.
+-- the array binders). Off — nothing changes. MAP-IF-1 (AoC B4, D8): the
+-- emitter also turns the gate on from the signature ('arrTypeRelevant'), so
+-- "off" no longer covers every map- or bytes-typed function; the three gate
+-- legs above stay this function's, the type leg is ORed in at the call site.
 arrGateActive :: ContractEnv -> Contract -> Maybe Expr -> Bool
 arrGateActive cenv contract mBody =
      contractMentionsArrOp contract
@@ -3760,6 +3770,17 @@ arrGateActive cenv contract mBody =
     calledNames (EPair a b)    = Set.union (calledNames a) (calledNames b)
     calledNames (EAwait e)     = calledNames e
     calledNames _              = Set.empty
+
+-- | MAP-IF-1 (AoC B4, D8): the type leg of the array activation gate. True
+-- when any parameter type or the return type is an array-encodable map or a
+-- bytes value, so a map- or bytes-typed function gets the array encoding from
+-- its signature even when no array op occurs. One predicate, read by the
+-- emitter's gate and by both classifier mirrors (ObligationAssembly
+-- 'classifyContractFragmentTyped', ObligationMining 'clauseStrength').
+arrTypeRelevant :: AliasMap -> [(Name, Type)] -> Maybe Type -> Bool
+arrTypeRelevant am params mRet =
+  any rel (map snd params ++ maybe [] (:[]) mRet)
+  where rel t = mapArrEncodableTy am t || isBytesTy am t
 
 -- | LEVER-A1 (review F1), extended by A2: a contract clause applying = / /= to
 -- an array-valued operand (bytes OR map). Whole-structure equality is
@@ -6637,6 +6658,16 @@ bodyToPredM env sortEnv _ _ (EVar v) = do
        Nothing
          | Just (FQDataApp "Pair2" _) <- Map.lookup renamed pairSorts
          -> return (Just (SimpleVC [] (FQVar renamed)))
+       -- MAP-IF-1 (AoC B4, D9 (a)): a split map parameter at a TAIL leaf,
+       -- marked by 'markTailArrLeaves'. Its bare name is never declared (only
+       -- v$has / v$val are), so the leaf is valid only where map-return mode
+       -- pins its components ('pinnableTail', the result-pin emission). An
+       -- unmarked occurrence takes the cases above and refuses, as before.
+       Nothing
+         | Just v' <- T.stripSuffix "$tail" renamed
+         , Map.notMember v' env
+         , isSplitMapName sortEnv v'
+         -> return (Just (SimpleVC [] (FQVar v')))
        _           -> return Nothing  -- non-scalar or unknown sort → fallback
 
 -- v0.9.0: User-defined function call with contract (COMP-0 §2, §3)
@@ -7515,6 +7546,11 @@ bodyToPredM env se cenv sccSet (ELet [(PVar v, _mType, rhs)] body) = do
         return ((\k -> CallVC cal cargs cargEs mPre mPost pParts rVar rSort k ck pu pp) <$> mc)
   case mRhsVC of
     Nothing -> return Nothing
+    -- MAP-IF-1 (AoC B4, D9 (d)): the second leak guard. A split map
+    -- parameter's bare name is undeclared, so it must never be bound to a let
+    -- binder (the tail restriction of 'markTailArrLeaves' is the first guard:
+    -- a right side is never marked).
+    Just (SimpleVC [] (FQVar sv)) | isSplitMapName se sv -> return Nothing
     Just (SimpleVC [] rhsPred) -> do
       -- PAIR-LET-SORT-1: a `first`/`second` RHS is sorted at its projected
       -- component ('projTerm', the guard channel's reading), so a binder whose
@@ -8384,22 +8420,36 @@ flattenBodyVCTagged (CallVC _callee _args _argEs _mPre mPost _pParts resultVar r
 -- (a map-returning call's result)? The generic body-post constraint equates
 -- `result` (int reft) against the path result — ill-sorted for an array var,
 -- so the caller routes to fallback instead (§6.1).
-arrayResultPath :: BodyVC -> Bool
-arrayResultPath bvc =
-  any (\(_, lbs, rp) -> case rp of
-         FQVar v -> any (\lb -> lbName lb == v && isMapArrRetSort (lbSort lb)) lbs
-         _       -> False)
-      (flattenBodyVC bvc)
+-- MAP-IF-1 (AoC B4, D9 (b)): a path whose result is a split map parameter
+-- (the 'markTailArrLeaves' leaf, 'isSplitMapName' over the function's sort
+-- env) counts too, so the decision below and 'pinnableTail' stay one.
+arrayResultPath :: SortEnv -> BodyVC -> Bool
+arrayResultPath se bvc = any (arrTail se) (flattenBodyVC bvc)
 
 -- | MAP-RET-CALL (A4 F-2): is this flattened path's tail a map-returning
 -- CALL-RESULT var (a marker-sorted LetBinding on the path)? Every path must be
--- for the component-pinned tail-call emission; anything else — a param tail, a
--- pure-map-term tail (mapRetChain's class), a scalar — routes the function to
--- fallback whole as before.
-pinnableTail :: (FQPred, [LetBinding], FQPred) -> Bool
-pinnableTail (_, lbs, rp) = case rp of
+-- for the component-pinned tail-call emission. MAP-IF-1 (AoC B4, D9 (b)): a
+-- split map parameter tail (declared only as v$has / v$val) is pinnable too,
+-- so a parameter leaf beside a call leaf pins each leaf to its own
+-- components. A scalar tail, or a map leaf whose type 'mapArrEncodableTy'
+-- refuses (it has no split binders), still routes the function to fallback.
+pinnableTail :: SortEnv -> (FQPred, [LetBinding], FQPred) -> Bool
+pinnableTail = arrTail
+
+-- | The shared leaf test of 'arrayResultPath' and 'pinnableTail'.
+arrTail :: SortEnv -> (FQPred, [LetBinding], FQPred) -> Bool
+arrTail se (_, lbs, rp) = case rp of
   FQVar v -> any (\lb -> lbName lb == v && isMapArrRetSort (lbSort lb)) lbs
+             || isSplitMapName se v
   _       -> False
+
+-- | MAP-IF-1 (AoC B4, D9): a split map parameter — declared only through its
+-- components @v$has@ / @v$val@, never under its bare name.
+isSplitMapName :: SortEnv -> Name -> Bool
+isSplitMapName se v =
+     Map.notMember v se
+  && Map.member (v <> "$has") se
+  && Map.member (v <> "$val") se
 
 -- | Per-path outermost-branch provenance, in the SAME order as 'flattenBodyVC'.
 -- For each flattened path: @Just True@ if it descends from the then-subtree of
@@ -9911,6 +9961,32 @@ markShadowedDiv declared
       EMatch s arms           -> EMatch (go s) [ (p, go x) | (p, x) <- arms ]
       EPair a b               -> EPair (go a) (go b)
       _                       -> e
+
+-- | MAP-IF-1 (AoC B4, D9 (a); review S1): mark each TAIL occurrence of a name
+-- in @arrNames@ (the split map parameters) as @EVar (v <> "$tail")@. Tail
+-- positions are the body itself, both arms of a tail `if` (never its guard),
+-- the body of a tail `let` (never a right side) and each arm of a tail
+-- `match` (never the scrutinee). Nothing else is visited: no call argument,
+-- operator operand or lambda body. A name a `let` or `match` pattern binds is
+-- shadowed below that binder and is never marked. `$` cannot occur in a
+-- source name, so the marker cannot collide. Only the marked name takes the
+-- split-map leaf case of 'bodyToPredM' 'EVar'; every other occurrence of the
+-- parameter is translated as before. Applied only to the 'bodyToPredFromRSC'
+-- input, never to 'bodyRefusalLabels' or 'mapRetChain'.
+markTailArrLeaves :: Set.Set Name -> Expr -> Expr
+markTailArrLeaves arrNames = go arrNames
+  where
+    go live e
+      | Set.null live = e
+      | otherwise = case e of
+          EVar v | v `Set.member` live -> EVar (v <> "$tail")
+          EIf c t f      -> EIf c (go live t) (go live f)
+          ELet bs b      -> ELet bs (go (live `Set.difference` Set.unions [ patNames p | (p, _, _) <- bs ]) b)
+          EMatch sc arms -> EMatch sc [ (p, go (live `Set.difference` patNames p) x) | (p, x) <- arms ]
+          _              -> e
+    patNames (PVar x)            = Set.singleton x
+    patNames (PConstructor _ ps) = Set.unions (map patNames ps)
+    patNames _                   = Set.empty
 
 -- | MINMAX-FRAG-1: every name an expression binds, at any depth.
 exprBinders :: Expr -> Set.Set Name

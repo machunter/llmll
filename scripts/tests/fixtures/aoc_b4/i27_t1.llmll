@@ -1,0 +1,26 @@
+;; I27 (AoC 2026 day 05, scratch-c/t1.llmll), copied for AoC B4 MAP-IF-1.
+(type Ix (where [i: int] (>= i 0)))
+;; A: self-recursive map builder, if returns map
+(def-shell build [m: map[int,int] i: Ix n: int] -> map[int,int]
+  (pre (and (<= i n) (map-has m -1)))
+  (post (map-has result -1))
+  (decreases (- n i))
+  (if (>= i n) m (build (map-put m i i) (+ i 1) n)))
+;; B: nonrecursive if returning map
+(def-shell pick [m: map[int,int] c: int] -> map[int,int]
+  (pre (map-has m -1))
+  (post (map-has result -1))
+  (if (< c 0) m (map-put m c c)))
+;; C: empty construction
+(def-shell mk [k: int] -> map[int,int]
+  (post (map-has result -1))
+  (map-put (map-empty) -1 k))
+(def-shell mk2 [k: int] -> map[int,int]
+  (post (map-has result -1))
+  (let [[e (map-empty)]] (map-put e -1 k)))
+;; D: recursive without map-put, map passed through
+(def-shell walk [m: map[int,int] i: Ix n: int] -> map[int,int]
+  (pre (and (<= i n) (map-has m -1)))
+  (post (map-has result -1))
+  (decreases (- n i))
+  (if (>= i n) m (walk (pick m i) (+ i 1) n)))

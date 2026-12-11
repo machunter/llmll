@@ -21,6 +21,12 @@ Plan: /Volumes/MindExt/llmll-worktrees/loop-runs/aoc-b4/plan.md, section
   still falls back with `if`. Each arm's definedness obligation is owed only
   under its own branch condition, and such a clause joins the auto fragment
   (`qf_lia`) unless an arm holds a product or a variable divisor.
+- MAP-IF-1, maps (step 4): a map- or bytes-typed function gets the array
+  encoding from its signature, not only from an array op. A map parameter at
+  a tail leaf beside a map-returning call leaf is pinned to its own `$has` /
+  `$val` components under its own path guard, so the `if` is body-faithful.
+  An operand, argument or let right side naming a map parameter is translated
+  as before (whole-map `=` and a let alias of a map still fall back).
 
 Every cell copies its program into `tmp_path` and runs there, so no
 `.verified.json` is written in the repo. Each SAFE cell has a REFUTED or
@@ -540,3 +546,76 @@ def test_cif_post_bug_frag_qf_lia(tmp_path):
 
 def test_cif_af3_frag_non_qf_lia(tmp_path):
     _frag(tmp_path, MV / "af3.llmll", "mv-af3", "non_qf_lia")
+
+
+# ---- step 4: MAP-IF-1, maps ------------------------------------------------
+
+def test_mapif_i4_if_map_safe(tmp_path):
+    _safe(tmp_path, AOC / "verifier" / "i4_if_map.llmll", faithful=["pick", "pick-put"])
+
+
+def test_mapif_pick_bug_refuted(tmp_path):
+    _refuted(tmp_path, B4 / "pick_bug.llmll")
+
+
+def test_mapif_pick_bug_pbt(tmp_path):
+    _pbt_fail(tmp_path, B4 / "pick_bug.llmll")
+
+
+def test_mapif_i27_t1(tmp_path):
+    name = _copy(tmp_path, B4 / "i27_t1.llmll")
+    code, out = _run(tmp_path, ["verify", name])
+    assert code == 0, out
+    assert "SOLVER ERROR" not in out, out
+    assert {"pick", "mk", "mk2", "walk"} <= _line_names(out, "body-faithful"), out
+    data = json.loads((tmp_path / (name + ".verified.json")).read_text())
+    assert data.get("walk", {}).get("post", {}).get("termination_verified") is True, data
+    m = re.search(r"W-BODY-FALLBACK: 'build' .*?\(body-outside-fragment\).*?Refused by: ([^\n]*?)\.\s*$",
+                  out, re.M)
+    assert m, out
+    labels = [x.strip() for x in m.group(1).split(",")]
+    assert "app:map-put" in labels, (labels, out)
+    assert "if" not in labels, (labels, out)
+
+
+def test_mapif_i27_walk_bug_refuted(tmp_path):
+    _refuted(tmp_path, B4 / "i27_walk_bug.llmll")
+
+
+def test_mapif_i27_walk_bug_pbt(tmp_path):
+    _pbt_fail(tmp_path, B4 / "i27_walk_bug.llmll")
+
+
+def test_mapif_i34_up_safe(tmp_path):
+    _safe(tmp_path, B4 / "i34_up.llmll", faithful=["put1", "up"])
+
+
+def test_mapif_i34_up_bug_refuted(tmp_path):
+    _refuted(tmp_path, B4 / "i34_up_bug.llmll")
+
+
+def test_mapif_i34_up_bug_pbt(tmp_path):
+    _pbt_fail(tmp_path, B4 / "i34_up_bug.llmll")
+
+
+def test_mapif_up_else_bug_refuted(tmp_path):
+    _refuted(tmp_path, B4 / "up_else_bug.llmll")
+
+
+def test_mapif_up_else_bug_pbt(tmp_path):
+    _pbt_fail(tmp_path, B4 / "up_else_bug.llmll")
+
+
+def _no_freevar_fallback(tmp_path, src, fn, cause, has):
+    _fallback(tmp_path, src, fn, cause, has=has)
+    _, out = _run(tmp_path, ["verify", src.name])
+    assert "W-FQ-FREEVAR" not in out, out
+    assert "SOLVER ERROR" not in out, out
+
+
+def test_mapif_la_alias_fallback(tmp_path):
+    _no_freevar_fallback(tmp_path, B4 / "la_alias.llmll", "la", "body-outside-fragment", ["let"])
+
+
+def test_mapif_eqm_fallback(tmp_path):
+    _no_freevar_fallback(tmp_path, B4 / "eqm.llmll", "eqm", "body-outside-fragment", ["app:="])

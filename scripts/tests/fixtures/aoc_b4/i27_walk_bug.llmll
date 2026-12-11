@@ -1,0 +1,11 @@
+(type Ix (where [i: int] (>= i 0)))
+(def-shell pick [m: map[int,int] c: int] -> map[int,int]
+  (pre (map-has m -1))
+  (post (map-has result -1))
+  (if (< c 0) m (map-put m c c)))
+(def-shell walk [m: map[int,int] i: Ix n: int] -> map[int,int]
+  (pre (and (<= i n) (map-has m -1)))
+  (post (map-has result -2))
+  (decreases (- n i))
+  (if (>= i n) m (walk (pick m i) (+ i 1) n)))
+(check "walk" (for-all [z: int] (map-has (walk (map-put (map-empty) -1 0) 0 0) -2)))
