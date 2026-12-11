@@ -23799,10 +23799,12 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
         , "  1)" ])
       consOf "sc" er `shouldBe` Just ["app:string-concat"]
 
-    it "an if in the post is named as the construct" $ do
+    -- AoC B4 CONTRACT-IF-1: an int or bool clause `if` now translates, so the
+    -- refused construct is an `if` at a string sort.
+    it "an if at a non-int, non-bool sort in the post is named" $ do
       er <- emitFC (unlines
         [ "(def-shell ifp [n: int] -> int"
-        , "  (post (= result (if (> n 0) n 0)))"
+        , "  (post (= (string-length (if (> n 0) \"a\" \"b\")) 1))"
         , "  n)" ])
       consOf "ifp" er `shouldBe` Just ["if"]
 
@@ -28823,6 +28825,57 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
       joinPureIf se c (SimpleVC [] (FQVar "x")) (SimpleVC [lb] (FQLit 0)) `shouldBe` Nothing
       joinPureIf se c (SimpleVC [] (FQVar "x")) (SimpleVC [] (FQLit 0))
         `shouldBe` Just (FQIte c (FQVar "x") (FQLit 0), FQInt)
+
+  -- AoC B4 CONTRACT-IF-1: an `if` in a pre or post translates at int (an
+  -- `ite`) and at bool (@(¬G ∨ A) ∧ (G ∨ B)@), with the sort read from the
+  -- arm terms (plan D7). The guard is walked under the incoming context, each
+  -- arm under its own branch condition (the 'wdSeq' discipline).
+  describe "IF-TERM CONTRACT-IF-1: an if in a clause" $ do
+    let exprC src = case parseExpr "<cif>" src of
+          Left err -> error ("IF-TERM CONTRACT-IF-1 test expr failed to parse: " ++ show err)
+          Right e  -> e
+        noIteImp p = case p of
+          FQIte{}       -> False
+          FQImplies{}   -> False
+          FQAnd ps      -> all noIteImp ps
+          FQOr ps       -> all noIteImp ps
+          FQNot q       -> noIteImp q
+          FQBinPred _ l r -> noIteImp l && noIteImp r
+          FQBinArith _ l r -> noIteImp l && noIteImp r
+          FQApp _ as    -> all noIteImp as
+          _             -> True
+        isOr p = case p of { FQOr _ -> True; _ -> False }
+    it "C-1 an int clause if is an ite; the else arm's divisor obligation is owed under not G" $ do
+      let Just (g, []) = exprToPredWD [] (exprC "(= d 0)")
+          Just (t, [o']) = exprToPredWD [FQNot g] (exprC "(/ x d)")
+      case exprToPredWD [] (exprC "(if (= d 0) 0 (/ x d))") of
+        Just (term, [o]) -> do
+          term `shouldBe` FQIte g (FQLit 0) t
+          woCtx o `shouldBe` [FQNot g]
+          o `shouldBe` o'
+        other -> expectationFailure ("C-1: " ++ show other)
+    it "C-2 a bool clause if is an FQAnd of two FQOr, with no FQIte and no FQImplies" $
+      case exprToPredWD [] (exprC "(if p (> x 0) (< x 0))") of
+        Just (FQAnd [a, b], []) -> do
+          isOr a `shouldBe` True
+          isOr b `shouldBe` True
+          noIteImp (FQAnd [a, b]) `shouldBe` True
+        other -> expectationFailure ("C-2: " ++ show other)
+    it "C-3 two variable arms, a string if and a map-read arm each refuse" $
+      map (exprToPredWD [] . exprC)
+        [ "(if c a b)", "(if c \"a\" \"b\")", "(if (map-has m k) (map-get m k) 0)" ]
+        `shouldBe` [Nothing, Nothing, Nothing]
+    it "C-4 the guard's divisor obligation is owed under the outer context only" $
+      case exprToPredWD [] (exprC "(if (> (/ x d) 0) 1 0)") of
+        Just (FQIte{}, [o]) -> woCtx o `shouldBe` []
+        other -> expectationFailure ("C-4: " ++ show other)
+    it "C-5 an int clause if is qf_lia; one with a product in an arm is non_qf_lia" $ do
+      let lit = ELit . LitInt
+          post e = Contract Nothing Nothing (Just e) Nothing Nothing [] []
+          cifPost = EOp ">=" [EIf (EOp ">" [EVar "x", lit 0]) (EVar "x") (lit 0), lit 0]
+          a5Post  = EOp ">=" [EIf (EOp ">" [EVar "x", lit 0]) (EOp "*" [EVar "x", EVar "w"]) (lit 0), lit 0]
+      classifyContractFragment (post cifPost) `shouldBe` "qf_lia"
+      classifyContractFragment (post a5Post) `shouldBe` "non_qf_lia"
 
   -- AND-GUARD-PRE-1: a call in a later operand of `and`, `or` or `=>` was
   -- hoisted above the operator, so its pre was required, and its post

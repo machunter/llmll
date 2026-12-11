@@ -608,8 +608,8 @@ jobs:
           grep -q ' 73 passed' "$RUNNER_TEMP/trust-report-gate.log" \
             || { echo "TRUST-REPORT-GATE-1: expected 73 passed cells"; exit 1; }
 
-      # MUL-VAR-1: the 134-witness table (89/94 true verified, 39/40 false
-      # refuted) and the end-to-end cells (verify, patch, diverge, --cdp,
+      # MUL-VAR-1: the 134-witness table (90/94 true verified, 40/40 false
+      # refuted, no known divergences) and the end-to-end cells (verify, patch, diverge, --cdp,
       # replay), against this runner's apt z3 (4.8.12). The native recheck
       # needs z3 on PATH; it was installed above. Same skip and count guards.
       - name: Run MUL-VAR-1 witness cells (pytest, needs the solver and z3)
@@ -824,7 +824,9 @@ jobs:
       # whole `if`, so the existing path split translates it; an arm is never
       # hoisted and a lambda body is never entered. Step 2, R2
       # (PATH-CAP-TERM-1): a let-bound `if` of pure int or bool parts is one
-      # binding, not two paths. Same skip and count guards as B2a.
+      # binding, not two paths. Step 3 (CONTRACT-IF-1): an `if` in a pre or
+      # post translates at int and bool, each arm's definedness owed under its
+      # own branch. Same skip and count guards as B2a.
       - name: Run AoC B4 cells (pytest, needs the solver)
         run: |
           set -euo pipefail
@@ -834,8 +836,8 @@ jobs:
           if grep -q SKIPPED "$RUNNER_TEMP/aoc-b4.log"; then
             echo "an AoC B4 cell skipped; LLMLL_BIN must be set here"; exit 1
           fi
-          grep -q ' 56 passed' "$RUNNER_TEMP/aoc-b4.log" \
-            || { echo "AoC B4: expected 56 passed cells"; exit 1; }
+          grep -q ' 83 passed' "$RUNNER_TEMP/aoc-b4.log" \
+            || { echo "AoC B4: expected 83 passed cells"; exit 1; }
 
       # AoC B4 step 1, STRLIT-LET-FACT-1: a let-bound or lifted string literal
       # gets its length and distinctness facts and the Str sort.

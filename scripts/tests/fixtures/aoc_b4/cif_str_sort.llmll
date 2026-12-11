@@ -1,0 +1,1 @@
+(def-shell f [n: int] -> int (post (= (string-length (if (> n 0) "a" "b")) 1)) 1)

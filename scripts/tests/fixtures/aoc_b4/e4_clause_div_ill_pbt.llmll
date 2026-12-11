@@ -1,0 +1,2 @@
+(def-shell q [x: int d: int] -> int (pre (and (>= x 0) (>= d 0))) (post (= result (if (>= d 0) (/ x d) 0))) (if (>= d 0) (/ x d) 0))
+(check "q 5 0" (for-all [z: int] (= (q 5 0) 0)))

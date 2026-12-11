@@ -7,14 +7,11 @@
       "Y5"
     ],
     "false": 40,
-    "false_refuted": 39,
-    "known_divergences": [
-      "A5",
-      "AF3"
-    ],
-    "source": "docs/design/mul-var-proposal.md, Measurements, table 1 (Rev 3a); Rev 3b amendment 2 adds A5b and AF3c and marks A5 and AF3 contract-if",
+    "false_refuted": 40,
+    "known_divergences": [],
+    "source": "docs/design/mul-var-proposal.md, Measurements, table 1 (Rev 3a); Rev 3b amendment 2 adds A5b and AF3c and marks A5 and AF3 contract-if; AoC B4 (CONTRACT-IF-1) closes A5 and AF3",
     "true": 94,
-    "true_verified": 89,
+    "true_verified": 90,
     "witnesses": 134
   },
   "witnesses": {
@@ -64,8 +61,6 @@
       "file": "a5.llmll",
       "group": "A",
       "id": "mv-a5",
-      "known_divergence": "contract-if",
-      "note_divergence": "the product sits in an if inside a contract; exprToPred refuses a contract if (design Rev 3b, amendment 2; row CONTRACT-IF-1), so the function falls back with contract-post-outside-fragment",
       "rev3_row": "A5 product in an if branch",
       "source": "generated",
       "truth": true
@@ -127,8 +122,6 @@
       "file": "af3.llmll",
       "group": "AF",
       "id": "mv-af3",
-      "known_divergence": "contract-if",
-      "note_divergence": "the product sits in an if inside a contract; exprToPred refuses a contract if (design Rev 3b, amendment 2; row CONTRACT-IF-1), so the function falls back with contract-post-outside-fragment",
       "rev3_row": "AF3 if factor with a negative branch",
       "source": "generated",
       "truth": false

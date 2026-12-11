@@ -15,6 +15,12 @@ Plan: /Volumes/MindExt/llmll-worktrees/loop-runs/aoc-b4/plan.md, section
   `((not c) || a) && (c || b)` at bool (never an `ite` at bool, never `=>`).
   A string, an arm with a call or a variable divisor, and a tail `if` keep
   the path split, so the 4096-path cap stays for call arms.
+- CONTRACT-IF-1 (step 3): an `if` in a `pre` or `post` translates at int (an
+  `ite`) and at bool (the same `((not g) || a) && (g || b)` form), with the
+  sort read from the arm terms; any other sort, or an arm such as a map read,
+  still falls back with `if`. Each arm's definedness obligation is owed only
+  under its own branch condition, and such a clause joins the auto fragment
+  (`qf_lia`) unless an arm holds a product or a variable divisor.
 
 Every cell copies its program into `tmp_path` and runs there, so no
 `.verified.json` is written in the repo. Each SAFE cell has a REFUTED or
@@ -375,3 +381,162 @@ def test_r2_join_boolvar_bug_refuted(tmp_path):
 
 def test_r2_join_boolvar_bug_pbt(tmp_path):
     _pbt_fail(tmp_path, B4 / "join_boolvar_bug.llmll")
+
+
+# ---- step 3: CONTRACT-IF-1 ---------------------------------------------------
+
+MV = HERE / "mul_var_1"
+
+
+def _ill(tmp_path, src):
+    name = _copy(tmp_path, src)
+    r = subprocess.run([os.environ["LLMLL_BIN"], "--json", "verify", name], cwd=tmp_path,
+                       capture_output=True, text=True, timeout=TIMEOUT_S)
+    assert r.returncode == 1, r.stdout + r.stderr
+    doc = json.loads(r.stdout)
+    kinds = [d.get("kind") for d in doc.get("diagnostics", [])]
+    assert "clause-ill-defined" in kinds, doc
+    return doc
+
+
+def _not_ill(tmp_path, src):
+    name = _copy(tmp_path, src)
+    _, out = _run(tmp_path, ["--json", "verify", name])
+    assert "clause-ill-defined" not in out, out
+
+
+def _fallback(tmp_path, src, fn, cause, has=(), lacks=()):
+    name = _copy(tmp_path, src)
+    code, out = _run(tmp_path, ["verify", name])
+    assert code == 0, out
+    m = re.search(r"W-BODY-FALLBACK: '" + re.escape(fn) + r"' .*?\(" + re.escape(cause)
+                  + r"\).*?Refused by: ([^\n]*?)\.\s*$", out, re.M)
+    assert m, out
+    labels = [x.strip() for x in m.group(1).split(",")]
+    for h in has:
+        assert h in labels, (h, labels, out)
+    for lk in lacks:
+        assert lk not in labels, (lk, labels, out)
+
+
+def _frag(tmp_path, src, fn, label):
+    name = _copy(tmp_path, src)
+    r = subprocess.run([os.environ["LLMLL_BIN"], "verify", name, "--obligation-report"],
+                       cwd=tmp_path, capture_output=True, text=True, timeout=TIMEOUT_S)
+    line = next((ln for ln in r.stdout.splitlines()
+                 if ln.lstrip().startswith("{") and '"schema_version"' in ln), None)
+    assert line is not None, r.stdout + r.stderr
+    rep = json.loads(line.strip())
+    hits = [o for o in rep.get("obligations", [])
+            if o.get("kind") == "contract-obligation" and o.get("function") == fn]
+    assert hits, rep
+    assert any(o.get("contract_channel", {}).get("contract_fragment") == label for o in hits), hits
+
+
+def test_cif_post_safe(tmp_path):
+    _safe(tmp_path, B4 / "cif_post.llmll", faithful=["f"])
+
+
+def test_cif_post_bug_refuted(tmp_path):
+    _refuted(tmp_path, B4 / "cif_post_bug.llmll")
+
+
+def test_cif_post_bug_pbt(tmp_path):
+    _pbt_fail(tmp_path, B4 / "cif_post_bug.llmll")
+
+
+def test_cif_e4_clause_div_safe(tmp_path):
+    _safe(tmp_path, B4 / "e4_clause_div.llmll", faithful=["q"])
+    _not_ill(tmp_path, B4 / "e4_clause_div.llmll")
+
+
+def test_cif_e4_clause_div_ill(tmp_path):
+    _ill(tmp_path, B4 / "e4_clause_div_ill.llmll")
+
+
+def test_cif_e4_clause_div_ill_pbt(tmp_path):
+    _pbt_fail(tmp_path, B4 / "e4_clause_div_ill_pbt.llmll")
+
+
+def test_cif_bool_safe(tmp_path):
+    _safe(tmp_path, B4 / "cif_bool.llmll")
+
+
+def test_cif_bool_bug_refuted(tmp_path):
+    _refuted(tmp_path, B4 / "cif_bool_bug.llmll")
+
+
+def test_cif_bool_bug_pbt(tmp_path):
+    _pbt_fail(tmp_path, B4 / "cif_bool_bug.llmll")
+
+
+def test_cif_callee_post_safe(tmp_path):
+    _safe(tmp_path, B4 / "cif_callee_post.llmll", faithful=["cl", "use"])
+
+
+def test_cif_callee_post_bug_refuted(tmp_path):
+    _refuted(tmp_path, B4 / "cif_callee_post_bug.llmll")
+
+
+def test_cif_callee_post_bug_pbt(tmp_path):
+    _pbt_fail(tmp_path, B4 / "cif_callee_post_bug.llmll")
+
+
+def test_cif_callee_pre_safe(tmp_path):
+    _safe(tmp_path, B4 / "cif_callee_pre.llmll")
+
+
+def test_cif_callee_pre_bug_refuted(tmp_path):
+    _refuted(tmp_path, B4 / "cif_callee_pre_bug.llmll")
+
+
+def test_cif_callee_pre_bug_pbt(tmp_path):
+    _pbt_fail(tmp_path, B4 / "cif_callee_pre_bug.llmll")
+
+
+def test_cif_a5_safe(tmp_path):
+    _safe(tmp_path, MV / "a5.llmll", faithful=["mv-a5"])
+
+
+def test_cif_af3_refuted(tmp_path):
+    _refuted(tmp_path, MV / "af3.llmll")
+
+
+def test_cif_af3_pbt(tmp_path):
+    _pbt_fail(tmp_path, B4 / "af3_pbt.llmll")
+
+
+def test_cif_a2_nest_bug_refuted(tmp_path):
+    _refuted(tmp_path, AOC / "frontend" / "a2_nest_bug.llmll")
+
+
+def test_cif_a2_nest_bug_pbt(tmp_path):
+    _pbt_fail(tmp_path, B4 / "a2_nest_bug_pbt.llmll")
+
+
+def test_cif_str_sort_fallback(tmp_path):
+    _fallback(tmp_path, B4 / "cif_str_sort.llmll", "f", "contract-post-outside-fragment", has=["if"])
+
+
+def test_cif_mapsel_fallback(tmp_path):
+    _fallback(tmp_path, B4 / "cif_mapsel.llmll", "f", "contract-post-outside-fragment", has=["if"])
+
+
+def test_cif_bool_len_safe(tmp_path):
+    _safe(tmp_path, B4 / "cif_bool_len.llmll", faithful=["bc"])
+
+
+def test_cif_bool_len_bug_refuted(tmp_path):
+    _refuted(tmp_path, B4 / "cif_bool_len_bug.llmll")
+
+
+def test_cif_bool_len_bug_pbt(tmp_path):
+    _pbt_fail(tmp_path, B4 / "cif_bool_len_bug.llmll")
+
+
+def test_cif_post_bug_frag_qf_lia(tmp_path):
+    _frag(tmp_path, B4 / "cif_post_bug.llmll", "f", "qf_lia")
+
+
+def test_cif_af3_frag_non_qf_lia(tmp_path):
+    _frag(tmp_path, MV / "af3.llmll", "mv-af3", "non_qf_lia")

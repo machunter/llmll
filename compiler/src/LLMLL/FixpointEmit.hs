@@ -5536,7 +5536,60 @@ exprToPredWD c (EMatch (EVar x) arms@(_:_))
     isBinderPat (PVar _)  = True
     isBinderPat PWildcard = True
     isBinderPat _         = False
+-- CONTRACT-IF-1 (AoC B4, plan D7): an `if` in a clause, at int or bool only.
+-- WD (CLAUSE-WELLDEF-1, the 'wdSeq' discipline): the guard is evaluated under
+-- the incoming context C, the then arm only when the guard held (C ++ [G]),
+-- the else arm only when it failed (C ++ [¬G]). So each arm's definedness
+-- obligation is owed under its own branch condition and the guard's under C.
+-- The sort is read from the arm terms (this walk has no sort env): see
+-- 'clauseIfSort'. An int `if` is 'FQIte'; a bool `if` is
+-- @(¬G ∨ A) ∧ (G ∨ B)@, the implication form of 'assumedPostWD' and
+-- BYTES-TABULATE, never 'FQImplies' (the predicate walkers 'appNames',
+-- 'collectApps' and 'predHasDataTerm' do not enter it) and never 'FQIte' at
+-- bool. Any other sort refuses, so the clause falls back with `if`.
+exprToPredWD c (EIf g a b) = do
+  (gt, og) <- exprToPredWD c g
+  (at, oa) <- exprToPredWD (c ++ [gt]) a
+  (bt, ob) <- exprToPredWD (c ++ [FQNot gt]) b
+  s <- clauseIfSort at bt
+  let t = case s of
+        ClauseIfInt  -> FQIte gt at bt
+        ClauseIfBool -> FQAnd [FQOr [FQNot gt, at], FQOr [gt, bt]]
+  pure (t, og ++ oa ++ ob)
 exprToPredWD _ _ = Nothing  -- lambda, let, etc. → not in QF linear arith
+
+-- | CONTRACT-IF-1 (plan D7): the sort of a clause `if`, read from its arm
+-- terms only. An arm is decided int when it is a literal, an arithmetic term,
+-- a length measure or an 'FQIte' ('FQIte' is int-only, so a marked
+-- @(max a b)@ arm is int); decided bool when it is a truth constant, a
+-- comparison, a negation, a conjunction or a disjunction; undecided when it is
+-- a bare variable. Any other arm term refuses. The `if` translates when at
+-- least one arm is decided and the decided arms agree: the type checker gives
+-- an undecided variable arm the same type. Two variable arms refuse.
+data ClauseIfSort = ClauseIfInt | ClauseIfBool deriving (Eq, Show)
+
+clauseIfSort :: FQPred -> FQPred -> Maybe ClauseIfSort
+clauseIfSort a b = case (armSort a, armSort b) of
+  (Just (Just s), Just (Just s')) | s == s' -> Just s
+  (Just (Just s), Just Nothing)             -> Just s
+  (Just Nothing,  Just (Just s))            -> Just s
+  _                                         -> Nothing
+  where
+    -- Nothing: refuses; Just Nothing: undecided; Just (Just s): decided.
+    armSort p = case p of
+      FQLit _                    -> Just (Just ClauseIfInt)
+      FQBinArith{}               -> Just (Just ClauseIfInt)
+      FQIte{}                    -> Just (Just ClauseIfInt)
+      FQApp f [_] | f `elem` ["strLen", "listLen", "bytesLen"]
+                                 -> Just (Just ClauseIfInt)
+      FQTrue                     -> Just (Just ClauseIfBool)
+      FQFalse                    -> Just (Just ClauseIfBool)
+      FQBinPred{}                -> Just (Just ClauseIfBool)
+      FQNot _                    -> Just (Just ClauseIfBool)
+      FQAnd _                    -> Just (Just ClauseIfBool)
+      FQOr _                     -> Just (Just ClauseIfBool)
+      FQVar _                    -> Just Nothing
+      _                          -> Nothing
 
 -- | CLAUSE-WELLDEF-1: walk a list of operands under one context (a total
 -- application: the union of the operands' obligations).

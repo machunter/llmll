@@ -1,0 +1,2 @@
+(def-shell need [x: int y: int] -> int (pre (>= (if (> x 0) y 1) 1)) (post (>= result 0)) 0)
+(def-shell c [n: int] -> int (post (>= result 0)) (need 0 0))

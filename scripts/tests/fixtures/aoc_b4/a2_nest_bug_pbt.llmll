@@ -1,0 +1,2 @@
+(def g [t: ((int, int), int)] -> int (post (= result (first (first t)))) (second (first t)))
+(check "g" (for-all [z: int] (= (g (pair (pair 1 2) 3)) 1)))

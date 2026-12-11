@@ -1,0 +1,2 @@
+(def-shell bp [p: bool x: int] -> bool (post (= result (if p (< x 0) (> x 0)))) (if p (> x 0) (< x 0)))
+(check "bp true 1" (for-all [z: int] (= (bp true 1) (if true (< 1 0) (> 1 0)))))

@@ -1,0 +1,1 @@
+(def-shell f [m: map[int,int] k: int] -> int (post (>= (if (map-has m k) (map-get m k) 0) 0)) 0)
