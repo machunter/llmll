@@ -2679,6 +2679,29 @@ emitFnConstraints opts srcFile freshCid freshBid addBind addConst0 addQuals
                 -- outside a requesting module → byte-identical .fq.
                 refEnv = Map.union (Map.findWithDefault Map.empty name respRefs)
                                    (Map.fromList (resultRefs ++ adtRefs))
+                -- AoC B2c (CALLRES-MATCH-PAYLOAD-1, route (a)): the declared
+                -- payload refinement of each refined arm of a callee's RETURN
+                -- type, for every callee that passes D3 R1-R3 (in cenv, not a
+                -- function-typed parameter, a post), keyed 'callRetRefKey'.
+                -- That is the trust a call result gets at a call site: the
+                -- callee's own body VC obliges the refinement at each return
+                -- leaf (PAYLOAD-RETURN-CHECK-1), so the fact is exactly as
+                -- trusted as the callee's post. Only the body translator sees
+                -- these keys ('bodyRefEnv'). The ELet call-binding clause
+                -- re-keys them under the call's result binder, and the match
+                -- clauses read them for that scrutinee's payload binders,
+                -- guarded by the arm's tag (only inside the arm).
+                callRetRefs =
+                  [ (callRetRefKey c k, ref)
+                  | (c, (_, ct, Just rt)) <- Map.toList cenv
+                  , c `Set.notMember` Map.keysSet (fnParamCallees aliases params)  -- R1
+                  , isJust (contractPost ct)                                         -- R3
+                  , (k, payT) <- payloadArms aliases rt
+                  , case resolveAliasTy aliases rt of
+                      TSumType _ -> admissiblePayload aliases payT
+                      _          -> True
+                  , Just ref <- [payloadRefinement aliases payT] ]
+                bodyRefEnv = Map.union refEnv (Map.fromList callRetRefs)
             -- LEVER-A2: a gated function RETURNING an admissible map[int,int]
             -- takes a dedicated emission: the body's component pair is PINNED
             -- to fresh result$has/result$val env binders on the constraint LHS
@@ -2731,7 +2754,7 @@ emitFnConstraints opts srcFile freshCid freshBid addBind addConst0 addQuals
             let (newSeed, mBodyVC0) =
                   if isJust mMapRetPair
                     then (seed, Nothing)
-                    else bodyToPredFromRSC seed sortEnv refEnv scrutTagMap calleeSorts (buildCtorSums aliases declaredSums, Map.union (pairParamSorts aliases params) (bytesParamSorts arrParams), buildDeclTags aliases, buildCtorData aliases declaredSums) provedCallees ((buildCallCtorEqCtx aliases params scrutTagMap) { cceEnumArity = buildCallEnumArity aliases cenv }) cenv sccSet
+                    else bodyToPredFromRSC seed sortEnv bodyRefEnv scrutTagMap calleeSorts (buildCtorSums aliases declaredSums, Map.union (pairParamSorts aliases params) (bytesParamSorts arrParams), buildDeclTags aliases, buildCtorData aliases declaredSums) provedCallees ((buildCallCtorEqCtx aliases params scrutTagMap) { cceEnumArity = buildCallEnumArity aliases cenv }) cenv sccSet
                            (markIntBuiltins (Set.fromList (map fst params) `Set.union` Map.keysSet cenv)
                                             (reifyBytesZeroLen mRet body'))
             writeIORef bodyCounterRef newSeed
@@ -3330,10 +3353,20 @@ emitFnConstraints opts srcFile freshCid freshBid addBind addConst0 addQuals
                     -- fixpoint's native operation). Syntactic-reflexivity fast-
                     -- path: NO constraint when the arg's payload refinement equals
                     -- the param's (the param-forwarding case). A forwarded-param
-                    -- arg sources p_arg from refEnv; any other arg is unrefined
-                    -- (FQTrue) → a refined param payload is then unprovable →
-                    -- refused (sound). The declaration-driven obligation makes the
-                    -- elim-side assumption (Stage 1b) sound.
+                    -- arg sources p_arg from its declared type or refEnv. AoC B2c
+                    -- (plan D3/D6): a call result (directly, or through let
+                    -- aliases) is reflexive too when its callee is in cenv, is not
+                    -- a function-typed parameter (R1), declares the identical
+                    -- payload refinement on its return type (R2) and has a post
+                    -- (R3), because PAYLOAD-RETURN-CHECK-1 obliges that return in
+                    -- the callee's own body VC: the fact is exactly as trusted as
+                    -- the callee's post (refuted → depends-on-refuted, fallback or
+                    -- unproved import → strict failure). Any other arg (a
+                    -- constructor literal, a let-bound constructor, an aliased
+                    -- parameter, a no-post callee) has no payload fact → the
+                    -- payload-sub-blind route sends the caller to fallback (sound).
+                    -- The declaration-driven obligation makes the elim-side
+                    -- assumption (Stage 1b) sound.
                     -- TRUST-AXIOM: record the sealed-builtin axioms this body
                     -- VC assumed. This runs on the same 'bvc' the constraints
                     -- were emitted from, so the disclosure cannot disagree with
@@ -3343,6 +3376,9 @@ emitFnConstraints opts srcFile freshCid freshBid addBind addConst0 addQuals
                     -- reason: the binder map cannot disagree with the .fq.
                     addCallBinders name (collectCallBinders bvc)
 
+                    -- AoC B2c (plan D6): the D3 maps, built once per function
+                    -- (rpCalls/rpLets/rpRoot above), and the R1 exclusion.
+                    let rpFnParams = Map.keysSet (fnParamCallees aliases params)
                     forM_ (collectCallSites bvc) $ \(callee, callArgs) ->
                       case Map.lookup callee cenv of
                         Nothing -> return ()
@@ -3363,9 +3399,20 @@ emitFnConstraints opts srcFile freshCid freshBid addBind addConst0 addQuals
                                       mArgRef = case argPred of
                                         FQVar a -> declRef a <|> Map.lookup (a <> armKey) refEnv
                                         _       -> Nothing
-                                      reflexive = case mArgRef of
+                                      reflexiveParam = case mArgRef of
                                         Just (xbA, pA) -> renameVar xbA "v" pA == renameVar xbP "v" pParamE
                                         Nothing        -> False
+                                      -- AoC B2c (plan D6): a CALL result, directly or through
+                                      -- let aliases, whose callee passes D3 R1-R3 against the
+                                      -- callee parameter's type. Only a CALL root: a let alias
+                                      -- of a parameter, a constructor literal or a let-bound
+                                      -- constructor stays blind, as on v0.47.0.
+                                      reflexiveCall = case argPred of
+                                        FQVar a | RootCall _ <- rpRoot a ->
+                                          payloadSourceReflexive aliases params cenv
+                                            rpFnParams rpCalls rpLets pt a
+                                        _ -> False
+                                      reflexive = reflexiveParam || reflexiveCall
                                       -- This constraint sees neither the body's path, its
                                       -- match arms nor its pre, so a non-reflexive obligation
                                       -- is not decidable here: an argument that is not a
@@ -7326,8 +7373,19 @@ bodyToPredM env se cenv sccSet (ELet [(PVar v, _mType, rhs)] body) = do
           sort  = fromMaybe (predSortOf rhsPred) (projSort <|> dataSort)
           se'   = Map.insert renamed sort se
           lb    = LetBinding renamed sort rhsPred
+      -- AoC B2c (CALLRES-MATCH-PAYLOAD-1): a let alias of a path-local
+      -- binder (the `_bv_` space, BV-NAME-RESERVE-1: never a parameter) is
+      -- the same value, so it carries the same call-result payload
+      -- refinements. Only call-result keys live under a `_bv_` root, so a
+      -- parameter alias gains nothing here (unchanged).
+      (refL, _, _, _, _, _) <- ask
+      let aliasRefs = case rhsPred of
+            FQVar x | "_bv_" `T.isPrefixOf` x ->
+              Map.fromList [ (renamed <> k, ref) | (k, ref) <- refsUnder x refL ]
+            _ -> Map.empty
       -- Recurse on body with updated env
-      mBodyVC <- bodyToPredM env' se' cenv sccSet body
+      mBodyVC <- local (\(re, a, b, c, d, e) -> (Map.union aliasRefs re, a, b, c, d, e))
+                       (bodyToPredM env' se' cenv sccSet body)
       case mBodyVC of
         Nothing -> return Nothing
         Just (SimpleVC lbs resultP) ->
@@ -7368,7 +7426,15 @@ bodyToPredM env se cenv sccSet (ELet [(PVar v, _mType, rhs)] body) = do
                    then Map.insert (rVar <> "$has") (markerHasSort rSort)
                           (Map.insert (rVar <> "$val") (markerValSort rSort) se0)
                    else se0
-      mBodyVC <- bodyToPredM env' se' cenv sccSet body
+      -- AoC B2c (CALLRES-MATCH-PAYLOAD-1, route (a)): the call result
+      -- carries its callee's declared return-payload refinements when the
+      -- callee passes D3 R1-R3 (the driver stored them only for such a
+      -- callee). Keyed under rVar, they are read only by a match on this
+      -- value, for each arm's payload binder, guarded by that arm's tag.
+      (refE, _, _, _, _, _) <- ask
+      let seeded = callResultRefs refE cal rVar
+      mBodyVC <- local (\(re, a, b, c, d, e) -> (Map.union seeded re, a, b, c, d, e))
+                       (bodyToPredM env' se' cenv sccSet body)
       case mBodyVC of
         Nothing -> return Nothing
         Just bvc -> return $ Just $ CallVC cal callArgs callArgEs mPre mPost postParts rVar rSort bvc ck pu pp
@@ -7645,6 +7711,7 @@ bodyToPredM env se cenv sccSet (EMatch scrutinee arms)
             seE  = Map.insert errorRenamed errSort se
         mErrorVC <- bodyToPredM envE seE cenv sccSet errorBody
 
+        (refC, _, _, _, _, _) <- ask
         case (mSuccessVC, mErrorVC) of
           (Just svc, Just evc) -> do
             -- For CallVC scrutinee: thread as let-binding + branch
@@ -7671,9 +7738,33 @@ bodyToPredM env se cenv sccSet (EMatch scrutinee arms)
                 -- continuation, where the result binder is declared.
                 pathLocal = maybe False ("_bv_" `T.isPrefixOf`) linkVar
                 onBinders = if pathLocal then (FQTrue, FQTrue) else armLinks
+                -- AoC B2c (CALLRES-MATCH-PAYLOAD-1, route (a)): a CALL-result
+                -- scrutinee (the bare call, or a path-local binder the ELet
+                -- clause keyed) of a callee that passes D3 R1-R3 gives each
+                -- payload binder the declared refinement of its arm, ONLY
+                -- inside that arm: `¬guard ∨ p_ok(s)`, `guard ∨ p_err(e)`.
+                -- A parameter scrutinee is not read here (no `_bv_` root).
+                -- The facts ride the match's own path-local 'LetFact' (after
+                -- the call, never the payload binders, which every constraint
+                -- env of the function declares): on a binder, two uninhabited
+                -- arms would make every env false, the call's own pre
+                -- obligation included.
+                callRef k = case scrutVC of
+                  CallVC { cvCallee = c, cvResultVar = rv } ->
+                    Map.lookup (rv <> k) (callResultRefs refC c rv)
+                  SimpleVC [] (FQVar rv) | "_bv_" `T.isPrefixOf` rv ->
+                    Map.lookup (rv <> k) refC
+                  _ -> Nothing
+                armRef k bnd inArm = case callRef k >>= \(xb, p) -> exprToPred (renameVar xb bnd p) of
+                  Just p | p /= FQTrue -> FQOr [inArm, p]
+                  _                    -> FQTrue
+                okRef  = armRef "$ok"  successRenamed (FQNot (FQVar guardVar))
+                errRef = armRef "$err" errorRenamed   (FQVar guardVar)
+                refFacts = [ p | p <- [okRef, errRef], p /= FQTrue ]
                 matchBinders = [(guardVar, FQBool, FQTrue), (successRenamed, okSort, fst onBinders), (errorRenamed, errSort, snd onBinders)]
-            mFactName <- if pathLocal then Just <$> freshName "tagfact" else return Nothing
-            let withFact vc = maybe vc (\fn -> prependLB (LetFact fn FQBool (FQAnd [fst armLinks, snd armLinks])) vc) mFactName
+                factConj = (if pathLocal then [fst armLinks, snd armLinks] else []) ++ refFacts
+            mFactName <- if pathLocal || not (null refFacts) then Just <$> freshName "tagfact" else return Nothing
+            let withFact vc = maybe vc (\fn -> prependLB (LetFact fn FQBool (FQAnd factConj)) vc) mFactName
                 branch = withFact (BranchVC (FQVar guardVar) matchBinders svc evc)
             case scrutVC of
               SimpleVC [] _scrutPred ->
@@ -7986,15 +8077,24 @@ buildOpaqueSumBranchN env se cenv sccSet scrutVar tags arms mWild = do
   -- the payload binder (which keeps its guarded refinement) and is returned
   -- for the match's LetFact instead.
   armVCs <- forM arms $ \(tag, mp, b) -> do
-    (env', se', binders0) <- bindArm mp
+    (env', se', bindersA) <- bindArm mp
     let guardRef p = if p == FQTrue then p else FQOr [ FQNot (tagEq tag), p ]
+        -- AoC B2c (CALLRES-MATCH-PAYLOAD-1, route (a)): a path-local
+        -- scrutinee's payload refinement can only be a call result's (the
+        -- ELet call-binding clause is the one place that keys a `_bv_` root),
+        -- so it rides the match's own 'LetFact', tag-guarded, after the call.
+        -- On the binder, which every constraint env declares, two uninhabited
+        -- arms would make every env false, the call's own pre included.
+        -- Before B2c no `_bv_` root had a refinement: unchanged elsewhere.
+        binders0   = if pathLocal then [ (r, s, FQTrue) | (r, s, _) <- bindersA ] else bindersA
+        movedRefs  = [ guardRef p | pathLocal, (_, _, p) <- bindersA, p /= FQTrue ]
         binders = [ (r, s, maybe (guardRef p)
                                  (\l -> if p == FQTrue then l else FQAnd [guardRef p, l])
                                  (if moveLinks then Nothing else armLink tag [FQVar r]))
                   | (r, s, p) <- binders0 ]
         movedLinks = [ l | moveLinks, (r, _, _) <- binders0, Just l <- [armLink tag [FQVar r]] ]
     mvc <- bodyToPredM env' se' cenv sccSet b
-    return (tag, binders, movedLinks, mvc)
+    return (tag, binders, movedLinks ++ movedRefs, mvc)
   mWildVC <- traverse (bodyToPredM env se cenv sccSet) mWild
   let movedNullary = if moveLinks then nullaryLinks else []
       factConj     = testerFacts ++ movedNullary ++ concat [ ls | (_, _, ls, _) <- armVCs ]
@@ -8169,6 +8269,29 @@ collectCallSites (CallVC c args _ _ _ _ _ _ cont _ _ _) = (c, args) : collectCal
 
 -- | Every call-result binder of the tree, mapped to its callee. Binder names
 -- are fresh and unique across the tree, so one whole-tree map is sound.
+-- | AoC B2c (CALLRES-MATCH-PAYLOAD-1): the RefEnv key of a callee's declared
+-- return-payload refinement for arm key @k@ (@$ok@, @$err@, @$<Ctor>@). The
+-- @\@ret:@ prefix cannot spell a source binder or an emitter binder, so no
+-- parameter or scrutinee key ever reads it by accident.
+callRetRefKey :: Name -> Text -> Name
+callRetRefKey callee k = "@ret:" <> callee <> k
+
+-- | The @$<arm>@-keyed RefEnv entries stored under the root @r@, re-keyed by
+-- their arm suffix. A key continues past @r@ only with @$@, so the root
+-- @_bv_call_f_1@ does not pick up @_bv_call_f_10$C@.
+refsUnder :: Name -> RefEnv -> [(Text, (Name, Expr))]
+refsUnder r re =
+  [ (k, ref) | (key, ref) <- Map.toList re
+             , Just k <- [T.stripPrefix r key], "$" `T.isPrefixOf` k ]
+
+-- | AoC B2c (CALLRES-MATCH-PAYLOAD-1): the payload refinements a call result
+-- bound to @rv@ carries, from its callee's 'callRetRefKey' entries (present
+-- only for a callee that passes D3 R1-R3), keyed under @rv@ as the match
+-- clauses read a scrutinee's keys.
+callResultRefs :: RefEnv -> Name -> Name -> RefEnv
+callResultRefs re callee rv =
+  Map.fromList [ (rv <> k, ref) | (k, ref) <- refsUnder ("@ret:" <> callee) re ]
+
 callResultCallees :: BodyVC -> Map Name Name
 callResultCallees (SimpleVC _ _)     = Map.empty
 callResultCallees (BranchVC _ _ t e) = Map.union (callResultCallees t) (callResultCallees e)

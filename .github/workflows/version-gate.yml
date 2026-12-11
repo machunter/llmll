@@ -799,6 +799,26 @@ jobs:
           grep -q ' 188 passed' "$RUNNER_TEMP/aoc-b2b.log" \
             || { echo "AoC B2b: expected 188 passed cells"; exit 1; }
 
+      # AoC B2c (v0.47.1). Step 1, PAYLOAD-RETURN-CHECK-1: a sum or Result
+      # return owes its declared payload refinement at each return leaf, under
+      # the leaf's path and the pre (a wrong construction is refuted, a leaf
+      # the checker cannot place falls back with payload-return). Step 2, the
+      # call-result rule: a call result whose callee declares the same payload
+      # refinement and has a post is passed on to a refined-payload parameter
+      # without falling back; the AoC Day 5 cores pass --strict-verified-core.
+      # Same skip and count guards as B2a.
+      - name: Run AoC B2c cells (pytest, needs the solver)
+        run: |
+          set -euo pipefail
+          SUBJECT="$(cd compiler && stack path --local-install-root)/bin/llmll"
+          LLMLL_BIN="$SUBJECT" python3 -m pytest scripts/tests/test_aoc_b2c.py -v -rs \
+            | tee "$RUNNER_TEMP/aoc-b2c.log"
+          if grep -q SKIPPED "$RUNNER_TEMP/aoc-b2c.log"; then
+            echo "an AoC B2c cell skipped; LLMLL_BIN must be set here"; exit 1
+          fi
+          grep -q ' 48 passed' "$RUNNER_TEMP/aoc-b2c.log" \
+            || { echo "AoC B2c: expected 48 passed cells"; exit 1; }
+
       # AoC 2026 batch 4: POST-SELF-EQ-1 (PS), PBT-XMOD-CTOR-1 (PX),
       # ARM-CALL-FREEVAR-1 (AC). Needs fixpoint and stack on PATH. Same skip
       # and count guards as batch 3.
