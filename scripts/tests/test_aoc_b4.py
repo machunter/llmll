@@ -9,6 +9,12 @@ Plan: /Volumes/MindExt/llmll-worktrees/loop-runs/aoc-b4/plan.md, section
   never hoisted out of its branch (a call in an arm owes its pre only on its
   own path), and the lift never enters a lambda body. A short-circuit operator
   whose later operand holds an `if` is lowered to nested `if`s first.
+- R2, PATH-CAP-TERM-1 (step 2): a let-bound `if` whose condition and arms are
+  all pure (one predicate, `isPureIfArm`) and whose arms are both int or both
+  bool is one binding, not two paths: an `ite` at int, and
+  `((not c) || a) && (c || b)` at bool (never an `ite` at bool, never `=>`).
+  A string, an arm with a call or a variable divisor, and a tail `if` keep
+  the path split, so the 4096-path cap stays for call arms.
 
 Every cell copies its program into `tmp_path` and runs there, so no
 `.verified.json` is written in the repo. Each SAFE cell has a REFUTED or
@@ -216,3 +222,156 @@ def test_r1_lam_if_bug_refuted(tmp_path):
 
 def test_r1_lam_if_bug_pbt(tmp_path):
     _pbt_fail(tmp_path, B4 / "lam_if_bug.llmll")
+
+
+def _det(tmp_path, src):
+    name = _copy(tmp_path, src)
+    code, out = _run(tmp_path, ["verify", "--trust-report", "--determinacy", name])
+    assert code == 0, out
+    assert "— SAFE" in out, out
+    assert "SOLVER ERROR" not in out, out
+
+
+def _cap(tmp_path, src):
+    name = _copy(tmp_path, src)
+    code, out = _run(tmp_path, ["verify", name])
+    assert code == 0, out
+    assert "exceeded 4096 path limit" in out, out
+
+
+def _fq_text(out):
+    m = re.search(r"\.fq written to (\S+\.fq)", out)
+    assert m, out
+    return pathlib.Path(m.group(1)).read_text()
+
+
+# ---- step 2: R2 (PATH-CAP-TERM-1) ------------------------------------------
+
+V = AOC / "verifier"
+
+
+def test_r2_g3_n13_ok_safe(tmp_path):
+    _safe(tmp_path, V / "g3_n13_ok.llmll", faithful=["f"])
+
+
+def test_r2_g3_n13_bug_refuted(tmp_path):
+    _refuted(tmp_path, V / "g3_n13_bug.llmll")
+
+
+def test_r2_g3_n13_bug_pbt(tmp_path):
+    _pbt_fail(tmp_path, B4 / "g3_n13_bug_pbt.llmll")
+
+
+def test_r2_g3_n12_ok_safe(tmp_path):
+    _safe(tmp_path, V / "g3_n12_ok.llmll")
+
+
+def test_r2_g3_n11_bug_refuted(tmp_path):
+    _refuted(tmp_path, V / "g3_n11_bug.llmll")
+
+
+def test_r2_g3_n11_bug_pbt(tmp_path):
+    _pbt_fail(tmp_path, B4 / "g3_n11_bug_pbt.llmll")
+
+
+def test_r2_e3_div_guard_safe(tmp_path):
+    _safe(tmp_path, B4 / "e3_div_guard.llmll", faithful=["q"])
+
+
+def test_r2_e3_div_guard_bug_refuted(tmp_path):
+    _refuted(tmp_path, B4 / "e3_div_guard_bug.llmll")
+
+
+def test_r2_e3_div_guard_bug_pbt(tmp_path):
+    _pbt_fail(tmp_path, B4 / "e3_div_guard_bug.llmll")
+
+
+def test_r2_e3_div0_refuted(tmp_path):
+    _refuted(tmp_path, B4 / "e3_div0.llmll", text="is not proved to be at least 1")
+
+
+def test_r2_e3_div0_pbt(tmp_path):
+    _pbt_fail(tmp_path, B4 / "e3_div0.llmll")
+
+
+def test_r2_e5_bool_guard_safe(tmp_path):
+    _safe(tmp_path, B4 / "e5_bool_guard.llmll", faithful=["h", "h2"])
+
+
+def test_r2_e5_bool_guard_bug_refuted(tmp_path):
+    _refuted(tmp_path, B4 / "e5_bool_guard_bug.llmll")
+
+
+def test_r2_e5_bool_guard_bug_pbt(tmp_path):
+    _pbt_fail(tmp_path, B4 / "e5_bool_guard_bug.llmll")
+
+
+def test_r2_e6_str_safe(tmp_path):
+    _safe(tmp_path, B4 / "e6_str.llmll")
+
+
+def test_r2_e6_str_bug_refuted(tmp_path):
+    _refuted(tmp_path, B4 / "e6_str_bug.llmll")
+
+
+def test_r2_e6_str_bug_pbt(tmp_path):
+    _pbt_fail(tmp_path, B4 / "e6_str_bug.llmll")
+
+
+def test_r2_det_e1_call_arm(tmp_path):
+    _det(tmp_path, B4 / "e1_call_arm.llmll")
+
+
+def test_r2_det_g3_n13_ok(tmp_path):
+    _det(tmp_path, V / "g3_n13_ok.llmll")
+
+
+def test_r2_det_e3_div_guard(tmp_path):
+    _det(tmp_path, B4 / "e3_div_guard.llmll")
+
+
+def test_r2_cap_call13_cap(tmp_path):
+    _cap(tmp_path, B4 / "cap_call13.llmll")
+
+
+def test_r2_join_int_safe(tmp_path):
+    _safe(tmp_path, B4 / "join_int.llmll", faithful=["f"])
+
+
+def test_r2_join_int_bug_refuted(tmp_path):
+    _refuted(tmp_path, B4 / "join_int_bug.llmll")
+
+
+def test_r2_join_int_bug_pbt(tmp_path):
+    _pbt_fail(tmp_path, B4 / "join_int_bug.llmll")
+
+
+def test_r2_bool_len_join_safe(tmp_path):
+    out = _safe(tmp_path, B4 / "bool_len_join.llmll", faithful=["bl"])
+    fq = _fq_text(out)
+    assert "constant strLen" in fq, fq
+    binds = [ln for ln in fq.splitlines()
+             if ln.startswith("bind ") and "{ v : bool |" in ln and "strLen" in ln]
+    assert binds, fq
+    for ln in binds:
+        assert "||" in ln and "then" not in ln and "=>" not in ln, ln
+
+
+def test_r2_bool_len_join_bug_refuted(tmp_path):
+    _refuted(tmp_path, B4 / "bool_len_join_bug.llmll")
+
+
+def test_r2_bool_len_join_bug_pbt(tmp_path):
+    _pbt_fail(tmp_path, B4 / "bool_len_join_bug.llmll")
+
+
+def test_r2_join_boolvar_safe(tmp_path):
+    _safe(tmp_path, B4 / "join_boolvar.llmll", faithful=["jb"])
+
+
+def test_r2_join_boolvar_bug_refuted(tmp_path):
+    _refuted(tmp_path, B4 / "join_boolvar_bug.llmll")
+
+
+def test_r2_join_boolvar_bug_pbt(tmp_path):
+    _pbt_fail(tmp_path, B4 / "join_boolvar_bug.llmll")

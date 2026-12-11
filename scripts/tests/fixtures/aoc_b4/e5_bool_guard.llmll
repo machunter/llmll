@@ -1,0 +1,2 @@
+(def-shell h [p: bool x: int] -> int (post (>= result 0)) (if (if p (> x 0) (< x 0)) 1 2))
+(def-shell h2 [p: bool x: int] -> int (pre (and (not p) (>= x 0))) (post (= result 2)) (let [[t (if p (> x 0) (< x 0))]] (if t 1 2)))

@@ -74,6 +74,9 @@ module LLMLL.FixpointEmit
   , extractQualifiers             -- DIV-VAR-1: a division gives no qualifier (unit tests)
   , bodyRefusalLabels             -- SHELL-FALLBACK-SILENT-1: per-body refusal labels
   , aNormalizeBody                -- AND-GUARD-PRE-1: unit tests read the lowering
+  , isPureIfArm                   -- AoC B4 R2 (PATH-CAP-TERM-1): the one purity predicate (unit tests)
+  , joinPureIf                    -- AoC B4 R2: the join of a pure let-bound if (unit tests)
+  , anfCallNames                  -- AoC B4 R2: the call set aNormalizeBody and isPureIfArm share
   , classifyResultArms            -- SHELL-FALLBACK-SILENT-1: re-export, defined in Syntax
   , classifyNArmAdtArms           -- SHELL-FALLBACK-SILENT-1: re-export, defined in Syntax
   , evalClosedFQ                  -- POST-SELF-EQ-1: the closed and reflexive goal decider (unit tests)
@@ -2727,9 +2730,7 @@ emitFnConstraints opts srcFile freshCid freshBid addBind addConst0 addQuals
             -- dedicated path (mBodyVC forced Nothing) so the case below stays
             -- three-way at the original structure.
             seedD <- readIORef bodyCounterRef
-            let anfNames = Map.keysSet cenv
-                             `Set.union` Set.fromList ["bytes-get", "bytes-set", "map-get"]
-                             `Set.union` bitCharCallNames `Set.union` bytesCallNames
+            let anfNames = anfCallNames cenv
                 (bodyD, seedD') = evalState
                   (do r <- aNormalizeBody anfNames (expandMapLets (Map.keysSet cenv) body')
                       c <- get
@@ -6172,8 +6173,7 @@ bodyToPredFromRSC seed sortEnv refEnv scrutTags calleeSorts matchCtx proved call
   -- expandMapLets/mapPairTermsB thread them as component pairs). expandMapLets
   -- runs FIRST: pure map-typed lets substitute into their bodies, reducing the
   -- §5.1 pipeline shape to the composite form. Inert for map-let-free bodies.
-  let callNames = Map.keysSet cenv `Set.union` Set.fromList ["bytes-get", "bytes-set", "map-get"]
-                    `Set.union` bitCharCallNames `Set.union` bytesCallNames
+  let callNames = anfCallNames cenv
       (result, finalCounter) = runStateFrom seed $ do
         expr' <- aNormalizeBody callNames (expandMapLets (Map.keysSet cenv) expr)
         runReaderT (bodyToPredM Map.empty sortEnv cenv sccSet expr') (refEnv, scrutTags, calleeSorts, matchCtx, proved, callCtorEq)
@@ -6252,6 +6252,67 @@ localBinderNames = go
       PVar v            -> Set.singleton v
       PConstructor _ ps -> Set.unions (map patVars ps)
       _                 -> Set.empty
+
+-- | The call set 'aNormalizeBody' hoists: the contracted callees, the sealed
+-- builtins whose pre rides a 'CallVC', and the bit, char and bytes calls.
+-- AoC B4 R2: 'isPureIfArm' reads the same set, so the two never disagree on
+-- what a call is.
+anfCallNames :: ContractEnv -> Set.Set Name
+anfCallNames cenv =
+  Map.keysSet cenv `Set.union` Set.fromList ["bytes-get", "bytes-set", "map-get"]
+    `Set.union` bitCharCallNames `Set.union` bytesCallNames
+
+-- | AoC B4 R2 (PATH-CAP-TERM-1, if-term-proposal D1): may this part of a
+-- let-bound `if` (its condition or an arm, after A-normalization) be joined
+-- into one term? A syntactic whitelist: a variable, an int or bool literal,
+-- the linear arithmetic, comparison and boolean operators over pure operands,
+-- a `*` with a numeral coefficient, a length on a variable, and a marked
+-- `min`/`max`/`abs` over pure operands. Everything else is not pure: a name
+-- in the call set, `/` and `mod` (even by a constant), a map, bytes or string
+-- access, a product of two variables, a `let`, `if`, `match`, lambda, pair,
+-- string literal or constructor. Its translation therefore has no binding, no
+-- obligation and no fact that a path would have to guard. The one predicate:
+-- R2 and its unit tests both call it.
+isPureIfArm :: Set.Set Name -> Expr -> Bool
+isPureIfArm calls = go
+  where
+    go e = case e of
+      EVar _                -> True
+      ELit (LitInt _)       -> True
+      ELit (LitBool _)      -> True
+      EApp f as             -> app f as
+      EOp  f as             -> app f as
+      _                     -> False
+    app f as
+      | f `Set.member` calls = False
+      | f `elem` pureOps     = not (null as) && all go as
+      | f == "*"             = isJust (constArithTerm (\_ -> Identity (Just FQTrue)) f as)
+                                 && all go as
+      | f `elem` ["string-length", "list-length", "bytes-length"]
+      , [EVar _] <- as       = True
+      | Just b <- T.stripPrefix intBuiltinTag f
+      , b `elem` ["min", "max", "abs"] = not (null as) && all go as
+      | otherwise            = False
+    pureOps :: [Name]
+    pureOps = [ "+", "-", "=", "==", "/=", "!=", "≠", "<", "<=", "≤", ">", ">=", "≥"
+              , "not", "and", "or", "=>" ]
+
+-- | AoC B4 R2 (if-term-proposal D16): the one term a pure let-bound `if`
+-- denotes, with its sort, from the translated condition and arms. Only for
+-- two arms with no binding ('SimpleVC' with an empty list), both at int or
+-- both at bool by 'leafSort' over the current sort env ('predSortOf' would
+-- call a bool variable int). At int the term is an @ite@. At bool it is
+-- @((not c) || a) && (c || b)@: never an 'FQIte' at bool and never
+-- 'FQImplies', which 'appNames', 'collectApps' and 'predHasDataTerm' do not
+-- enter (the BYTES-TABULATE / 'assumedPostWD' implication form). Anything else
+-- is 'Nothing', and the caller keeps the path split.
+joinPureIf :: SortEnv -> FQPred -> BodyVC -> BodyVC -> Maybe (FQPred, FQSort)
+joinPureIf se c (SimpleVC [] a) (SimpleVC [] b) =
+  case (leafSort se a, leafSort se b) of
+    (Just FQInt,  Just FQInt)  -> Just (FQIte c a b, FQInt)
+    (Just FQBool, Just FQBool) -> Just (FQAnd [FQOr [FQNot c, a], FQOr [c, b]], FQBool)
+    _                          -> Nothing
+joinPureIf _ _ _ _ = Nothing
 
 -- | A-normalization for the body-VC path. Lift user-function CALLS out of
 -- argument / operator / pair-component / if-condition / match-scrutinee
@@ -7347,8 +7408,28 @@ bodyToPredM env se cenv sccSet (ELet [(PVar v, _mType, EVar c)] body)
 
 -- ELet with single PVar binding: alpha-rename, emit LetBinding, recurse
 bodyToPredM env se cenv sccSet (ELet [(PVar v, _mType, rhs)] body) = do
+  -- AoC B4 R2 (PATH-CAP-TERM-1): a let-bound `if` whose condition and arms
+  -- are all pure ('isPureIfArm', over the call set 'aNormalizeBody' got) and
+  -- whose arms are both int or both bool is ONE binding, the term
+  -- 'joinPureIf' builds, not two paths. It continues in the
+  -- @SimpleVC [] rhsPred@ branch below with the join's sort, so the sort rules
+  -- and B2c's alias refs keep applying. Otherwise the counter is restored and
+  -- the path split runs as before (R1), byte for byte.
+  mJoin <- case rhs of
+    EIf c a b | all (isPureIfArm (anfCallNames cenv)) [c, a, b] -> do
+      seed <- lift get
+      (_, _, _, (_, pairSortsJ, _, _), _, _) <- ask
+      mG <- lift (guardToPredM env (Map.union se pairSortsJ) c)
+      mA <- bodyToPredM env se cenv sccSet a
+      mB <- bodyToPredM env se cenv sccSet b
+      case (mG, mA, mB) of
+        (Just g, Just av, Just bv) | Just j <- joinPureIf se g av bv -> return (Just j)
+        _ -> do { lift (put seed); return Nothing }
+    _ -> return Nothing
   -- Translate the RHS
-  mRhsVC <- bodyToPredM env se cenv sccSet rhs
+  mRhsVC <- case mJoin of
+    Just (joined, _) -> return (Just (SimpleVC [] joined))
+    Nothing          -> bodyToPredM env se cenv sccSet rhs
   -- MATCH-WIDEN-2 / LET-CALL-CONT-1: graft the let body at each leaf of a
   -- non-simple RHS VC. At each leaf, bind `v` to that leaf's result and
   -- translate `body` FRESH — fresh skolems per path, because
@@ -7419,7 +7500,10 @@ bodyToPredM env se cenv sccSet (ELet [(PVar v, _mType, rhs)] body) = do
       -- Alpha-rename the bound variable
       renamed <- freshName v
       let env'  = Map.insert v renamed env
-          sort  = fromMaybe (predSortOf rhsPred) (projSort <|> dataSort <|> strSort)
+          -- AoC B4 R2: a joined `if` takes the sort 'joinPureIf' decided.
+          sort  = case mJoin of
+            Just (_, joinSort) -> joinSort
+            Nothing -> fromMaybe (predSortOf rhsPred) (projSort <|> dataSort <|> strSort)
           se'   = Map.insert renamed sort se
           lb    = LetBinding renamed sort rhsPred
       -- AoC B2c (CALLRES-MATCH-PAYLOAD-1): a let alias of a path-local

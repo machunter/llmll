@@ -822,8 +822,9 @@ jobs:
       # AoC B4 (IF-TERM). Step 1, R1 (IF-ARG-1): an `if` in argument or
       # operand position is lifted to a fresh let whose right side is the
       # whole `if`, so the existing path split translates it; an arm is never
-      # hoisted and a lambda body is never entered. Same skip and count guards
-      # as B2a.
+      # hoisted and a lambda body is never entered. Step 2, R2
+      # (PATH-CAP-TERM-1): a let-bound `if` of pure int or bool parts is one
+      # binding, not two paths. Same skip and count guards as B2a.
       - name: Run AoC B4 cells (pytest, needs the solver)
         run: |
           set -euo pipefail
@@ -833,8 +834,8 @@ jobs:
           if grep -q SKIPPED "$RUNNER_TEMP/aoc-b4.log"; then
             echo "an AoC B4 cell skipped; LLMLL_BIN must be set here"; exit 1
           fi
-          grep -q ' 26 passed' "$RUNNER_TEMP/aoc-b4.log" \
-            || { echo "AoC B4: expected 26 passed cells"; exit 1; }
+          grep -q ' 56 passed' "$RUNNER_TEMP/aoc-b4.log" \
+            || { echo "AoC B4: expected 56 passed cells"; exit 1; }
 
       # AoC B4 step 1, STRLIT-LET-FACT-1: a let-bound or lifted string literal
       # gets its length and distinctness facts and the Str sort.

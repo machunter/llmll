@@ -1,0 +1,2 @@
+(def-shell jb [c: bool p: bool q: bool] -> int (pre c) (post (= result 1)) (let [[t (if c p q)]] (if t 1 2)))
+(check "jb" (for-all [z: int] (= (jb true false true) 1)))

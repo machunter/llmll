@@ -1,0 +1,1 @@
+(def-shell bl [p: bool s: string] -> int (pre (not p)) (post (= result 2)) (let [[t (if p (> (string-length s) 0) false)]] (if t 1 2)))

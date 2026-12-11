@@ -1,0 +1,2 @@
+(def sl [c: bool] -> int (post (>= result 2)) (let [[s (if c "a" "b")]] (string-length s)))
+(check "sl true" (for-all [z: int] (>= (sl true) 2)))

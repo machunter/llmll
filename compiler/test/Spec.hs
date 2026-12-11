@@ -136,6 +136,7 @@ import LLMLL.FixpointEmit (scopedContractEnv, localBinderNames, sigmaAutoPred)
 import LLMLL.FixpointEmit (addCongruence, congruenceFact, conjoinAll)
 import LLMLL.FixpointEmit (abstractedBuiltins, exactBitBuiltins, BitExact(..), bitExact, bitExactTerm, wdSiteText, wdGoalInContext, bytesCallNames, bytesParamSorts)
 import LLMLL.FixpointEmit (sccMembership)
+import LLMLL.FixpointEmit (isPureIfArm, joinPureIf)      -- AoC B4 R2 (PATH-CAP-TERM-1)
 import LLMLL.FixpointEmit (markCtorRefs)                   -- UPPER-BINDER-VERIFY-1
 import LLMLL.FixpointEmit (foldClosedFQ)                   -- DECREASES-LIT-COMPONENT-1
 import LLMLL.TypeAdmissibility (isCtorRef)                 -- UPPER-BINDER-VERIFY-1
@@ -28482,7 +28483,11 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
       any (T.isInfixOf "W-FQ-FREEVAR" . diagMessage) (erDiagnostics r) `shouldBe` False
     it "RBL-H2 the descent constraint declares the let over m_has" $ do
       r <- emitR cnt
-      length [ () | o <- Map.elems (erConstraintTable r), coClause o == "descent" ] `shouldBe` 2
+      -- AoC B4 R2 (PATH-CAP-TERM-1): `d = (if h 1 0)` is a pure let-bound
+      -- int `if`, now one ite binding, so the recursive call sits on one path
+      -- and owes one descent constraint (two before R2; verdict unchanged).
+      length [ () | o <- Map.elems (erConstraintTable r), coClause o == "descent" ] `shouldBe` 1
+      erFQText r `shouldSatisfy` T.isInfixOf "(if _bv_h_"
 
   describe "PBT-FUEL-MSG-1: the evaluator's nesting limit is its own halt" $ do
     let lint = ELit . LitInt
@@ -28737,6 +28742,87 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
     it "R1-5 an argument-position if is not named; the refused parent is" $
       bodyRefusalLabels Map.empty [] Set.empty (exprR "(unwrap-or (ok (if c a b)) 0)")
         `shouldBe` ["app:unwrap-or"]
+
+  -- PATH-CAP-TERM-1 (AoC B4 R2): a let-bound `if` whose condition and arms
+  -- are pure ('isPureIfArm', the one predicate) and whose arms are both int or
+  -- both bool is one binding ('joinPureIf'): an ite at int, and
+  -- ((not c) || a) && (c || b) at bool, never an ite at bool and never `=>`.
+  -- A string, a call arm, a variable divisor and a tail `if` keep the split.
+  describe "IF-TERM R2: a pure let-bound if is one binding" $ do
+    let exprP src = case parseExpr "<r2>" src of
+          Left err -> error ("IF-TERM R2 test expr failed to parse: " ++ show err)
+          Right e  -> e
+        pureP = isPureIfArm (Set.fromList ["g"]) . exprP
+        emitR2 src = case parseStatements GrammarCoreInversion "<r2>" src of
+          Left err    -> error ("IF-TERM R2 test source failed to parse: " ++ show err)
+          Right stmts -> emitFixpointWith (defaultEmitOptions { emitBodyVCs = True }) "<r2>.llmll" stmts
+        bodyPosts fn er = [ c | c <- fqConstraints (erFQFile er)
+                              , (f : cl : _) <- [conTag c], f == fn, "body-post" `T.isPrefixOf` cl ]
+        bindLines srt er = [ l | l <- T.lines (erFQText er), "bind " `T.isPrefixOf` l
+                               , ("{ v : " <> srt <> " |") `T.isInfixOf` l ]
+        conjuncts p = case p of
+          FQAnd ps -> concatMap conjuncts ps
+          _        -> [p]
+        lhsC c = conjuncts (reftPred (conLhs c))
+        dEq0 = FQBinPred FQEq (FQVar "d") (FQLit 0)
+        mentionsDiv p = any (`T.isInfixOf` emitPred p) ["div##", "mod##", "_bv_call_div"]
+    it "R2-1 isPureIfArm admits variables, literals, linear arithmetic, comparisons and lengths" $
+      map pureP [ "x", "3", "true", "(+ x 1)", "(* 2 x)", "(> x 0)", "(and p (> x 0))"
+                , "(string-length s)", "(bytes-length b)" ]
+        `shouldBe` replicate 9 True
+    it "R2-2 isPureIfArm refuses calls, division, map/bytes/string access, products and compound forms" $
+      map pureP [ "(g x)", "(/ x d)", "(mod x d)", "(/ x 2)", "(* x y)", "(map-get m k)"
+                , "(map-has m k)", "(bytes-get b i)", "(string-code-at s i)", "(let [[y 1]] y)"
+                , "(if c 1 2)", "(fn [x: int] x)", "\"a\"", "(+ 1 (g x))" ]
+        `shouldBe` replicate 14 False
+    it "R2-3 join_int emits one body-post constraint and an int ite binder" $ do
+      er <- emitR2 "(def-shell f [x: int] -> int (post (>= result 0)) (let [[t (if (> x 0) x 0)]] t))"
+      erBodyFaithfulFns er `shouldSatisfy` elem "f"
+      length (bodyPosts "f" er) `shouldBe` 1
+      [ l | l <- bindLines "int" er, all (`T.isInfixOf` l) ["(if ", " then ", " else "] ]
+        `shouldSatisfy` (not . null)
+    it "R2-4 a bool join is two disjunctions: no then and no => in a bool binder" $ do
+      er <- emitR2 "(def-shell h2 [p: bool x: int] -> int (pre (and (not p) (>= x 0))) (post (= result 2)) (let [[t (if p (> x 0) (< x 0))]] (if t 1 2)))"
+      erBodyFaithfulFns er `shouldSatisfy` elem "h2"
+      let bs = bindLines "bool" er
+      filter (\l -> "then" `T.isInfixOf` l || "=>" `T.isInfixOf` l) bs `shouldBe` []
+      filter ("||" `T.isInfixOf`) bs `shouldSatisfy` (not . null)
+    it "R2-5 a string if keeps the path split: two body-post constraints, no ite" $ do
+      er <- emitR2 "(def sl [c: bool] -> int (post (>= result 0)) (let [[s (if c \"a\" \"b\")]] (string-length s)))"
+      erBodyFaithfulFns er `shouldSatisfy` elem "sl"
+      length (bodyPosts "sl" er) `shouldBe` 2
+      erFQText er `shouldNotSatisfy` T.isInfixOf "then"
+    it "R2-6 a variable divisor keeps the split, and no division fact holds without its premise" $ do
+      er <- emitR2 "(def-shell q [x: int d: int] -> int (pre (and (>= x 0) (>= d 0))) (post (>= result 0)) (let [[t (if (= d 0) 0 (/ x d))]] t))"
+      erBodyFaithfulFns er `shouldSatisfy` elem "q"
+      let posts = bodyPosts "q" er
+      length posts `shouldBe` 2
+      erFQText er `shouldNotSatisfy` T.isInfixOf "then"
+      let thenP = [ c | c <- posts, dEq0 `elem` lhsC c ]
+          elseP = [ c | c <- posts, FQNot dEq0 `elem` lhsC c ]
+      length thenP `shouldBe` 1
+      length elseP `shouldBe` 1
+      filter mentionsDiv (concatMap lhsC thenP) `shouldBe` []
+      [ p | p <- concatMap lhsC elseP
+          , any (`T.isInfixOf` emitPred p) ["div##", "mod##"]
+          , case p of { FQImplies _ _ -> False; _ -> True }
+          , p /= FQBinPred FQEq (FQVar "_bv_call_div_0") (FQVar "div##0") ] `shouldBe` []
+      let divisor = [ c | c <- fqConstraints (erFQFile er), reftPred (conRhs c) == FQBinPred FQGe (FQVar "d") (FQLit 1) ]
+      divisor `shouldSatisfy` (not . null)
+      all (\c -> FQNot dEq0 `elem` lhsC c) divisor `shouldBe` True
+    it "R2-7 g3_n13_ok's thirteen pure lets give one body-post constraint" $ do
+      src <- TIO.readFile "../scripts/tests/fixtures/aoc2026/verifier/g3_n13_ok.llmll"
+      er <- emitR2 src
+      erBodyFaithfulFns er `shouldSatisfy` elem "f"
+      length (bodyPosts "f" er) `shouldBe` 1
+    it "R2-8 joinPureIf refuses an arm with bindings" $ do
+      let se = Map.fromList [("c", FQBool), ("x", FQInt), ("y", FQInt)]
+          c  = FQVar "c"
+          lb = LetBinding "y" FQInt (FQLit 1)
+      joinPureIf se c (SimpleVC [lb] (FQVar "x")) (SimpleVC [] (FQLit 0)) `shouldBe` Nothing
+      joinPureIf se c (SimpleVC [] (FQVar "x")) (SimpleVC [lb] (FQLit 0)) `shouldBe` Nothing
+      joinPureIf se c (SimpleVC [] (FQVar "x")) (SimpleVC [] (FQLit 0))
+        `shouldBe` Just (FQIte c (FQVar "x") (FQLit 0), FQInt)
 
   -- AND-GUARD-PRE-1: a call in a later operand of `and`, `or` or `=>` was
   -- hoisted above the operator, so its pre was required, and its post
