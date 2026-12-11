@@ -1,0 +1,3 @@
+(def-shell put-out [o: bytes t: int v: int] -> bytes (pre (and (>= t 0) (and (< t (bytes-length o)) (and (>= v 0) (<= v 255))))) (post (= (bytes-length result) (bytes-length o))) (bytes-set o t v))
+(def-shell wc [c: bool b: bytes o: bytes t: int] -> bytes (pre (and (>= t 0) (and (< t (bytes-length o)) (= (bytes-length o) (+ (bytes-length b) 1))))) (post (= (bytes-length result) (bytes-length b))) (if c b (put-out o t 65)))
+(check "wc else" (for-all [z: int] (= (bytes-length (wc false (bytes-from-string "a") (bytes-from-string "ab") 0)) 1)))

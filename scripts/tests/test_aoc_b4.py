@@ -27,6 +27,11 @@ Plan: /Volumes/MindExt/llmll-worktrees/loop-runs/aoc-b4/plan.md, section
   `$val` components under its own path guard, so the `if` is body-faithful.
   An operand, argument or let right side naming a map parameter is translated
   as before (whole-map `=` and a let alias of a map still fall back).
+- MAP-IF-1, bytes (step 5): a bytes parameter at a tail leaf is a body leaf,
+  equated with `result` at the byte-array sort, so a bytes `if` with a
+  parameter arm beside a `bytes-set` or call arm is body-faithful, each leaf
+  under its own path guard. An operand naming a bytes parameter (`(= b o)`)
+  is translated as before and still falls back.
 
 Every cell copies its program into `tmp_path` and runs there, so no
 `.verified.json` is written in the repo. Each SAFE cell has a REFUTED or
@@ -619,3 +624,85 @@ def test_mapif_la_alias_fallback(tmp_path):
 
 def test_mapif_eqm_fallback(tmp_path):
     _no_freevar_fallback(tmp_path, B4 / "eqm.llmll", "eqm", "body-outside-fragment", ["app:="])
+
+
+# ---- step 5: MAP-IF-1, bytes -----------------------------------------------
+
+def test_mapifb_i15_fill_safe(tmp_path):
+    _safe(tmp_path, B4 / "i15_fill.llmll", faithful=["fill"], term=["fill"])
+
+
+def test_mapifb_i15_fill_bug_refuted(tmp_path):
+    _refuted(tmp_path, B4 / "i15_fill_bug.llmll")
+
+
+def test_mapifb_i15_fill_bug_pbt(tmp_path):
+    _pbt_fail(tmp_path, B4 / "i15_fill_bug.llmll")
+
+
+def test_mapifb_bytes_leaf_safe(tmp_path):
+    _safe(tmp_path, B4 / "bytes_leaf.llmll", faithful=["v0", "v2", "v3", "v4", "v6"])
+
+
+def test_mapifb_bytes_leaf_bug_refuted(tmp_path):
+    _refuted(tmp_path, B4 / "bytes_leaf_bug.llmll")
+
+
+def test_mapifb_bytes_leaf_bug_pbt(tmp_path):
+    _pbt_fail(tmp_path, B4 / "bytes_leaf_bug.llmll")
+
+
+def test_mapifb_i46_put_out_safe(tmp_path):
+    _safe(tmp_path, B4 / "i46_put_out.llmll", faithful=["put-out", "w"])
+
+
+def test_mapifb_i46_put_out_bug_refuted(tmp_path):
+    _refuted(tmp_path, B4 / "i46_put_out_bug.llmll")
+
+
+def test_mapifb_i46_put_out_bug_pbt(tmp_path):
+    _pbt_fail(tmp_path, B4 / "i46_put_out_bug.llmll")
+
+
+def test_mapifb_sel2_bug_refuted(tmp_path):
+    _refuted(tmp_path, B4 / "sel2_bug.llmll")
+
+
+def test_mapifb_sel2_bug_pbt(tmp_path):
+    _pbt_fail(tmp_path, B4 / "sel2_bug.llmll")
+
+
+def test_mapifb_mix_bug_refuted(tmp_path):
+    _refuted(tmp_path, B4 / "mix_bug.llmll")
+
+
+def test_mapifb_mix_bug_pbt(tmp_path):
+    _pbt_fail(tmp_path, B4 / "mix_bug.llmll")
+
+
+def test_mapifb_mix_then_bug_refuted(tmp_path):
+    _refuted(tmp_path, B4 / "mix_then_bug.llmll")
+
+
+def test_mapifb_mix_then_bug_pbt(tmp_path):
+    _pbt_fail(tmp_path, B4 / "mix_then_bug.llmll")
+
+
+def test_mapifb_sel2_then_bug_refuted(tmp_path):
+    _refuted(tmp_path, B4 / "sel2_then_bug.llmll")
+
+
+def test_mapifb_sel2_then_bug_pbt(tmp_path):
+    _pbt_fail(tmp_path, B4 / "sel2_then_bug.llmll")
+
+
+def test_mapifb_wc_mix_bug_refuted(tmp_path):
+    _refuted(tmp_path, B4 / "wc_mix_bug.llmll")
+
+
+def test_mapifb_wc_mix_bug_pbt(tmp_path):
+    _pbt_fail(tmp_path, B4 / "wc_mix_bug.llmll")
+
+
+def test_mapifb_beq_fallback(tmp_path):
+    _no_freevar_fallback(tmp_path, B4 / "beq.llmll", "beq", "body-outside-fragment", ["app:="])

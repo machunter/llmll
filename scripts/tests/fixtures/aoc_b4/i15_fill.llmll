@@ -1,0 +1,1 @@
+(def-shell fill [b: bytes i: int] -> bytes (pre (and (>= i 0) (<= i (bytes-length b)))) (post (= (bytes-length result) (bytes-length b))) (decreases (- (bytes-length b) i)) (if (>= i (bytes-length b)) b (fill (bytes-set b i 1) (+ i 1))))

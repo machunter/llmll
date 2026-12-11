@@ -1,0 +1,2 @@
+(def-shell sel2 [c: bool b: bytes o: bytes] -> bytes (pre (= (bytes-length o) (+ (bytes-length b) 1))) (post (= (bytes-length result) (bytes-length b))) (if c b o))
+(check "sel2" (for-all [z: int] (= (bytes-length (sel2 false (bytes-from-string "a") (bytes-from-string "ab"))) 1)))

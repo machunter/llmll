@@ -2764,7 +2764,10 @@ emitFnConstraints opts srcFile freshCid freshBid addBind addConst0 addQuals
                   if isJust mMapRetPair
                     then (seed, Nothing)
                     else bodyToPredFromRSC seed sortEnv bodyRefEnv scrutTagMap calleeSorts (buildCtorSums aliases declaredSums, Map.union (pairParamSorts aliases params) (bytesParamSorts arrParams), buildDeclTags aliases, buildCtorData aliases declaredSums) provedCallees ((buildCallCtorEqCtx aliases params scrutTagMap) { cceEnumArity = buildCallEnumArity aliases cenv }) cenv sccSet
-                           (markTailArrLeaves (Set.fromList (map fst mapParams))
+                           -- MAP-IF-1 (AoC B4, D9 (a) / D10): the split map
+                           -- parameters and the bytes parameters, each marked
+                           -- only at a tail leaf.
+                           (markTailArrLeaves (Set.fromList (map fst mapParams ++ map fst arrParams))
                              (markIntBuiltins (Set.fromList (map fst params) `Set.union` Map.keysSet cenv)
                                               (reifyBytesZeroLen mRet body')))
             writeIORef bodyCounterRef newSeed
@@ -6667,6 +6670,19 @@ bodyToPredM env sortEnv _ _ (EVar v) = do
          | Just v' <- T.stripSuffix "$tail" renamed
          , Map.notMember v' env
          , isSplitMapName sortEnv v'
+         -> return (Just (SimpleVC [] (FQVar v')))
+       -- MAP-IF-1 bytes (AoC B4, D10): a bytes PARAMETER at a marked tail leaf.
+       -- The reader's pair-sort slot holds the gated bytes params at
+       -- 'byteArraySort' (and the pair params at Pair2), so the test is on
+       -- the sort, not membership. The generic body-post equates `result`
+       -- with it at the byte-array sort; bytesLen follows by congruence. An
+       -- unmarked occurrence (an operand, as in `(= b o)`) and any other
+       -- array-sorted name (a map marker, a let or call result) do not
+       -- reach this case.
+       Nothing
+         | Just v' <- T.stripSuffix "$tail" renamed
+         , Map.notMember v' env
+         , Map.lookup v' pairSorts == Just byteArraySort
          -> return (Just (SimpleVC [] (FQVar v')))
        _           -> return Nothing  -- non-scalar or unknown sort → fallback
 

@@ -9535,26 +9535,29 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
           Nothing  -> pendingWith "liquid-fixpoint/fixpoint not installed"
           Just out -> out `shouldSatisfy` T.isInfixOf "Unsafe"
 
-      it "A1-16 Stage 3 residue: a bytes[n] param returned UNCHANGED still falls back — the EVar clause has no array arm" $ do
-        -- MEASURED, and it is not a Stage 3 regression: the same program falls
-        -- back at v0.14.76 for the same reason. 'bodyToPredM's variable clause
-        -- (FixpointEmit.hs, "Variables: look up renamed name, check sort env")
-        -- admits FQInt, FQBool and FQStr only, so a bare ARRAY-sorted variable as
-        -- a whole body yields no BodyVC at all and the function falls back before
-        -- Stage 3's post is ever considered.
-        --
-        -- The consequence is worth naming: the identity function on bytes cannot
-        -- prove its own length, so its post rides the ASSUMPTION channel at tier
-        -- `asserted`. Every other shape in the bytes population (a bytes-zero
-        -- body, a bytes-set body, a call tail) is body-faithful. Widening the
-        -- EVar clause is a body-VC fragment change with its own row, not part of
-        -- FACT-AG-LEN, and this test is the marker that would flip if it lands.
-        er <- emitA1 (unlines
-          [ "(def-shell echo-buf [b: bytes[16]] -> bytes[16]"
-          , "  (post (= (bytes-length result) 16))"
-          , "  b)" ])
-        erBodyFallback er    `shouldSatisfy` elem "echo-buf"
-        erBodyFaithfulFns er `shouldNotSatisfy` elem "echo-buf"
+      it "A1-16 Stage 3 residue closed (MAP-IF-1 bytes, AoC B4 D10): a bytes[n] param returned UNCHANGED is body-faithful; length 16 SAFE, length 15 REFUTED" $ do
+        -- Until AoC B4 step 5 this was the marker of the EVar clause having no
+        -- array arm: a bare bytes parameter body fell back and its post rode the
+        -- ASSUMPTION channel. D10 adds that arm for a bytes PARAMETER at a
+        -- marked tail leaf ('markTailArrLeaves'), so the identity function now
+        -- proves its own length, and the wrong length is refuted from the body.
+        let echo n = unlines
+              [ "(def-shell echo-buf [b: bytes[16]] -> bytes[16]"
+              , "  (post (= (bytes-length result) " ++ show (n :: Int) ++ "))"
+              , "  b)" ]
+        er <- emitA1 (echo 16)
+        erBodyFaithfulFns er `shouldSatisfy` elem "echo-buf"
+        erBodyFallback er    `shouldNotSatisfy` elem "echo-buf"
+        m <- solveFq er
+        case m of
+          Nothing  -> pendingWith "liquid-fixpoint/fixpoint not installed"
+          Just out -> out `shouldSatisfy` T.isInfixOf "Safe"
+        erBad <- emitA1 (echo 15)
+        erBodyFaithfulFns erBad `shouldSatisfy` elem "echo-buf"
+        mBad <- solveFq erBad
+        case mBad of
+          Nothing  -> pendingWith "liquid-fixpoint/fixpoint not installed"
+          Just out -> out `shouldSatisfy` T.isInfixOf "Unsafe"
 
       it "A1-16b Stage 3: the call-tail sibling of A1-16 IS body-faithful, so the residue is the EVar clause and nothing wider" $ do
         -- The discriminant for A1-16's diagnosis. Same return type, same length,
@@ -9583,20 +9586,32 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
           Nothing  -> pendingWith "liquid-fixpoint/fixpoint not installed"
           Just out -> out `shouldSatisfy` T.isInfixOf "Unsafe"
 
-      it "A1-18 Stage 3 (edge case 10): a recursive bytes[n] return stays on the ASSUMPTION channel" $ do
-        -- The scope boundary, asserted rather than only written down. A
-        -- self-recursive function is excluded from body-VC emission for its own
-        -- body (LLMLL.md 5.3.4), so Stage 3's post conjunct has no VC to prove it
-        -- while callers still assume it. FACT-AG-LEN does NOT close the class for
-        -- recursive functions, and this test is what makes that visible if the
-        -- exclusion is ever relaxed without a matching spec change.
-        er <- emitA1 (unlines
-          [ "(def-shell fill [b: bytes[8] i: int] -> bytes[8]"
-          , "  (pre (and (>= i 0) (<= i 8)))"
-          , "  (decreases (- 8 i))"
-          , "  (if (>= i 8) b (fill (bytes-set b i 0) (+ i 1))))" ])
-        erBodyFallback er    `shouldSatisfy` elem "fill"
-        erBodyFaithfulFns er `shouldNotSatisfy` elem "fill"
+      it "A1-18 Stage 3 (edge case 10), MAP-IF-1 bytes (AoC B4 D10): a recursive bytes[n] return with a parameter arm is body-faithful; SAFE, a wrong length REFUTED" $ do
+        -- Until AoC B4 step 5 this function fell back: its then arm is the bare
+        -- bytes parameter b, which the EVar clause refused. The fallback was
+        -- that leaf, not the recursion (a recursive function's own body VC is
+        -- emitted and discharged under the assume-guarantee rule). D10 makes a
+        -- tail bytes-parameter leaf a body leaf, so the augmented length post is
+        -- proved from the body, and a wrong length is refuted on the then path.
+        let fillSrc mPost = unlines $
+              [ "(def-shell fill [b: bytes[8] i: int] -> bytes[8]"
+              , "  (pre (and (>= i 0) (<= i 8)))" ]
+              ++ maybe [] (\p -> ["  (post " ++ p ++ ")"]) mPost ++
+              [ "  (decreases (- 8 i))"
+              , "  (if (>= i 8) b (fill (bytes-set b i 0) (+ i 1))))" ]
+        er <- emitA1 (fillSrc Nothing)
+        erBodyFaithfulFns er `shouldSatisfy` elem "fill"
+        erBodyFallback er    `shouldNotSatisfy` elem "fill"
+        m <- solveFq er
+        case m of
+          Nothing  -> pendingWith "liquid-fixpoint/fixpoint not installed"
+          Just out -> out `shouldSatisfy` T.isInfixOf "Safe"
+        erBad <- emitA1 (fillSrc (Just "(= (bytes-length result) 9)"))
+        erBodyFaithfulFns erBad `shouldSatisfy` elem "fill"
+        mBad <- solveFq erBad
+        case mBad of
+          Nothing  -> pendingWith "liquid-fixpoint/fixpoint not installed"
+          Just out -> out `shouldSatisfy` T.isInfixOf "Unsafe"
 
       it "A1-19 Stage 3: a hole body is INERT — the augmented post creates no undischargeable goal" $ do
         -- Measured, not assumed. A hole has no VC, so the question was whether
@@ -28938,6 +28953,46 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
       markM "(match o ((Some m) m) ((None) m))" `shouldBe`
         EMatch (EVar "o") [ (PConstructor "Some" [PVar "m"], EVar "m")
                           , (PConstructor "None" [], EVar "m$tail") ]
+
+  -- MAP-IF-1 bytes (AoC B4, step 5, D10): a bytes PARAMETER at a marked tail
+  -- leaf is a body leaf at the byte-array sort. The test is on the reader's
+  -- pair-sort entry being the byte-array sort, so a marked pair parameter, an
+  -- unmarked bytes parameter, an array-sorted name that is not a bytes
+  -- parameter and a shadowed name do not take the case.
+  describe "IF-TERM MAP-IF-1 bytes" $ do
+    let exprB src = case parseExpr "<mapifb>" src of
+          Left err -> error ("IF-TERM MAP-IF-1 bytes expr failed to parse: " ++ show err)
+          Right e  -> e
+        arrS = FQArr FQInt FQInt
+        runB se ps e = snd (bodyToPredFromRS 0 se Map.empty Map.empty Map.empty
+                              (Map.empty, ps, Map.empty, Map.empty) Set.empty Map.empty Set.empty e)
+        isNothingVC = maybe True (const False)
+    it "B-1 only a marked tail bytes parameter is a SimpleVC leaf" $ do
+      markTailArrLeaves (Set.fromList ["b"]) (exprB "(if c b (bytes-set b i 1))") `shouldBe`
+        EIf (EVar "c") (EVar "b$tail") (exprB "(bytes-set b i 1)")
+      let bytesPs = Map.fromList [("b", arrS)]
+      show (runB Map.empty bytesPs (EVar "b$tail")) `shouldBe` show (Just (SimpleVC [] (FQVar "b")))
+      -- a marked pair parameter (in the slot, at Pair2, not the byte-array sort)
+      runB Map.empty (Map.fromList [("p", FQDataApp "Pair2" [FQInt, FQInt])]) (EVar "p$tail")
+        `shouldSatisfy` isNothingVC
+      -- an unmarked bytes parameter
+      runB Map.empty bytesPs (EVar "b") `shouldSatisfy` isNothingVC
+      -- an array-sorted name that is not a bytes parameter (a map-call marker)
+      runB (Map.fromList [("r", arrS)]) Map.empty (EVar "r$tail") `shouldSatisfy` isNothingVC
+      -- a let-bound value shadowing a bytes parameter's name
+      runB Map.empty bytesPs (ELet [(PVar "b", Nothing, ELit (LitInt 0))] (EVar "b$tail"))
+        `shouldSatisfy` isNothingVC
+    it "B-2 v2's .fq has no ite in a byte-array binder and v2 is body-faithful" $ do
+      er <- case parseStatements GrammarCoreInversion "<mapifb>" (T.pack
+              "(def-shell v2 [b: bytes i: int] -> bytes (pre (and (>= i 0) (< i (bytes-length b)))) (post (= (bytes-length result) (bytes-length b))) (if (>= i 3) b b))") of
+              Left err    -> error ("IF-TERM MAP-IF-1 bytes source failed to parse: " ++ show err)
+              Right stmts -> emitFixpointWith (defaultEmitOptions { emitBodyVCs = True }) "<mapifb>.llmll" stmts
+      erBodyFaithfulFns er `shouldSatisfy` elem "v2"
+      -- the byte-array sort prints as (Map_t int int): every binder and every
+      -- constraint side at that sort is free of an ite
+      let arrBinds = [ l | l <- T.lines (erFQText er), "Map_t int int" `T.isInfixOf` l ]
+      arrBinds `shouldSatisfy` (not . null)
+      arrBinds `shouldSatisfy` all (not . T.isInfixOf "then")
 
   -- AND-GUARD-PRE-1: a call in a later operand of `and`, `or` or `=>` was
   -- hoisted above the operator, so its pre was required, and its post
