@@ -4,6 +4,107 @@
 
 <a id="Latest"></a>
 
+## v0.48.0: an `if` is verified as a term in arguments, `let`s, contracts and map or bytes returns; string and list length guards are exact; `checker_soundness_version` 18 (2026-12-12)
+
+**`checker_soundness_version` 17 → 18: every sidecar written by v0.47.1 or earlier is rechecked
+once. The `if` translation changed: functions that fell back on v0.47.1 are now verified or
+refuted, and a callee post holding an `if` is now assumed at its calls. `verify_json_version`
+(1.4.0), `trust_report_version` (1.13.0), `proof_artifact_version` (0.4.0),
+`codegen_semantics_version` (`int-unbounded-1`), `pbtGeneratorTag` (gen5) and the JSON-AST schema
+are unchanged. No surface, CLI or builtin change.**
+
+### `if` as a term (AoC batch B4)
+
+Before this release the verifier translated an `if` only at the tail of a body and as the right
+side of a `let`, by path splitting. Anywhere else it sent the whole function to fallback with
+`Refused by: if`, the most frequent fallback cause in the Advent of Code report (Days 1-5).
+`0f3a0639`, `6291783a`, `4d03891b`, `1fd7ceaf`, `ab6a5c7f`, `66d4ad1f`, `bb69cffd`.
+
+- **An `if` in argument or operand position is lifted to a fresh `let`** (`IF-ARG-1`).
+  `(+ a (if (> a 0) 1 0))`, an `if` under a constructor, in a later operand of `and`/`or`/`=>`, or
+  in a recursive call's argument is translated by the existing path split, so the function is
+  body-faithful and a recursive one discharges its `decreases` (AoC F3, I5). A call in an arm owes
+  its `pre` only on that arm's path. An `if` inside a lambda body is not lifted. An argument `if`
+  at sort `string`, `bytes` or a map still falls back, now at the builtin that reads it
+  (`Refused by: app:string-length`).
+- **A `let`-bound `if` with pure int or bool parts is one binding, not two paths**
+  (`PATH-CAP-TERM-1`). Pure means variables, int and bool literals, linear arithmetic,
+  comparisons, the boolean operators, a product by a numeral, `string-length`, `list-length` or
+  `bytes-length` of a variable, and `min`/`max`/`abs`; both arms int or both bool. At int the
+  binding is an `ite`; at bool it is `((not c) || a) && (c || b)`. Thirteen such `let`s were 8192
+  paths and hit the 4096-path cap (contract only, `decreases` lost, exit 0 even when wrong); they
+  are now one path, and the wrong twin is refuted (AoC G3). An `if` whose arms are strings or hold
+  a call or a division by a variable, and a tail `if`, are still path-split, so the cap still
+  applies to them (`LLMLL.md` §5.3.4).
+- **An int or bool `if` in a `pre` or `post` is translated** (`CONTRACT-IF-1`). At int it is an
+  `ite`; at bool the same `and`/`or` form. Each arm's definedness obligation (a division, a
+  `map-get`, a `bytes-get`) is owed only under its own branch condition. Such a clause is
+  `qf_lia` in `contract_fragment` unless an arm holds a product or a variable divisor. The
+  `MUL-VAR-1` known divergences close: A5 now verifies and AF3 is refuted (`w=1 x=-1`), so that
+  table reads 90 of 94 verified and 40 of 40 refuted. An enum `match` in a `post` desugars to an
+  `if` and now verifies. An `if` at another sort in a clause, or with two bare-variable arms
+  (AoC B3, `(post (= result (if (> a b) a b)))`), still falls back with `Refused by: if`;
+  `(post (= result (max a b)))` verifies.
+- **A map- or bytes-typed function always gets the array encoding, and a parameter returned at a
+  tail position is a body leaf** (`MAP-IF-1`, in part). The encoding was switched on only when a
+  contract or body named a map or bytes operation; it now also switches on from a map or bytes
+  parameter or return type. A map parameter or bytes parameter returned as the whole body, an
+  `if` arm or a `let` body is equated with `result`, each leaf under its own path
+  condition. `(if b m m2)` over two map parameters (AoC I4), `(if c g (put1 g k d))` (I34), the
+  recursive map walk of I27, `(if c o (put-out o t 65))` (I46) and the table fill
+  `(if (>= i (bytes-length b)) b (fill (bytes-set b i 1) (+ i 1)))` (I15, `decreases`
+  discharged) verify, and their wrong twins are refuted.
+- **`string-length`, `list-length` and `string-empty?` of a parameter are exact `if` guards**
+  (`DECREASES-IF-GUARD-1`, guard half). `(if (>= i (string-length s)) acc (cc s (+ i 1) acc))` is
+  body-faithful and its `decreases` discharges (AoC G2). A `string-code-at` read under such a
+  guard now verifies too; v0.47.1 blamed it, `Refused by: app:string-code-at`, though the guard
+  was the term that refused (`FALLBACK-ATTRIB-2`).
+
+### False refutation and solver error fixed
+
+- **A string literal bound by a `let`, or by the lift above, gets its length and distinctness
+  facts and the `Str` sort** (`STRLIT-LET-FACT-1`, pre-existing, found by the step 1 adversary).
+  `(let [(s (if c "ab" "abc"))] (string-length s))` against `(post (>= result 2))` was refuted on
+  v0.47.1 and is now SAFE. `(let [(s "ab")] (string-length s))` stopped liquid-fixpoint
+  (`Cannot unify int with Str`) and now verifies. Without this fix the lift would have made
+  `(string-length (if c "ab" "abc"))` a new false refutation.
+
+### Notes
+
+- **Census and examples:** 299 files, ratio 0.927 and strict-pass 117 unchanged; 0 changed
+  per-file signatures over the census population (`examples/`, `tools/`, `scripts/build-smoke/`)
+  against v0.47.1, so no corpus verdict moved. Outside the population, the probe
+  `scripts/tests/fixtures/aoc2026/frontend/f8_twice.llmll` (read by no test) goes from fallback to
+  refuted: both of its functions break their posts.
+- **Existing tests moved** (a fallback that is now faithful with a correct verdict, or a unit cell
+  of a changed rule): hspec PP-2, FAT-5, FAT-5b, RBL-H2, MP-3, A2S-13, F011.3-5, A1-16, A1-18, T-V11 and
+  one CONTRACT-IF fallback-label cell; pytest `test_fallback_attrib_1.py` (`if-arg` no longer
+  falls back) and `test_mul_var_1.py` (A5, AF3).
+- **Witnesses:** `scripts/tests/test_aoc_b4.py` (a pinned CI step, 131 cells) and
+  `scripts/tests/test_aoc_b4_strlit.py` (a pinned CI step, 14 cells); `test_adv7_b4.py` (2
+  adversary cells, not pinned) and hspec C-1b, G-2b, G-4b from the full adversary pass. Every bug
+  twin also fails `llmll test`.
+- **Still open, found by this batch:** a map-returning callee's result is split into array
+  components only when its contract names a map operation (`CALLEE-MAP-RET-SORT-1`); whether string
+  and list parameters should enter the body sort environment (`STR-PARAM-SORTENV-1`, MEASURE);
+  residue that fails safe (`B4-ADV-RESIDUE-1`): an int `match` arm of a clause `if` and a `let`
+  bound to a string variable stop the solver, a fallback labelled `Refused by: unclassified`, the
+  clause `if` over two variables above, and `test_adv7_b4.py` in no CI step. A pair-pattern `let`
+  still hangs `verify` (`VERIFY-DESTR-LET-HANG-1`, pre-existing). `MAP-IF-1` stays open for an `if`
+  between two `let`-bound map call results (I39), a `match` whose arms return maps, a `let`-bound
+  bytes leaf, whole-map `=` and a `let` alias of a map parameter.
+  `DECREASES-IF-GUARD-1` stays open for its descent half (AoC batch B5).
+- **Tests:** hspec 3715 → 3751, pytest 1889 → 2036 passed, 1 xfailed (10 skipped).
+
+### Roadmap
+
+- Closed `IF-ARG-1`, `PATH-CAP-TERM-1` and `CONTRACT-IF-1`; filed and closed
+  `STRLIT-LET-FACT-1`.
+- `DECREASES-IF-GUARD-1` (guard half) and `MAP-IF-1` (maps and bytes parameter leaves) shipped in
+  part and stay open.
+- Filed `CALLEE-MAP-RET-SORT-1`, `STR-PARAM-SORTENV-1` (MEASURE) and `B4-ADV-RESIDUE-1`;
+  evidence on `FALLBACK-ATTRIB-2`, `CALLEE-POST-CTOR-TERM-1` and `VERIFY-DESTR-LET-HANG-1`.
+
 ## v0.47.1: a sum returned by a call is passed on and matched without falling back; sum and `Result` returns are checked against their payload refinement; `checker_soundness_version` 17 (2026-12-11)
 
 **`checker_soundness_version` 16 → 17: every sidecar written by v0.47.0 or earlier is rechecked

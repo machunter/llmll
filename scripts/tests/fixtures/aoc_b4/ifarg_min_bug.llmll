@@ -1,0 +1,2 @@
+(def g [b: int] -> int (pre (>= b 0)) (post (>= result 2)) (+ 1 (if (> b 5) b 0)))
+(check "g at 0" (for-all [z: int] (>= (g 0) 2)))

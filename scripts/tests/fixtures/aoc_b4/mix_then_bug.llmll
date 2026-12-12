@@ -1,0 +1,2 @@
+(def-shell mt [c: bool b: bytes o: bytes i: int] -> bytes (pre (and (>= i 0) (and (< i (bytes-length o)) (= (bytes-length o) (+ (bytes-length b) 1))))) (post (= (bytes-length result) (bytes-length o))) (if c b (bytes-set o i 1)))
+(check "mt" (for-all [z: int] (= (bytes-length (mt true (bytes-from-string "a") (bytes-from-string "ab") 0)) 2)))

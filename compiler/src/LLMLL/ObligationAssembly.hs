@@ -96,6 +96,8 @@ import LLMLL.FixpointEmit
   -- cannot drift (§6.1)
   , contractArrGuardsBlock, contractSigGuardsBlock
   , contractMentionsArrOp, exprMentionsArrOp
+  -- MAP-IF-1 (AoC B4, D8): the gate's type leg
+  , arrTypeRelevant
   -- FALLBACK-CENSUS-1: one hole walker, shared with the emitter's FallbackHole
   , hasHole )
 import LLMLL.DiagnosticFQ (ConstraintOrigin(..), ConstraintTable, FQVerifyResult(..), isWdClause)
@@ -350,8 +352,11 @@ classifyContractFragment c
 -- channel would refuse to reflect (whole-array `=`, inadmissible map value
 -- classes, non-int put values). The guards apply exactly when the emitter's
 -- activation gate would be on for this function's own text (contract OR body
--- mentions an array op — the 'arrGateActive' first two legs; the callee-leg
--- is a recorded residual imprecision, rare and conservative-at-emitter).
+-- mentions an array op — the 'arrGateActive' first two legs — or, since
+-- MAP-IF-1 (AoC B4, D8), a parameter or the return type is an array-encodable
+-- map or bytes ('arrTypeRelevant', the emitter's own type leg): three mirrored
+-- legs. The callee-leg is a recorded residual imprecision, rare and
+-- conservative-at-emitter).
 -- Coherence criterion: an array-bearing contract classifies "qf_lia" iff the
 -- emitter reflects it exactly.
 classifyContractFragmentTyped :: AliasMap -> [(Name, Type)] -> Maybe Type -> Maybe Expr -> Contract -> Text
@@ -365,6 +370,7 @@ classifyContractFragmentTyped am params mRet mBody c
   | arrRelevant && contractArrGuardsBlock am params mRet c = "non_qf_lia"
   | otherwise = "qf_lia"
   where arrRelevant = contractMentionsArrOp c || maybe False exprMentionsArrOp mBody
+                      || arrTypeRelevant am params mRet
 
 -- | Classify body fragment (spec §4.2.2).
 -- F4: Takes recursive name set for "recursive" classification.

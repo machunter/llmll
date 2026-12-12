@@ -1,0 +1,1 @@
+(def-shell bp [p: bool x: int] -> bool (post (= result (if p (> x 0) (< x 0)))) (if p (> x 0) (< x 0)))

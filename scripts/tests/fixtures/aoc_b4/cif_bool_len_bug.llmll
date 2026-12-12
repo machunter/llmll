@@ -1,0 +1,2 @@
+(def-shell bc [p: bool s: string] -> bool (post (= result (if p (> (string-length s) 0) false))) (if p (> (string-length s) 1) false))
+(check "bc true a" (for-all [z: int] (= (bc true "a") (if true (> (string-length "a") 0) false))))

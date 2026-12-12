@@ -50,7 +50,8 @@ def test_body_fallback_names_the_refused_term(tmp_path):
     assert w.get("div-let") == {("body-outside-fragment", "nonlinear:/")}, w
     assert w.get("first-len") == {("body-outside-fragment", "app:string-slice")}, w
     assert w.get("quot") == {("body-outside-fragment", "nonlinear:/")}, w
-    assert w.get("if-arg") == {("body-outside-fragment", "if")}, w
+    # IF-ARG-1 (AoC B4 R1): the argument-position `if` is lifted to a let.
+    assert "if-arg" not in w, w
 
 
 def test_contract_cause_warns_and_no_post_does_not(tmp_path):

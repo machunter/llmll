@@ -175,7 +175,7 @@ data FQPred
   | FQNot FQPred
   | FQKVar Text [FQPred]              -- ^ $k0(v) — wf constraint variable
   | FQApp Text [FQPred]               -- ^ NIW: uninterpreted function application, e.g. (strLen s)
-  | FQIte FQPred FQPred FQPred        -- ^ MINMAX-FRAG-1: int-valued (if c then a else b)
+  | FQIte FQPred FQPred FQPred        -- ^ MINMAX-FRAG-1: int-valued (if c then a else b); a bool join is `FQAnd` of two `FQOr`, never `FQIte` or `FQImplies` (AoC B4 R2)
   | FQImplies FQPred FQPred           -- ^ MUL-VAR-1: p => q. Built only for a product fact
   deriving (Show, Eq)
 

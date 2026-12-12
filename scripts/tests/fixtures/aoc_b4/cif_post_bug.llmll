@@ -1,0 +1,2 @@
+(def-shell f [x: int] -> int (post (>= (if (> x 0) x (- 0 1)) 0)) 0)
+(check "post at 0" (for-all [z: int] (>= (if (> 0 0) 0 (- 0 1)) 0)))

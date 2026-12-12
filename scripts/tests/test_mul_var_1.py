@@ -13,11 +13,10 @@ What a pass here means:
 * The witness table. Each of the 134 witnesses in
   scripts/tests/fixtures/mul_var_1/ goes through `llmll --json verify
   --trust-report`, serially, each in its own temporary folder (no sidecar is
-  written into the repo), and its verdict matches expected.json: 89 of 94 true
-  witnesses verified and 39 of 40 false witnesses refuted. The known
-  divergences are A5 and AF3 (a product in a contract `if`, design Rev 3b
-  amendment 2, row CONTRACT-IF-1), which fall back with
-  `contract-post-outside-fragment`. The verdict is read from the trust
+  written into the repo), and its verdict matches expected.json: 90 of 94 true
+  witnesses verified and 40 of 40 false witnesses refuted, with no known
+  divergences (AoC B4, CONTRACT-IF-1, closed A5 and AF3, a product in a
+  contract `if`). The verdict is read from the trust
   report's `refuted` flag, so a function that is refuted and ill-defined at
   once (N5: the pre's read is out of bounds exactly in the counterexample)
   counts as refuted, as `test_e3_ill_defined_and_refuted_qualified` holds.
@@ -100,15 +99,13 @@ def _verdict(doc: dict, fid: str) -> tuple[str, object, object]:
 
 
 def _expected(w: dict) -> tuple[str, object, object]:
-    if w.get("known_divergence") == "contract-if":
-        return "fallback", "contract-post-outside-fragment", ["if"]
     if w["design_verdict"] == "fallback":
         return "fallback", "abstraction-unsafe", ["abstraction:nonlinear:*"]
     return w["design_verdict"], None, None
 
 
 def test_mv_witness_table_matches_expected(tmp_path: Path) -> None:
-    """134 witnesses, serially: 89 of 94 true verified, 39 of 40 false refuted."""
+    """134 witnesses, serially: 90 of 94 true verified, 40 of 40 false refuted."""
     witnesses = EXPECTED["witnesses"]
     mismatches = []
     got = {}
@@ -130,8 +127,8 @@ def test_mv_witness_table_matches_expected(tmp_path: Path) -> None:
     false_ws = [n for n, w in witnesses.items() if not w["truth"]]
     s = EXPECTED["summary"]
     assert (len(true_ws), len(false_ws)) == (s["true"], s["false"]) == (94, 40)
-    assert sum(got[n][0] == "verified" for n in true_ws) == s["true_verified"] == 89
-    assert sum(got[n][0] == "refuted" for n in false_ws) == s["false_refuted"] == 39
+    assert sum(got[n][0] == "verified" for n in true_ws) == s["true_verified"] == 90
+    assert sum(got[n][0] == "refuted" for n in false_ws) == s["false_refuted"] == 40
     # no false witness is ever proved
     assert not any(got[n][0] == "verified" for n in false_ws), got
 

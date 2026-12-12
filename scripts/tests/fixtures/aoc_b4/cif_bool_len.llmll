@@ -1,0 +1,1 @@
+(def-shell bc [p: bool s: string] -> bool (post (= result (if p (> (string-length s) 0) false))) (if p (> (string-length s) 0) false))

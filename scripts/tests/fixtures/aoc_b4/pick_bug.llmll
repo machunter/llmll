@@ -1,0 +1,2 @@
+(def-shell pick [b: bool m: map[int,int] m2: map[int,int] k: int] -> map[int,int] (pre (map-has m k)) (post (map-has result k)) (if b m m2))
+(check "pick else" (for-all [z: int] (map-has (pick false (map-put (map-empty) 1 1) (map-empty) 1) 1)))

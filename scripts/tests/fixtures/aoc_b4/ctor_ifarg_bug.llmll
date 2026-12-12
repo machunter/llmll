@@ -1,0 +1,5 @@
+(type Nat (where [x: int] (>= x 0)))
+(type Pos (where [x: int] (>= x 1)))
+(type Box (| B Pos) (| E))
+(def-shell wrap [a: Nat] -> Box (post (>= a 0)) (B (if (>= a 1) a 0)))
+(check "wrap 0" (for-all [z: int] (match (wrap 0) ((B p) (>= p 1)) ((E) true))))

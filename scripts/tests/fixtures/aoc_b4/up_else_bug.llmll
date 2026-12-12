@@ -1,0 +1,3 @@
+(def-shell put0 [g: map[int,int] k: int d: int] -> map[int,int] (pre (>= k 0)) (post (map-has result (+ k 1))) (map-put (map-empty) (+ k 1) d))
+(def-shell ue [c: bool g: map[int,int] k: int d: int] -> map[int,int] (pre (and (>= k 0) (map-has g k))) (post (map-has result k)) (if c g (put0 g k d)))
+(check "ue else" (for-all [z: int] (map-has (ue false (map-put (map-empty) 1 1) 1 0) 1)))

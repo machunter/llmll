@@ -1,0 +1,1 @@
+(def-shell q [x: int d: int] -> int (pre (and (>= x 0) (>= d 0))) (post (>= (if (>= d 0) (/ x d) 0) 0)) 0)

@@ -1,0 +1,2 @@
+(def-shell mv-af3 [x: int w: int] -> int (pre (>= w 0)) (post (>= (* (if (> x 0) x (- 0 1)) w) 0)) 0)
+(check "af3 post at x=0 w=1" (for-all [z: int] (>= (* (if (> 0 0) 0 (- 0 1)) 1) 0)))

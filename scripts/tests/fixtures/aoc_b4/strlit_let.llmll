@@ -1,0 +1,1 @@
+(def f [c: bool] -> int (post (>= result 2)) (let [(s (if c "ab" "abc"))] (string-length s)))

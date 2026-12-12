@@ -1,0 +1,2 @@
+(def f [c: bool] -> int (post (>= result 3)) (let [(s (if c "ab" "abc"))] (string-length s)))
+(check "f >= 3" (for-all [c: bool] (>= (f c) 3)))

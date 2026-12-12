@@ -43,7 +43,7 @@ import LLMLL.Syntax (Name, Contract(..), Expr(..), Literal(..), Statement(..), D
 import LLMLL.DiagnosticFQ (ConstraintOrigin(..), ConstraintTable, FQVerifyResult(..))
 import LLMLL.TrustReport (TrustReport(..), TrustEntry(..), TrustDependency(..))
 -- LEVER-A3: classification derives from the emitter's own predicates (§6.1).
-import LLMLL.FixpointEmit (buildAliasMap, contractArrGuardsBlock, contractSigGuardsBlock, contractMentionsArrOp, exprMentionsArrOp, sigmaAutoPred)
+import LLMLL.FixpointEmit (buildAliasMap, contractArrGuardsBlock, contractSigGuardsBlock, contractMentionsArrOp, exprMentionsArrOp, arrTypeRelevant, sigmaAutoPred)
 
 -- ---------------------------------------------------------------------------
 -- Types
@@ -175,6 +175,8 @@ clauseStrength fnName clause stmts =
           am          = buildAliasMap stmts
           arrRelevant = contractMentionsArrOp contract
                         || maybe False exprMentionsArrOp mBody
+                        -- MAP-IF-1 (AoC B4, D8): the gate's type leg
+                        || arrTypeRelevant am params mRet
           arrBlocked  = arrRelevant
                         && contractArrGuardsBlock am params mRet contract
           -- CLASSIFY-MEASURE: the UNGATED type-level legs of the same chain

@@ -74,6 +74,12 @@ module LLMLL.FixpointEmit
   , extractQualifiers             -- DIV-VAR-1: a division gives no qualifier (unit tests)
   , bodyRefusalLabels             -- SHELL-FALLBACK-SILENT-1: per-body refusal labels
   , aNormalizeBody                -- AND-GUARD-PRE-1: unit tests read the lowering
+  , measureArgVars                -- AoC B4 DECREASES-IF-GUARD-1 (unit tests)
+  , isPureIfArm                   -- AoC B4 R2 (PATH-CAP-TERM-1): the one purity predicate (unit tests)
+  , joinPureIf                    -- AoC B4 R2: the join of a pure let-bound if (unit tests)
+  , anfCallNames                  -- AoC B4 R2: the call set aNormalizeBody and isPureIfArm share
+  , arrTypeRelevant               -- AoC B4 MAP-IF-1 (D8): the gate's type leg, shared with the classifier mirrors
+  , markTailArrLeaves             -- AoC B4 MAP-IF-1 (D9 (a)): the tail-leaf marker (unit tests)
   , classifyResultArms            -- SHELL-FALLBACK-SILENT-1: re-export, defined in Syntax
   , classifyNArmAdtArms           -- SHELL-FALLBACK-SILENT-1: re-export, defined in Syntax
   , evalClosedFQ                  -- POST-SELF-EQ-1: the closed and reflexive goal decider (unit tests)
@@ -1179,7 +1185,12 @@ emitFixpointWithCache opts0 srcFile cache retTypes stmts = do
         bmap <- readIORef bindMapRef
         let extra = envMeasureTerms bmap c
             (c', labels) = injectRangeFactsLabeledWith extra bytesArrs c
-            cFinal = injectStrLitLen (injectStrLitDistinct c')
+            -- STRLIT-LET-FACT-1: a string literal that sits in an env binder
+            -- the constraint reads (a let-bound or lifted literal, `bind _bv_s
+            -- : {v:Str | v = strlit_…}`) gets its length and distinctness facts
+            -- too, read from the same reached binders as 'envMeasureTerms'.
+            envLits = [ n | FQApp n [] <- extra, "strlit_" `T.isPrefixOf` n ]
+            cFinal = injectStrLitLen envLits (injectStrLitDistinct envLits c')
         unless (null labels) $
           modifyIORef' groundFactsRef (++ [(fnTagOf c, labels)])
         -- CALL-RESULT-MARK-1 (Rev 2b item 2.3): a ground fact counts as a
@@ -2125,17 +2136,18 @@ emitFnConstraints opts srcFile freshCid freshBid addBind addConst0 addQuals
   let intParams = [ (n, t) | (n, t) <- params, isScalarLike aliases t ]
   -- LEVER-A1: the per-function activation gate (§5). When on, bytes[n] params
   -- join the binder set at the array sort (family-1 fact in the binder reft),
-  -- and the result sort of a bytes return is the array sort. When off — every
-  -- function that neither mentions an array-class op nor calls an
-  -- array-op-contracted callee, i.e. the whole pre-existing corpus — arrParams
-  -- and mapParams are empty and sortA1 coincides with typeToSortA:
-  -- byte-identical .fq.
+  -- and the result sort of a bytes return is the array sort. When off — a
+  -- function that neither mentions an array-class op, nor calls an
+  -- array-op-contracted callee, nor (MAP-IF-1, AoC B4 D8) has an
+  -- array-encodable map or bytes parameter or return type — arrParams and
+  -- mapParams are empty and sortA1 coincides with typeToSortA: byte-identical
+  -- .fq. A map- or bytes-typed function is now always gated on.
   -- LEVER-A2: the gate's mention set widens to the map ops, and admissible
   -- map[int,int] params split into the two-array encoding (m$has / m$val,
   -- proposal §5 Rev 1.1: presence is an int-0/1 array). A map param at any
   -- other key/value sort is NOT split — the reflection cases require split
   -- binders (mapPairTermsB roots on them), so obligations over it fall back.
-  let arrGate = arrGateActive cenv contract mBody
+  let arrGate = arrGateActive cenv contract mBody || arrTypeRelevant aliases params mRet
       arrParams = if arrGate
                     then [ (n, t) | (n, t) <- params, isBytesTy aliases t ]
                     else []
@@ -2722,9 +2734,7 @@ emitFnConstraints opts srcFile freshCid freshBid addBind addConst0 addQuals
             -- dedicated path (mBodyVC forced Nothing) so the case below stays
             -- three-way at the original structure.
             seedD <- readIORef bodyCounterRef
-            let anfNames = Map.keysSet cenv
-                             `Set.union` Set.fromList ["bytes-get", "bytes-set", "map-get"]
-                             `Set.union` bitCharCallNames `Set.union` bytesCallNames
+            let anfNames = anfCallNames cenv
                 (bodyD, seedD') = evalState
                   (do r <- aNormalizeBody anfNames (expandMapLets (Map.keysSet cenv) body')
                       c <- get
@@ -2755,8 +2765,12 @@ emitFnConstraints opts srcFile freshCid freshBid addBind addConst0 addQuals
                   if isJust mMapRetPair
                     then (seed, Nothing)
                     else bodyToPredFromRSC seed sortEnv bodyRefEnv scrutTagMap calleeSorts (buildCtorSums aliases declaredSums, Map.union (pairParamSorts aliases params) (bytesParamSorts arrParams), buildDeclTags aliases, buildCtorData aliases declaredSums) provedCallees ((buildCallCtorEqCtx aliases params scrutTagMap) { cceEnumArity = buildCallEnumArity aliases cenv }) cenv sccSet
-                           (markIntBuiltins (Set.fromList (map fst params) `Set.union` Map.keysSet cenv)
-                                            (reifyBytesZeroLen mRet body'))
+                           -- MAP-IF-1 (AoC B4, D9 (a) / D10): the split map
+                           -- parameters and the bytes parameters, each marked
+                           -- only at a tail leaf.
+                           (markTailArrLeaves (Set.fromList (map fst mapParams ++ map fst arrParams))
+                             (markIntBuiltins (Set.fromList (map fst params) `Set.union` Map.keysSet cenv)
+                                              (reifyBytesZeroLen mRet body')))
             writeIORef bodyCounterRef newSeed
             -- CALL-CONGRUENCE-1: the facts go in once, here, so every reader
             -- of the tree below (paths, call-pre, descent, binder map) agrees.
@@ -2896,11 +2910,14 @@ emitFnConstraints opts srcFile freshCid freshBid addBind addConst0 addQuals
                   -- extended to call tails). The callee's post is already on the
                   -- path, component-substituted (resultCompSubst), and rVar's
                   -- components are declared (compLBs) — only the final equation
-                  -- was missing. Mixed tails (a param/pure-map arm alongside a
-                  -- call arm) still fall back whole (refuse-not-pad, §6.1).
-                  else if maybe FQInt sortA1 mRet == FQInt && arrayResultPath bvc
+                  -- was missing. MAP-IF-1 (AoC B4, D9): a split map PARAMETER
+                  -- leaf ('markTailArrLeaves') beside a call leaf pins too, each
+                  -- leaf to its own components under its own path guard. A
+                  -- scalar leaf, or a map leaf the split encoding refuses, still
+                  -- falls back whole (refuse-not-pad, §6.1).
+                  else if maybe FQInt sortA1 mRet == FQInt && arrayResultPath sortEnv bvc
                           && not (arrGate && maybe False (mapArrEncodableTy aliases) mRet
-                                  && all pinnableTail (flattenBodyVC bvc))
+                                  && all (pinnableTail sortEnv) (flattenBodyVC bvc))
                     then do
                       addBodyFallback name FallbackMixedMapTail []
                       -- FALLBACK-ATTRIB-1: every assumed post is said.
@@ -2960,7 +2977,7 @@ emitFnConstraints opts srcFile freshCid freshBid addBind addConst0 addQuals
                     -- result is pinned COMPONENT-wise; a bare `result` binder is
                     -- neither needed nor meaningful (mapRetChain's convention:
                     -- the constraint reft var "result" at FQInt is unused).
-                    let mapRetMode = maybe FQInt sortA1 mRet == FQInt && arrayResultPath bvc
+                    let mapRetMode = maybe FQInt sortA1 mRet == FQInt && arrayResultPath sortEnv bvc
                     -- MAP-RET-POST-1: the post may read `result` through the
                     -- split map components only when this path emits them.
                     -- 'mapRetMode' is exactly that decision, and it follows the
@@ -3732,7 +3749,10 @@ clauseMatchUnsafe am params mRet (Just clause) = any (not . okScrut) (scruts cla
 -- mentions an array-class op (bytes or, since A2, map), or its body calls a
 -- contracted callee whose contract does (the callee's pre/post is translated
 -- at the call site, so the CALLER's VC carries the reflected terms and needs
--- the array binders). Off — the entire pre-existing corpus — nothing changes.
+-- the array binders). Off — nothing changes. MAP-IF-1 (AoC B4, D8): the
+-- emitter also turns the gate on from the signature ('arrTypeRelevant'), so
+-- "off" no longer covers every map- or bytes-typed function; the three gate
+-- legs above stay this function's, the type leg is ORed in at the call site.
 arrGateActive :: ContractEnv -> Contract -> Maybe Expr -> Bool
 arrGateActive cenv contract mBody =
      contractMentionsArrOp contract
@@ -3754,6 +3774,17 @@ arrGateActive cenv contract mBody =
     calledNames (EPair a b)    = Set.union (calledNames a) (calledNames b)
     calledNames (EAwait e)     = calledNames e
     calledNames _              = Set.empty
+
+-- | MAP-IF-1 (AoC B4, D8): the type leg of the array activation gate. True
+-- when any parameter type or the return type is an array-encodable map or a
+-- bytes value, so a map- or bytes-typed function gets the array encoding from
+-- its signature even when no array op occurs. One predicate, read by the
+-- emitter's gate and by both classifier mirrors (ObligationAssembly
+-- 'classifyContractFragmentTyped', ObligationMining 'clauseStrength').
+arrTypeRelevant :: AliasMap -> [(Name, Type)] -> Maybe Type -> Bool
+arrTypeRelevant am params mRet =
+  any rel (map snd params ++ maybe [] (:[]) mRet)
+  where rel t = mapArrEncodableTy am t || isBytesTy am t
 
 -- | LEVER-A1 (review F1), extended by A2: a contract clause applying = / /= to
 -- an array-valued operand (bytes OR map). Whole-structure equality is
@@ -5530,7 +5561,60 @@ exprToPredWD c (EMatch (EVar x) arms@(_:_))
     isBinderPat (PVar _)  = True
     isBinderPat PWildcard = True
     isBinderPat _         = False
+-- CONTRACT-IF-1 (AoC B4, plan D7): an `if` in a clause, at int or bool only.
+-- WD (CLAUSE-WELLDEF-1, the 'wdSeq' discipline): the guard is evaluated under
+-- the incoming context C, the then arm only when the guard held (C ++ [G]),
+-- the else arm only when it failed (C ++ [¬G]). So each arm's definedness
+-- obligation is owed under its own branch condition and the guard's under C.
+-- The sort is read from the arm terms (this walk has no sort env): see
+-- 'clauseIfSort'. An int `if` is 'FQIte'; a bool `if` is
+-- @(¬G ∨ A) ∧ (G ∨ B)@, the implication form of 'assumedPostWD' and
+-- BYTES-TABULATE, never 'FQImplies' (the predicate walkers 'appNames',
+-- 'collectApps' and 'predHasDataTerm' do not enter it) and never 'FQIte' at
+-- bool. Any other sort refuses, so the clause falls back with `if`.
+exprToPredWD c (EIf g a b) = do
+  (gt, og) <- exprToPredWD c g
+  (at, oa) <- exprToPredWD (c ++ [gt]) a
+  (bt, ob) <- exprToPredWD (c ++ [FQNot gt]) b
+  s <- clauseIfSort at bt
+  let t = case s of
+        ClauseIfInt  -> FQIte gt at bt
+        ClauseIfBool -> FQAnd [FQOr [FQNot gt, at], FQOr [gt, bt]]
+  pure (t, og ++ oa ++ ob)
 exprToPredWD _ _ = Nothing  -- lambda, let, etc. → not in QF linear arith
+
+-- | CONTRACT-IF-1 (plan D7): the sort of a clause `if`, read from its arm
+-- terms only. An arm is decided int when it is a literal, an arithmetic term,
+-- a length measure or an 'FQIte' ('FQIte' is int-only, so a marked
+-- @(max a b)@ arm is int); decided bool when it is a truth constant, a
+-- comparison, a negation, a conjunction or a disjunction; undecided when it is
+-- a bare variable. Any other arm term refuses. The `if` translates when at
+-- least one arm is decided and the decided arms agree: the type checker gives
+-- an undecided variable arm the same type. Two variable arms refuse.
+data ClauseIfSort = ClauseIfInt | ClauseIfBool deriving (Eq, Show)
+
+clauseIfSort :: FQPred -> FQPred -> Maybe ClauseIfSort
+clauseIfSort a b = case (armSort a, armSort b) of
+  (Just (Just s), Just (Just s')) | s == s' -> Just s
+  (Just (Just s), Just Nothing)             -> Just s
+  (Just Nothing,  Just (Just s))            -> Just s
+  _                                         -> Nothing
+  where
+    -- Nothing: refuses; Just Nothing: undecided; Just (Just s): decided.
+    armSort p = case p of
+      FQLit _                    -> Just (Just ClauseIfInt)
+      FQBinArith{}               -> Just (Just ClauseIfInt)
+      FQIte{}                    -> Just (Just ClauseIfInt)
+      FQApp f [_] | f `elem` ["strLen", "listLen", "bytesLen"]
+                                 -> Just (Just ClauseIfInt)
+      FQTrue                     -> Just (Just ClauseIfBool)
+      FQFalse                    -> Just (Just ClauseIfBool)
+      FQBinPred{}                -> Just (Just ClauseIfBool)
+      FQNot _                    -> Just (Just ClauseIfBool)
+      FQAnd _                    -> Just (Just ClauseIfBool)
+      FQOr _                     -> Just (Just ClauseIfBool)
+      FQVar _                    -> Just Nothing
+      _                          -> Nothing
 
 -- | CLAUSE-WELLDEF-1: walk a list of operands under one context (a total
 -- application: the union of the operands' obligations).
@@ -5702,7 +5786,9 @@ bodyRefusalLabels aliases params callees body =
 -- In a tail position (the body, a branch, a `let` binding or body, an arm, a
 -- pair component), `if`, `let`, `match` and `pair` are walked through, because
 -- 'bodyToPredM' admits them there and 'exprToPred' does not. In an argument
--- position they are not, so `(+ (if c 1 2) 3)` names the `if`. A call that
+-- position `let`, `match` and `pair` are not; an `if` is walked through there
+-- too, since 'aNormalizeBody' lifts it to a fresh `let` (IF-ARG-1, AoC B4 R1),
+-- so `(+ (if c 1 2) 3)` names nothing and its root label is the last resort. A call that
 -- 'bodyToPredM' admits and 'exprToPred' refuses is walked through anywhere: a
 -- callee of the contract environment (which holds the function-typed
 -- parameters, FN-PARAM-UF-1) and a builtin 'markIntBuiltins' marked, `compare`
@@ -5718,21 +5804,36 @@ innerRefusals callees = tailR
       EPair a b      -> tailR a ++ tailR b
       _              -> argR e
     argR e = case e of
+      -- IF-ARG-1 (AoC B4 R1): an `if` in argument position is lifted to a
+      -- fresh `let`, so it is walked like a tail `if` and is not itself named.
+      EIf c t f -> argR c ++ tailR t ++ tailR f
       EApp f as | admitted f -> concatMap argR as
       EOp  f as | admitted f -> concatMap argR as
       _ | isJust (exprToPred e) -> []
         | otherwise ->
             let rs = concatMap argR (subExprs e)
-            in [ constructLabel e | null rs || isNothing (exprToPred (plugArgs e)) ] ++ rs
+                silent = null rs && not (any holdsArgIf (subExprs e))
+            in [ constructLabel e | silent || isNothing (exprToPred (plugArgs e)) ] ++ rs
     -- A node is named beside its refused arguments when it still refuses with
     -- each of them replaced by a variable: `(unwrap-or (ok (if c a b)) 0)`
-    -- names `unwrap-or` and the `if`, `(+ (if c 1 2) 3)` names only the `if`.
+    -- names only `unwrap-or`, since the lifted `if` is a variable after R1
+    -- (IF-ARG-1), and `(ok (if c a b))` alone names nothing. An argument that
+    -- holds an argument-position `if` refuses 'exprToPred' without a label of
+    -- its own, so it does not by itself name its parent.
     plugArgs e = case e of
       EApp f as -> EApp f (map plug as)
       EOp  f as -> EOp f (map plug as)
       _         -> e
-    plug a | isJust (exprToPred a) = a
-           | otherwise             = EVar "fat$arg"
+    plug a = case a of
+      EIf{} -> EVar "fat$arg"
+      _ | isJust (exprToPred a) -> a
+        | otherwise             -> EVar "fat$arg"
+    holdsArgIf a = case a of
+      EIf{}     -> True
+      EApp _ as -> any holdsArgIf as
+      EOp  _ as -> any holdsArgIf as
+      EPair x y -> holdsArgIf x || holdsArgIf y
+      _         -> False
     admitted f = f `Set.member` callees || intBuiltinTag `T.isPrefixOf` f
                  || isReflectedCompare f
 
@@ -6092,11 +6193,16 @@ data CallCtorEqCtx = CallCtorEqCtx
   , cceTags      :: ScrutTags
   , cceNullary   :: Map Name (Map Name Int)
   , cceEnumArity :: Map Name Int
+    -- DECREASES-IF-GUARD-1 guard half (AoC B4, operator decision (b)): the
+    -- string and list parameters at their carrier sort (Str / Lst). Read by
+    -- the guard channel only ('lengthGuardSorts'), never by the body sort env,
+    -- so a string param used only in a length guard frees no other read.
+  , cceGuardSorts :: SortEnv
   }
 
 -- | No rewrite: every caller without the context ('bodyToPredFromRS').
 emptyCallCtorEqCtx :: CallCtorEqCtx
-emptyCallCtorEqCtx = CallCtorEqCtx Set.empty Map.empty Map.empty Map.empty
+emptyCallCtorEqCtx = CallCtorEqCtx Set.empty Map.empty Map.empty Map.empty Map.empty
 
 -- | CALLEE-POST-CTOR-EQ-1: the 'CallCtorEqCtx' of a function with these
 -- parameters and this function-level 'scrutTagMap'.
@@ -6110,7 +6216,34 @@ buildCallCtorEqCtx am params stm =
        { cceParams  = Set.fromList (map fst params)
        , cceTags    = stm
        , cceNullary = Map.fromList [ (c, tags) | (c, [(True, tags)]) <- Map.toList grouped ]
-       , cceEnumArity = Map.empty }
+       , cceEnumArity = Map.empty
+       , cceGuardSorts = lengthCarrierSorts am params }
+
+-- | DECREASES-IF-GUARD-1 guard half (AoC B4): the string and list parameters
+-- of a function at their carrier sort, for 'cceGuardSorts'.
+lengthCarrierSorts :: AliasMap -> [(Name, Type)] -> SortEnv
+lengthCarrierSorts am ps = Map.fromList
+  [ (n, s) | (n, t) <- ps
+  , let s = typeToSort (resolveAliasTy am t)
+  , s == FQStr || s == FQList ]
+
+-- | DECREASES-IF-GUARD-1 guard half (AoC B4): the part of 'cceGuardSorts' a
+-- guard may read: only a parameter that is the bare argument of a
+-- @string-length@, @list-length@ or @string-empty?@ in this guard and that no
+-- let has rebound ('env'). Joined to the guard's sort env after @se@ and the
+-- pair map, so an entry already there wins.
+lengthGuardSorts :: CallCtorEqCtx -> Map Name Name -> Expr -> SortEnv
+lengthGuardSorts cc env g =
+  Map.restrictKeys (cceGuardSorts cc)
+    (Set.filter (`Map.notMember` env) (lenArgs g))
+  where
+    lenArgs e = case e of
+      EApp f [EVar v] | f `elem` ["string-length", "list-length", "string-empty?"]
+                      -> Set.singleton v
+      EApp _ as  -> Set.unions (map lenArgs as)
+      EOp _ as   -> Set.unions (map lenArgs as)
+      EIf c a b  -> Set.unions (map lenArgs [c, a, b])
+      _          -> Set.empty
 
 -- | SCRUT-CALL-ENUM-1 (D9b): the arity of each contracted callee that returns
 -- an all-nullary enum, read through aliases ('nullaryEnumArity'). Keyed as the
@@ -6150,8 +6283,7 @@ bodyToPredFromRSC seed sortEnv refEnv scrutTags calleeSorts matchCtx proved call
   -- expandMapLets/mapPairTermsB thread them as component pairs). expandMapLets
   -- runs FIRST: pure map-typed lets substitute into their bodies, reducing the
   -- §5.1 pipeline shape to the composite form. Inert for map-let-free bodies.
-  let callNames = Map.keysSet cenv `Set.union` Set.fromList ["bytes-get", "bytes-set", "map-get"]
-                    `Set.union` bitCharCallNames `Set.union` bytesCallNames
+  let callNames = anfCallNames cenv
       (result, finalCounter) = runStateFrom seed $ do
         expr' <- aNormalizeBody callNames (expandMapLets (Map.keysSet cenv) expr)
         runReaderT (bodyToPredM Map.empty sortEnv cenv sccSet expr') (refEnv, scrutTags, calleeSorts, matchCtx, proved, callCtorEq)
@@ -6231,6 +6363,67 @@ localBinderNames = go
       PConstructor _ ps -> Set.unions (map patVars ps)
       _                 -> Set.empty
 
+-- | The call set 'aNormalizeBody' hoists: the contracted callees, the sealed
+-- builtins whose pre rides a 'CallVC', and the bit, char and bytes calls.
+-- AoC B4 R2: 'isPureIfArm' reads the same set, so the two never disagree on
+-- what a call is.
+anfCallNames :: ContractEnv -> Set.Set Name
+anfCallNames cenv =
+  Map.keysSet cenv `Set.union` Set.fromList ["bytes-get", "bytes-set", "map-get"]
+    `Set.union` bitCharCallNames `Set.union` bytesCallNames
+
+-- | AoC B4 R2 (PATH-CAP-TERM-1, if-term-proposal D1): may this part of a
+-- let-bound `if` (its condition or an arm, after A-normalization) be joined
+-- into one term? A syntactic whitelist: a variable, an int or bool literal,
+-- the linear arithmetic, comparison and boolean operators over pure operands,
+-- a `*` with a numeral coefficient, a length on a variable, and a marked
+-- `min`/`max`/`abs` over pure operands. Everything else is not pure: a name
+-- in the call set, `/` and `mod` (even by a constant), a map, bytes or string
+-- access, a product of two variables, a `let`, `if`, `match`, lambda, pair,
+-- string literal or constructor. Its translation therefore has no binding, no
+-- obligation and no fact that a path would have to guard. The one predicate:
+-- R2 and its unit tests both call it.
+isPureIfArm :: Set.Set Name -> Expr -> Bool
+isPureIfArm calls = go
+  where
+    go e = case e of
+      EVar _                -> True
+      ELit (LitInt _)       -> True
+      ELit (LitBool _)      -> True
+      EApp f as             -> app f as
+      EOp  f as             -> app f as
+      _                     -> False
+    app f as
+      | f `Set.member` calls = False
+      | f `elem` pureOps     = not (null as) && all go as
+      | f == "*"             = isJust (constArithTerm (\_ -> Identity (Just FQTrue)) f as)
+                                 && all go as
+      | f `elem` ["string-length", "list-length", "bytes-length"]
+      , [EVar _] <- as       = True
+      | Just b <- T.stripPrefix intBuiltinTag f
+      , b `elem` ["min", "max", "abs"] = not (null as) && all go as
+      | otherwise            = False
+    pureOps :: [Name]
+    pureOps = [ "+", "-", "=", "==", "/=", "!=", "≠", "<", "<=", "≤", ">", ">=", "≥"
+              , "not", "and", "or", "=>" ]
+
+-- | AoC B4 R2 (if-term-proposal D16): the one term a pure let-bound `if`
+-- denotes, with its sort, from the translated condition and arms. Only for
+-- two arms with no binding ('SimpleVC' with an empty list), both at int or
+-- both at bool by 'leafSort' over the current sort env ('predSortOf' would
+-- call a bool variable int). At int the term is an @ite@. At bool it is
+-- @((not c) || a) && (c || b)@: never an 'FQIte' at bool and never
+-- 'FQImplies', which 'appNames', 'collectApps' and 'predHasDataTerm' do not
+-- enter (the BYTES-TABULATE / 'assumedPostWD' implication form). Anything else
+-- is 'Nothing', and the caller keeps the path split.
+joinPureIf :: SortEnv -> FQPred -> BodyVC -> BodyVC -> Maybe (FQPred, FQSort)
+joinPureIf se c (SimpleVC [] a) (SimpleVC [] b) =
+  case (leafSort se a, leafSort se b) of
+    (Just FQInt,  Just FQInt)  -> Just (FQIte c a b, FQInt)
+    (Just FQBool, Just FQBool) -> Just (FQAnd [FQOr [FQNot c, a], FQOr [c, b]], FQBool)
+    _                          -> Nothing
+joinPureIf _ _ _ _ = Nothing
+
 -- | A-normalization for the body-VC path. Lift user-function CALLS out of
 -- argument / operator / pair-component / if-condition / match-scrutinee
 -- positions into fresh @let@ bindings, so every call has an enclosing 'ELet'
@@ -6256,6 +6449,16 @@ localBinderNames = go
 -- DIV-VAR-1: a `/` or `mod` by a divisor that is not ground is hoisted as a
 -- call is, so its `d >= 1` is owed where it is evaluated. Each node decides
 -- for itself ('isVarDivNode'): a constant divisor is never hoisted.
+--
+-- IF-ARG-1 (AoC B4 R1): an `if` in argument or operand position is lifted to
+-- a fresh `let` whose right side is the whole `if` in tail form, so an `if`
+-- reaches 'bodyToPredM' only at a tail position or as a `let` right side, and
+-- the existing path split translates it. The lift never atomizes an arm (risk
+-- 1a: hoisting a call out of an arm would owe its pre, and assume its post, on
+-- the path that does not take that arm), and it never enters an 'ELambda': a
+-- lambda body is opaque, and an `if` lifted out of it would name the lambda's
+-- own parameter outside its binder. A short-circuit operator whose later
+-- operand holds an `if` is lowered to nested `if`s first ('hoists').
 aNormalizeBody :: Set.Set Name -> Expr -> State Int Expr
 aNormalizeBody calls = normTail
   where
@@ -6270,6 +6473,9 @@ aNormalizeBody calls = normTail
       EApp _ args -> any hoists args
       EOp  _ args -> any hoists args
       EPair a b   -> hoists a || hoists b
+      -- IF-ARG-1 (AoC B4 R1): an `if` in argument position is lifted, so a
+      -- short-circuit operator whose later operand holds one is lowered first.
+      EIf{}       -> True
       _           -> False
 
     -- The parser spells an operator 'EOp' and a call 'EApp'; both are read.
@@ -6354,6 +6560,14 @@ aNormalizeBody calls = normTail
       -- is bound to a fresh let, so no `if` lands in argument position.
       _ | Just e' <- lowerValue e -> do
         rhs <- normTail e'
+        t <- freshName "anf"
+        pure ([(PVar t, Nothing, rhs)], EVar t)
+      -- IF-ARG-1 (AoC B4 R1): an `if` in argument position is bound to a fresh
+      -- let. The whole `if` goes through 'normTail', so its condition is
+      -- atomized and each arm is normalized in tail context; an arm is never
+      -- atomized, so a call in an arm stays under its own branch.
+      EIf{} -> do
+        rhs <- normTail e
         t <- freshName "anf"
         pure ([(PVar t, Nothing, rhs)], EVar t)
       EApp f args | isCall f || isVarDivNode f args -> do
@@ -6480,6 +6694,29 @@ bodyToPredM env sortEnv _ _ (EVar v) = do
        Nothing
          | Just (FQDataApp "Pair2" _) <- Map.lookup renamed pairSorts
          -> return (Just (SimpleVC [] (FQVar renamed)))
+       -- MAP-IF-1 (AoC B4, D9 (a)): a split map parameter at a TAIL leaf,
+       -- marked by 'markTailArrLeaves'. Its bare name is never declared (only
+       -- v$has / v$val are), so the leaf is valid only where map-return mode
+       -- pins its components ('pinnableTail', the result-pin emission). An
+       -- unmarked occurrence takes the cases above and refuses, as before.
+       Nothing
+         | Just v' <- T.stripSuffix "$tail" renamed
+         , Map.notMember v' env
+         , isSplitMapName sortEnv v'
+         -> return (Just (SimpleVC [] (FQVar v')))
+       -- MAP-IF-1 bytes (AoC B4, D10): a bytes PARAMETER at a marked tail leaf.
+       -- The reader's pair-sort slot holds the gated bytes params at
+       -- 'byteArraySort' (and the pair params at Pair2), so the test is on
+       -- the sort, not membership. The generic body-post equates `result`
+       -- with it at the byte-array sort; bytesLen follows by congruence. An
+       -- unmarked occurrence (an operand, as in `(= b o)`) and any other
+       -- array-sorted name (a map marker, a let or call result) do not
+       -- reach this case.
+       Nothing
+         | Just v' <- T.stripSuffix "$tail" renamed
+         , Map.notMember v' env
+         , Map.lookup v' pairSorts == Just byteArraySort
+         -> return (Just (SimpleVC [] (FQVar v')))
        _           -> return Nothing  -- non-scalar or unknown sort → fallback
 
 -- v0.9.0: User-defined function call with contract (COMP-0 §2, §3)
@@ -7280,8 +7517,10 @@ bodyToPredM env se cenv sccSet (EIf guard thenE elseE) = do
   -- pairSorts, not in se. The guard sees both, so a reflected compare can take
   -- a pair operand. classifyGuardM's EVar rule admits only int, bool and Str,
   -- so no other guard reads the added entries.
-  (_, _, _, (_, pairSorts, _, _), _, _) <- ask
-  mGuard <- lift (guardToPredM env (Map.union se pairSorts) guard)
+  -- DECREASES-IF-GUARD-1 (AoC B4): a string or list param named by a length
+  -- guard is seen at its carrier sort by the guard only ('lengthGuardSorts').
+  (_, _, _, (_, pairSorts, _, _), _, cceG) <- ask
+  mGuard <- lift (guardToPredM env (Map.unions [se, pairSorts, lengthGuardSorts cceG env guard]) guard)
   case mGuard of
     Nothing -> return Nothing
     Just gp -> do
@@ -7304,8 +7543,28 @@ bodyToPredM env se cenv sccSet (ELet [(PVar v, _mType, EVar c)] body)
 
 -- ELet with single PVar binding: alpha-rename, emit LetBinding, recurse
 bodyToPredM env se cenv sccSet (ELet [(PVar v, _mType, rhs)] body) = do
+  -- AoC B4 R2 (PATH-CAP-TERM-1): a let-bound `if` whose condition and arms
+  -- are all pure ('isPureIfArm', over the call set 'aNormalizeBody' got) and
+  -- whose arms are both int or both bool is ONE binding, the term
+  -- 'joinPureIf' builds, not two paths. It continues in the
+  -- @SimpleVC [] rhsPred@ branch below with the join's sort, so the sort rules
+  -- and B2c's alias refs keep applying. Otherwise the counter is restored and
+  -- the path split runs as before (R1), byte for byte.
+  mJoin <- case rhs of
+    EIf c a b | all (isPureIfArm (anfCallNames cenv)) [c, a, b] -> do
+      seed <- lift get
+      (_, _, _, (_, pairSortsJ, _, _), _, cceJ) <- ask
+      mG <- lift (guardToPredM env (Map.unions [se, pairSortsJ, lengthGuardSorts cceJ env c]) c)
+      mA <- bodyToPredM env se cenv sccSet a
+      mB <- bodyToPredM env se cenv sccSet b
+      case (mG, mA, mB) of
+        (Just g, Just av, Just bv) | Just j <- joinPureIf se g av bv -> return (Just j)
+        _ -> do { lift (put seed); return Nothing }
+    _ -> return Nothing
   -- Translate the RHS
-  mRhsVC <- bodyToPredM env se cenv sccSet rhs
+  mRhsVC <- case mJoin of
+    Just (joined, _) -> return (Just (SimpleVC [] joined))
+    Nothing          -> bodyToPredM env se cenv sccSet rhs
   -- MATCH-WIDEN-2 / LET-CALL-CONT-1: graft the let body at each leaf of a
   -- non-simple RHS VC. At each leaf, bind `v` to that leaf's result and
   -- translate `body` FRESH — fresh skolems per path, because
@@ -7338,6 +7597,11 @@ bodyToPredM env se cenv sccSet (ELet [(PVar v, _mType, rhs)] body) = do
         return ((\k -> CallVC cal cargs cargEs mPre mPost pParts rVar rSort k ck pu pp) <$> mc)
   case mRhsVC of
     Nothing -> return Nothing
+    -- MAP-IF-1 (AoC B4, D9 (d)): the second leak guard. A split map
+    -- parameter's bare name is undeclared, so it must never be bound to a let
+    -- binder (the tail restriction of 'markTailArrLeaves' is the first guard:
+    -- a right side is never marked).
+    Just (SimpleVC [] (FQVar sv)) | isSplitMapName se sv -> return Nothing
     Just (SimpleVC [] rhsPred) -> do
       -- PAIR-LET-SORT-1: a `first`/`second` RHS is sorted at its projected
       -- component ('projTerm', the guard channel's reading), so a binder whose
@@ -7367,10 +7631,19 @@ bodyToPredM env se cenv sccSet (ELet [(PVar v, _mType, rhs)] body) = do
               Just s@(FQDataApp _ _) -> Just s
               _                    -> Nothing
             _ -> Nothing
+          -- STRLIT-LET-FACT-1 (F3): a string-literal RHS is sorted at Str, as
+          -- 'leafSort' sorts it on the branch path. 'predSortOf' made it int,
+          -- and the solver rejected `{v:int | v = strlit_…}`.
+          strSort = case rhsPred of
+            FQApp n [] | "strlit_" `T.isPrefixOf` n -> Just FQStr
+            _ -> Nothing
       -- Alpha-rename the bound variable
       renamed <- freshName v
       let env'  = Map.insert v renamed env
-          sort  = fromMaybe (predSortOf rhsPred) (projSort <|> dataSort)
+          -- AoC B4 R2: a joined `if` takes the sort 'joinPureIf' decided.
+          sort  = case mJoin of
+            Just (_, joinSort) -> joinSort
+            Nothing -> fromMaybe (predSortOf rhsPred) (projSort <|> dataSort <|> strSort)
           se'   = Map.insert renamed sort se
           lb    = LetBinding renamed sort rhsPred
       -- AoC B2c (CALLRES-MATCH-PAYLOAD-1): a let alias of a path-local
@@ -8198,22 +8471,36 @@ flattenBodyVCTagged (CallVC _callee _args _argEs _mPre mPost _pParts resultVar r
 -- (a map-returning call's result)? The generic body-post constraint equates
 -- `result` (int reft) against the path result — ill-sorted for an array var,
 -- so the caller routes to fallback instead (§6.1).
-arrayResultPath :: BodyVC -> Bool
-arrayResultPath bvc =
-  any (\(_, lbs, rp) -> case rp of
-         FQVar v -> any (\lb -> lbName lb == v && isMapArrRetSort (lbSort lb)) lbs
-         _       -> False)
-      (flattenBodyVC bvc)
+-- MAP-IF-1 (AoC B4, D9 (b)): a path whose result is a split map parameter
+-- (the 'markTailArrLeaves' leaf, 'isSplitMapName' over the function's sort
+-- env) counts too, so the decision below and 'pinnableTail' stay one.
+arrayResultPath :: SortEnv -> BodyVC -> Bool
+arrayResultPath se bvc = any (arrTail se) (flattenBodyVC bvc)
 
 -- | MAP-RET-CALL (A4 F-2): is this flattened path's tail a map-returning
 -- CALL-RESULT var (a marker-sorted LetBinding on the path)? Every path must be
--- for the component-pinned tail-call emission; anything else — a param tail, a
--- pure-map-term tail (mapRetChain's class), a scalar — routes the function to
--- fallback whole as before.
-pinnableTail :: (FQPred, [LetBinding], FQPred) -> Bool
-pinnableTail (_, lbs, rp) = case rp of
+-- for the component-pinned tail-call emission. MAP-IF-1 (AoC B4, D9 (b)): a
+-- split map parameter tail (declared only as v$has / v$val) is pinnable too,
+-- so a parameter leaf beside a call leaf pins each leaf to its own
+-- components. A scalar tail, or a map leaf whose type 'mapArrEncodableTy'
+-- refuses (it has no split binders), still routes the function to fallback.
+pinnableTail :: SortEnv -> (FQPred, [LetBinding], FQPred) -> Bool
+pinnableTail = arrTail
+
+-- | The shared leaf test of 'arrayResultPath' and 'pinnableTail'.
+arrTail :: SortEnv -> (FQPred, [LetBinding], FQPred) -> Bool
+arrTail se (_, lbs, rp) = case rp of
   FQVar v -> any (\lb -> lbName lb == v && isMapArrRetSort (lbSort lb)) lbs
+             || isSplitMapName se v
   _       -> False
+
+-- | MAP-IF-1 (AoC B4, D9): a split map parameter — declared only through its
+-- components @v$has@ / @v$val@, never under its bare name.
+isSplitMapName :: SortEnv -> Name -> Bool
+isSplitMapName se v =
+     Map.notMember v se
+  && Map.member (v <> "$has") se
+  && Map.member (v <> "$val") se
 
 -- | Per-path outermost-branch provenance, in the SAME order as 'flattenBodyVC'.
 -- For each flattened path: @Just True@ if it descends from the then-subtree of
@@ -8991,6 +9278,8 @@ measureArgVars :: Expr -> Set.Set Name
 measureArgVars e = case e of
   EApp "string-length" [EVar v] -> Set.singleton v
   EApp "list-length"   [EVar v] -> Set.singleton v
+  -- DECREASES-IF-GUARD-1 (AoC B4): the `strLen(s) = 0` guard of string-empty?.
+  EApp "string-empty?" [EVar v] -> Set.singleton v
   -- CHAR-CODE-1: the string argument of the `strCode` term and of its `strLen` pre.
   EApp "string-code-at" [EVar v, i] -> Set.insert v (measureArgVars i)
   -- BYTES-UNSIZED-1: the string argument of the `strLen` lemma of bytes-from-string.
@@ -9203,11 +9492,15 @@ injectBoolValRangeFactsLabeled bva c
 -- pairs get no fact by construction — only @strlit_@ constants are paired.
 -- Byte-inert when fewer than two distinct literals occur (deterministic order via
 -- 'Set.toAscList'), so string-literal-free @.fq@ is byte-identical.
-injectStrLitDistinct :: FQConstraint -> FQConstraint
-injectStrLitDistinct c =
+--
+-- STRLIT-LET-FACT-1: @envLits@ adds the literals in the env binders the
+-- constraint reads. Each fact is a true ground disequation, so the extra names
+-- can only close a refutation. With no extra name the output is the base's.
+injectStrLitDistinct :: [Text] -> FQConstraint -> FQConstraint
+injectStrLitDistinct envLits c =
   let apps  = collectApps (reftPred (conLhs c)) ++ collectApps (reftPred (conRhs c))
       names = Set.toAscList (Set.fromList
-                [ n | FQApp n [] <- apps, "strlit_" `T.isPrefixOf` n ])
+                ([ n | FQApp n [] <- apps, "strlit_" `T.isPrefixOf` n ] ++ envLits))
       facts = [ FQBinPred FQNeq (FQApp a []) (FQApp b [])
               | (a, rest) <- pairsTail names, b <- rest ]
   in if null facts
@@ -9233,11 +9526,13 @@ injectStrLitDistinct c =
 -- Byte-inert without string literals; mirrors 'injectStrLitDistinct''s occurring-set
 -- discipline. Idempotent w.r.t. 'injectStrLitDistinct' order: neither introduces a
 -- new @strlit_@ name the other must pair.
-injectStrLitLen :: FQConstraint -> FQConstraint
-injectStrLitLen c =
+--
+-- STRLIT-LET-FACT-1: @envLits@ as in 'injectStrLitDistinct'.
+injectStrLitLen :: [Text] -> FQConstraint -> FQConstraint
+injectStrLitLen envLits c =
   let apps  = collectApps (reftPred (conLhs c)) ++ collectApps (reftPred (conRhs c))
       names = Set.toAscList (Set.fromList
-                [ n | FQApp n [] <- apps, "strlit_" `T.isPrefixOf` n ])
+                ([ n | FQApp n [] <- apps, "strlit_" `T.isPrefixOf` n ] ++ envLits))
       facts = [ FQBinPred FQEq (FQApp "strLen" [FQApp n []]) (FQLit (strlitLen n))
               | n <- names ]
   in if null facts
@@ -9719,6 +10014,32 @@ markShadowedDiv declared
       EMatch s arms           -> EMatch (go s) [ (p, go x) | (p, x) <- arms ]
       EPair a b               -> EPair (go a) (go b)
       _                       -> e
+
+-- | MAP-IF-1 (AoC B4, D9 (a); review S1): mark each TAIL occurrence of a name
+-- in @arrNames@ (the split map parameters) as @EVar (v <> "$tail")@. Tail
+-- positions are the body itself, both arms of a tail `if` (never its guard),
+-- the body of a tail `let` (never a right side) and each arm of a tail
+-- `match` (never the scrutinee). Nothing else is visited: no call argument,
+-- operator operand or lambda body. A name a `let` or `match` pattern binds is
+-- shadowed below that binder and is never marked. `$` cannot occur in a
+-- source name, so the marker cannot collide. Only the marked name takes the
+-- split-map leaf case of 'bodyToPredM' 'EVar'; every other occurrence of the
+-- parameter is translated as before. Applied only to the 'bodyToPredFromRSC'
+-- input, never to 'bodyRefusalLabels' or 'mapRetChain'.
+markTailArrLeaves :: Set.Set Name -> Expr -> Expr
+markTailArrLeaves arrNames = go arrNames
+  where
+    go live e
+      | Set.null live = e
+      | otherwise = case e of
+          EVar v | v `Set.member` live -> EVar (v <> "$tail")
+          EIf c t f      -> EIf c (go live t) (go live f)
+          ELet bs b      -> ELet bs (go (live `Set.difference` Set.unions [ patNames p | (p, _, _) <- bs ]) b)
+          EMatch sc arms -> EMatch sc [ (p, go (live `Set.difference` patNames p) x) | (p, x) <- arms ]
+          _              -> e
+    patNames (PVar x)            = Set.singleton x
+    patNames (PConstructor _ ps) = Set.unions (map patNames ps)
+    patNames _                   = Set.empty
 
 -- | MINMAX-FRAG-1: every name an expression binds, at any depth.
 exprBinders :: Expr -> Set.Set Name

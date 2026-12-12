@@ -1,0 +1,1 @@
+(def-shell beq [b: bytes o: bytes] -> bool (post (or result (not result))) (= b o))

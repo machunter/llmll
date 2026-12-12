@@ -1,0 +1,5 @@
+(def-shell v0 [b: bytes i: int] -> bytes (pre (and (>= i 0) (< i (bytes-length b)))) (post (= (bytes-length result) (bytes-length b))) b)
+(def-shell v2 [b: bytes i: int] -> bytes (pre (and (>= i 0) (< i (bytes-length b)))) (post (= (bytes-length result) (bytes-length b))) (if (>= i 3) b b))
+(def-shell v3 [b: bytes i: int] -> bytes (pre (and (>= i 0) (< i (bytes-length b)))) (post (= (bytes-length result) (bytes-length b))) (bytes-set b i 1))
+(def-shell v4 [b: bytes i: int] -> bytes (pre (and (>= i 0) (< i (bytes-length b)))) (post (= (bytes-length result) (bytes-length b))) (if (>= i 3) b (bytes-set b i 1)))
+(def-shell v6 [b: bytes i: int] -> bytes (pre (and (>= i 0) (< i (bytes-length b)))) (post (= (bytes-length result) (bytes-length b))) (if (>= i 3) b (v3 b i)))

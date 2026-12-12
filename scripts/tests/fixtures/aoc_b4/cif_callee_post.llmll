@@ -1,0 +1,2 @@
+(def-shell cl [x: int] -> int (post (= result (if (> x 0) x 0))) (if (> x 0) x 0))
+(def-shell use [x: int] -> int (post (>= result 0)) (cl x))

@@ -1,0 +1,2 @@
+(def-shell bl [p: bool s: string] -> int (post (= result 2)) (let [[t (if p (> (string-length s) 0) false)]] (if t 1 2)))
+(check "bl true a" (for-all [z: int] (= (bl true "a") 2)))

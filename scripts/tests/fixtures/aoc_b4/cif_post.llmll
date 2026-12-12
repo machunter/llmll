@@ -1,0 +1,1 @@
+(def-shell f [x: int] -> int (post (>= (if (> x 0) x 0) 0)) 0)

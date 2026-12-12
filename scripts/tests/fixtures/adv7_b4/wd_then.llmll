@@ -1,0 +1,4 @@
+(def-shell f [x: int d: int] -> int (post (if (> d 0) (= result (/ x d)) (= result 0))) (if (> d 0) (/ x d) 0))
+(def-shell g [x: int d: int] -> int (post (if (<= d 0) (= result 0) (= result (/ x d)))) (if (> d 0) (/ x d) 0))
+(def-shell p [x: int d: int] -> int (pre (if (> d 0) (>= (/ x d) 0) true)) (post true) 0)
+(def-shell q [x: int d: int] -> int (post (= result (if (> d 0) (/ x d) 0))) (if (> d 0) (/ x d) 0))

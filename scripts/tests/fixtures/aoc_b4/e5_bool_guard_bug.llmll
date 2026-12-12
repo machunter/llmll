@@ -1,0 +1,2 @@
+(def-shell h2 [p: bool x: int] -> int (pre (and (not p) (>= x 0))) (post (= result 1)) (let [[t (if p (> x 0) (< x 0))]] (if t 1 2)))
+(check "h2 false 0" (for-all [z: int] (= (h2 false 0) 1)))

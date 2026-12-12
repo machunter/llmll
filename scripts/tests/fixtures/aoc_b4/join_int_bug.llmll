@@ -1,0 +1,2 @@
+(def-shell f [x: int] -> int (post (>= result 1)) (let [[t (if (> x 0) x 0)]] t))
+(check "f 0" (for-all [z: int] (>= (f 0) 1)))

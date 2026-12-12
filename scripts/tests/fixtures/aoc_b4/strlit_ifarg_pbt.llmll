@@ -1,0 +1,2 @@
+(def f [c: bool] -> int (post (>= result 2)) (string-length (if c "ab" "abc")))
+(check "f >= 2" (for-all [c: bool] (>= (f c) 2)))

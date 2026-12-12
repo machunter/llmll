@@ -136,6 +136,9 @@ import LLMLL.FixpointEmit (scopedContractEnv, localBinderNames, sigmaAutoPred)
 import LLMLL.FixpointEmit (addCongruence, congruenceFact, conjoinAll)
 import LLMLL.FixpointEmit (abstractedBuiltins, exactBitBuiltins, BitExact(..), bitExact, bitExactTerm, wdSiteText, wdGoalInContext, bytesCallNames, bytesParamSorts)
 import LLMLL.FixpointEmit (sccMembership)
+import LLMLL.FixpointEmit (isPureIfArm, joinPureIf)      -- AoC B4 R2 (PATH-CAP-TERM-1)
+import LLMLL.FixpointEmit (measureArgVars)                -- AoC B4 DECREASES-IF-GUARD-1
+import LLMLL.FixpointEmit (markTailArrLeaves)              -- AoC B4 MAP-IF-1 (D9 (a))
 import LLMLL.FixpointEmit (markCtorRefs)                   -- UPPER-BINDER-VERIFY-1
 import LLMLL.FixpointEmit (foldClosedFQ)                   -- DECREASES-LIT-COMPONENT-1
 import LLMLL.TypeAdmissibility (isCtorRef)                 -- UPPER-BINDER-VERIFY-1
@@ -4005,9 +4008,9 @@ main = hspec $ do
       r <- ledgerPatch "2" outsideBody
       case r of
         PatchSuccess _ fns -> fns `shouldBe`
-          -- FALLBACK-ATTRIB-1: the `if` inside `ok` refuses too ((ok (if …))
-          -- alone falls back), so both refused terms are named.
-          [PatchedFn "clamp-withdrawal" False (Just "body-outside-fragment") ["app:unwrap-or", "if"]]
+          -- FALLBACK-ATTRIB-1: the refused term is named. IF-ARG-1 (AoC B4
+          -- R1): the `if` inside `ok` is lifted to a let, so it is not named.
+          [PatchedFn "clamp-withdrawal" False (Just "body-outside-fragment") ["app:unwrap-or"]]
         PatchVerifyUnavailable SolverNotFound -> pendingWith "fixpoint not installed"
         other -> expectationFailure ("expected PatchSuccess, got: " ++ show other)
 
@@ -9533,26 +9536,29 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
           Nothing  -> pendingWith "liquid-fixpoint/fixpoint not installed"
           Just out -> out `shouldSatisfy` T.isInfixOf "Unsafe"
 
-      it "A1-16 Stage 3 residue: a bytes[n] param returned UNCHANGED still falls back — the EVar clause has no array arm" $ do
-        -- MEASURED, and it is not a Stage 3 regression: the same program falls
-        -- back at v0.14.76 for the same reason. 'bodyToPredM's variable clause
-        -- (FixpointEmit.hs, "Variables: look up renamed name, check sort env")
-        -- admits FQInt, FQBool and FQStr only, so a bare ARRAY-sorted variable as
-        -- a whole body yields no BodyVC at all and the function falls back before
-        -- Stage 3's post is ever considered.
-        --
-        -- The consequence is worth naming: the identity function on bytes cannot
-        -- prove its own length, so its post rides the ASSUMPTION channel at tier
-        -- `asserted`. Every other shape in the bytes population (a bytes-zero
-        -- body, a bytes-set body, a call tail) is body-faithful. Widening the
-        -- EVar clause is a body-VC fragment change with its own row, not part of
-        -- FACT-AG-LEN, and this test is the marker that would flip if it lands.
-        er <- emitA1 (unlines
-          [ "(def-shell echo-buf [b: bytes[16]] -> bytes[16]"
-          , "  (post (= (bytes-length result) 16))"
-          , "  b)" ])
-        erBodyFallback er    `shouldSatisfy` elem "echo-buf"
-        erBodyFaithfulFns er `shouldNotSatisfy` elem "echo-buf"
+      it "A1-16 Stage 3 residue closed (MAP-IF-1 bytes, AoC B4 D10): a bytes[n] param returned UNCHANGED is body-faithful; length 16 SAFE, length 15 REFUTED" $ do
+        -- Until AoC B4 step 5 this was the marker of the EVar clause having no
+        -- array arm: a bare bytes parameter body fell back and its post rode the
+        -- ASSUMPTION channel. D10 adds that arm for a bytes PARAMETER at a
+        -- marked tail leaf ('markTailArrLeaves'), so the identity function now
+        -- proves its own length, and the wrong length is refuted from the body.
+        let echo n = unlines
+              [ "(def-shell echo-buf [b: bytes[16]] -> bytes[16]"
+              , "  (post (= (bytes-length result) " ++ show (n :: Int) ++ "))"
+              , "  b)" ]
+        er <- emitA1 (echo 16)
+        erBodyFaithfulFns er `shouldSatisfy` elem "echo-buf"
+        erBodyFallback er    `shouldNotSatisfy` elem "echo-buf"
+        m <- solveFq er
+        case m of
+          Nothing  -> pendingWith "liquid-fixpoint/fixpoint not installed"
+          Just out -> out `shouldSatisfy` T.isInfixOf "Safe"
+        erBad <- emitA1 (echo 15)
+        erBodyFaithfulFns erBad `shouldSatisfy` elem "echo-buf"
+        mBad <- solveFq erBad
+        case mBad of
+          Nothing  -> pendingWith "liquid-fixpoint/fixpoint not installed"
+          Just out -> out `shouldSatisfy` T.isInfixOf "Unsafe"
 
       it "A1-16b Stage 3: the call-tail sibling of A1-16 IS body-faithful, so the residue is the EVar clause and nothing wider" $ do
         -- The discriminant for A1-16's diagnosis. Same return type, same length,
@@ -9581,20 +9587,32 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
           Nothing  -> pendingWith "liquid-fixpoint/fixpoint not installed"
           Just out -> out `shouldSatisfy` T.isInfixOf "Unsafe"
 
-      it "A1-18 Stage 3 (edge case 10): a recursive bytes[n] return stays on the ASSUMPTION channel" $ do
-        -- The scope boundary, asserted rather than only written down. A
-        -- self-recursive function is excluded from body-VC emission for its own
-        -- body (LLMLL.md 5.3.4), so Stage 3's post conjunct has no VC to prove it
-        -- while callers still assume it. FACT-AG-LEN does NOT close the class for
-        -- recursive functions, and this test is what makes that visible if the
-        -- exclusion is ever relaxed without a matching spec change.
-        er <- emitA1 (unlines
-          [ "(def-shell fill [b: bytes[8] i: int] -> bytes[8]"
-          , "  (pre (and (>= i 0) (<= i 8)))"
-          , "  (decreases (- 8 i))"
-          , "  (if (>= i 8) b (fill (bytes-set b i 0) (+ i 1))))" ])
-        erBodyFallback er    `shouldSatisfy` elem "fill"
-        erBodyFaithfulFns er `shouldNotSatisfy` elem "fill"
+      it "A1-18 Stage 3 (edge case 10), MAP-IF-1 bytes (AoC B4 D10): a recursive bytes[n] return with a parameter arm is body-faithful; SAFE, a wrong length REFUTED" $ do
+        -- Until AoC B4 step 5 this function fell back: its then arm is the bare
+        -- bytes parameter b, which the EVar clause refused. The fallback was
+        -- that leaf, not the recursion (a recursive function's own body VC is
+        -- emitted and discharged under the assume-guarantee rule). D10 makes a
+        -- tail bytes-parameter leaf a body leaf, so the augmented length post is
+        -- proved from the body, and a wrong length is refuted on the then path.
+        let fillSrc mPost = unlines $
+              [ "(def-shell fill [b: bytes[8] i: int] -> bytes[8]"
+              , "  (pre (and (>= i 0) (<= i 8)))" ]
+              ++ maybe [] (\p -> ["  (post " ++ p ++ ")"]) mPost ++
+              [ "  (decreases (- 8 i))"
+              , "  (if (>= i 8) b (fill (bytes-set b i 0) (+ i 1))))" ]
+        er <- emitA1 (fillSrc Nothing)
+        erBodyFaithfulFns er `shouldSatisfy` elem "fill"
+        erBodyFallback er    `shouldNotSatisfy` elem "fill"
+        m <- solveFq er
+        case m of
+          Nothing  -> pendingWith "liquid-fixpoint/fixpoint not installed"
+          Just out -> out `shouldSatisfy` T.isInfixOf "Safe"
+        erBad <- emitA1 (fillSrc (Just "(= (bytes-length result) 9)"))
+        erBodyFaithfulFns erBad `shouldSatisfy` elem "fill"
+        mBad <- solveFq erBad
+        case mBad of
+          Nothing  -> pendingWith "liquid-fixpoint/fixpoint not installed"
+          Just out -> out `shouldSatisfy` T.isInfixOf "Unsafe"
 
       it "A1-19 Stage 3: a hole body is INERT — the augmented post creates no undischargeable goal" $ do
         -- Measured, not assumed. A hole has no VC, so the question was whether
@@ -10179,9 +10197,10 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
           (sumT ++ "(def pre-t [t: T] -> int (pre (match t ((Big n) (> n 0)) (_ false))) (post (> result 0)) (match t ((Big n) n) ((Small n) 1)))")
           (sumT ++ "(def pre-t [t: T] -> int (pre (match t ((Big n) (> n 0)) (_ true))) (post (> result 0)) (match t ((Big n) n) ((Small n) n)))")
 
-      it "MP-3 MATCH-POST-1 refuses a scrutinee without a datatype sort: an enum match post falls back" $ do
-        er1 <- emitA2 "(type Col (| Red) (| Green)) (def col [c: Col] -> int (post (match c ((Red) (= result 1)) ((Green) (= result 2)))) (match c ((Red) 1) ((Green) 2)))"
-        erBodyFallback er1 `shouldSatisfy` elem "col"
+      it "MP-3 MATCH-POST-1 an enum match post now verifies (CONTRACT-IF-1): (Green) 2 SAFE; (Green) 3 REFUTED" $
+        sbPair "col"
+          "(type Col (| Red) (| Green)) (def col [c: Col] -> int (post (match c ((Red) (= result 1)) ((Green) (= result 2)))) (match c ((Red) 1) ((Green) 2)))"
+          "(type Col (| Red) (| Green)) (def col [c: Col] -> int (post (match c ((Red) (= result 1)) ((Green) (= result 2)))) (match c ((Red) 1) ((Green) 3)))"
 
       -- POST-TRUE-1: a closed-true post emits no body-post constraint (the
       -- solver rejects a `true` RHS), but the call-pre obligations stay.
@@ -10620,7 +10639,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
           Nothing  -> pendingWith "solver not installed"
           Just out -> out `shouldSatisfy` T.isInfixOf "\"tag\":\"Unsafe\""
 
-      it "A2S-13 MAP-RET-CALL scope: the int-map tail call verifies too; a MIXED tail (call arm + param arm) still falls back whole" $ do
+      it "A2S-13 MAP-RET-CALL scope: the int-map tail call verifies too; a MIXED tail (call arm + param arm) pins each leaf (MAP-IF-1)" $ do
         erInt <- emitA2 (unlines
           [ "(def bump [m: map[int,int] k: int] -> map[int,int]"
           , "  (pre (map-has m k))"
@@ -10635,7 +10654,9 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
         case m of
           Nothing  -> pendingWith "solver not installed"
           Just out -> out `shouldSatisfy` T.isInfixOf "\"tag\":\"Safe\""
-        -- refuse-not-pad: a param-tail arm alongside the call arm → fallback whole
+        -- MAP-IF-1 (AoC B4, D9): a param-tail arm alongside the call arm pins
+        -- its own components, so the mixed tail is body-faithful (was: fallback
+        -- whole). D9 fallback -> faithful, verdict SAFE.
         erMix <- emitA2 (unlines
           [ "(def bump [m: map[int,int] k: int] -> map[int,int]"
           , "  (pre (map-has m k))"
@@ -10645,7 +10666,8 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
           , "  (pre (map-has m k))"
           , "  (post (map-has result k))"
           , "  (if c (bump m k) m))" ])
-        erBodyFallback erMix `shouldSatisfy` elem "mixed"
+        erBodyFaithfulFns erMix `shouldSatisfy` elem "mixed"
+        erBodyFallback erMix `shouldNotSatisfy` elem "mixed"
 
       -- A2.2-string KEYS (the final Lever-A item): {int, string} is the
       -- admissible key class. Literal keys reflect via the STRLIT interned
@@ -10869,7 +10891,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
           Nothing  -> pendingWith "liquid-fixpoint/fixpoint not installed"
           Just out -> out `shouldSatisfy` T.isInfixOf "\"tag\":\"Unsafe\""
 
-      it "F011.3-5 refuse-not-pad: an `if` whose arm is a contracted call falls back WHOLE (no partial reflection)" $ do
+      it "F011.3-5 an `if` whose arms are a contracted call and a map param is body-faithful (MAP-IF-1: each leaf pins its own components)" $ do
         er <- emitA2 (unlines
           [ "(def helper [m: map[int,int] k: int] -> map[int,int]"
           , "  (pre (map-has m k))"
@@ -10879,8 +10901,8 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
           , "  (pre (map-has bal a))"
           , "  (post (map-has result a))"
           , "  (if (> (map-get bal a) limit) (helper bal a) bal))" ])
-        erBodyFallback er    `shouldSatisfy`    elem "clamp-call"
-        erBodyFaithfulFns er `shouldNotSatisfy` elem "clamp-call"
+        erBodyFallback er    `shouldNotSatisfy` elem "clamp-call"
+        erBodyFaithfulFns er `shouldSatisfy`    elem "clamp-call"
 
       it "F011.3-6 if-floating byte-identical: (map-put bal a (if c 0 newbal)) emits the SAME .fq as the hand-floated (if c (map-put bal a 0) (map-put bal a newbal))" $ do
         floated <- emitA2 (unlines
@@ -13806,6 +13828,96 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
           se = Map.fromList [("_arg_balance_0", FQInt)] :: Map.Map T.Text FQSort
       let result = evalState (classifyGuardM rename se (EVar "balance")) 0
       result `shouldBe` Just (FQVar "_arg_balance_0")
+
+    -- AoC B4, DECREASES-IF-GUARD-1 guard half (plan step 6, D11): the three
+    -- length guards are exact only on a variable of the carrier sort.
+    it "G-1: (string-length s) on a Str variable is strLen(s)" $ do
+      let se = Map.fromList [("s", FQStr)] :: Map.Map T.Text FQSort
+      evalState (classifyGuardM emptyRename se (EApp "string-length" [EVar "s"])) 0
+        `shouldBe` Just (FQApp "strLen" [FQVar "s"])
+
+    it "G-2: (string-length s) on an int variable refuses" $ do
+      let se = Map.fromList [("s", FQInt)] :: Map.Map T.Text FQSort
+      evalState (classifyGuardM emptyRename se (EApp "string-length" [EVar "s"])) 0
+        `shouldBe` Nothing
+
+    -- ADV7-F2 (soundness adversary, aoc-b4 step 7): G-2 pins the string-length
+    -- sort check only; the list-length and string-empty? arms have the same
+    -- check and no example. Insert after G-2 in the DECREASES-IF-GUARD-1 block.
+    it "G-2b ADV7-F2: (list-length xs) on an int variable refuses" $ do
+      let se = Map.fromList [("xs", FQInt)] :: Map.Map T.Text FQSort
+      evalState (classifyGuardM emptyRename se (EApp "list-length" [EVar "xs"])) 0
+        `shouldBe` Nothing
+      evalState (classifyGuardM emptyRename Map.empty (EApp "list-length" [EVar "xs"])) 0
+        `shouldBe` Nothing
+
+    it "G-4b ADV7-F2: (string-empty? s) on an int or unknown variable refuses" $ do
+      let se = Map.fromList [("s", FQInt)] :: Map.Map T.Text FQSort
+      evalState (classifyGuardM emptyRename se (EApp "string-empty?" [EVar "s"])) 0
+        `shouldBe` Nothing
+      evalState (classifyGuardM emptyRename Map.empty (EApp "string-empty?" [EVar "s"])) 0
+        `shouldBe` Nothing
+
+    it "G-3: (list-length xs) on a Lst variable is listLen(xs)" $ do
+      let se = Map.fromList [("xs", FQList)] :: Map.Map T.Text FQSort
+      evalState (classifyGuardM emptyRename se (EApp "list-length" [EVar "xs"])) 0
+        `shouldBe` Just (FQApp "listLen" [FQVar "xs"])
+
+    it "G-4: (string-empty? s) on a Str variable is strLen(s) = 0" $ do
+      let se = Map.fromList [("s", FQStr)] :: Map.Map T.Text FQSort
+      evalState (classifyGuardM emptyRename se (EApp "string-empty?" [EVar "s"])) 0
+        `shouldBe` Just (FQBinPred FQEq (FQApp "strLen" [FQVar "s"]) (FQLit 0))
+
+    it "G-5: (string-length (string-concat s s)) refuses (non-variable argument)" $ do
+      let se = Map.fromList [("s", FQStr)] :: Map.Map T.Text FQSort
+      evalState (classifyGuardM emptyRename se
+                   (EApp "string-length" [EApp "string-concat" [EVar "s", EVar "s"]])) 0
+        `shouldBe` Nothing
+
+    it "G-6: measureArgVars (string-empty? s) is {s}" $
+      measureArgVars (EApp "string-empty?" [EVar "s"]) `shouldBe` Set.singleton "s"
+
+    -- Operator decision 2026-12-11 (step 6, attempt 2): a string param named by
+    -- a length guard makes g2b's cr (a string-code-at body) faithful. That is
+    -- sound: the read sits under not (i >= len), which discharges its pre. The
+    -- pair pins it: cr is faithful and Safe, and its twin with
+    -- (post (> result acc)) is faithful and Unsafe (cr s len acc = acc).
+    it "G-7: a length guard on a string param makes cr faithful; cr SAFE, its (> result acc) twin REFUTED" $ do
+      let crSrc post = unlines
+            [ "(def-shell cr [s: string i: int acc: int] -> int"
+            , "  (pre (and (<= 0 i) (and (<= i (string-length s)) (>= acc 0))))"
+            , "  (post " ++ post ++ ")"
+            , "  (decreases (- (string-length s) i))"
+            , "  (if (>= i (string-length s)) acc (let [[c (string-code-at s i)]] (cr s (+ i 1) (max acc c)))))" ]
+          emitG src = case parseStatements GrammarCoreInversion "<g7>" (T.pack src) of
+            Left err    -> error ("G-7 source failed to parse: " ++ show err)
+            Right stmts -> emitFixpointWith (defaultEmitOptions { emitBodyVCs = True }) "<g7>.llmll" stmts
+          solveG tag er = do
+            tmp <- getTemporaryDirectory
+            let fqPath = tmp <> "/aoc-b4-g7-" <> tag <> ".fq"
+            TIO.writeFile fqPath (erFQText er)
+            a <- findExecutable "liquid-fixpoint"
+            mLF <- maybe (findExecutable "fixpoint") (pure . Just) a
+            case mLF of
+              Nothing -> pure Nothing
+              Just lf -> do
+                (_, out, _) <- solverRun lf ["-q", "--json", fqPath]
+                pure (Just (T.pack out))
+      er <- emitG (crSrc "(>= result acc)")
+      erBodyFaithfulFns er `shouldSatisfy` elem "cr"
+      erBodyFallback er    `shouldNotSatisfy` elem "cr"
+      m <- solveG "ok" er
+      case m of
+        Nothing  -> pendingWith "liquid-fixpoint/fixpoint not installed"
+        Just out -> do
+          out `shouldSatisfy` T.isInfixOf "Safe"
+          out `shouldNotSatisfy` T.isInfixOf "Unsafe"
+      erBad <- emitG (crSrc "(> result acc)")
+      erBodyFaithfulFns erBad `shouldSatisfy` elem "cr"
+      mBad <- solveG "bug" erBad
+      case mBad of
+        Nothing  -> pendingWith "liquid-fixpoint/fixpoint not installed"
+        Just out -> out `shouldSatisfy` T.isInfixOf "Unsafe"
 
   describe "GuardClassifier: lookupPredOp" $ do
     it "GC-P1: maps >= to FQGe" $ lookupPredOp ">=" `shouldBe` Just FQGe
@@ -23371,10 +23483,10 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
       -- "8" (AGP-9), BYTES-MAKE-ALIAS-1 to "9", DIV-VAR-1 step 5 to "10",
       -- DIV-POST-WD-EVIDENCE-1 to "11", DESCENT-SCC-1 step 2b to "12",
       -- SCRUT-SHADOW-TAG-1 / PAYLOAD-REFINE-GUARD-1 to "13", BV-NAME-RESERVE-1
-      -- to "14", AoC B2a to "15", AoC B2b to "16", AoC B2c to "17" (pinned by
-      -- T-V24); FS-13 pins "3" as discarded.
-      it "RF-P4 checker_soundness_version is \"17\" (AoC B2c): a sidecar stamped \"1\" or \"2\" is discarded" $ do
-        checkerSoundnessVersion `shouldBe` "17"
+      -- to "14", AoC B2a to "15", AoC B2b to "16", AoC B2c to "17", AoC B4 to
+      -- "18" (pinned by T-V24); FS-13 pins "3" as discarded.
+      it "RF-P4 checker_soundness_version is \"18\" (AoC B4): a sidecar stamped \"1\" or \"2\" is discarded" $ do
+        checkerSoundnessVersion `shouldBe` "18"
         sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "2")]) `shouldBe` True
         sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "1")]) `shouldBe` True
 
@@ -23798,10 +23910,12 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
         , "  1)" ])
       consOf "sc" er `shouldBe` Just ["app:string-concat"]
 
-    it "an if in the post is named as the construct" $ do
+    -- AoC B4 CONTRACT-IF-1: an int or bool clause `if` now translates, so the
+    -- refused construct is an `if` at a string sort.
+    it "an if at a non-int, non-bool sort in the post is named" $ do
       er <- emitFC (unlines
         [ "(def-shell ifp [n: int] -> int"
-        , "  (post (= result (if (> n 0) n 0)))"
+        , "  (post (= (string-length (if (> n 0) \"a\" \"b\")) 1))"
         , "  n)" ])
       consOf "ifp" er `shouldBe` Just ["if"]
 
@@ -28482,7 +28596,11 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
       any (T.isInfixOf "W-FQ-FREEVAR" . diagMessage) (erDiagnostics r) `shouldBe` False
     it "RBL-H2 the descent constraint declares the let over m_has" $ do
       r <- emitR cnt
-      length [ () | o <- Map.elems (erConstraintTable r), coClause o == "descent" ] `shouldBe` 2
+      -- AoC B4 R2 (PATH-CAP-TERM-1): `d = (if h 1 0)` is a pure let-bound
+      -- int `if`, now one ite binding, so the recursive call sits on one path
+      -- and owes one descent constraint (two before R2; verdict unchanged).
+      length [ () | o <- Map.elems (erConstraintTable r), coClause o == "descent" ] `shouldBe` 1
+      erFQText r `shouldSatisfy` T.isInfixOf "(if _bv_h_"
 
   describe "PBT-FUEL-MSG-1: the evaluator's nesting limit is its own halt" $ do
     let lint = ELit . LitInt
@@ -28616,9 +28734,11 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
         , "(def-shell c3 [x: int y: int] -> int (post (>= result 0)) (+ (min x y) (/ x 0)))" ]
       map (`consOf` er) ["c1", "c2", "c3"] `shouldBe` replicate 3 (Just ["nonlinear:/"])
 
-    it "FAT-5 an if in argument position is named; with nothing inner refused the root is kept" $ do
+    -- IF-ARG-1 (AoC B4 R1): an argument-position `if` is lifted to a let, so
+    -- f is body-faithful now; the root label stays the last resort.
+    it "FAT-5 an if in argument position is lifted; with nothing inner refused the root is kept" $ do
       er <- emitF [ "(def-shell f [x: int] -> int (post (>= result 0)) (+ (if (> x 0) 1 2) 3))" ]
-      consOf "f" er `shouldBe` Just ["if"]
+      consOf "f" er `shouldBe` Nothing
       let body = EIf (EVar "c") (ELit (LitInt 1)) (ELit (LitInt 2))
       bodyRefusalLabels Map.empty [] Set.empty body `shouldBe` ["if"]
 
@@ -28626,7 +28746,8 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
       er <- emitF
         [ "(def-shell u [a: int b: int] -> int (post (>= result 0)) (unwrap-or (ok (if (<= a b) a b)) 0))"
         , "(def-shell sl [s: string] -> int (post (>= result 0)) (string-length (string-slice s 0 1)))" ]
-      consOf "u" er `shouldBe` Just ["app:unwrap-or", "if"]
+      -- IF-ARG-1 (AoC B4 R1): the lifted `if` is not named, unwrap-or is.
+      consOf "u" er `shouldBe` Just ["app:unwrap-or"]
       consOf "sl" er `shouldBe` Just ["app:string-slice"]
 
     it "FAT-6 a post that calls a function warns with contract-post-outside-fragment" $ do
@@ -28699,6 +28820,283 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
     it "LCC-6 a sidecar stamped \"4\" (before LET-CALL-CONT-1) is discarded" $ do
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "4")]) `shouldBe` True
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String checkerSoundnessVersion)]) `shouldBe` False
+
+  -- IF-ARG-1 (AoC B4 R1): an `if` in argument or operand position is lifted
+  -- to a fresh `let` whose right side is the whole `if` in tail form. The
+  -- condition's calls are bound inside that right side, an arm is never
+  -- atomized (risk 1a), a lambda body is never entered, and a short-circuit
+  -- operator whose later operand holds an `if` is lowered first.
+  describe "IF-TERM R1: an if in argument position is lifted" $ do
+    let exprR src = case parseExpr "<r1>" src of
+          Left err -> error ("IF-TERM R1 test expr failed to parse: " ++ show err)
+          Right e  -> e
+        normR calls src = evalState (aNormalizeBody (Set.fromList calls) (exprR src)) (0 :: Int)
+        anf n = "_bv_anf_" <> T.pack (show (n :: Int))
+        lit n = ELit (LitInt n)
+    it "R1-1 the if is bound whole to a fresh let; the call stays inside the then arm" $
+      normR ["g"] "(+ 1 (if (> n 0) (g (- n 1)) 0))" `shouldBe`
+        ELet [(PVar (anf 0), Nothing, EIf (exprR "(> n 0)") (exprR "(g (- n 1))") (lit 0))]
+             (EOp "+" [lit 1, EVar (anf 0)])
+    it "R1-2 no lift crosses a lambda" $ do
+      let src = "(h (fn [x: int] (+ x (if (> x 0) 1 0))))"
+      normR ["h"] src `shouldBe` exprR src
+    it "R1-3 the condition's call is bound before the if, inside the lifted right side" $
+      normR ["g"] "(+ 1 (if (> (g n) 0) 1 0))" `shouldBe`
+        ELet [(PVar (anf 1), Nothing,
+               ELet [(PVar (anf 0), Nothing, EApp "g" [EVar "n"])]
+                    (EIf (EOp ">" [EVar (anf 0), lit 0]) (lit 1) (lit 0)))]
+             (EOp "+" [lit 1, EVar (anf 1)])
+    it "R1-4 an and whose later operand holds an if is lowered to an if before the lift" $
+      normR ["g"] "(and (> x 0) (> (+ 1 (if (> y 0) (g x) 0)) 0))" `shouldBe`
+        EIf (exprR "(> x 0)")
+            (ELet [(PVar (anf 0), Nothing, EIf (exprR "(> y 0)") (exprR "(g x)") (lit 0))]
+                  (EOp ">" [EOp "+" [lit 1, EVar (anf 0)], lit 0]))
+            (ELit (LitBool False))
+    it "R1-5 an argument-position if is not named; the refused parent is" $
+      bodyRefusalLabels Map.empty [] Set.empty (exprR "(unwrap-or (ok (if c a b)) 0)")
+        `shouldBe` ["app:unwrap-or"]
+
+  -- PATH-CAP-TERM-1 (AoC B4 R2): a let-bound `if` whose condition and arms
+  -- are pure ('isPureIfArm', the one predicate) and whose arms are both int or
+  -- both bool is one binding ('joinPureIf'): an ite at int, and
+  -- ((not c) || a) && (c || b) at bool, never an ite at bool and never `=>`.
+  -- A string, a call arm, a variable divisor and a tail `if` keep the split.
+  describe "IF-TERM R2: a pure let-bound if is one binding" $ do
+    let exprP src = case parseExpr "<r2>" src of
+          Left err -> error ("IF-TERM R2 test expr failed to parse: " ++ show err)
+          Right e  -> e
+        pureP = isPureIfArm (Set.fromList ["g"]) . exprP
+        emitR2 src = case parseStatements GrammarCoreInversion "<r2>" src of
+          Left err    -> error ("IF-TERM R2 test source failed to parse: " ++ show err)
+          Right stmts -> emitFixpointWith (defaultEmitOptions { emitBodyVCs = True }) "<r2>.llmll" stmts
+        bodyPosts fn er = [ c | c <- fqConstraints (erFQFile er)
+                              , (f : cl : _) <- [conTag c], f == fn, "body-post" `T.isPrefixOf` cl ]
+        bindLines srt er = [ l | l <- T.lines (erFQText er), "bind " `T.isPrefixOf` l
+                               , ("{ v : " <> srt <> " |") `T.isInfixOf` l ]
+        conjuncts p = case p of
+          FQAnd ps -> concatMap conjuncts ps
+          _        -> [p]
+        lhsC c = conjuncts (reftPred (conLhs c))
+        dEq0 = FQBinPred FQEq (FQVar "d") (FQLit 0)
+        mentionsDiv p = any (`T.isInfixOf` emitPred p) ["div##", "mod##", "_bv_call_div"]
+    it "R2-1 isPureIfArm admits variables, literals, linear arithmetic, comparisons and lengths" $
+      map pureP [ "x", "3", "true", "(+ x 1)", "(* 2 x)", "(> x 0)", "(and p (> x 0))"
+                , "(string-length s)", "(bytes-length b)" ]
+        `shouldBe` replicate 9 True
+    it "R2-2 isPureIfArm refuses calls, division, map/bytes/string access, products and compound forms" $
+      map pureP [ "(g x)", "(/ x d)", "(mod x d)", "(/ x 2)", "(* x y)", "(map-get m k)"
+                , "(map-has m k)", "(bytes-get b i)", "(string-code-at s i)", "(let [[y 1]] y)"
+                , "(if c 1 2)", "(fn [x: int] x)", "\"a\"", "(+ 1 (g x))" ]
+        `shouldBe` replicate 14 False
+    it "R2-3 join_int emits one body-post constraint and an int ite binder" $ do
+      er <- emitR2 "(def-shell f [x: int] -> int (post (>= result 0)) (let [[t (if (> x 0) x 0)]] t))"
+      erBodyFaithfulFns er `shouldSatisfy` elem "f"
+      length (bodyPosts "f" er) `shouldBe` 1
+      [ l | l <- bindLines "int" er, all (`T.isInfixOf` l) ["(if ", " then ", " else "] ]
+        `shouldSatisfy` (not . null)
+    it "R2-4 a bool join is two disjunctions: no then and no => in a bool binder" $ do
+      er <- emitR2 "(def-shell h2 [p: bool x: int] -> int (pre (and (not p) (>= x 0))) (post (= result 2)) (let [[t (if p (> x 0) (< x 0))]] (if t 1 2)))"
+      erBodyFaithfulFns er `shouldSatisfy` elem "h2"
+      let bs = bindLines "bool" er
+      filter (\l -> "then" `T.isInfixOf` l || "=>" `T.isInfixOf` l) bs `shouldBe` []
+      filter ("||" `T.isInfixOf`) bs `shouldSatisfy` (not . null)
+    it "R2-5 a string if keeps the path split: two body-post constraints, no ite" $ do
+      er <- emitR2 "(def sl [c: bool] -> int (post (>= result 0)) (let [[s (if c \"a\" \"b\")]] (string-length s)))"
+      erBodyFaithfulFns er `shouldSatisfy` elem "sl"
+      length (bodyPosts "sl" er) `shouldBe` 2
+      erFQText er `shouldNotSatisfy` T.isInfixOf "then"
+    it "R2-6 a variable divisor keeps the split, and no division fact holds without its premise" $ do
+      er <- emitR2 "(def-shell q [x: int d: int] -> int (pre (and (>= x 0) (>= d 0))) (post (>= result 0)) (let [[t (if (= d 0) 0 (/ x d))]] t))"
+      erBodyFaithfulFns er `shouldSatisfy` elem "q"
+      let posts = bodyPosts "q" er
+      length posts `shouldBe` 2
+      erFQText er `shouldNotSatisfy` T.isInfixOf "then"
+      let thenP = [ c | c <- posts, dEq0 `elem` lhsC c ]
+          elseP = [ c | c <- posts, FQNot dEq0 `elem` lhsC c ]
+      length thenP `shouldBe` 1
+      length elseP `shouldBe` 1
+      filter mentionsDiv (concatMap lhsC thenP) `shouldBe` []
+      [ p | p <- concatMap lhsC elseP
+          , any (`T.isInfixOf` emitPred p) ["div##", "mod##"]
+          , case p of { FQImplies _ _ -> False; _ -> True }
+          , p /= FQBinPred FQEq (FQVar "_bv_call_div_0") (FQVar "div##0") ] `shouldBe` []
+      let divisor = [ c | c <- fqConstraints (erFQFile er), reftPred (conRhs c) == FQBinPred FQGe (FQVar "d") (FQLit 1) ]
+      divisor `shouldSatisfy` (not . null)
+      all (\c -> FQNot dEq0 `elem` lhsC c) divisor `shouldBe` True
+    it "R2-7 g3_n13_ok's thirteen pure lets give one body-post constraint" $ do
+      src <- TIO.readFile "../scripts/tests/fixtures/aoc2026/verifier/g3_n13_ok.llmll"
+      er <- emitR2 src
+      erBodyFaithfulFns er `shouldSatisfy` elem "f"
+      length (bodyPosts "f" er) `shouldBe` 1
+    it "R2-8 joinPureIf refuses an arm with bindings" $ do
+      let se = Map.fromList [("c", FQBool), ("x", FQInt), ("y", FQInt)]
+          c  = FQVar "c"
+          lb = LetBinding "y" FQInt (FQLit 1)
+      joinPureIf se c (SimpleVC [lb] (FQVar "x")) (SimpleVC [] (FQLit 0)) `shouldBe` Nothing
+      joinPureIf se c (SimpleVC [] (FQVar "x")) (SimpleVC [lb] (FQLit 0)) `shouldBe` Nothing
+      joinPureIf se c (SimpleVC [] (FQVar "x")) (SimpleVC [] (FQLit 0))
+        `shouldBe` Just (FQIte c (FQVar "x") (FQLit 0), FQInt)
+
+  -- AoC B4 CONTRACT-IF-1: an `if` in a pre or post translates at int (an
+  -- `ite`) and at bool (@(¬G ∨ A) ∧ (G ∨ B)@), with the sort read from the
+  -- arm terms (plan D7). The guard is walked under the incoming context, each
+  -- arm under its own branch condition (the 'wdSeq' discipline).
+  describe "IF-TERM CONTRACT-IF-1: an if in a clause" $ do
+    let exprC src = case parseExpr "<cif>" src of
+          Left err -> error ("IF-TERM CONTRACT-IF-1 test expr failed to parse: " ++ show err)
+          Right e  -> e
+        noIteImp p = case p of
+          FQIte{}       -> False
+          FQImplies{}   -> False
+          FQAnd ps      -> all noIteImp ps
+          FQOr ps       -> all noIteImp ps
+          FQNot q       -> noIteImp q
+          FQBinPred _ l r -> noIteImp l && noIteImp r
+          FQBinArith _ l r -> noIteImp l && noIteImp r
+          FQApp _ as    -> all noIteImp as
+          _             -> True
+        isOr p = case p of { FQOr _ -> True; _ -> False }
+    it "C-1 an int clause if is an ite; the else arm's divisor obligation is owed under not G" $ do
+      let Just (g, []) = exprToPredWD [] (exprC "(= d 0)")
+          Just (t, [o']) = exprToPredWD [FQNot g] (exprC "(/ x d)")
+      case exprToPredWD [] (exprC "(if (= d 0) 0 (/ x d))") of
+        Just (term, [o]) -> do
+          term `shouldBe` FQIte g (FQLit 0) t
+          woCtx o `shouldBe` [FQNot g]
+          o `shouldBe` o'
+        other -> expectationFailure ("C-1: " ++ show other)
+    -- ADV7-F1 (soundness adversary, aoc-b4 step 7): the THEN arm's definedness
+    -- obligation is owed under the guard (C ++ [G]); C-1 pins only the else arm.
+    -- Insert in the "IF-TERM CONTRACT-IF-1: an if in a clause" describe block,
+    -- after C-1 (it uses that block's exprC helper).
+    it "C-1b ADV7-F1 an int clause if's then-arm divisor obligation is owed under G" $ do
+      let Just (g, []) = exprToPredWD [] (exprC "(> d 0)")
+          Just (t, [o']) = exprToPredWD [g] (exprC "(/ x d)")
+      case exprToPredWD [] (exprC "(if (> d 0) (/ x d) 0)") of
+        Just (term, [o]) -> do
+          term `shouldBe` FQIte g t (FQLit 0)
+          woCtx o `shouldBe` [g]
+          o `shouldBe` o'
+        other -> expectationFailure ("C-1b: " ++ show other)
+    it "C-2 a bool clause if is an FQAnd of two FQOr, with no FQIte and no FQImplies" $
+      case exprToPredWD [] (exprC "(if p (> x 0) (< x 0))") of
+        Just (FQAnd [a, b], []) -> do
+          isOr a `shouldBe` True
+          isOr b `shouldBe` True
+          noIteImp (FQAnd [a, b]) `shouldBe` True
+        other -> expectationFailure ("C-2: " ++ show other)
+    it "C-3 two variable arms, a string if and a map-read arm each refuse" $
+      map (exprToPredWD [] . exprC)
+        [ "(if c a b)", "(if c \"a\" \"b\")", "(if (map-has m k) (map-get m k) 0)" ]
+        `shouldBe` [Nothing, Nothing, Nothing]
+    it "C-4 the guard's divisor obligation is owed under the outer context only" $
+      case exprToPredWD [] (exprC "(if (> (/ x d) 0) 1 0)") of
+        Just (FQIte{}, [o]) -> woCtx o `shouldBe` []
+        other -> expectationFailure ("C-4: " ++ show other)
+    it "C-5 an int clause if is qf_lia; one with a product in an arm is non_qf_lia" $ do
+      let lit = ELit . LitInt
+          post e = Contract Nothing Nothing (Just e) Nothing Nothing [] []
+          cifPost = EOp ">=" [EIf (EOp ">" [EVar "x", lit 0]) (EVar "x") (lit 0), lit 0]
+          a5Post  = EOp ">=" [EIf (EOp ">" [EVar "x", lit 0]) (EOp "*" [EVar "x", EVar "w"]) (lit 0), lit 0]
+      classifyContractFragment (post cifPost) `shouldBe` "qf_lia"
+      classifyContractFragment (post a5Post) `shouldBe` "non_qf_lia"
+
+  -- MAP-IF-1 (AoC B4, step 4): the array gate is on from the signature (D8,
+  -- 'arrTypeRelevant', one predicate for the emitter and both classifier
+  -- mirrors), and a split map parameter at a TAIL leaf ('markTailArrLeaves')
+  -- pins its own components beside a call leaf (D9). A scalar leaf, or a map
+  -- leaf the split encoding refuses, still falls back.
+  describe "IF-TERM MAP-IF-1: maps" $ do
+    let emitM src = case parseStatements GrammarCoreInversion "<mapif>" (T.pack src) of
+          Left err    -> error ("IF-TERM MAP-IF-1 source failed to parse: " ++ show err)
+          Right stmts -> emitFixpointWith (defaultEmitOptions { emitBodyVCs = True }) "<mapif>.llmll" stmts
+        causeM n er = lookup n (erBodyFallbackCauses er)
+        parseM src = case parseStatements GrammarCoreInversion "<mapif>" (T.pack src) of
+          Left err    -> error ("IF-TERM MAP-IF-1 source failed to parse: " ++ show err)
+          Right stmts -> stmts
+        exprM src = case parseExpr "<mapif>" src of
+          Left err -> error ("IF-TERM MAP-IF-1 expr failed to parse: " ++ show err)
+          Right e  -> e
+        markM = markTailArrLeaves (Set.fromList ["m"]) . exprM
+        sameSrc = "(def-shell same [m: map[int,int] m2: map[int,int]] -> map[int,int] (post (= result m)) m)"
+    it "M-1 a map parameter with no map op gets split binders from its type and is body-faithful" $ do
+      er <- emitM "(def-shell idm2 [m: map[int,int] k: int] -> map[int,int] (pre (>= k 0)) (post (>= k 0)) m)"
+      erBodyFaithfulFns er `shouldSatisfy` elem "idm2"
+      [ l | l <- T.lines (erFQText er), "bind " `T.isPrefixOf` l, " m_has : " `T.isInfixOf` l ]
+        `shouldSatisfy` (not . null)
+    it "M-2 a scalar leaf, or a map leaf the split encoding refuses, beside a call leaf still falls back" $ do
+      er1 <- emitM (unlines
+        [ "(def-shell mk [m: map[int,int] k: int] -> map[int,int] (post (map-has result k)) (map-put m k 0))"
+        , "(def-shell pick [m: map[int,int] k: int b: bool] -> map[int,int]"
+        , "  (post (map-has result k))"
+        , "  (if b (mk m k) 0))" ])
+      causeM "pick" er1 `shouldBe` Just FallbackMixedMapTail
+      er2 <- emitM (unlines
+        [ "(def-shell mk [m: map[int,(int,int)] k: int] -> map[int,(int,int)] (post (map-has result k)) m)"
+        , "(def-shell pick [m: map[int,(int,int)] k: int b: bool] -> map[int,(int,int)]"
+        , "  (post (map-has result k))"
+        , "  (if b m (mk m k)))" ])
+      causeM "pick" er2 `shouldSatisfy` isJust
+      erBodyFaithfulFns er2 `shouldNotSatisfy` elem "pick"
+    it "M-3 the gate is on from the types, so the array guards demote a whole-map = post" $ do
+      er <- emitM sameSrc
+      causeM "same" er `shouldBe` Just FallbackContractPost
+    it "M-4 both classifier mirrors agree with the emitter on same" $ do
+      let stmts = parseM sameSrc
+      case [ (ps, r, c, b) | st <- stmts, Just (_, ps, r, c, b) <- [normalizeDefStmt st] ] of
+        ((ps, r, c, b):_) ->
+          classifyContractFragmentTyped (buildAliasMap stmts) ps r (Just b) c `shouldBe` "non_qf_lia"
+        [] -> expectationFailure "no def"
+      clauseStrength "same" "post" stmts `shouldNotBe` Verified
+    it "M-5 markTailArrLeaves marks only unshadowed tail occurrences" $ do
+      markM "m" `shouldBe` EVar "m$tail"
+      markM "(if c m (put1 m k 1))" `shouldBe`
+        EIf (EVar "c") (EVar "m$tail") (exprM "(put1 m k 1)")
+      map markM ["(= m m2)", "(map-has m k)", "(let [[h m]] h)", "(let [[m (put1 m k 1)]] m)"]
+        `shouldBe` map exprM ["(= m m2)", "(map-has m k)", "(let [[h m]] h)", "(let [[m (put1 m k 1)]] m)"]
+      markM "(match o ((Some m) m) ((None) m))" `shouldBe`
+        EMatch (EVar "o") [ (PConstructor "Some" [PVar "m"], EVar "m")
+                          , (PConstructor "None" [], EVar "m$tail") ]
+
+  -- MAP-IF-1 bytes (AoC B4, step 5, D10): a bytes PARAMETER at a marked tail
+  -- leaf is a body leaf at the byte-array sort. The test is on the reader's
+  -- pair-sort entry being the byte-array sort, so a marked pair parameter, an
+  -- unmarked bytes parameter, an array-sorted name that is not a bytes
+  -- parameter and a shadowed name do not take the case.
+  describe "IF-TERM MAP-IF-1 bytes" $ do
+    let exprB src = case parseExpr "<mapifb>" src of
+          Left err -> error ("IF-TERM MAP-IF-1 bytes expr failed to parse: " ++ show err)
+          Right e  -> e
+        arrS = FQArr FQInt FQInt
+        runB se ps e = snd (bodyToPredFromRS 0 se Map.empty Map.empty Map.empty
+                              (Map.empty, ps, Map.empty, Map.empty) Set.empty Map.empty Set.empty e)
+        isNothingVC = maybe True (const False)
+    it "B-1 only a marked tail bytes parameter is a SimpleVC leaf" $ do
+      markTailArrLeaves (Set.fromList ["b"]) (exprB "(if c b (bytes-set b i 1))") `shouldBe`
+        EIf (EVar "c") (EVar "b$tail") (exprB "(bytes-set b i 1)")
+      let bytesPs = Map.fromList [("b", arrS)]
+      show (runB Map.empty bytesPs (EVar "b$tail")) `shouldBe` show (Just (SimpleVC [] (FQVar "b")))
+      -- a marked pair parameter (in the slot, at Pair2, not the byte-array sort)
+      runB Map.empty (Map.fromList [("p", FQDataApp "Pair2" [FQInt, FQInt])]) (EVar "p$tail")
+        `shouldSatisfy` isNothingVC
+      -- an unmarked bytes parameter
+      runB Map.empty bytesPs (EVar "b") `shouldSatisfy` isNothingVC
+      -- an array-sorted name that is not a bytes parameter (a map-call marker)
+      runB (Map.fromList [("r", arrS)]) Map.empty (EVar "r$tail") `shouldSatisfy` isNothingVC
+      -- a let-bound value shadowing a bytes parameter's name
+      runB Map.empty bytesPs (ELet [(PVar "b", Nothing, ELit (LitInt 0))] (EVar "b$tail"))
+        `shouldSatisfy` isNothingVC
+    it "B-2 v2's .fq has no ite in a byte-array binder and v2 is body-faithful" $ do
+      er <- case parseStatements GrammarCoreInversion "<mapifb>" (T.pack
+              "(def-shell v2 [b: bytes i: int] -> bytes (pre (and (>= i 0) (< i (bytes-length b)))) (post (= (bytes-length result) (bytes-length b))) (if (>= i 3) b b))") of
+              Left err    -> error ("IF-TERM MAP-IF-1 bytes source failed to parse: " ++ show err)
+              Right stmts -> emitFixpointWith (defaultEmitOptions { emitBodyVCs = True }) "<mapifb>.llmll" stmts
+      erBodyFaithfulFns er `shouldSatisfy` elem "v2"
+      -- the byte-array sort prints as (Map_t int int): every binder and every
+      -- constraint side at that sort is free of an ite
+      let arrBinds = [ l | l <- T.lines (erFQText er), "Map_t int int" `T.isInfixOf` l ]
+      arrBinds `shouldSatisfy` (not . null)
+      arrBinds `shouldSatisfy` all (not . T.isInfixOf "then")
 
   -- AND-GUARD-PRE-1: a call in a later operand of `and`, `or` or `=>` was
   -- hoisted above the operator, so its pre was required, and its post
@@ -28785,7 +29183,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
     -- step 5 past "9", DIV-POST-WD-EVIDENCE-1 past "10", DESCENT-SCC-1 step 2b
     -- past "11", SCRUT-SHADOW-TAG-1 / PAYLOAD-REFINE-GUARD-1 past "12",
     -- BV-NAME-RESERVE-1 past "13", AoC B2a past "14", AoC B2b past "15", AoC B2c
-    -- past "16" (T-V24 pins "17").
+    -- past "16", AoC B4 past "17" (T-V24 pins "18").
     it "AGP-9 a sidecar stamped \"5\" or \"7\" is discarded" $ do
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "5")]) `shouldBe` True
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "7")]) `shouldBe` True
@@ -29315,7 +29713,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
 
     it "A4 the writer emits the epoch member" $ do
       let js = BLC.unpack (encode liveComposedVersions)
-      js `shouldSatisfy` isInfixOf "\"checker_soundness_version\":\"17\""
+      js `shouldSatisfy` isInfixOf "\"checker_soundness_version\":\"18\""
 
     it "A5 proof_artifact_version is 0.4.0 (BYTES-TABULATE-1)" $
       proofArtifactVersion `shouldBe` "0.4.0"
@@ -31174,14 +31572,14 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
       -- a nested slice is hoisted, so bytes-length meets a variable and the body is faithful
       er <- emitS "(def-shell t [b: bytes] -> int (post (= result (bytes-length b))) (bytes-length (bytes-slice b 0 (bytes-length b))))"
       erBodyFaithfulFns er `shouldBe` ["t"]
-    it "T-V11 guard arm: (bytes-length x) is bytesLen(x) over an array-sorted x only; string-length stays out" $ do
+    it "T-V11 guard arm: (bytes-length x) is bytesLen(x) over an array-sorted x only; string-length is strLen over a Str x (DECREASES-IF-GUARD-1)" $ do
       let g se e = evalState (classifyGuardM Map.empty (Map.fromList se) e) 0
       g [("buf", arr)] (EApp "bytes-length" [EVar "buf"]) `shouldBe` Just (FQApp "bytesLen" [FQVar "buf"])
       g [("i", FQInt), ("buf", arr)] (EApp "=" [EVar "i", EApp "bytes-length" [EVar "buf"]])
         `shouldBe` Just (FQBinPred FQEq (FQVar "i") (FQApp "bytesLen" [FQVar "buf"]))
       g [("buf", FQInt)] (EApp "bytes-length" [EVar "buf"]) `shouldBe` Nothing
       g [] (EApp "bytes-length" [EVar "buf"]) `shouldBe` Nothing
-      g [("s", FQStr)] (EApp "string-length" [EVar "s"]) `shouldBe` Nothing
+      g [("s", FQStr)] (EApp "string-length" [EVar "s"]) `shouldBe` Just (FQApp "strLen" [FQVar "s"])
       -- a renamed (let-bound) binder is looked up under its emitted name
       evalState (classifyGuardM (Map.fromList [("buf", "_bv_buf_0")]) (Map.fromList [("_bv_buf_0", arr)])
                    (EApp "bytes-length" [EVar "buf"])) 0
@@ -31281,22 +31679,26 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "10")]) `shouldBe` True
     it "T-V23 a sidecar stamped \"11\" (v0.44.0) is discarded (DESCENT-SCC-1 step 2b)" $
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "11")]) `shouldBe` True
-    it "T-V24 checker_soundness_version is \"17\" (AoC B2c): a sidecar stamped \"12\", \"13\", \"14\", \"15\" or \"16\" is discarded" $ do
-      checkerSoundnessVersion `shouldBe` "17"
+    it "T-V24 checker_soundness_version is \"18\" (AoC B4): a sidecar stamped \"12\", \"13\", \"14\", \"15\", \"16\" or \"17\" is discarded" $ do
+      checkerSoundnessVersion `shouldBe` "18"
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "12")]) `shouldBe` True
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "13")]) `shouldBe` True
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "14")]) `shouldBe` True
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "15")]) `shouldBe` True
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "16")]) `shouldBe` True
+      sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "17")]) `shouldBe` True
     it "T-V25 a sidecar stamped \"15\" (AoC B2a) is now revalidated, as is one stamped \"14\" (v0.45.2 to v0.46.0)" $ do
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "15")]) `shouldBe` True
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "14")]) `shouldBe` True
     it "T-V26 a sidecar stamped \"16\" (v0.47.0) is revalidated, as is one stamped \"15\"" $ do
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "16")]) `shouldBe` True
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "15")]) `shouldBe` True
-    it "T-V27 a sidecar stamped \"17\" is not revalidated; one stamped \"16\" is (AoC B2c)" $ do
-      sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "17")]) `shouldBe` False
+    it "T-V27 a sidecar stamped \"17\" (v0.47.1) is revalidated, as is one stamped \"16\"" $ do
+      sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "17")]) `shouldBe` True
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "16")]) `shouldBe` True
+    it "T-V28 a sidecar stamped \"18\" is not revalidated; one stamped \"17\" is (AoC B4)" $ do
+      sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "18")]) `shouldBe` False
+      sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "17")]) `shouldBe` True
 
   -- -----------------------------------------------------------------------
   -- BYTE-IO step 3, S6 (BYTES-READ-1): the sixth Response arm, RBytes. It sits

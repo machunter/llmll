@@ -1,0 +1,2 @@
+(def-shell v2 [b: bytes i: int] -> bytes (pre (and (>= i 0) (< i (bytes-length b)))) (post (= (bytes-length result) 0)) (if (>= i 3) b b))
+(check "v2" (for-all [z: int] (= (bytes-length (v2 (bytes-from-string "abcd") 0)) 0)))

@@ -608,8 +608,8 @@ jobs:
           grep -q ' 73 passed' "$RUNNER_TEMP/trust-report-gate.log" \
             || { echo "TRUST-REPORT-GATE-1: expected 73 passed cells"; exit 1; }
 
-      # MUL-VAR-1: the 134-witness table (89/94 true verified, 39/40 false
-      # refuted) and the end-to-end cells (verify, patch, diverge, --cdp,
+      # MUL-VAR-1: the 134-witness table (90/94 true verified, 40/40 false
+      # refuted, no known divergences) and the end-to-end cells (verify, patch, diverge, --cdp,
       # replay), against this runner's apt z3 (4.8.12). The native recheck
       # needs z3 on PATH; it was installed above. Same skip and count guards.
       - name: Run MUL-VAR-1 witness cells (pytest, needs the solver and z3)
@@ -818,6 +818,46 @@ jobs:
           fi
           grep -q ' 48 passed' "$RUNNER_TEMP/aoc-b2c.log" \
             || { echo "AoC B2c: expected 48 passed cells"; exit 1; }
+
+      # AoC B4 (IF-TERM). Step 1, R1 (IF-ARG-1): an `if` in argument or
+      # operand position is lifted to a fresh let whose right side is the
+      # whole `if`, so the existing path split translates it; an arm is never
+      # hoisted and a lambda body is never entered. Step 2, R2
+      # (PATH-CAP-TERM-1): a let-bound `if` of pure int or bool parts is one
+      # binding, not two paths. Step 3 (CONTRACT-IF-1): an `if` in a pre or
+      # post translates at int and bool, each arm's definedness owed under its
+      # own branch. Step 4 (MAP-IF-1, maps): the array encoding is gated on
+      # map and bytes types too, and a map parameter tail leaf beside a call
+      # leaf pins its own components. Step 5 (MAP-IF-1, bytes): a bytes
+      # parameter tail leaf is a body leaf beside a bytes-set or call leaf.
+      # Step 6 (DECREASES-IF-GUARD-1, guard half): string-length, list-length
+      # and string-empty? on a variable are exact if guards.
+      # Same skip and count guards as B2a.
+      - name: Run AoC B4 cells (pytest, needs the solver)
+        run: |
+          set -euo pipefail
+          SUBJECT="$(cd compiler && stack path --local-install-root)/bin/llmll"
+          LLMLL_BIN="$SUBJECT" python3 -m pytest scripts/tests/test_aoc_b4.py -v -rs \
+            | tee "$RUNNER_TEMP/aoc-b4.log"
+          if grep -q SKIPPED "$RUNNER_TEMP/aoc-b4.log"; then
+            echo "an AoC B4 cell skipped; LLMLL_BIN must be set here"; exit 1
+          fi
+          grep -q ' 131 passed' "$RUNNER_TEMP/aoc-b4.log" \
+            || { echo "AoC B4: expected 131 passed cells"; exit 1; }
+
+      # AoC B4 step 1, STRLIT-LET-FACT-1: a let-bound or lifted string literal
+      # gets its length and distinctness facts and the Str sort.
+      - name: Run AoC B4 STRLIT-LET-FACT-1 cells (pytest, needs the solver)
+        run: |
+          set -euo pipefail
+          SUBJECT="$(cd compiler && stack path --local-install-root)/bin/llmll"
+          LLMLL_BIN="$SUBJECT" python3 -m pytest scripts/tests/test_aoc_b4_strlit.py -v -rs \
+            | tee "$RUNNER_TEMP/aoc-b4-strlit.log"
+          if grep -q SKIPPED "$RUNNER_TEMP/aoc-b4-strlit.log"; then
+            echo "an AoC B4 strlit cell skipped; LLMLL_BIN must be set here"; exit 1
+          fi
+          grep -q ' 14 passed' "$RUNNER_TEMP/aoc-b4-strlit.log" \
+            || { echo "AoC B4 strlit: expected 14 passed cells"; exit 1; }
 
       # AoC 2026 batch 4: POST-SELF-EQ-1 (PS), PBT-XMOD-CTOR-1 (PX),
       # ARM-CALL-FREEVAR-1 (AC). Needs fixpoint and stack on PATH. Same skip

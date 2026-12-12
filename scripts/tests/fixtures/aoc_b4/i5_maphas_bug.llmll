@@ -1,0 +1,2 @@
+(def-shell cnt [m: map[int,int] k: int acc: int] -> int (pre (>= acc 0)) (post (> result acc)) (let [[h (map-has m k)]] (+ acc (if h 1 0))))
+(check "cnt" (for-all [z: int] (> (cnt (map-empty) 1 0) 0)))

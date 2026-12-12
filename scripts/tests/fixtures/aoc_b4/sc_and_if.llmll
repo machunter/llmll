@@ -1,0 +1,2 @@
+(def-shell g [x: int] -> int (pre (>= x 0)) (post (>= result 0)) x)
+(def-shell sc [x: int y: int] -> bool (post (=> result (> x 0))) (and (> x 0) (> (+ 1 (if (> y 0) (g (- x 1)) 0)) 0)))
