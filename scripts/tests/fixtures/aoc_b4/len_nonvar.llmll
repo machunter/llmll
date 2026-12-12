@@ -1,0 +1,1 @@
+(def-shell f [s: string i: int] -> int (post (>= result 0)) (if (>= i (string-length (string-concat s s))) 0 1))

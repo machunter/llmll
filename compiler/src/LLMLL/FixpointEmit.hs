@@ -74,6 +74,7 @@ module LLMLL.FixpointEmit
   , extractQualifiers             -- DIV-VAR-1: a division gives no qualifier (unit tests)
   , bodyRefusalLabels             -- SHELL-FALLBACK-SILENT-1: per-body refusal labels
   , aNormalizeBody                -- AND-GUARD-PRE-1: unit tests read the lowering
+  , measureArgVars                -- AoC B4 DECREASES-IF-GUARD-1 (unit tests)
   , isPureIfArm                   -- AoC B4 R2 (PATH-CAP-TERM-1): the one purity predicate (unit tests)
   , joinPureIf                    -- AoC B4 R2: the join of a pure let-bound if (unit tests)
   , anfCallNames                  -- AoC B4 R2: the call set aNormalizeBody and isPureIfArm share
@@ -6192,11 +6193,16 @@ data CallCtorEqCtx = CallCtorEqCtx
   , cceTags      :: ScrutTags
   , cceNullary   :: Map Name (Map Name Int)
   , cceEnumArity :: Map Name Int
+    -- DECREASES-IF-GUARD-1 guard half (AoC B4, operator decision (b)): the
+    -- string and list parameters at their carrier sort (Str / Lst). Read by
+    -- the guard channel only ('lengthGuardSorts'), never by the body sort env,
+    -- so a string param used only in a length guard frees no other read.
+  , cceGuardSorts :: SortEnv
   }
 
 -- | No rewrite: every caller without the context ('bodyToPredFromRS').
 emptyCallCtorEqCtx :: CallCtorEqCtx
-emptyCallCtorEqCtx = CallCtorEqCtx Set.empty Map.empty Map.empty Map.empty
+emptyCallCtorEqCtx = CallCtorEqCtx Set.empty Map.empty Map.empty Map.empty Map.empty
 
 -- | CALLEE-POST-CTOR-EQ-1: the 'CallCtorEqCtx' of a function with these
 -- parameters and this function-level 'scrutTagMap'.
@@ -6210,7 +6216,34 @@ buildCallCtorEqCtx am params stm =
        { cceParams  = Set.fromList (map fst params)
        , cceTags    = stm
        , cceNullary = Map.fromList [ (c, tags) | (c, [(True, tags)]) <- Map.toList grouped ]
-       , cceEnumArity = Map.empty }
+       , cceEnumArity = Map.empty
+       , cceGuardSorts = lengthCarrierSorts am params }
+
+-- | DECREASES-IF-GUARD-1 guard half (AoC B4): the string and list parameters
+-- of a function at their carrier sort, for 'cceGuardSorts'.
+lengthCarrierSorts :: AliasMap -> [(Name, Type)] -> SortEnv
+lengthCarrierSorts am ps = Map.fromList
+  [ (n, s) | (n, t) <- ps
+  , let s = typeToSort (resolveAliasTy am t)
+  , s == FQStr || s == FQList ]
+
+-- | DECREASES-IF-GUARD-1 guard half (AoC B4): the part of 'cceGuardSorts' a
+-- guard may read: only a parameter that is the bare argument of a
+-- @string-length@, @list-length@ or @string-empty?@ in this guard and that no
+-- let has rebound ('env'). Joined to the guard's sort env after @se@ and the
+-- pair map, so an entry already there wins.
+lengthGuardSorts :: CallCtorEqCtx -> Map Name Name -> Expr -> SortEnv
+lengthGuardSorts cc env g =
+  Map.restrictKeys (cceGuardSorts cc)
+    (Set.filter (`Map.notMember` env) (lenArgs g))
+  where
+    lenArgs e = case e of
+      EApp f [EVar v] | f `elem` ["string-length", "list-length", "string-empty?"]
+                      -> Set.singleton v
+      EApp _ as  -> Set.unions (map lenArgs as)
+      EOp _ as   -> Set.unions (map lenArgs as)
+      EIf c a b  -> Set.unions (map lenArgs [c, a, b])
+      _          -> Set.empty
 
 -- | SCRUT-CALL-ENUM-1 (D9b): the arity of each contracted callee that returns
 -- an all-nullary enum, read through aliases ('nullaryEnumArity'). Keyed as the
@@ -7484,8 +7517,10 @@ bodyToPredM env se cenv sccSet (EIf guard thenE elseE) = do
   -- pairSorts, not in se. The guard sees both, so a reflected compare can take
   -- a pair operand. classifyGuardM's EVar rule admits only int, bool and Str,
   -- so no other guard reads the added entries.
-  (_, _, _, (_, pairSorts, _, _), _, _) <- ask
-  mGuard <- lift (guardToPredM env (Map.union se pairSorts) guard)
+  -- DECREASES-IF-GUARD-1 (AoC B4): a string or list param named by a length
+  -- guard is seen at its carrier sort by the guard only ('lengthGuardSorts').
+  (_, _, _, (_, pairSorts, _, _), _, cceG) <- ask
+  mGuard <- lift (guardToPredM env (Map.unions [se, pairSorts, lengthGuardSorts cceG env guard]) guard)
   case mGuard of
     Nothing -> return Nothing
     Just gp -> do
@@ -7518,8 +7553,8 @@ bodyToPredM env se cenv sccSet (ELet [(PVar v, _mType, rhs)] body) = do
   mJoin <- case rhs of
     EIf c a b | all (isPureIfArm (anfCallNames cenv)) [c, a, b] -> do
       seed <- lift get
-      (_, _, _, (_, pairSortsJ, _, _), _, _) <- ask
-      mG <- lift (guardToPredM env (Map.union se pairSortsJ) c)
+      (_, _, _, (_, pairSortsJ, _, _), _, cceJ) <- ask
+      mG <- lift (guardToPredM env (Map.unions [se, pairSortsJ, lengthGuardSorts cceJ env c]) c)
       mA <- bodyToPredM env se cenv sccSet a
       mB <- bodyToPredM env se cenv sccSet b
       case (mG, mA, mB) of
@@ -9243,6 +9278,8 @@ measureArgVars :: Expr -> Set.Set Name
 measureArgVars e = case e of
   EApp "string-length" [EVar v] -> Set.singleton v
   EApp "list-length"   [EVar v] -> Set.singleton v
+  -- DECREASES-IF-GUARD-1 (AoC B4): the `strLen(s) = 0` guard of string-empty?.
+  EApp "string-empty?" [EVar v] -> Set.singleton v
   -- CHAR-CODE-1: the string argument of the `strCode` term and of its `strLen` pre.
   EApp "string-code-at" [EVar v, i] -> Set.insert v (measureArgVars i)
   -- BYTES-UNSIZED-1: the string argument of the `strLen` lemma of bytes-from-string.

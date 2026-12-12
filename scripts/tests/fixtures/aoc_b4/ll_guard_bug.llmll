@@ -1,0 +1,2 @@
+(def-shell ll [xs: list[int] i: int] -> int (pre (and (>= i 0) (<= i (list-length xs)))) (post (>= result 1)) (decreases (- (list-length xs) i)) (if (>= i (list-length xs)) 0 (ll xs (+ i 1))))
+(check "ll at end" (for-all [xs: list[int]] (>= (ll xs (list-length xs)) 1)))

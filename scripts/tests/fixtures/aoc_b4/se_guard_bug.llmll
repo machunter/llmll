@@ -1,0 +1,2 @@
+(def-shell se [s: string] -> int (post (= result (if (= (string-length s) 0) 1 0))) (if (string-empty? s) 0 1))
+(check "se empty" (for-all [z: int] (= (se "") (if (= (string-length "") 0) 1 0))))

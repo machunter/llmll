@@ -162,13 +162,35 @@ classifyGuardM env se (EApp "map-has" [EVar m, kE]) = do
 -- (`bytes` and `bytes[n]`), the term the clause channel ('exprToPredWD') and the
 -- body channel already emit, so the guard is exact: no trusted item and no
 -- abstraction mark. Any other argument, or a variable at another sort or none,
--- keeps the fallback. `string-length` and `list-length` guards are NOT here
--- (DECREASES-IF-GUARD-1).
+-- keeps the fallback. `string-length`, `list-length` and `string-empty?` follow
+-- on the same pattern (DECREASES-IF-GUARD-1, below).
 classifyGuardM env se (EApp "bytes-length" [EVar x]) =
   let renamed = fromMaybe x (Map.lookup x env)
   in return $ case Map.lookup renamed se of
        Just (FQArr FQInt FQInt) -> Just (FQApp "bytesLen" [FQVar renamed])
        _                        -> Nothing
+-- DECREASES-IF-GUARD-1 guard half (AoC B4): `(string-length s)`,
+-- `(list-length xs)` and `(string-empty? s)` in a guard are exact on a variable
+-- of the carrier sort (`Str` for the two string arms, `Lst` for `list-length`),
+-- the `strLen` / `listLen` terms the body and clause channels already emit.
+-- `string-empty?` is `strLen(s) = 0`. Any other argument (a non-variable, or a
+-- variable at another sort or none) keeps the fallback. No length fact is
+-- added here (that is the descent half, B5).
+classifyGuardM env se (EApp "string-length" [EVar x]) =
+  let renamed = fromMaybe x (Map.lookup x env)
+  in return $ case Map.lookup renamed se of
+       Just FQStr -> Just (FQApp "strLen" [FQVar renamed])
+       _          -> Nothing
+classifyGuardM env se (EApp "list-length" [EVar x]) =
+  let renamed = fromMaybe x (Map.lookup x env)
+  in return $ case Map.lookup renamed se of
+       Just FQList -> Just (FQApp "listLen" [FQVar renamed])
+       _           -> Nothing
+classifyGuardM env se (EApp "string-empty?" [EVar x]) =
+  let renamed = fromMaybe x (Map.lookup x env)
+  in return $ case Map.lookup renamed se of
+       Just FQStr -> Just (FQBinPred FQEq (FQApp "strLen" [FQVar renamed]) (FQLit 0))
+       _          -> Nothing
 classifyGuardM env se (EApp "and" args) = do
   ps <- mapM (classifyGuardM env se) args
   return $ if all isJust ps then Just (FQAnd (catMaybes ps)) else Nothing

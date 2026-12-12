@@ -1,0 +1,2 @@
+(def-shell se [s: string] -> int (post (= result (if (= (string-length s) 0) 0 1))) (if (string-empty? s) 0 1))
+(def-shell se2 [s: string] -> int (post (>= result 0)) (if (string-empty? s) 0 1))

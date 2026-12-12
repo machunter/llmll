@@ -137,6 +137,7 @@ import LLMLL.FixpointEmit (addCongruence, congruenceFact, conjoinAll)
 import LLMLL.FixpointEmit (abstractedBuiltins, exactBitBuiltins, BitExact(..), bitExact, bitExactTerm, wdSiteText, wdGoalInContext, bytesCallNames, bytesParamSorts)
 import LLMLL.FixpointEmit (sccMembership)
 import LLMLL.FixpointEmit (isPureIfArm, joinPureIf)      -- AoC B4 R2 (PATH-CAP-TERM-1)
+import LLMLL.FixpointEmit (measureArgVars)                -- AoC B4 DECREASES-IF-GUARD-1
 import LLMLL.FixpointEmit (markTailArrLeaves)              -- AoC B4 MAP-IF-1 (D9 (a))
 import LLMLL.FixpointEmit (markCtorRefs)                   -- UPPER-BINDER-VERIFY-1
 import LLMLL.FixpointEmit (foldClosedFQ)                   -- DECREASES-LIT-COMPONENT-1
@@ -13827,6 +13828,79 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
           se = Map.fromList [("_arg_balance_0", FQInt)] :: Map.Map T.Text FQSort
       let result = evalState (classifyGuardM rename se (EVar "balance")) 0
       result `shouldBe` Just (FQVar "_arg_balance_0")
+
+    -- AoC B4, DECREASES-IF-GUARD-1 guard half (plan step 6, D11): the three
+    -- length guards are exact only on a variable of the carrier sort.
+    it "G-1: (string-length s) on a Str variable is strLen(s)" $ do
+      let se = Map.fromList [("s", FQStr)] :: Map.Map T.Text FQSort
+      evalState (classifyGuardM emptyRename se (EApp "string-length" [EVar "s"])) 0
+        `shouldBe` Just (FQApp "strLen" [FQVar "s"])
+
+    it "G-2: (string-length s) on an int variable refuses" $ do
+      let se = Map.fromList [("s", FQInt)] :: Map.Map T.Text FQSort
+      evalState (classifyGuardM emptyRename se (EApp "string-length" [EVar "s"])) 0
+        `shouldBe` Nothing
+
+    it "G-3: (list-length xs) on a Lst variable is listLen(xs)" $ do
+      let se = Map.fromList [("xs", FQList)] :: Map.Map T.Text FQSort
+      evalState (classifyGuardM emptyRename se (EApp "list-length" [EVar "xs"])) 0
+        `shouldBe` Just (FQApp "listLen" [FQVar "xs"])
+
+    it "G-4: (string-empty? s) on a Str variable is strLen(s) = 0" $ do
+      let se = Map.fromList [("s", FQStr)] :: Map.Map T.Text FQSort
+      evalState (classifyGuardM emptyRename se (EApp "string-empty?" [EVar "s"])) 0
+        `shouldBe` Just (FQBinPred FQEq (FQApp "strLen" [FQVar "s"]) (FQLit 0))
+
+    it "G-5: (string-length (string-concat s s)) refuses (non-variable argument)" $ do
+      let se = Map.fromList [("s", FQStr)] :: Map.Map T.Text FQSort
+      evalState (classifyGuardM emptyRename se
+                   (EApp "string-length" [EApp "string-concat" [EVar "s", EVar "s"]])) 0
+        `shouldBe` Nothing
+
+    it "G-6: measureArgVars (string-empty? s) is {s}" $
+      measureArgVars (EApp "string-empty?" [EVar "s"]) `shouldBe` Set.singleton "s"
+
+    -- Operator decision 2026-12-11 (step 6, attempt 2): a string param named by
+    -- a length guard makes g2b's cr (a string-code-at body) faithful. That is
+    -- sound: the read sits under not (i >= len), which discharges its pre. The
+    -- pair pins it: cr is faithful and Safe, and its twin with
+    -- (post (> result acc)) is faithful and Unsafe (cr s len acc = acc).
+    it "G-7: a length guard on a string param makes cr faithful; cr SAFE, its (> result acc) twin REFUTED" $ do
+      let crSrc post = unlines
+            [ "(def-shell cr [s: string i: int acc: int] -> int"
+            , "  (pre (and (<= 0 i) (and (<= i (string-length s)) (>= acc 0))))"
+            , "  (post " ++ post ++ ")"
+            , "  (decreases (- (string-length s) i))"
+            , "  (if (>= i (string-length s)) acc (let [[c (string-code-at s i)]] (cr s (+ i 1) (max acc c)))))" ]
+          emitG src = case parseStatements GrammarCoreInversion "<g7>" (T.pack src) of
+            Left err    -> error ("G-7 source failed to parse: " ++ show err)
+            Right stmts -> emitFixpointWith (defaultEmitOptions { emitBodyVCs = True }) "<g7>.llmll" stmts
+          solveG tag er = do
+            tmp <- getTemporaryDirectory
+            let fqPath = tmp <> "/aoc-b4-g7-" <> tag <> ".fq"
+            TIO.writeFile fqPath (erFQText er)
+            a <- findExecutable "liquid-fixpoint"
+            mLF <- maybe (findExecutable "fixpoint") (pure . Just) a
+            case mLF of
+              Nothing -> pure Nothing
+              Just lf -> do
+                (_, out, _) <- solverRun lf ["-q", "--json", fqPath]
+                pure (Just (T.pack out))
+      er <- emitG (crSrc "(>= result acc)")
+      erBodyFaithfulFns er `shouldSatisfy` elem "cr"
+      erBodyFallback er    `shouldNotSatisfy` elem "cr"
+      m <- solveG "ok" er
+      case m of
+        Nothing  -> pendingWith "liquid-fixpoint/fixpoint not installed"
+        Just out -> do
+          out `shouldSatisfy` T.isInfixOf "Safe"
+          out `shouldNotSatisfy` T.isInfixOf "Unsafe"
+      erBad <- emitG (crSrc "(> result acc)")
+      erBodyFaithfulFns erBad `shouldSatisfy` elem "cr"
+      mBad <- solveG "bug" erBad
+      case mBad of
+        Nothing  -> pendingWith "liquid-fixpoint/fixpoint not installed"
+        Just out -> out `shouldSatisfy` T.isInfixOf "Unsafe"
 
   describe "GuardClassifier: lookupPredOp" $ do
     it "GC-P1: maps >= to FQGe" $ lookupPredOp ">=" `shouldBe` Just FQGe
@@ -31468,14 +31542,14 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
       -- a nested slice is hoisted, so bytes-length meets a variable and the body is faithful
       er <- emitS "(def-shell t [b: bytes] -> int (post (= result (bytes-length b))) (bytes-length (bytes-slice b 0 (bytes-length b))))"
       erBodyFaithfulFns er `shouldBe` ["t"]
-    it "T-V11 guard arm: (bytes-length x) is bytesLen(x) over an array-sorted x only; string-length stays out" $ do
+    it "T-V11 guard arm: (bytes-length x) is bytesLen(x) over an array-sorted x only; string-length is strLen over a Str x (DECREASES-IF-GUARD-1)" $ do
       let g se e = evalState (classifyGuardM Map.empty (Map.fromList se) e) 0
       g [("buf", arr)] (EApp "bytes-length" [EVar "buf"]) `shouldBe` Just (FQApp "bytesLen" [FQVar "buf"])
       g [("i", FQInt), ("buf", arr)] (EApp "=" [EVar "i", EApp "bytes-length" [EVar "buf"]])
         `shouldBe` Just (FQBinPred FQEq (FQVar "i") (FQApp "bytesLen" [FQVar "buf"]))
       g [("buf", FQInt)] (EApp "bytes-length" [EVar "buf"]) `shouldBe` Nothing
       g [] (EApp "bytes-length" [EVar "buf"]) `shouldBe` Nothing
-      g [("s", FQStr)] (EApp "string-length" [EVar "s"]) `shouldBe` Nothing
+      g [("s", FQStr)] (EApp "string-length" [EVar "s"]) `shouldBe` Just (FQApp "strLen" [FQVar "s"])
       -- a renamed (let-bound) binder is looked up under its emitted name
       evalState (classifyGuardM (Map.fromList [("buf", "_bv_buf_0")]) (Map.fromList [("_bv_buf_0", arr)])
                    (EApp "bytes-length" [EVar "buf"])) 0

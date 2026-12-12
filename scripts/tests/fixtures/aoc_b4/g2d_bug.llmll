@@ -1,0 +1,2 @@
+(def g2d [s: string] -> bool (post (= result (> (string-length s) 1))) (if (> (string-length s) 0) true false))
+(check "g2d a" (for-all [z: int] (= (g2d "a") (> (string-length "a") 1))))

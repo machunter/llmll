@@ -32,6 +32,12 @@ Plan: /Volumes/MindExt/llmll-worktrees/loop-runs/aoc-b4/plan.md, section
   parameter arm beside a `bytes-set` or call arm is body-faithful, each leaf
   under its own path guard. An operand naming a bytes parameter (`(= b o)`)
   is translated as before and still falls back.
+- DECREASES-IF-GUARD-1, guard half (step 6): `(string-length s)`,
+  `(list-length xs)` and `(string-empty? s)` in an `if` guard translate to
+  `strLen` / `listLen` (and `strLen(s) = 0`) when the argument is a variable
+  of the string or list sort, so such an `if` is path-split instead of a
+  fallback. Any other argument keeps the fallback; no length fact is added.
+  A string-code-at read under such a guard is then faithful too (g2b `cr`).
 
 Every cell copies its program into `tmp_path` and runs there, so no
 `.verified.json` is written in the repo. Each SAFE cell has a REFUTED or
@@ -706,3 +712,64 @@ def test_mapifb_wc_mix_bug_pbt(tmp_path):
 
 def test_mapifb_beq_fallback(tmp_path):
     _no_freevar_fallback(tmp_path, B4 / "beq.llmll", "beq", "body-outside-fragment", ["app:="])
+
+
+# ---- step 6: DECREASES-IF-GUARD-1, guard half --------------------------------
+
+def test_guard_g2_faithful(tmp_path):
+    # Operator decision 2026-12-11: cr is faithful too (its guard was the
+    # fallback cause; the string-code-at read sits under not (i >= len)).
+    _safe(tmp_path, AOC / "frontend" / "g2.llmll",
+          faithful=["cc", "cr", "cn", "g2d"], term=["cc"])
+
+
+def test_guard_g2_cc_desc_bug_refuted(tmp_path):
+    _refuted(tmp_path, B4 / "g2_cc_desc_bug.llmll")
+
+
+def test_guard_g2d_bug_refuted(tmp_path):
+    _refuted(tmp_path, B4 / "g2d_bug.llmll")
+
+
+def test_guard_g2d_bug_pbt(tmp_path):
+    _pbt_fail(tmp_path, B4 / "g2d_bug.llmll")
+
+
+def test_guard_ll_safe(tmp_path):
+    _safe(tmp_path, B4 / "ll_guard.llmll", faithful=["ll"], term=["ll"])
+
+
+def test_guard_ll_bug_refuted(tmp_path):
+    _refuted(tmp_path, B4 / "ll_guard_bug.llmll")
+
+
+def test_guard_ll_bug_pbt(tmp_path):
+    _pbt_fail(tmp_path, B4 / "ll_guard_bug.llmll")
+
+
+def test_guard_se_safe(tmp_path):
+    _safe(tmp_path, B4 / "se_guard.llmll", faithful=["se", "se2"])
+
+
+def test_guard_se_bug_refuted(tmp_path):
+    _refuted(tmp_path, B4 / "se_guard_bug.llmll")
+
+
+def test_guard_se_bug_pbt(tmp_path):
+    _pbt_fail(tmp_path, B4 / "se_guard_bug.llmll")
+
+
+def test_guard_len_nonvar_fallback(tmp_path):
+    _fallback(tmp_path, B4 / "len_nonvar.llmll", "f", "body-outside-fragment")
+
+
+def test_guard_g2b_cr_faithful(tmp_path):
+    _safe(tmp_path, AOC / "frontend" / "g2b.llmll", faithful=["cr", "cr2"])
+
+
+def test_guard_cr_bug_refuted(tmp_path):
+    _refuted(tmp_path, B4 / "cr_bug.llmll")
+
+
+def test_guard_cr_bug_pbt(tmp_path):
+    _pbt_fail(tmp_path, B4 / "cr_bug.llmll")
