@@ -105,3 +105,6 @@ _site/
 # Python bytecode from scripts/ and its pytest suite
 __pycache__/
 *.pyc
+
+# Stack lock written when building the pinned liquid-fixpoint (scripts/fixpoint.stack.yaml)
+scripts/*.stack.yaml.lock
