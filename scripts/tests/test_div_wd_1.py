@@ -124,7 +124,7 @@ def test_dw_w1c_stale_callee_gives_no_d_ge_1(tmp_path: Path) -> None:
     p = _run(tmp_path, "--json", "verify", "cq.llmll")
     assert p.returncode == 0, p.stdout + p.stderr
     side = json.loads((tmp_path / "cq.llmll.verified.json").read_text())
-    assert side["checker_soundness_version"] == "17", side
+    assert side["checker_soundness_version"] == "18", side
     # With a proved cq, k breaks the call-pre u >= 1 and is refuted.
     p = _run(tmp_path, "--json", "verify", "--trust-report", "ck.llmll")
     assert _verdict(_last_json(p.stdout), "k") == "refuted", p.stdout[-3000:]

@@ -13841,6 +13841,23 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
       evalState (classifyGuardM emptyRename se (EApp "string-length" [EVar "s"])) 0
         `shouldBe` Nothing
 
+    -- ADV7-F2 (soundness adversary, aoc-b4 step 7): G-2 pins the string-length
+    -- sort check only; the list-length and string-empty? arms have the same
+    -- check and no example. Insert after G-2 in the DECREASES-IF-GUARD-1 block.
+    it "G-2b ADV7-F2: (list-length xs) on an int variable refuses" $ do
+      let se = Map.fromList [("xs", FQInt)] :: Map.Map T.Text FQSort
+      evalState (classifyGuardM emptyRename se (EApp "list-length" [EVar "xs"])) 0
+        `shouldBe` Nothing
+      evalState (classifyGuardM emptyRename Map.empty (EApp "list-length" [EVar "xs"])) 0
+        `shouldBe` Nothing
+
+    it "G-4b ADV7-F2: (string-empty? s) on an int or unknown variable refuses" $ do
+      let se = Map.fromList [("s", FQInt)] :: Map.Map T.Text FQSort
+      evalState (classifyGuardM emptyRename se (EApp "string-empty?" [EVar "s"])) 0
+        `shouldBe` Nothing
+      evalState (classifyGuardM emptyRename Map.empty (EApp "string-empty?" [EVar "s"])) 0
+        `shouldBe` Nothing
+
     it "G-3: (list-length xs) on a Lst variable is listLen(xs)" $ do
       let se = Map.fromList [("xs", FQList)] :: Map.Map T.Text FQSort
       evalState (classifyGuardM emptyRename se (EApp "list-length" [EVar "xs"])) 0
@@ -23466,10 +23483,10 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
       -- "8" (AGP-9), BYTES-MAKE-ALIAS-1 to "9", DIV-VAR-1 step 5 to "10",
       -- DIV-POST-WD-EVIDENCE-1 to "11", DESCENT-SCC-1 step 2b to "12",
       -- SCRUT-SHADOW-TAG-1 / PAYLOAD-REFINE-GUARD-1 to "13", BV-NAME-RESERVE-1
-      -- to "14", AoC B2a to "15", AoC B2b to "16", AoC B2c to "17" (pinned by
-      -- T-V24); FS-13 pins "3" as discarded.
-      it "RF-P4 checker_soundness_version is \"17\" (AoC B2c): a sidecar stamped \"1\" or \"2\" is discarded" $ do
-        checkerSoundnessVersion `shouldBe` "17"
+      -- to "14", AoC B2a to "15", AoC B2b to "16", AoC B2c to "17", AoC B4 to
+      -- "18" (pinned by T-V24); FS-13 pins "3" as discarded.
+      it "RF-P4 checker_soundness_version is \"18\" (AoC B4): a sidecar stamped \"1\" or \"2\" is discarded" $ do
+        checkerSoundnessVersion `shouldBe` "18"
         sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "2")]) `shouldBe` True
         sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "1")]) `shouldBe` True
 
@@ -28948,6 +28965,19 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
           woCtx o `shouldBe` [FQNot g]
           o `shouldBe` o'
         other -> expectationFailure ("C-1: " ++ show other)
+    -- ADV7-F1 (soundness adversary, aoc-b4 step 7): the THEN arm's definedness
+    -- obligation is owed under the guard (C ++ [G]); C-1 pins only the else arm.
+    -- Insert in the "IF-TERM CONTRACT-IF-1: an if in a clause" describe block,
+    -- after C-1 (it uses that block's exprC helper).
+    it "C-1b ADV7-F1 an int clause if's then-arm divisor obligation is owed under G" $ do
+      let Just (g, []) = exprToPredWD [] (exprC "(> d 0)")
+          Just (t, [o']) = exprToPredWD [g] (exprC "(/ x d)")
+      case exprToPredWD [] (exprC "(if (> d 0) (/ x d) 0)") of
+        Just (term, [o]) -> do
+          term `shouldBe` FQIte g t (FQLit 0)
+          woCtx o `shouldBe` [g]
+          o `shouldBe` o'
+        other -> expectationFailure ("C-1b: " ++ show other)
     it "C-2 a bool clause if is an FQAnd of two FQOr, with no FQIte and no FQImplies" $
       case exprToPredWD [] (exprC "(if p (> x 0) (< x 0))") of
         Just (FQAnd [a, b], []) -> do
@@ -29153,7 +29183,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
     -- step 5 past "9", DIV-POST-WD-EVIDENCE-1 past "10", DESCENT-SCC-1 step 2b
     -- past "11", SCRUT-SHADOW-TAG-1 / PAYLOAD-REFINE-GUARD-1 past "12",
     -- BV-NAME-RESERVE-1 past "13", AoC B2a past "14", AoC B2b past "15", AoC B2c
-    -- past "16" (T-V24 pins "17").
+    -- past "16", AoC B4 past "17" (T-V24 pins "18").
     it "AGP-9 a sidecar stamped \"5\" or \"7\" is discarded" $ do
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "5")]) `shouldBe` True
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "7")]) `shouldBe` True
@@ -29683,7 +29713,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
 
     it "A4 the writer emits the epoch member" $ do
       let js = BLC.unpack (encode liveComposedVersions)
-      js `shouldSatisfy` isInfixOf "\"checker_soundness_version\":\"17\""
+      js `shouldSatisfy` isInfixOf "\"checker_soundness_version\":\"18\""
 
     it "A5 proof_artifact_version is 0.4.0 (BYTES-TABULATE-1)" $
       proofArtifactVersion `shouldBe` "0.4.0"
@@ -31649,22 +31679,26 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "10")]) `shouldBe` True
     it "T-V23 a sidecar stamped \"11\" (v0.44.0) is discarded (DESCENT-SCC-1 step 2b)" $
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "11")]) `shouldBe` True
-    it "T-V24 checker_soundness_version is \"17\" (AoC B2c): a sidecar stamped \"12\", \"13\", \"14\", \"15\" or \"16\" is discarded" $ do
-      checkerSoundnessVersion `shouldBe` "17"
+    it "T-V24 checker_soundness_version is \"18\" (AoC B4): a sidecar stamped \"12\", \"13\", \"14\", \"15\", \"16\" or \"17\" is discarded" $ do
+      checkerSoundnessVersion `shouldBe` "18"
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "12")]) `shouldBe` True
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "13")]) `shouldBe` True
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "14")]) `shouldBe` True
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "15")]) `shouldBe` True
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "16")]) `shouldBe` True
+      sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "17")]) `shouldBe` True
     it "T-V25 a sidecar stamped \"15\" (AoC B2a) is now revalidated, as is one stamped \"14\" (v0.45.2 to v0.46.0)" $ do
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "15")]) `shouldBe` True
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "14")]) `shouldBe` True
     it "T-V26 a sidecar stamped \"16\" (v0.47.0) is revalidated, as is one stamped \"15\"" $ do
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "16")]) `shouldBe` True
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "15")]) `shouldBe` True
-    it "T-V27 a sidecar stamped \"17\" is not revalidated; one stamped \"16\" is (AoC B2c)" $ do
-      sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "17")]) `shouldBe` False
+    it "T-V27 a sidecar stamped \"17\" (v0.47.1) is revalidated, as is one stamped \"16\"" $ do
+      sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "17")]) `shouldBe` True
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "16")]) `shouldBe` True
+    it "T-V28 a sidecar stamped \"18\" is not revalidated; one stamped \"17\" is (AoC B4)" $ do
+      sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "18")]) `shouldBe` False
+      sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "17")]) `shouldBe` True
 
   -- -----------------------------------------------------------------------
   -- BYTE-IO step 3, S6 (BYTES-READ-1): the sixth Response arm, RBytes. It sits

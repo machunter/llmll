@@ -38,6 +38,9 @@ Plan: /Volumes/MindExt/llmll-worktrees/loop-runs/aoc-b4/plan.md, section
   of the string or list sort, so such an `if` is path-split instead of a
   fallback. Any other argument keeps the fallback; no length fact is added.
   A string-code-at read under such a guard is then faithful too (g2b `cr`).
+- Step 7: the verdicts above changed, so the sidecar epoch
+  `checker_soundness_version` is "18"; a sidecar written by this build carries
+  it, and an older "17" sidecar is rechecked.
 
 Every cell copies its program into `tmp_path` and runs there, so no
 `.verified.json` is written in the repo. Each SAFE cell has a REFUTED or
@@ -773,3 +776,10 @@ def test_guard_cr_bug_refuted(tmp_path):
 
 def test_guard_cr_bug_pbt(tmp_path):
     _pbt_fail(tmp_path, B4 / "cr_bug.llmll")
+
+
+# ---- step 7: checker_soundness_version 18 ----------------------------------
+def test_s7_1_sidecar_stamp_18(tmp_path):
+    _safe(tmp_path, B4 / "ifarg_min.llmll", faithful=["g"])
+    data = json.loads((tmp_path / "ifarg_min.llmll.verified.json").read_text())
+    assert data["checker_soundness_version"] == "18", data

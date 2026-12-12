@@ -494,8 +494,19 @@ reservedCallerObligationsKey = "caller_obligations"
 -- also load-bearing for that call-result rule: an imported library verified
 -- with a "16" stamp never had its returns checked, so its call results must
 -- not be trusted until it is rechecked. Every one is rechecked.
+--
+-- "18" (AoC B4: IF-ARG-1, PATH-CAP-TERM-1, CONTRACT-IF-1, MAP-IF-1,
+-- DECREASES-IF-GUARD-1): a "17" sidecar was computed by a different
+-- translation. fallback -> verified: an `if` in argument position is lifted
+-- to a fresh `let` (R1), a let-bound `if` of pure int or bool arms is one
+-- joined binding under the path cap (R2), an `if` in a pre or post is
+-- translated with per-arm well-definedness, a map or bytes parameter is a
+-- return leaf, and string-length, list-length and string-empty? guards are
+-- exact. fallback or no-verdict -> refuted: the same rules on wrong programs.
+-- contract-outside-fragment -> verified and assumed at the call site: a
+-- clause `if` in a callee post. Every one is rechecked.
 checkerSoundnessVersion :: Text
-checkerSoundnessVersion = "17"
+checkerSoundnessVersion = "18"
 
 -- | SAFE-ARG: reserved top-level sidecar key carrying 'checkerSoundnessVersion'.
 reservedCheckerSoundnessKey :: Text

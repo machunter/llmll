@@ -842,8 +842,8 @@ jobs:
           if grep -q SKIPPED "$RUNNER_TEMP/aoc-b4.log"; then
             echo "an AoC B4 cell skipped; LLMLL_BIN must be set here"; exit 1
           fi
-          grep -q ' 130 passed' "$RUNNER_TEMP/aoc-b4.log" \
-            || { echo "AoC B4: expected 130 passed cells"; exit 1; }
+          grep -q ' 131 passed' "$RUNNER_TEMP/aoc-b4.log" \
+            || { echo "AoC B4: expected 131 passed cells"; exit 1; }
 
       # AoC B4 step 1, STRLIT-LET-FACT-1: a let-bound or lifted string literal
       # gets its length and distinctness facts and the Str sort.

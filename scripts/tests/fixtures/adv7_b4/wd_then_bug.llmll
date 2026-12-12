@@ -1,0 +1,1 @@
+(def-shell f [x: int d: int] -> int (post (if (>= d 0) (= result (/ x d)) (= result 0))) (if (> d 0) (/ x d) 0))
