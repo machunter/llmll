@@ -1740,6 +1740,8 @@
 
 **DECIDE:** Whether an `if` between two `let`-bound map call results (I39) and a `match` whose arms return maps are in the fragment (§5.3.3), and how a `let`-bound map or bytes leaf is pinned.
 
+**Evidence 2026-12-12** (Advent of Code 2026 report, Day 12, item I51; v0.48.0 build). A builtin `map-put` as the base arm of a recursive map shell, `(if (>= i n) (map-put m -1 0) (fill (put1 m i i) (+ i 1) n))` (`2026/day12/scratch-a/p3.llmll`), falls back with `Refused by: app:map-put` on v0.47.1 and v0.48.0, and still does when `fill`'s post names a map operation, so it is not `CALLEE-MAP-RET-SORT-1`. A user writer call in the same arm is body-faithful. The bare-parameter base arm of the same report is `CALLEE-MAP-RET-SORT-1`.
+
 ### CALLEE-MAP-RET-SORT-1
 
 **CALLEE-MAP-RET-SORT-1** (a map-returning callee's result is split into array components only when the callee's contract names a map operation, so an `if` over such calls falls back) `[CT]`
@@ -1753,6 +1755,8 @@
 #### Next action
 
 **PLAN:** Split a map-returning call result from the callee's declared return type alone (`calleeRetSort`), as AoC B4 does for map parameters, with a refuted twin for each leaf. It moves every caller of such a callee, so it needs its own census run.
+
+**Evidence 2026-12-12** (Advent of Code 2026 report, Day 12, item I51; measured on v0.47.1 and on the v0.48.0 build). The recursive form: `(def-shell fill [m: map[int,int] i: int n: int] -> map[int,int] (pre (<= i n)) (post (>= n i)) (decreases (- n i)) (if (>= i n) m (fill (put1 m i i) (+ i 1) n)))` (`2026/day12/scratch-a/p2.llmll`, `put1` a one-line `map-put` writer) falls back on v0.47.1 with `Refused by: if` and on v0.48.0 with cause `mixed-map-tail`, `Refused by: unclassified` (the label is `B4-ADV-RESIDUE-1` item 3): the self-call is a callee whose contract names no map operation, beside a parameter leaf. Give `fill` the post `(or (map-has result 0) (not (map-has result 0)))` and the same body is body-faithful with its `decreases` (SAFE); with the post `(map-has result 0)` it is refuted, as it should be. The report's own workaround, a user writer call as the base arm, `(if (>= i n) (put1 m -1 0) (fill (put1 m i i) (+ i 1) n))`, is body-faithful on v0.47.1 and v0.48.0. A base arm `(keepm m 0)` with `keepm` returning `m` also works; `keepm` falls back on v0.47.1 (`Refused by: var`) and verifies on v0.48.0.
 
 ### STRING-RESULT-FRAG-1
 
