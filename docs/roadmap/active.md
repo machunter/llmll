@@ -200,7 +200,7 @@
 
 **DECREASES-IF-GUARD-1** (a recursion guarded by an `if` on a list or string length falls back, so its length measure never discharges) `[CT]`
 
-**Group:** G1 (P1) — The verdict: soundness and disclosure · **Marker:** MEASURE · **Filed:** 2026-10-21
+**Group:** G1 (P1) — The verdict: soundness and disclosure · **Marker:** PLAN · **Filed:** 2026-10-21
 
 #### Status
 
@@ -210,9 +210,25 @@
 
 **Evidence 2026-12-02** (external Advent of Code 2026 report on v0.43.1, reproduced on `562c5c7b`): (G2) Two more independent consumers: `(if (>= i (string-length s)) acc (cc s (+ i 1) acc))` is `Refused by: if`, and with a `string-code-at` read in the body the blame becomes `app:string-code-at` (`FALLBACK-ATTRIB-2`). It also refuses in a non-recursive `def`, which passes `check`. Workaround: pass `n` with `(pre (= n (string-length s)))`.
 
+**Guard half shipped 2026-12-12 in v0.48.0** (`66d4ad1f`, stamp 18 in `bb69cffd`, AoC batch B4, loop run `aoc-b4`, step 6; [`design/if-term-proposal.md`](../design/if-term-proposal.md) Rev 1). `classifyGuardM` has three new arms: `string-length` and `string-empty?` on a variable at `FQStr` (`strLen(s)`, `strLen(s) = 0`) and `list-length` on a variable at `FQList` (`listLen(xs)`). The sorts reach the guard classifier only, for a parameter that is the bare argument of such a guard and that no binder rebinds (`lengthGuardSorts`); the body sort environment is unchanged (`STR-PARAM-SORTENV-1`). `g2.llmll` (`cc`, `cr`, `cn`, `g2d`) is body-faithful and SAFE, `cc` discharges its `decreases`, and the bug twins are refuted. The step showed that `cr`'s v0.47.1 label `app:string-code-at` came from the label walker: the guard was the refusing term, and `string-code-at` on a string parameter already translates (`FALLBACK-ATTRIB-2`). The M25 scan counts 114 such guards in 26 tracked files; the census population moved 0 per-file signatures, and the probe `scripts/tests/fixtures/aoc2026/frontend/f8_twice.llmll`, read by no test, went from fallback to two correct refutations. Witnesses: `test_aoc_b4.py` (`test_guard_*`), hspec G-1..G-7, G-2b, G-4b.
+
 #### Next action
 
-**MEASURE:** Classify which subterm refuses (the length guard, the `string-slice` or `list-tail` argument, or the recursive call) on the probes' recursions, and size what `Σ_auto` needs for the common shapes before a PLAN. `LIST-TAIL-MATCH-1` is the list half.
+**PLAN:** The descent half (a length fact for the `string-slice` or `list-tail` argument of the recursive call) ships with AoC batch B5 ([`design/container-length-proposal.md`](../design/container-length-proposal.md)); close the row when it does. `LIST-TAIL-MATCH-1` is the list half.
+
+### STR-PARAM-SORTENV-1
+
+**STR-PARAM-SORTENV-1** (a `string` or `list` parameter is not in the body sort environment; only the `if` guard classifier sees its sort) `[CT]`
+
+**Group:** G1 (P1) — The verdict: soundness and disclosure · **Marker:** MEASURE · **Filed:** 2026-12-11
+
+#### Status
+
+**OPEN, low.** Filed 2026-12-11 from AoC batch B4, step 6 (loop run `aoc-b4`, attempts 1 and 2). `buildSortEnv` admits scalar parameters only, so a `string` or `list` parameter has no sort in the body sort environment `se`. Attempt 1 seeded them into `se` (option (a)); the user chose option (b), which passes their sorts to the guard classifier only, and v0.48.0 ships (b). Attempt 2 measured that the main expected benefit of (a) does not exist: `strArgTerm` (`FixpointEmit.hs`) already translates a `string-code-at` read on a string variable that is absent from `se`, and `cr2` in `g2b.llmll` (the same read under an int guard) was body-faithful on v0.47.1. What else (a) would admit, and at what risk of a wrong sort, is not measured.
+
+#### Next action
+
+**MEASURE:** Re-measure what seeding `string` and `list` parameters into the body sort environment would admit, now that a `string-code-at` read translates without it, before any PLAN.
 
 ### LIST-TAIL-MATCH-1
 
@@ -289,24 +305,6 @@
 #### Next action
 
 **PLAN:** `evalC`'s `EVar` case reduces a name only from the environment or as a nullary constructor, so `inc` in argument position does not reduce. Give a variable that names a program function a value the evaluator can apply (for example a lambda over its parameters that calls it), so a call through a parameter bound to it reduces, as `PBT-FN-PARAM-1` did for a lambda; add a true and a false regression property.
-
-### IF-ARG-1
-
-**IF-ARG-1** (an `if` in argument position makes the whole `def` fall back) `[CT]`
-
-**Group:** G1 (P1) — The verdict: soundness and disclosure · **Marker:** PLAN · **Filed:** 2026-10-31
-
-#### Status
-
-**OPEN.** Filed 2026-10-31 from the Netpbm codec builds ([`examples/netpbm/FRICTION.md`](../../examples/netpbm/FRICTION.md), [`examples/netpbm-swarm/FRICTION.md`](../../examples/netpbm-swarm/FRICTION.md); swarm F13). Swarm `blur`: `(sample-at m row (if ...))` fell back with `Refused by: if`. Minimal witness on 0.33.2: `(def g [b: int] -> int (pre (>= b 0)) (post (>= result 1)) (+ 1 (if (> b 5) b 0)))` falls back (`Refused by: if`); the same function with the `if` lifted to the top, `(if (> b 5) (+ 1 b) 1)`, is SAFE.
-
-**Evidence 2026-12-02** (external Advent of Code 2026 report on v0.43.1, reproduced on `562c5c7b`): (F3) Also as a recursive-call argument, where the `decreases` discharge is lost too. The let-bound form proves, but thirteen of them reach the path cap (`PATH-CAP-TERM-1`).
-
-**Evidence 2026-12-03** (Day 3 of the external Advent of Code 2026 report, reproduced on `c019d1b4`): (I5 probe) `(+ acc (if h 1 0))` with `h` a let-bound `map-has` result falls back (`Refused by: if`); the let-bound `d` form is body-faithful.
-
-#### Next action
-
-**PLAN:** Admit a nested `if` by lifting it to a fresh let binder with a path-sensitive refinement (or by emitting it as an `ite` term when both arms are in `Σ_auto`); cells for an `if` under an arithmetic operator and under a call.
 
 ### POST-CALL-XMOD-1
 
@@ -750,20 +748,6 @@
 
 **MEASURE:** Locate where an alias in a pair component loses its sort or its fact; check the same alias as a sum payload.
 
-### PATH-CAP-TERM-1
-
-**PATH-CAP-TERM-1** (a body over the 4096-path cap also loses its termination proof, and the workaround for `IF-ARG-1` reaches the cap) `[CT][SPEC]`
-
-**Group:** G1 (P1) — The verdict: soundness and disclosure · **Marker:** DECIDE · **Filed:** 2026-12-02
-
-#### Status
-
-**OPEN.** Filed 2026-12-02 from an external Advent of Code 2026 report on v0.43.1 (items G3), reproduced on a stack build of `562c5c7b` with liquid-fixpoint 0.9.6.3.7. Twelve sequential let-bound `if`s give 4096 paths and prove; thirteen print `⚠️ body VC for 'f' exceeded 4096 path limit — falling back to contract-only verification` and then `W-DECREASES-UNDISCHARGED … (path-cap-exceeded)`. A wrong thirteen-`if` body exits 0 under `--strict-verify`. `LLMLL.md` §5.3.5 documents the cap as contract-only plus a warning and does not say that the `decreases` discharge is lost. Let-binding an `if` is the workaround for `IF-ARG-1`, so a function that follows it once per field reaches the cap. The report's workaround: factor each `if` into a small `def` with an exact post.
-
-#### Next action
-
-**DECIDE:** language-team. Join paths at a let-bound `if` with an `ite` term (as `IF-ARG-1` proposes), or keep enumeration and make the cap an error under `--strict-verify`. Either way, document the lost termination discharge.
-
 ### VERIFY-DROPS-PBT-1
 
 **VERIFY-DROPS-PBT-1** (`verify` removes the PBT witness that `llmll test` recorded, and a property over a no-post subject records nothing) `[CT][SPEC]`
@@ -1114,6 +1098,8 @@
 
 **OPEN, low.** Filed 2026-12-10 from the AoC batch B2b plan (D1, review B1). Step 6 assumes `(= p C)` for a nullary `C` only; `(= bt (Append 3))` stays `callee-post-unassumed` (fails safe).
 
+**Evidence 2026-12-11** (measured on v0.47.1). The `match` form of such a post is not assumed at the call either: with `(post (match op ((Add v) (= result (+ acc v))) ((Sub v) (= result (- v acc)))))` on `apply-op`, the caller `use-plain` falls back with `Refused by: post-unassumed:app:apply-op`. Workaround: match on the operation in the caller and call per arm.
+
 #### Next action
 
 **DECIDE:** Whether to reflect payload constructor terms in an assumed callee post (needs the argument's payload link), or keep it unassumed.
@@ -1142,6 +1128,8 @@
 
 **OPEN.** Filed 2026-12-10 from the AoC batch B2b plan (M13). `(def-shell f [n: int] -> int (post (>= result 0)) (let [((pair oct b) (pair n n))] (if (>= oct 0) oct 0)))` does not finish `verify`: killed after more than 6 minutes on v0.46.1 with no solver process, and stopped by a 60 s timeout on v0.47.0 (2026-12-10). The uppercase twin hung the same way, so the name is not the cause.
 
+**Evidence 2026-12-11** (AoC batch B4 adversary passes, steps 4 and 5; pre-existing). Two more witnesses hang on v0.47.1 and on the B4 branch, with `llmll` at 100% CPU and no solver process, while `llmll check` returns at once: the int-only `(def-shell pl3 [o: int] -> int (post (= result o)) (let [((pair b n) (pair o 1))] b))` (stopped at 40 s on both), and a pair pattern that shadows a map parameter in front of a map-returning tail `if`, `(let [[(pair g x) (pair h 1)]] (if c g (put1 g k d)))` (stopped after more than 2 minutes). `(let [[(pair a x) (pair h 1)]] a)` returns on v0.47.1.
+
 #### Next action
 
 **MEASURE:** Find the loop (emitter or checker) with a profile or a stack sample, then fix it or refuse the shape at check.
@@ -1159,6 +1147,20 @@
 #### Next action
 
 **PLAN:** Pin the adopted files in a CI step, export the step-6 helper and add its unit cell, key the (b) rewrite on the binder, and lower a call match in an operator argument.
+
+### B4-ADV-RESIDUE-1
+
+**B4-ADV-RESIDUE-1** (residue of AoC batch B4 that fails safe: adversary cells in no CI step, two solver errors, an `unclassified` fallback label, and a clause `if` over two variables that falls back) `[CT]`
+
+**Group:** G1 (P1) — The verdict: soundness and disclosure · **Marker:** PLAN · **Filed:** 2026-12-11
+
+#### Status
+
+**OPEN, low.** Filed 2026-12-11 from the soundness-adversary passes on AoC batch B4 (loop run `aoc-b4`) and its doc pass; every item gives a fallback or no verdict, never a wrong one. (1) `scripts/tests/test_adv7_b4.py` (2 cells, the step 7 full pass) is in no `version-gate.yml` step. (2) New in B4 (step 3, F1): an int-valued `match` as an arm of a clause `if` reflects as a bool term, so `clauseIfSort` decides the arm bool and the join is built over int terms; `(def-shell mm [o: Opt y: int g: bool] -> int (post (>= (if g (match o ((Some v) v) ((None) 0)) y) 0)) 0)` gives `SOLVER ERROR` (`Sort mismatch`), where v0.47.1 fell back with `Refused by: if`. The root is older: a bare int `match` in a post already gives `SOLVER ERROR` on v0.47.1. (3) New in B4 (step 4, F1): a map-parameter leaf beside a call to a map callee with no contract falls back with cause `mixed-map-tail` and `Refused by: unclassified` (`nopost_callee_leaf.llmll`); v0.47.1 said `body-outside-fragment`, `Refused by: if`. (4) Pre-existing (step 1 recheck, R1): `(let [(a "ab") (b a)] (string-length b))` gives `SOLVER ERROR` (`Cannot unify`) on v0.47.1 and on the branch. `STRLIT-LET-FACT-1` sorts a `let` bound to a string literal at `Str`; a `let` bound to a string variable still gets `int` from `predSortOf`. (5) By design (plan D7): a clause `if` whose two arms are bare variables is not sorted, so AoC B3, `(def mx [a: int b: int] -> int (post (= result (if (> a b) a b))) (if (> a b) a b))`, still falls back with `contract-post-outside-fragment`, `Refused by: if` (measured 2026-12-12 on the branch build); `(post (= result (max a b)))` verifies. (6) Pre-existing (step 7 observation): `llmll test` accepts `(Success 0)` as a value in a `check`, while `verify` and `check` refuse it ("usable only as a match pattern"). The step 7 surviving mutants (ADV7-F1, ADV7-F2) are killed by the adopted cells C-1b, G-2b, G-4b and `test_adv7_b4.py`.
+
+#### Next action
+
+**PLAN:** Pin `test_adv7_b4.py` in a CI step, refuse an int `match` arm in a clause `if`, keep the `Str` sort for a `let` bound to a string variable, name the construct in a `mixed-map-tail` fallback, and sort two variable arms of a clause `if` from their declared types.
 
 ## G2 (P1) — Crash-freedom of built programs
 
@@ -1516,6 +1518,8 @@
 
 **Evidence 2026-12-09** (Days 6-9 of the Advent of Code 2026 report, items I31, I44, I48; reproduced on v0.46.1). A `map-has` refusal inside an `and` is blamed on `app:and`. A post with `mod` by a variable and no `/` falls back with `abstraction:nonlinear:/` (the text says "A division is in the failing constraint"). A failed descent obligation in `prop2` (Day 9, a helper post left one case open) is reported as `(abstraction-unsafe) Refused by: abstraction:app:and-bit` with the hint to let-bind equal calls to `and-bit`; following the hint changes nothing. The message should name the failing descent constraint and give the let hint only when two equal calls exist.
 
+**Evidence 2026-12-11** (AoC batch B4, step 6, attempt 2). The label walker (`bodyRefusalLabels` / `innerRefusals`) reports a construct that did not refuse. On v0.47.1, `cr` in `scripts/tests/fixtures/aoc2026/frontend/g2b.llmll` falls back with `Refused by: app:string-code-at`, but the refusing term was the guard `(>= i (string-length s))`: `strArgTerm` translates `string-code-at` on a string parameter, and `cr2`, the same read under an int guard, is body-faithful on v0.47.1. On v0.48.0 the guard is exact and `cr` verifies, so this witness no longer shows the defect; the walker itself is unchanged. A second B4 finding: a map-parameter leaf beside a call to a contract-less map callee now falls back with `mixed-map-tail` and `Refused by: unclassified` (`B4-ADV-RESIDUE-1`).
+
 #### Next action
 
 **PLAN:** Map labels from desugared terms back to the source form, name the refused type in `guard:signature`, leave admitted callees out of the list, and list body causes alongside contract causes.
@@ -1730,9 +1734,25 @@
 
 **Evidence 2026-12-09** (Days 6-8 of the Advent of Code 2026 report, items I34, I39, I46; reproduced on v0.46.1). `(if c g (put1 g k d))` returning a map gives `Refused by: if`, and an `if` choosing between let-bound maps gives `Refused by: let`. A recursive shell returning a map (a memo) falls back however it branches: `if` arms give `Refused by: if`, and a `match` whose arms return maps gives `Refused by: match`, which B4's scope should state it covers. A `bytes` arm `(if c o (put-out o t 65))` gives `Refused by: if`.
 
+**Shipped in part 2026-12-12 in v0.48.0** (`1fd7ceaf` maps, `ab6a5c7f` bytes, stamp 18 in `bb69cffd`, AoC batch B4, loop run `aoc-b4`, steps 4 and 5; [`design/if-term-proposal.md`](../design/if-term-proposal.md) Rev 1). The array encoding now also switches on from a map or bytes parameter or return type (`arrTypeRelevant`), and a map or bytes parameter returned at a tail position is a body leaf pinned to `result` under its own path condition (`markTailArrLeaves`). Verified, each with a refuted twin and a failing `llmll test`: I4 `pick` (`(if b m m2)`), I34 `up`, I27 `walk` (with its `decreases`), I15 `fill` (with its `decreases`), I46 `w`. A map-typed function with no map operation, which fell back with `Refused by: var`, verifies. Still falling back: I39 (an `if` between two `let`-bound map call results, `Refused by: let`), a `match` whose arms return maps, a `let`-bound map or bytes leaf, whole-map `=` (`eqm`, `Refused by: app:=`), a `let` alias of a map parameter (`la_alias`), and a call leaf whose callee contract names no map operation (`CALLEE-MAP-RET-SORT-1`). Witnesses: `test_aoc_b4.py` (`test_mapif_*`, `test_mapifb_*`), hspec M-1..M-5, B-1, B-2.
+
 #### Next action
 
-**DECIDE:** Whether an `if` that selects between two map variables is in the fragment (§5.3.3). If it is, admit it as the one-`map-put` case is.
+**DECIDE:** Whether an `if` between two `let`-bound map call results (I39) and a `match` whose arms return maps are in the fragment (§5.3.3), and how a `let`-bound map or bytes leaf is pinned.
+
+### CALLEE-MAP-RET-SORT-1
+
+**CALLEE-MAP-RET-SORT-1** (a map-returning callee's result is split into array components only when the callee's contract names a map operation, so an `if` over such calls falls back) `[CT]`
+
+**Group:** G3 (P2) — One verdict across `check`, `build` and diagnostics · **Marker:** PLAN · **Filed:** 2026-12-11
+
+#### Status
+
+**OPEN.** Filed 2026-12-11 from AoC batch B4, step 4 (loop run `aoc-b4`, attempt 1). `calleeRetSort` (`FixpointEmit.hs`, about line 6750) gives a map-returning callee's result the split map sort only when `contractMentionsMapOp` holds for the callee's contract; otherwise the call-result binder is sorted `int` and the tail-leaf pin refuses it. With `(def-shell put0 [g: map[int,int] k: int d: int] -> map[int,int] (pre (>= k 0)) (post (>= k 0)) (map-put g k d))`, the function `ue2`, `(if c (put0 g k 1) (put0 g k d))` with a `map-has` post, falls back with `map-result-components-unbound` (SAFE, partial) on v0.47.1 and on v0.48.0. The step-4 witness `up_else_bug.llmll` was changed to give `put0` the post `(map-has result (+ k 1))` (operator decision). The same rule probably applies to a bytes-returning callee whose contract names no bytes operation; that case was not probed.
+
+#### Next action
+
+**PLAN:** Split a map-returning call result from the callee's declared return type alone (`calleeRetSort`), as AoC B4 does for map parameters, with a refuted twin for each leaf. It moves every caller of such a callee, so it needs its own census run.
 
 ### STRING-RESULT-FRAG-1
 
@@ -2237,22 +2257,6 @@
 #### Next action
 
 **MEASURE:** The cost of the slack schema under flat printing, on the MUL-VAR-1 witness table. If it is affordable, it gives a statable certificate class that could reach W14 and Y5, which the settled fact set does not prove.
-
-### CONTRACT-IF-1
-
-**CONTRACT-IF-1** (an `if` in a `pre` or `post` is outside the contract fragment, so the function falls back) `[CT][SPEC]`
-
-**Group:** G7 (P3) — WASI and builtin surface · **Marker:** DECIDE · **Filed:** 2026-11-14
-
-#### Status
-
-**OPEN.** Filed 2026-11-14 from the `MUL-VAR-1` implementation ([`design/mul-var-proposal.md`](../design/mul-var-proposal.md), "Amendment, Rev 3b", item 2). `exprToPred` refuses `EIf` in a contract, with or without a product. Measured on a build of `88e76845`: `(def-shell f [x: int] -> int (post (>= (if (> x 0) x 0) 0)) 0)` falls back with `contract-post-outside-fragment`, `Refused by: if.`, exit 0. The MUL-VAR-1 witnesses A5 (true, `(post (>= (if (> x 0) (* x w) 0) 0))`) and AF3 (false, `(post (>= (* (if (> x 0) x (- 0 1)) w) 0))`) both fall back the same way, so A5 is not proved and AF3 is not refuted; they stay in `scripts/tests/fixtures/mul_var_1/` as known divergences. The same `if` in a body is translated (`FQIte`), and the body-form witnesses `a5b` and `af3c` verify and refute. `min`, `max` and `abs` in a clause are already proved as their `if` definitions. The `EIf` row of `LLMLL.md` §5.3.5 marks "SMT contract" ✅, which this measurement contradicts.
-
-**Evidence 2026-12-02** (external Advent of Code 2026 report on v0.43.1, reproduced on `562c5c7b`): (B3) A second consumer. The §5.3.5 `EIf` row of `LLMLL.md` marks the SMT-contract column ✅, which contradicts this row.
-
-#### Next action
-
-**DECIDE:** A language-team record for an `if` in a clause: its translation (`FQIte`, as in a body), the short-circuit context of `CLAUSE-WELLDEF-1` for each arm, and whether a contract `if` joins `Σ_auto` or stays in the product class when an arm holds a product.
 
 ### CONCAT-MANY-BUILD-1
 
