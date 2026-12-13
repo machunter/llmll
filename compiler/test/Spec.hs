@@ -5,6 +5,9 @@ import Test.Hspec
 import Control.Monad (forM_, when, unless)
 import Control.Exception (SomeException, finally, try)
 import Data.Word (Word8)
+import Data.List (genericLength)
+import Data.Word (Word64)                                   -- AoC B5 (FNV-1a fingerprints)
+import LLMLL.ContainerLength (LemmaKind(..), LemmaBuilder(..), LemmaRow(..), containerLemmas, lookupContainerLemma, containerLemmaNames)  -- AoC B5
 import System.Exit (ExitCode(..), exitWith, exitSuccess, exitFailure)
 import Data.IORef (newIORef, readIORef, writeIORef)
 import Data.Maybe (fromJust, isJust, isNothing, listToMaybe, mapMaybe, fromMaybe)
@@ -31884,6 +31887,8 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
   callResultMarkSpec
   -- ABSTRACTION-LEN-EXACT-1: the length of a partial result
   lenExactSpec
+  -- AoC B5: the container length lemma table against the llmll test evaluator
+  b5ParitySpec
 
 -- | GENERIC-COMPARE-PAIR-1 (GP-2..GP-4): a value of the test-only evaluator
 -- over the compare unfolding.
@@ -32268,3 +32273,361 @@ lenExactSpec = describe "ABSTRACTION-LEN-EXACT-1" $ do
     it (cell ++ " " ++ n ++ " stays a fallback") $ fixture n >>= \src -> solved src $ \_ av -> do
       map fst (aoReclassified av) `shouldBe` [T.pack fn]
       aoRefuted av `shouldBe` Set.empty
+
+-- ---------------------------------------------------------------------------
+-- AoC B5 (plan D3): every row of the container length lemma table
+-- ('LLMLL.ContainerLength') checked exhaustively in a small scope against the
+-- llmll test evaluator ('evalExprStatic') and the RuntimePure definitions it
+-- delegates to. Scope: strings of length 0-3 over {a, space, U+00DF, U+1F600,
+-- U+DCFF} (156), lists of length 0-4 over [0, 1] (31), ints in [-3, 6]
+-- (int-to-string adds -10^20 and 10^20, after the ten small ints). Each point
+-- is one observation line <row>|<args>|<obs>; a row's lines hash (FNV-1a 64)
+-- to its line of scripts/tests/fixtures/aoc_b5/parity/fingerprints.tsv, which
+-- the built-program half (step 2) shares. LitString holds Text, which maps
+-- U+DCFF to U+FFFD, so the evaluator half sees U+FFFD at scope string 5; the
+-- surrogate example calls RuntimePure on String values holding U+DCFF.
+-- ---------------------------------------------------------------------------
+
+-- | A value of the test-only evaluator of the lemma builders (AoC B5).
+data B5V = B5I Integer | B5B Bool
+  deriving (Eq, Show)
+
+-- | One argument of a scope point: a scope string or a scope list (by index), or an int.
+data B5Arg = B5Str Int | B5Lst Int | B5Int Integer
+  deriving (Eq, Show)
+
+-- | An argument as a runtime receives it.
+data B5In = B5InS String | B5InL [Integer] | B5InI Integer
+  deriving (Eq, Show)
+
+-- | The observed result of one point: a length, a Success (with list-tail's
+-- payload length) or an Error.
+data B5Out = B5Len Integer | B5Ok (Maybe Integer) | B5Err
+  deriving (Eq, Show)
+
+b5Alphabet :: [Char]
+b5Alphabet = ['a', ' ', '\xDF', '\x1F600', '\xDCFF']
+
+-- | By length, then lexicographically by alphabet position (index 0 is "").
+b5Strings :: [String]
+b5Strings = concat [ sequence (replicate k b5Alphabet) | k <- [0 .. 3 :: Int] ]
+
+b5Lists :: [[Integer]]
+b5Lists = concat [ sequence (replicate k [0, 1]) | k <- [0 .. 4 :: Int] ]
+
+b5Ints :: [Integer]
+b5Ints = [-3 .. 6]
+
+-- | Points per row (plan D3, pinned).
+b5Pins :: Map.Map T.Text Int
+b5Pins = Map.fromList
+  [ ("list-empty", 1), ("list-prepend", 310), ("list-append", 310), ("list-reverse", 31)
+  , ("list-sort", 31), ("list-sort-by", 31), ("list-map", 31), ("list-filter", 31)
+  , ("range", 100), ("list-tail", 31), ("list-head", 31), ("list-nth", 310)
+  , ("string-concat", 24336), ("int-to-string", 12), ("string-slice", 15600)
+  , ("string-char-at", 1560), ("string-lower", 156), ("string-upper", 156)
+  , ("string-trim", 156), ("slice-cached", 15600), ("char-at-cached", 1560) ]
+
+-- | The scope points of an observation row, first argument outermost.
+b5Points :: T.Text -> [[B5Arg]]
+b5Points row = case row of
+  "list-empty"     -> [[]]
+  "list-prepend"   -> [ [B5Int x, B5Lst l] | x <- b5Ints, l <- ls ]
+  "list-append"    -> [ [B5Lst l, B5Int x] | l <- ls, x <- b5Ints ]
+  "list-nth"       -> [ [B5Lst l, B5Int i] | l <- ls, i <- b5Ints ]
+  "range"          -> [ [B5Int a, B5Int b] | a <- b5Ints, b <- b5Ints ]
+  "string-concat"  -> [ [B5Str a, B5Str b] | a <- ss, b <- ss ]
+  "int-to-string"  -> [ [B5Int n] | n <- b5Ints ++ [negate (10 ^ (20 :: Int)), 10 ^ (20 :: Int)] ]
+  "string-slice"   -> slicePts
+  "slice-cached"   -> slicePts
+  "string-char-at" -> charPts
+  "char-at-cached" -> charPts
+  _ | "string-" `T.isPrefixOf` row -> [ [B5Str s] | s <- ss ]
+    | otherwise                    -> [ [B5Lst l] | l <- ls ]
+  where
+    ls       = [0 .. length b5Lists - 1]
+    ss       = [0 .. length b5Strings - 1]
+    slicePts = [ [B5Str s, B5Int a, B5Int e] | s <- ss, a <- b5Ints, e <- b5Ints ]
+    charPts  = [ [B5Str s, B5Int i] | s <- ss, i <- b5Ints ]
+
+b5ArgText :: B5Arg -> String
+b5ArgText (B5Str i) = show i
+b5ArgText (B5Lst i) = show i
+b5ArgText (B5Int n) = show n
+
+-- | The inputs of a point. A cached row prefixes each string with 35 'a' and
+-- adds 35 to each index, so every index lies in [32, 41] (the cached path).
+b5Inputs :: (String -> String) -> T.Text -> [B5Arg] -> [B5In]
+b5Inputs conv row = map inp
+  where
+    cached = row `elem` ["slice-cached", "char-at-cached"]
+    inp (B5Str i) = B5InS ((if cached then (replicate 35 'a' ++) else id) (conv (b5Strings !! i)))
+    inp (B5Lst i) = B5InL (b5Lists !! i)
+    inp (B5Int n) = B5InI (if cached then n + 35 else n)
+
+b5ObsText :: B5Out -> String
+b5ObsText (B5Len n)        = show n
+b5ObsText (B5Ok (Just n))  = "S:" ++ show n
+b5ObsText (B5Ok Nothing)   = "S"
+b5ObsText B5Err            = "E"
+
+-- | The length head of a row's result.
+b5ResultHead :: T.Text -> T.Text
+b5ResultHead n
+  | "list-" `T.isPrefixOf` n || n == "range" = "listLen"
+  | otherwise                                = "strLen"
+
+-- | The llmll test evaluator on one point.
+b5EvalRun :: T.Text -> [B5In] -> Either String B5Out
+b5EvalRun f ins = case evalExprStatic Map.empty (EApp f (map toE ins ++ fnArg)) of
+  Nothing -> Left "the evaluator did not reduce"
+  Just e  -> readOut e
+  where
+    toE (B5InS s) = ELit (LitString (T.pack s))
+    toE (B5InL l) = foldr (\v acc -> EApp "cons" [ELit (LitInt v), acc]) (EApp "nil" []) l
+    toE (B5InI n) = ELit (LitInt n)
+    x = EVar "x"
+    fnArg = case f of
+      "list-map"     -> [ELambda [("x", TInt)] (EOp "+" [x, ELit (LitInt 1)])]
+      "list-filter"  -> [ELambda [("x", TInt)] (EOp ">" [x, ELit (LitInt 0)])]
+      "list-sort-by" -> [ELambda [("x", TInt)] (EOp "-" [ELit (LitInt 0), x])]
+      _              -> []
+    consLen (EApp "nil" [])       = Just 0
+    consLen (EApp "cons" [_, tl]) = (+ 1) <$> consLen tl
+    consLen _                     = Nothing
+    readOut e = case e of
+      ELit (LitString t)  -> Right (B5Len (toInteger (length (T.unpack t))))
+      EApp "Success" [p]
+        | f == "list-tail" -> maybe (Left ("payload " ++ show p)) (Right . B5Ok . Just) (consLen p)
+        | otherwise        -> Right (B5Ok Nothing)
+      EApp "Error" [_]     -> Right B5Err
+      _ -> maybe (Left ("result " ++ show e)) (Right . B5Len) (consLen e)
+
+-- | The RuntimePure string functions on one point (the reference definitions when asked).
+b5RpRun :: Bool -> T.Text -> [B5In] -> Either String B5Out
+b5RpRun ref f ins = case (f, ins) of
+  ("string-concat",  [B5InS a, B5InS b])          -> len (RP.string_concat a b)
+  ("string-slice",   [B5InS s, B5InI a, B5InI e]) -> len ((if ref then RP.string_slice_ref else RP.string_slice) s a e)
+  ("string-char-at", [B5InS s, B5InI i])          -> len ((if ref then RP.string_char_at_ref else RP.string_char_at) s i)
+  ("string-lower",   [B5InS s])                   -> len (RP.string_lower s)
+  ("string-upper",   [B5InS s])                   -> len (RP.string_upper s)
+  ("string-trim",    [B5InS s])                   -> len (RP.string_trim s)
+  _ -> Left ("no RuntimePure case for " ++ T.unpack f)
+  where len = Right . B5Len . genericLength
+
+-- | The test-only evaluator of builder parts. Any other constructor fails.
+b5EvalFQ :: Map.Map T.Text B5V -> Map.Map (T.Text, T.Text) Integer -> FQPred -> Either String B5V
+b5EvalFQ vs ls = go
+  where
+    go p = case p of
+      FQTrue  -> Right (B5B True)
+      FQFalse -> Right (B5B False)
+      FQLit n -> Right (B5I n)
+      FQVar v -> maybe (Left ("unbound " ++ T.unpack v)) Right (Map.lookup v vs)
+      FQApp h [FQVar v] | h `elem` ["strLen", "listLen"] ->
+        maybe (Left ("unbound " ++ T.unpack h ++ "(" ++ T.unpack v ++ ")")) (Right . B5I) (Map.lookup (h, v) ls)
+      FQBinArith FQAdd a b -> B5I <$> ((+) <$> int a <*> int b)
+      FQBinArith FQSub a b -> B5I <$> ((-) <$> int a <*> int b)
+      FQIte c a b -> bool c >>= \cv -> if cv then go a else go b
+      FQBinPred op a b -> do
+        av <- int a
+        bv <- int b
+        B5B <$> case op of
+          FQGe  -> Right (av >= bv)
+          FQGt  -> Right (av >  bv)
+          FQLe  -> Right (av <= bv)
+          FQLt  -> Right (av <  bv)
+          FQEq  -> Right (av == bv)
+          FQNeq -> Right (av /= bv)
+          _     -> Left ("comparison " ++ show op)
+      FQAnd qs -> B5B <$> allS qs
+      FQOr  qs -> B5B <$> anyS qs
+      FQNot q  -> B5B . not <$> bool q
+      _ -> Left ("evalFQ does not cover " ++ show p)
+    int p  = go p >>= \v -> case v of { B5I n -> Right n; _ -> Left ("not an int: " ++ show p) }
+    bool p = go p >>= \v -> case v of { B5B b -> Right b; _ -> Left ("not a bool: " ++ show p) }
+    -- short-circuit, left to right: an arm's lemma names the payload only past its guard
+    allS []       = Right True
+    allS (q : qs) = bool q >>= \b -> if b then allS qs else Right False
+    anyS []       = Right False
+    anyS (q : qs) = bool q >>= \b -> if b then Right True else anyS qs
+
+-- | The builder's parts at one point, with the bindings evalFQ reads: argument
+-- k is FQVar "xk" (an int bound to its value, a container to its length), the
+-- result is FQVar "r", the match guard FQVar "g" and list-tail's payload FQVar "t".
+b5PartsAt :: LemmaRow -> [B5In] -> B5Out -> ([(T.Text, FQPred)], Map.Map T.Text B5V, Map.Map (T.Text, T.Text) Integer)
+b5PartsAt row ins out = (parts, Map.fromList (vars ++ outVars), Map.fromList (lens ++ outLens))
+  where
+    names = [ T.pack ("x" ++ show k) | k <- [0 .. length ins - 1] ]
+    args  = map FQVar names
+    vars  = [ (n, B5I v) | (n, B5InI v) <- zip names ins ]
+    lens  = [ (("strLen", n), genericLength s) | (n, B5InS s) <- zip names ins ]
+         ++ [ (("listLen", n), genericLength l) | (n, B5InL l) <- zip names ins ]
+    (outVars, outLens) = case out of
+      B5Len n        -> ([], [((b5ResultHead (lrName row), "r"), n)])
+      B5Ok (Just n)  -> ([("g", B5B True)], [(("listLen", "t"), n)])
+      B5Ok Nothing   -> ([("g", B5B True)], [])
+      B5Err          -> ([("g", B5B False)], [])
+    parts = case lrBuilder row of
+      Plain b -> b (FQVar "r") args
+      Arms b  -> b (FQVar "g") (FQVar "t") args
+
+-- | A row's run: its observation lines, the points where a part is not true,
+-- and for each part whether it held with equality at some point (tightness).
+data B5Run = B5Run { b5rLines :: [String], b5rFails :: [String], b5rTight :: [Bool] }
+
+b5RunRow :: LemmaRow -> (T.Text -> [B5In] -> Either String B5Out) -> (String -> String) -> T.Text -> B5Run
+b5RunRow row run conv obsRow = B5Run (map fst pts) [ e | (_, Left e) <- pts ] tight
+  where
+    pts = map point (b5Points obsRow)
+    point as =
+      let ins  = b5Inputs conv obsRow as
+          line o = T.unpack obsRow ++ "|" ++ intercalate "," (map b5ArgText as) ++ "|" ++ o
+      in case run (lrName row) ins of
+           Left err -> (line "?", Left (line "?" ++ ": " ++ err))
+           Right o  ->
+             let (parts, vs, ls) = b5PartsAt row ins o
+                 bad = [ (tg, either id show r') | (tg, p) <- parts
+                       , let r' = b5EvalFQ vs ls p, r' /= Right (B5B True) ]
+                 eqs = [ either (const False) id ((==) <$> b5EvalFQ vs ls a <*> b5EvalFQ vs ls b)
+                       | (_, p) <- parts, let (a, b) = sides p ]
+             in (line (b5ObsText o), if null bad then Right eqs else Left (line (b5ObsText o) ++ ": " ++ show bad))
+    sides (FQBinPred _ a b) = (a, b)
+    sides _                 = (FQTrue, FQFalse)
+    tight = foldr (zipWith (||)) (repeat False) [ e | (_, Right e) <- pts ]
+
+-- | FNV-1a 64 over the UTF-8 bytes of the lines, each ending in a newline.
+b5Fnv :: [String] -> String
+b5Fnv ls = replicate (16 - length h) '0' ++ h
+  where
+    h = GNNum.showHex (BSS.foldl' step (0xcbf29ce484222325 :: Word64)
+                         (TE.encodeUtf8 (T.pack (concatMap (++ "\n") ls)))) ""
+    step acc b = (acc `Bits.xor` fromIntegral b) * 0x100000001b3
+
+b5Tsv :: IO (Map.Map T.Text (Int, String))
+b5Tsv = do
+  src <- TIO.readFile "../scripts/tests/fixtures/aoc_b5/parity/fingerprints.tsv"
+  pure (Map.fromList [ (r, (read (T.unpack n), T.unpack h))
+                     | l <- T.lines src, [r, n, h] <- [T.splitOn "\t" l] ])
+
+-- | The arity of a row (non-function arguments).
+b5Arity :: T.Text -> Int
+b5Arity n = case b5Points n of
+  (p : _) -> length p
+  []      -> 0
+
+-- | The shape a row's kind requires, on symbolic arguments.
+b5Shape :: LemmaRow -> Either String ()
+b5Shape row = case (lrKind row, parts) of
+  (Exact, [("lemma", FQBinPred FQEq (FQApp h [FQVar "r"]) _)])
+    | h == b5ResultHead (lrName row) -> Right ()
+  (Bound, ps@(_ : _))
+    | all (\(tg, p) -> tg == "bound" && isCmp p) ps -> Right ()
+  (ArmPair, [("lemma", FQOr [FQNot (FQVar "g"), _]), ("lemma", FQOr [FQVar "g", _])]) -> Right ()
+  _ -> Left (show (lrKind row) ++ " row has the wrong shape: " ++ show parts)
+  where
+    args  = [ FQVar (T.pack ("x" ++ show k)) | k <- [0 .. b5Arity (lrName row) - 1] ]
+    parts = case lrBuilder row of
+      Plain b -> b (FQVar "r") args
+      Arms b  -> b (FQVar "g") (FQVar "t") args
+    isCmp (FQBinPred op _ _) = op `elem` [FQLe, FQGe, FQLt, FQGt]
+    isCmp _                  = False
+
+b5ParitySpec :: Spec
+b5ParitySpec = describe "B5-PARITY" $ do
+  let textStr = T.unpack . T.pack   -- what a LitString holds
+      fp tsv r = Map.lookup r tsv
+      pinOf r  = Map.lookup r b5Pins
+
+  -- 19 rows: the builder holds at every point of the evaluator, the shape
+  -- holds, and the row's observations match fingerprints.tsv and the pin.
+  forM_ containerLemmas $ \row -> it ("B5-PARITY " ++ T.unpack (lrName row)) $ do
+    tsv <- b5Tsv
+    let n   = lrName row
+        run = b5RunRow row b5EvalRun textStr n
+    b5Shape row `shouldBe` Right ()
+    take 5 (b5rFails run) `shouldBe` []
+    when (lrKind row == Bound) $ (n, b5rTight run) `shouldSatisfy` (and . snd)
+    Just (length (b5rLines run)) `shouldBe` pinOf n
+    Just (length (b5rLines run), b5Fnv (b5rLines run)) `shouldBe` fp tsv n
+
+  -- The cached rows: 35-char prefix, every index + 35 (STR-INDEX-LINEAR-1's
+  -- cached path). The evaluator and the reference definitions agree.
+  forM_ [("slice-cached", "string-slice"), ("char-at-cached", "string-char-at")] $ \(cr, b) ->
+    it ("B5-PARITY " ++ T.unpack cr) $ do
+      tsv <- b5Tsv
+      let row  = fromJust (lookupContainerLemma b)
+          ev   = b5RunRow row b5EvalRun textStr cr
+          ref  = b5RunRow row (b5RpRun True) textStr cr
+      take 5 (b5rFails ev) `shouldBe` []
+      take 5 (b5rFails ref) `shouldBe` []
+      length (b5rLines ev) `shouldBe` length (b5rLines ref)
+      take 3 [ (a, c) | (a, c) <- zip (b5rLines ev) (b5rLines ref), a /= c ] `shouldBe` []
+      Just (length (b5rLines ev)) `shouldBe` pinOf cr
+      Just (length (b5rLines ev), b5Fnv (b5rLines ev)) `shouldBe` fp tsv cr
+
+  it "B5-PARITY kinds" $ do
+    let names k = sort [ lrName r | r <- containerLemmas, lrKind r == k ]
+        exact13 = [ "list-empty", "list-prepend", "list-append", "list-reverse", "list-sort"
+                  , "list-sort-by", "list-map", "range", "string-concat", "string-slice"
+                  , "string-char-at", "string-lower", "string-upper" ]
+        arms3   = ["list-head", "list-nth", "list-tail"]
+    length containerLemmas `shouldBe` 19
+    nub containerLemmaNames `shouldBe` containerLemmaNames
+    names Bound `shouldBe` sort ["list-filter", "string-trim", "int-to-string"]
+    names ArmPair `shouldBe` arms3
+    names Exact `shouldBe` sort exact13
+    -- the 16 exact-length names (the exact rows and the arm pairs); never a bound
+    sort (names Exact ++ names ArmPair) `shouldBe` sort (exact13 ++ arms3)
+    [ lrName r | r <- containerLemmas
+               , case (lrKind r, lrBuilder r) of
+                   (ArmPair, Arms _) -> False
+                   (ArmPair, _)      -> True
+                   (_, Arms _)       -> True
+                   _                 -> False ] `shouldBe` []
+
+  -- ADV-B5-STRENGTH-1 (adversary, aoc-b5 step 1): the truth check alone lets a
+  -- row's lemma be weakened to a tautology (Exact: L(r) = L(r); ArmPair: an
+  -- arm FQTrue). Strength: at every point, an Exact row's parts must be false
+  -- once the result length is off by one, and an ArmPair row's parts must be
+  -- false once the match guard is flipped (the arms decide the outcome).
+  it "B5-PARITY strength (Exact pins the length, ArmPair decides the arm)" $ do
+    let allTrue vs ls ps = all (\(_, p) -> b5EvalFQ vs ls p == Right (B5B True)) ps
+        weak row = take 3
+          [ (lrName row, map b5ArgText as, o)
+          | as <- b5Points (lrName row)
+          , let ins = b5Inputs textStr (lrName row) as
+          , Right o <- [b5EvalRun (lrName row) ins]
+          , let (ps, vs, ls) = b5PartsAt row ins o
+                hd = b5ResultHead (lrName row)
+          , case (lrKind row, o) of
+              (Exact, B5Len n) ->
+                any (\d -> allTrue vs (Map.insert (hd, "r") (n + d) ls) ps) [-1, 1]
+              (ArmPair, _) ->
+                let flipG (B5B b) = B5B (not b)
+                    flipG v       = v
+                in allTrue (Map.adjust flipG "g" vs) ls ps
+              _ -> False ]
+    concatMap weak containerLemmas `shouldBe` []
+
+  -- Review S1: the string rows through RuntimePure on String values that hold
+  -- the real U+DCFF (never through Text).
+  it "B5-PARITY surrogate (RuntimePure)" $ do
+    tsv <- b5Tsv
+    let conv = id :: String -> String
+        s5   = conv (b5Strings !! 5)
+    length s5 `shouldBe` 1
+    map fromEnum s5 `shouldBe` [0xDCFF]
+    forM_ [ ("string-concat", "string-concat", False)
+          , ("string-slice", "string-slice", False), ("string-slice", "string-slice", True)
+          , ("string-char-at", "string-char-at", False), ("string-char-at", "string-char-at", True)
+          , ("string-lower", "string-lower", False), ("string-upper", "string-upper", False)
+          , ("string-trim", "string-trim", False)
+          , ("slice-cached", "string-slice", False), ("slice-cached", "string-slice", True)
+          , ("char-at-cached", "string-char-at", False), ("char-at-cached", "string-char-at", True) ] $
+      \(obsRow, b, ref) -> do
+        let row = fromJust (lookupContainerLemma b)
+            run = b5RunRow row (b5RpRun ref) conv obsRow
+        (obsRow, ref, take 5 (b5rFails run)) `shouldBe` (obsRow, ref, [])
+        (obsRow, ref, Just (length (b5rLines run), b5Fnv (b5rLines run)))
+          `shouldBe` (obsRow, ref, fp tsv obsRow)

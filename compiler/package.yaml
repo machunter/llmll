@@ -106,6 +106,8 @@ library:
     - LLMLL.AbstractionVerdict
     # CALL-RESULT-MARK-1: the clause-1 cone of influence (pure)
     - LLMLL.AbstractionCone
+    # AoC B5: the container length lemma table (pure, FQ builders only)
+    - LLMLL.ContainerLength
     # MUL-VAR-1: the normal form of a product and its fixed fact set (pure)
     - LLMLL.ProductNF
     - LLMLL.ProductFacts

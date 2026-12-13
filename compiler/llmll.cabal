@@ -44,6 +44,7 @@ library
       LLMLL.SolverGuard
       LLMLL.AbstractionVerdict
       LLMLL.AbstractionCone
+      LLMLL.ContainerLength
       LLMLL.ProductNF
       LLMLL.ProductFacts
       LLMLL.ProductRecheck
