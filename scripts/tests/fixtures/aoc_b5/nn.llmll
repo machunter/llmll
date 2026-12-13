@@ -1,0 +1,1 @@
+(def-shell nn [xs: list[int]] -> int (post (= result 0)) (match (list-nth xs -1) ((Success v) 1) ((Error e) 0)))

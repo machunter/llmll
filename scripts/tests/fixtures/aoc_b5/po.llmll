@@ -1,0 +1,1 @@
+(def-shell po [xs: list[int]] -> int (post (= result (list-length xs))) (match (list-tail xs) ((Success t) (+ 1 (list-length t))) ((Error e) 0)))

@@ -98,7 +98,7 @@ import LLMLL.DivergenceCheck
   , verdictLabel, probeSet )
 import LLMLL.PatchApply (applyOp, applyOps, validateScope, parsePatchOp, PatchOp(..), toPatchOpInfos, PatchResult(..), PatchedFn(..), VerifyUnavailable(..), PatchRequest(..), CalleePreUnmet(..), applyPatch, applyPatchWithMode, PatchScopeMode(..), hasContracts, patchTargetFns, notProvedMessage)
 import LLMLL.AbstractionVerdict (AbstractionOutcome(..), applyAbstractionVerdict, aoFallbackFns, aoReportCtx, aoCitedResult)
-import LLMLL.AbstractionCone (ConeRec(..), emptyConeRec, coneHits, clause1SeedUFs, coneFrozenHeads, exactLengthBuiltins, ConeInput(..), coneInput)
+import LLMLL.AbstractionCone (ConeRec(..), emptyConeRec, coneHits, clause1SeedUFs, coneFrozenHeads, exactLengthBuiltins, ConeInput(..), coneInput, atomsOf)
 import System.FilePath ((</>), takeFileName)
 import LLMLL.WeaknessCheck (generateWeaknessCandidates, generateCDPCandidates, WeaknessCandidate(..), TrivialBody(..), wcSyntheticName)
 import LLMLL.CDP
@@ -11974,10 +11974,18 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
               , ("list-map",     EApp "list-map"     [EVar "ys", EVar "id-at"])
               , ("list-filter",  EApp "list-filter"  [EVar "ys", EVar "is-pos"])
               , ("range",        EApp "range"        [ELit (LitInt 0), ELit (LitInt 3)]) ]
+            -- AoC B5 step 4 (plan D7): the Result builtins have a CallVC only as the
+            -- scrutinee of a Success/Error match, never standalone, so they are not in
+            -- 'canon'. A clause refuses each (M19), so each lemma takes case (a).
+            resultArmOnly = Map.fromList
+              [ ("list-tail", EApp "list-tail" [EVar "ys"])
+              , ("list-head", EApp "list-head" [EVar "ys"])
+              , ("list-nth",  EApp "list-nth"  [EVar "ys", ELit (LitInt 0)]) ]
             se = Map.fromList [ ("m$has", FQArr FQInt FQInt), ("m$val", FQArr FQInt FQInt), ("k", FQInt) ]
             genEnv = Map.fromList [ ("id-at", ([("i", TInt)], Contract Nothing Nothing (Just (EApp "=" [EVar "result", EVar "i"])) Nothing Nothing [] [], Just TInt))
                                   , ("is-pos", ([("i", TInt)], Contract Nothing Nothing Nothing Nothing Nothing [] [], Just TBool)) ]
-        Map.keysSet canon `shouldBe` sealedAxiomBuiltins
+        Map.keysSet canon `Set.union` Map.keysSet resultArmOnly `shouldBe` sealedAxiomBuiltins
+        forM_ (Map.elems resultArmOnly) $ \call -> isNothing (exprToPred call) `shouldBe` True
         forM_ (Map.toList canon) $ \(nm, call) ->
           case snd (bodyToPredFrom 0 se genEnv Set.empty call) of
             Just cv@CallVC{} -> do
@@ -29357,6 +29365,13 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
             , ("list-map",     EApp "list-map"     [EVar "ys", EVar "id-at"])
             , ("list-filter",  EApp "list-filter"  [EVar "ys", EVar "is-pos"])
             , ("range",        EApp "range"        [ELit (LitInt 0), ELit (LitInt 3)]) ]
+          -- AoC B5 step 4 (plan D7): the Result builtins have a CallVC only as the
+          -- scrutinee of a Success/Error match, never standalone, so they are not in
+          -- 'canon'. A clause refuses each (M19), so each lemma takes case (a).
+          resultArmOnly = Map.fromList
+            [ ("list-tail", EApp "list-tail" [EVar "ys"])
+            , ("list-head", EApp "list-head" [EVar "ys"])
+            , ("list-nth",  EApp "list-nth"  [EVar "ys", ELit (LitInt 0)]) ]
           se = Map.fromList [ ("m$has", FQArr FQInt FQInt), ("m$val", FQArr FQInt FQInt), ("k", FQInt) ]
           genEnv = Map.fromList [ ("id-at", ([("i", TInt)], Contract Nothing Nothing (Just (EApp "=" [EVar "result", EVar "i"])) Nothing Nothing [] [], Just TInt))
                                 , ("is-pos", ([("i", TInt)], Contract Nothing Nothing Nothing Nothing Nothing [] [], Just TBool)) ]
@@ -29371,7 +29386,8 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
             ("bytes-slice", [b', st, en]) -> Just (PBytesSlice b' st en)
             ("bytes-tabulate", [n])       -> Just (PBytesTabulate n)
             _                        -> Nothing
-      Map.keysSet canon `shouldBe` sealedAxiomBuiltins
+      Map.keysSet canon `Set.union` Map.keysSet resultArmOnly `shouldBe` sealedAxiomBuiltins
+      forM_ (Map.elems resultArmOnly) $ \call -> isNothing (exprToPred call) `shouldBe` True
       forM_ (Map.toList canon) $ \(nm, call) ->
         case snd (bodyToPredFrom 0 se genEnv Set.empty call) of
           Just cv@CallVC{} -> case cvPreObligation cv of
@@ -31359,7 +31375,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
       tabulateObligationText "f" "call-pre:bytes-tabulate:byte-range:g" `shouldBe`
         Just "a value of generator 'g' is not proved to lie in 0..255 at every index of bytes-tabulate in 'f' (T3); its post must bound the result"
     it "BT-S-1 the sets: bytes-tabulate is sealed, abstracted, with an exact length" $ do
-      Set.size sealedAxiomBuiltins `shouldBe` 23
+      Set.size sealedAxiomBuiltins `shouldBe` 26
       Set.member "bytes-tabulate" sealedAxiomBuiltins `shouldBe` True
       Set.member "bytes-tabulate" abstractedBuiltins `shouldBe` True
       Set.member "bytes-tabulate" exactSealedBuiltins `shouldBe` False
@@ -31913,6 +31929,8 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
   -- AoC B5: the container length lemma table against the llmll test evaluator
   b5ParitySpec
   b5ListSpec
+  -- AoC B5 step 4: the arm-guarded Result lemmas (LIST-TAIL-MATCH-1)
+  b5ResultSpec
   -- AoC B5 (amendment 3): the result equation is a definition fact, and a
   -- body alias carries an exact length
   b5AliasSpec
@@ -32285,8 +32303,10 @@ lenExactSpec = describe "ABSTRACTION-LEN-EXACT-1" $ do
   it "LX-C1 exactLengthBuiltins is the settled exact rows and excludes the inexact ones" $ do
     -- BYTES-TABULATE-1 adds the seventh row, bytes-tabulate (bytesLen(r) = n).
     -- AoC B5 (LIST-LEN-AXIOM-1) adds the eight exact list rows; list-filter is a bound.
+    -- AoC B5 (LIST-TAIL-MATCH-1) adds the three Result builtins, exact as a pair.
     exactLengthBuiltins `shouldBe` Set.fromList ["bytes-slice", "bytes-concat", "bytes-to-list", "string-from-code", "bytes-make", "bytes-set", "bytes-tabulate"
-                                                , "list-empty", "list-prepend", "list-append", "list-reverse", "list-sort", "list-sort-by", "list-map", "range"]
+                                                , "list-empty", "list-prepend", "list-append", "list-reverse", "list-sort", "list-sort-by", "list-map", "range"
+                                                , "list-tail", "list-head", "list-nth"]
     Set.toList (Set.intersection exactLengthBuiltins (Set.fromList ["bytes-concat-many", "bytes-from-string", "string-code-at", "bytes-widen", "list-filter"])) `shouldBe` []
 
   -- S. solver-backed verdicts
@@ -32721,6 +32741,127 @@ b5ListSpec = describe "B5-LIST" $ do
           (Just c1@CallVC{}, Just c2@CallVC{}) -> strip c1 `shouldBe` strip c2
           other -> expectationFailure ("no CallVC: " <> show other)
       other -> expectationFailure ("parse failed: " <> show other)
+
+-- ---------------------------------------------------------------------------
+-- AoC B5 step 4, LIST-TAIL-MATCH-1 (plan D7, D7a): list-tail, list-head and
+-- list-nth as the direct scrutinee of a Success/Error match. The clause builds
+-- the builtin's CallVC after the match guard is fresh: no pre, the table's two
+-- guarded parts (Success when the guard holds), a result binder at int (never
+-- the Result datatype sort), and the branch as its continuation. The cone
+-- reads list-tail's guarded Success equation as the payload's length symbol.
+-- ---------------------------------------------------------------------------
+b5ResultSpec :: Spec
+b5ResultSpec = describe "B5-RESULT" $ do
+  let parsedOk src = case parseStatements GrammarCoreInversion "<t>" (T.pack src) of
+        Left e   -> error (show e)
+        Right ss -> ss
+      emitSrc src = emitFixpointWithCache defaultEmitOptions { emitBodyVCs = True } "t.llmll" Map.empty Map.empty (parsedOk src)
+      fixture n = T.unpack <$> TIO.readFile ("../scripts/tests/fixtures/aoc_b5/" ++ n ++ ".llmll")
+      emitFix n = fixture n >>= emitSrc
+      ex src = case parseExpr "t" src of
+        Right e -> e
+        Left err -> error (show err)
+      callOf e = snd (bodyToPredFrom 0 Map.empty Map.empty Set.empty e)
+      cases =
+        [ ("list-tail", "(match (list-tail ys) ((Success t) 1) ((Error e) 0))")
+        , ("list-head", "(match (list-head ys) ((Success h) 1) ((Error e) 0))")
+        , ("list-nth",  "(match (list-nth ys 2) ((Success h) 1) ((Error e) 0))") ]
+      -- the match guard and the Success payload of a Result builtin's CallVC
+      guardAndPayload cv = case cvContinuation cv of
+        BranchVC (FQVar g) [_, (s', _, _), _] _ _ -> Just (g, s')
+        _                                        -> Nothing
+      builderParts nm g s' as = case lookupContainerLemma nm of
+        Just (LemmaRow _ ArmPair (Arms b)) -> b (FQVar g) (FQVar s') as
+        _                                  -> []
+      idsOf er fn cl = [ i | (i, o) <- Map.toList (erConstraintTable er), coFunction o == fn, coClause o == cl ]
+      lhsAtoms c = atomsOf (reftPred (conLhs c))
+      mentions x p = FQApp "listLen" [FQVar x] `elem` subterms p
+      subterms p = p : case p of
+        FQNot q          -> subterms q
+        FQAnd ps         -> concatMap subterms ps
+        FQOr ps          -> concatMap subterms ps
+        FQBinPred _ a b  -> subterms a ++ subterms b
+        FQBinArith _ a b -> subterms a ++ subterms b
+        FQApp _ as       -> concatMap subterms as
+        FQIte a b q      -> concatMap subterms [a, b, q]
+        FQImplies a b    -> subterms a ++ subterms b
+        _                -> []
+      nonneg x = FQBinPred FQGe (FQApp "listLen" [FQVar x]) (FQLit 0)
+      bindNamed er pre = [ bindName b | b <- fqBinds (erFQFile er), pre `T.isPrefixOf` bindName b ]
+
+  forM_ cases $ \(nm, src) ->
+    it ("B5-RESULT " <> T.unpack nm <> " as a match scrutinee emits both guarded arm lemmas") $
+      case callOf (ex src) of
+        Just cv@CallVC{} -> do
+          cvCallee cv `shouldBe` nm
+          cvPreObligation cv `shouldBe` Nothing
+          map fst (cvPostParts cv) `shouldBe` ["lemma", "lemma"]
+          cvPostAssumption cv `shouldBe` Just (conjoinAll (map snd (cvPostParts cv)))
+        other -> expectationFailure (T.unpack nm <> ": no CallVC: " <> show other)
+
+  it "B5-RESULT the polarity: the Success part is FQOr [not g, _], the Error part FQOr [g, _]" $
+    forM_ cases $ \(nm, src) -> case callOf (ex src) of
+      Just cv@CallVC{} | Just (g, _) <- guardAndPayload cv ->
+        case cvPostParts cv of
+          [(_, FQOr [FQNot (FQVar g1), _]), (_, FQOr [FQVar g2, _])] -> (g1, g2) `shouldBe` (g, g)
+          other -> expectationFailure (T.unpack nm <> ": parts " <> show other)
+      other -> expectationFailure (T.unpack nm <> ": no CallVC over a branch: " <> show other)
+
+  it "B5-RESULT the emitted .fq of rl_count has no unguarded lemma" $ do
+    er <- emitFix "rl_count"
+    [g] <- pure (bindNamed er "_bv__match_success")
+    let atoms = concatMap lhsAtoms (fqConstraints (erFQFile er))
+        lemmaAtoms = [ a | a <- atoms, mentions "xs" a, a /= nonneg "xs" ]
+    lemmaAtoms `shouldSatisfy` (not . null)
+    forM_ lemmaAtoms $ \a -> a `shouldSatisfy` \p -> case p of
+      FQOr [FQNot (FQVar g'), _] -> g' == g
+      FQOr [FQVar g', _]         -> g' == g
+      _                          -> False
+
+  it "B5-RESULT a list-tail under unwrap-or, and a let-bound list-tail scrutinee, emit no lemma" $ do
+    callOf (ex "(list-length (unwrap-or (list-tail ys) ys))") `shouldSatisfy` isNothing
+    callOf (ex "(let [[r (list-tail ys)]] (match r ((Success t) 1) ((Error e) 0)))") `shouldSatisfy` isNothing
+    er <- emitFix "rl_let"
+    erBodyFallback er `shouldBe` ["cl"]
+    maybe [] (map baBuiltin) (lookup "cl" (erBuiltinAxioms er)) `shouldSatisfy` notElem "list-tail"
+
+  it "B5-RESULT the emitted parts are the table builder's, and the scrutinee CallVC is at int" $
+    forM_ cases $ \(nm, src) -> case callOf (ex src) of
+      Just cv@CallVC{} | Just (g, s') <- guardAndPayload cv -> do
+        cvPostParts cv `shouldBe` builderParts nm g s' (cvArgs cv)
+        cvResultSort cv `shouldBe` FQInt
+        cvArgExprs cv `shouldBe` []
+      other -> expectationFailure (T.unpack nm <> ": no CallVC over a branch: " <> show other)
+
+  it "B5-RESULT (D7a) rl_count_bug's Error-arm constraint is consulted by the cone and not marked" $ do
+    er <- emitFix "rl_count_bug"
+    cids <- pure (idsOf er "count" "body-post-else")
+    cids `shouldSatisfy` (not . null)
+    forM_ cids $ \cid -> do
+      Map.lookup cid (erAbstracted er) `shouldBe` Nothing
+      Map.member cid (erConeRecs er) `shouldBe` True
+
+  it "B5-RESULT (D7a) pe_bug's Success-arm constraint is consulted by the cone and not marked" $ do
+    er <- emitFix "pe_bug"
+    cids <- pure (idsOf er "pe" "body-post-then")
+    cids `shouldSatisfy` (not . null)
+    forM_ cids $ \cid -> do
+      Map.lookup cid (erAbstracted er) `shouldBe` Nothing
+      Map.member cid (erConeRecs er) `shouldBe` True
+
+  it "B5-RESULT (D7a) listLen of the Success payload is never in a binder refinement and only guarded in an lhs" $ do
+    er <- emitFix "rl_count"
+    [g] <- pure (bindNamed er "_bv__match_success")
+    [t] <- pure (bindNamed er "_bv_t_")
+    forM_ (fqBinds (erFQFile er)) $ \b ->
+      reftPred (bindReft b) `shouldSatisfy` (not . mentions t)
+    -- the measure-nonneg ground fact listLen(t) >= 0 holds of every list and
+    -- is the one unguarded atom allowed
+    let atoms = [ a | c <- fqConstraints (erFQFile er), a <- lhsAtoms c, mentions t a, a /= nonneg t ]
+    atoms `shouldSatisfy` (not . null)
+    forM_ atoms $ \a -> a `shouldSatisfy` \p -> case p of
+      FQOr (FQNot (FQVar g') : _) -> g' == g
+      _                           -> False
 
 -- ---------------------------------------------------------------------------
 -- AoC B5 step 3, operator amendment 3 (professor consult

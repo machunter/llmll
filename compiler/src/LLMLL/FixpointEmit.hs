@@ -212,7 +212,7 @@ import LLMLL.Syntax
 -- module's existing consumers are source-compatible.
 import LLMLL.TypeAdmissibility
 import LLMLL.FixpointIR
-import LLMLL.ContainerLength (LemmaRow(..), LemmaBuilder(..), lookupContainerLemma)
+import LLMLL.ContainerLength (LemmaKind(..), LemmaRow(..), LemmaBuilder(..), lookupContainerLemma)
 import LLMLL.Contracts (clauseGuardedOps)
 import qualified LLMLL.ProductNF as PNF
 import qualified LLMLL.ProductFacts as PF
@@ -539,7 +539,11 @@ sealedAxiomBuiltins = Set.fromList
   -- AoC B5, LIST-LEN-AXIOM-1: the nine list arms. A length lemma (list-filter:
   -- two bounds) on a fresh term, no reflection; partial.
   , "list-empty", "list-prepend", "list-append", "list-reverse", "list-sort"
-  , "list-sort-by", "list-map", "list-filter", "range" ]
+  , "list-sort-by", "list-map", "list-filter", "range"
+  -- AoC B5, LIST-TAIL-MATCH-1: the three Result arms (a direct match
+  -- scrutinee only). Two guarded length lemmas; the payload content is not
+  -- reflected; partial.
+  , "list-tail", "list-head", "list-nth" ]
 
 -- | ABSTRACTION-VERDICT-1, clause 1 of docs/design/byte-io-proposal.md Rev 2
 -- (Part 0): the builtins whose result the VC reflects only PARTIALLY, so an UNSAFE
@@ -564,7 +568,10 @@ abstractedBuiltins = Set.fromList
   -- AoC B5, LIST-LEN-AXIOM-1: the length only (list-filter: a bound); the
   -- elements are not reflected.
   , "list-empty", "list-prepend", "list-append", "list-reverse", "list-sort"
-  , "list-sort-by", "list-map", "list-filter", "range" ]
+  , "list-sort-by", "list-map", "list-filter", "range"
+  -- AoC B5, LIST-TAIL-MATCH-1: the arm lemmas state lengths only; the
+  -- payloads (and the unnamed result binder) are seeds.
+  , "list-tail", "list-head", "list-nth" ]
 
 -- | CALL-RESULT-MARK-1 (byte-io-proposal Rev 2b item 10, condition C6): the
 -- sealed builtins whose result an exact reflection pins: a read (@bytes-get@,
@@ -633,6 +640,12 @@ listContainerCallNames :: Set.Set Name
 listContainerCallNames = Set.fromList
   [ "list-empty", "list-prepend", "list-append", "list-reverse", "list-sort"
   , "list-sort-by", "list-map", "list-filter", "range" ]
+
+-- | AoC B5, LIST-TAIL-MATCH-1 (plan D7): the Result builtins. Each has a
+-- 'CallVC' only as the direct scrutinee of a two-arm Success/Error match,
+-- never standalone, and is not hoisted by the ANF pass.
+resultArmBuiltins :: Set.Set Name
+resultArmBuiltins = Set.fromList ["list-tail", "list-head", "list-nth"]
 
 -- | How a list arm reads each surface argument (plan D6).
 data ListArgKind = LAList | LAInt | LAElem | LAFn
@@ -6274,11 +6287,17 @@ data CallCtorEqCtx = CallCtorEqCtx
     -- the guard channel only ('lengthGuardSorts'), never by the body sort env,
     -- so a string param used only in a length guard frees no other read.
   , cceGuardSorts :: SortEnv
+    -- AoC B5 (LIST-TAIL-MATCH-1, plan D7): each parameter declared
+    -- @list[int]@, @list[bool]@ or @list[string]@, at its element sort. The
+    -- element payload of a @list-head@ / @list-nth@ match over such a
+    -- parameter is declared at this sort; over any other list only an unused
+    -- payload is admitted.
+  , cceListElemSorts :: SortEnv
   }
 
 -- | No rewrite: every caller without the context ('bodyToPredFromRS').
 emptyCallCtorEqCtx :: CallCtorEqCtx
-emptyCallCtorEqCtx = CallCtorEqCtx Set.empty Map.empty Map.empty Map.empty Map.empty
+emptyCallCtorEqCtx = CallCtorEqCtx Set.empty Map.empty Map.empty Map.empty Map.empty Map.empty
 
 -- | CALLEE-POST-CTOR-EQ-1: the 'CallCtorEqCtx' of a function with these
 -- parameters and this function-level 'scrutTagMap'.
@@ -6293,7 +6312,21 @@ buildCallCtorEqCtx am params stm =
        , cceTags    = stm
        , cceNullary = Map.fromList [ (c, tags) | (c, [(True, tags)]) <- Map.toList grouped ]
        , cceEnumArity = Map.empty
-       , cceGuardSorts = lengthCarrierSorts am params }
+       , cceGuardSorts = lengthCarrierSorts am params
+       , cceListElemSorts = listElemSorts am params }
+
+-- | AoC B5 (plan D7): the element sort of each @list[int]@, @list[bool]@ or
+-- @list[string]@ parameter, for 'cceListElemSorts'.
+listElemSorts :: AliasMap -> [(Name, Type)] -> SortEnv
+listElemSorts am ps = Map.fromList
+  [ (n, s) | (n, t) <- ps
+  , TList e <- [resolveAliasTy am t]
+  , Just s <- [elemSort (resolveAliasTy am e)] ]
+  where
+    elemSort TInt    = Just FQInt
+    elemSort TBool   = Just FQBool
+    elemSort TString = Just FQStr
+    elemSort _       = Nothing
 
 -- | DECREASES-IF-GUARD-1 guard half (AoC B4): the string and list parameters
 -- of a function at their carrier sort, for 'cceGuardSorts'.
@@ -8077,24 +8110,56 @@ bodyToPredM env se cenv sccSet (EMatch scrutinee arms)
   -- Must be exactly 2 arms with Success and Error constructors
   | Just (successVar, successBody, errorVar, errorBody) <- classifyResultArms arms
   = do
-    -- Translate scrutinee
-    mScrutVC <- bodyToPredM env se cenv sccSet scrutinee
-    case mScrutVC of
+    (_, _, _, _, _, cceB5) <- ask
+    -- AoC B5, LIST-TAIL-MATCH-1 (plan D7): a DIRECT scrutinee that is one of
+    -- the three Result builtins (list-tail, list-head, list-nth) has no
+    -- scrutinee VC of its own. Its 'CallVC' is built below, after the match
+    -- guard is fresh, because both of its post parts name the guard. A list
+    -- argument is a variable; list-nth's index any 'SimpleVC' int term.
+    -- Anything else, a let-bound scrutinee among them, falls back as before.
+    let listArgB5 v = FQVar (fromMaybe v (Map.lookup v env))
+        elemOfB5 v | Map.notMember v env = Map.lookup v (cceListElemSorts cceB5)
+                   | otherwise           = Nothing
+    mScrut <- case scrutinee of
+      EApp f aEs | f `Set.member` resultArmBuiltins, Map.notMember f env ->
+        case (f, aEs) of
+          ("list-nth", [EVar v, iE]) -> do
+            mi <- bodyToPredM env se cenv sccSet iE
+            return $ case mi of
+              Just (SimpleVC [] iP) -> Just (Left (f, [listArgB5 v, iP], elemOfB5 v))
+              _                     -> Nothing
+          (_, [EVar v]) | f /= "list-nth" -> return (Just (Left (f, [listArgB5 v], elemOfB5 v)))
+          _ -> return Nothing
+      _ -> fmap Right <$> bodyToPredM env se cenv sccSet scrutinee
+    case mScrut of
       Nothing -> return Nothing
-      Just scrutVC -> do
+      -- D7: an element payload over a list whose element sort is unknown is
+      -- admitted only when the arm does not read it.
+      Just (Left (f, _, Nothing))
+        | f /= "list-tail", exprMentionsVar successVar successBody -> return Nothing
+      Just scrut -> do
+        -- AoC B5: a Result builtin has no scrutinee VC; @true@ links nothing
+        -- (no 'linkVar', no B2c payload refinement: 'callRef' is 'Nothing').
+        let scrutVC = either (const (SimpleVC [] FQTrue)) id scrut
         -- Determine the ok/err sorts from the scrutinee's type
         -- For EVar: look up in sort env (conservative: assume FQInt)
         -- For CallVC: use the callee's return type from ContractEnv
-        let (okSort, errSort) = case scrutinee of
-              EApp fname _ | fname `Map.member` cenv ->
+        -- AoC B5 (D7): list-tail's payload is a list; list-head's and
+        -- list-nth's the parameter's element sort (or, unused, int); the
+        -- Error payload a string.
+        let (okSort, errSort) = case scrut of
+              Left (f, _, mElem) ->
+                (if f == "list-tail" then FQList else fromMaybe FQInt mElem, FQStr)
+              _ -> case scrutinee of
+               EApp fname _ | fname `Map.member` cenv ->
                 let (_, _, mRetType) = cenv Map.! fname
                 in case mRetType of
                      Just (TResult okT errT) -> (typeToSort okT, typeToSort errT)
                      _                       -> (FQInt, FQInt)
-              -- SUM-VALUE-1: a variable with the Result datatype sort (a
-              -- hoisted call result) carries its payload sorts.
-              _ | Just (FQDataApp "Result" [a, b]) <- scrutResultSort -> (a, b)
-              _ -> (FQInt, FQInt)  -- fallback: assume int payloads
+               -- SUM-VALUE-1: a variable with the Result datatype sort (a
+               -- hoisted call result) carries its payload sorts.
+               _ | Just (FQDataApp "Result" [a, b]) <- scrutResultSort -> (a, b)
+               _ -> (FQInt, FQInt)  -- fallback: assume int payloads
             scrutResultSort = case scrutVC of
               SimpleVC [] (FQVar rv) -> Map.lookup rv se
               _                      -> Nothing
@@ -8169,7 +8234,25 @@ bodyToPredM env se cenv sccSet (EMatch scrutinee arms)
             mFactName <- if pathLocal || not (null refFacts) then Just <$> freshName "tagfact" else return Nothing
             let withFact vc = maybe vc (\fn -> prependLB (LetFact fn FQBool (FQAnd factConj)) vc) mFactName
                 branch = withFact (BranchVC (FQVar guardVar) matchBinders svc evc)
-            case scrutVC of
+            case scrut of
+             -- AoC B5, LIST-TAIL-MATCH-1 (plan D7): the builtin's 'CallVC',
+             -- with the branch as its continuation. No pre (each is total).
+             -- Its post is the lemma table's two guarded parts, Success then
+             -- Error, each read only under its own arm's guard. The result
+             -- binder is at int, never the Result datatype sort (D7 (a)):
+             -- no part names it, so it carries no fact and links no arm.
+             Left (f, aPs, _) -> do
+              rv <- freshName ("call_" <> T.replace "-" "_" f)
+              let parts = case lookupContainerLemma f of
+                    Just (LemmaRow _ ArmPair (Arms build)) ->
+                      build (FQVar guardVar) (FQVar successRenamed) aPs
+                    _ -> []
+              if length parts /= 2
+                then return Nothing
+                else return . Just $
+                  CallVC f aPs [] Nothing (Just (conjoinAll (map snd parts))) parts
+                         rv FQInt branch Nothing False []
+             Right _ -> case scrutVC of
               SimpleVC [] _scrutPred ->
                 return (Just branch)
               CallVC { cvResultVar = rv, cvContinuation = k } | isIdentityCont rv k ->
@@ -8946,8 +9029,17 @@ collectCallBinders (SimpleVC _ _)     = []
 collectCallBinders (BranchVC _ _ t e) = collectCallBinders t ++ collectCallBinders e
 collectCallBinders (CallVC c _ _ _ _ parts rv rs cont ck pu _) =
   [ (b, cb) | b <- rv : [ rv <> sfx | isMapArrRetSort rs, sfx <- ["$has", "$val"] ] ]
+    ++ payloadSeeds
     ++ collectCallBinders cont
   where
+    -- AoC B5, LIST-TAIL-MATCH-1 (plan D7 "Seeds"): the payload binders of a
+    -- Result builtin's match belong to the call, so each is a clause-1 seed
+    -- ('abstractedBuiltins'): a refutation that reads a payload's content
+    -- falls back, @abstraction:app:<name>@.
+    payloadSeeds = case cont of
+      BranchVC _ [_, (sB, _, _), (eB, _, _)] _ _
+        | Set.member c resultArmBuiltins -> [(sB, cb), (eB, cb)]
+      _ -> []
     exactBit = Set.member c (exactBitBuiltins `Set.union` exactDivBuiltins) && not (null parts)
     cb = CallBinder
       { cbCallee       = c
@@ -8969,11 +9061,19 @@ collectLenDefs (BranchVC _ _ t e) = Map.union (collectLenDefs t) (collectLenDefs
 collectLenDefs (CallVC c _ _ _ _ parts rv _ cont _ _ _) =
   Map.union here (collectLenDefs cont)
   where
-    here = Map.fromList
+    here = Map.fromList $
       [ (rv, a)
       | Set.member c exactLengthBuiltins
       , ("lemma", a@(FQBinPred FQEq (FQApp h [FQVar r]) _)) <- parts
       , r == rv, Set.member h lengthHeads ]
+      -- AoC B5 (plan D7a): list-tail's Success part, guarded by the match
+      -- tag, keyed by the payload binder its equation defines. The cone
+      -- reads only that equation's length as the payload's length symbol;
+      -- the whole part stays a recorded fact ('LLMLL.AbstractionCone').
+      ++ [ (t, a)
+         | c == "list-tail", Set.member c exactLengthBuiltins
+         , ("lemma", a@(FQOr [FQNot (FQVar _), FQAnd cs])) <- parts
+         , FQBinPred FQEq (FQApp "listLen" [FQVar t]) _ <- cs ]
 
 -- OBLIG-D4: each obligation also carries the call's SURFACE argument vector,
 -- which names the call site (two calls to one callee from one body are
@@ -9424,6 +9524,11 @@ measureArgVars e = case e of
   EOp _ args    -> Set.unions (map measureArgVars args)
   EIf a b c     -> Set.unions (map measureArgVars [a, b, c])
   ELet bs body  -> Set.unions (measureArgVars body : [measureArgVars r | (_, _, r) <- bs])
+  -- AoC B5, LIST-TAIL-MATCH-1: the list argument of a Result builtin that is
+  -- a direct match scrutinee, named by its arm lemmas' `listLen` (plan D7).
+  EMatch s@(EApp f (EVar v : _)) arms
+    | f `Set.member` resultArmBuiltins ->
+        Set.unions (Set.singleton v : measureArgVars s : map (measureArgVars . snd) arms)
   EMatch s arms -> Set.unions (measureArgVars s : map (measureArgVars . snd) arms)
   EPair a b     -> Set.union (measureArgVars a) (measureArgVars b)
   ELambda _ b   -> measureArgVars b

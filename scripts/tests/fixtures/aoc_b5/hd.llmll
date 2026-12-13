@@ -1,0 +1,2 @@
+(def-shell hd [xs: list[int]] -> int (post (>= result 1)) (match (list-head xs) ((Success h) (list-length xs)) ((Error e) 0)))
+(check "hd" (for-all [z: int] (>= (hd (list-empty)) 1)))

@@ -1,0 +1,1 @@
+(def-shell cl [xs: list[int]] -> int (post (>= result 0)) (decreases (list-length xs)) (let [[r (list-tail xs)]] (match r ((Success t) (+ 1 (cl t))) ((Error e) 0))))

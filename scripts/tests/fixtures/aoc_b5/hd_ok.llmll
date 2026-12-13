@@ -1,0 +1,1 @@
+(def-shell hd [xs: list[int]] -> int (post (= result (min 1 (list-length xs)))) (match (list-head xs) ((Success h) 1) ((Error e) 0)))

@@ -110,13 +110,15 @@
 --     @bytes-from-string@, (BYTES-TABULATE-1) @bytes-tabulate@ and (AoC B5,
 --     LIST-LEN-AXIOM-1) the nine list arms @list-empty@, @list-prepend@,
 --     @list-append@, @list-reverse@, @list-sort@, @list-sort-by@,
---     @list-map@, @list-filter@ and @range@. Each is in
---     'sealedAxiomBuiltins'.
+--     @list-map@, @list-filter@ and @range@, and (AoC B5, LIST-TAIL-MATCH-1)
+--     the three Result arms @list-tail@, @list-head@ and @list-nth@ (a direct
+--     match scrutinee only). Each is in 'sealedAxiomBuiltins'.
 --   * Each sealed name is in exactly one of @abstractedBuiltins@ (the result
 --     is reflected in part: @string-code-at@, @string-from-code@,
 --     @bytes-make@, @bytes-slice@, @bytes-concat@, @bytes-concat-many@,
 --     @bytes-to-list@, @bytes-from-string@, @bytes-tabulate@, the nine list
---     arms: a length only) and 'exactSealedBuiltins' (the
+--     arms: a length only; the three Result arms: guarded lengths, the
+--     payloads are seeds) and 'exactSealedBuiltins' (the
 --     result is pinned by an exact reflection: @bytes-get@ and @map-get@ a
 --     read, @bytes-set@ a store, @bytes-zero@ the constant array, and
 --     @bytes-widen@ the identity). The CR-C1 test fails CI when a new sealed
@@ -209,6 +211,31 @@
 -- @L_x@ does too. When the pre fails, the run stops there (the lemma's
 -- earlier-failing-call case).
 
+-- LENGTH OF A GUARDED RESULT (AoC B5, LIST-TAIL-MATCH-1; plan D7a). A direct
+-- match on @(list-tail xs)@ has the two recorded facts
+-- @F1 = not g || (listLen(xs) >= 1 && listLen(t) = listLen(xs) - 1)@ and
+-- @F2 = g || listLen(xs) = 0@, with @g@ the match guard (Success when true)
+-- and @t@ the Success payload, a seed. 'crLenDefs' keys @F1@ by @t@. When
+-- @F1@ is a recorded call-post fact of this constraint's @lhs@, the conjunct
+-- @listLen(t) = rhs@ defines @L#t@: a symbol reading only. No atom is added
+-- to the @.fq@, and no fact is added here except the @L#t@ length equation.
+-- @F1@ stays a recorded fact (it is not a length-equation atom), now naming
+-- @{g, L#t}@; if @L#t@ joins D, rule (a) pulls @g@ in and the mark returns,
+-- the conservative direction.
+--
+-- Why it is sound (kinds 1-3 of the lemma above). On a constraint whose path
+-- has @g@ (the Success arm), the run reaches the arm only when @xs@ is not
+-- empty, and the run's @t@ has length @listLen(xs) - 1@, so @L#t@ is a
+-- kind-2 symbol (fixed by an exact equation over symbols outside D). On a
+-- constraint whose path has @not g@ (the Error arm), @t@ is not in lexical
+-- scope, so @L#t@ occurs in no goal and no path atom, only in @F1@, which
+-- @not g@ already satisfies; any value of @L#t@ realizes it. A constraint
+-- with neither atom (one before the match) cannot name @t@ either. The
+-- content symbol @t@ stays a seed in every case. @listLen(t) = listLen(xs) -
+-- 1@ is never emitted unguarded, never as the payload binder's refinement and
+-- never as a let fact: on the Error arm, @listLen(xs) = 0@ with the
+-- measure's non-negativity on @listLen(t)@ would make the arm vacuous.
+
 module LLMLL.AbstractionCone
   ( ConeRec(..)
   , emptyConeRec
@@ -272,7 +299,11 @@ exactLengthBuiltins = Set.fromList
   [ "bytes-slice", "bytes-concat", "bytes-to-list", "string-from-code", "bytes-make", "bytes-set"
   , "bytes-tabulate"
   , "list-empty", "list-prepend", "list-append", "list-reverse", "list-sort"
-  , "list-sort-by", "list-map", "range" ]
+  , "list-sort-by", "list-map", "range"
+  -- AoC B5 (LIST-TAIL-MATCH-1): the three Result builtins, exact as a pair
+  -- (one guarded lemma per arm). Only list-tail's Success part defines a
+  -- length (the payload's); see LENGTH OF A GUARDED RESULT below.
+  , "list-tail", "list-head", "list-nth" ]
 
 -- | The length heads a length symbol @L_x@ stands for.
 lengthHeads :: Set Text
@@ -353,11 +384,23 @@ coneInput bindById (Just rec) seedNames c = Just ConeInput
     -- ABSTRACTION-LEN-EXACT-1: the length equations that count here (by
     -- position: a call-post fact of this constraint's lhs), and the symbol
     -- reading that turns their lengths into @L_x@.
-    lenDefs = [ (x, rhs)
-              | (x, a@(FQBinPred FQEq (FQApp h [FQVar x']) rhs)) <- Map.toList (crLenDefs rec)
-              , x' == x, h `Set.member` lengthHeads
-              , a `elem` crFacts rec, a `elem` lhsFacts ]
-    lenEqAtoms = [ a | (x, a) <- Map.toList (crLenDefs rec), x `elem` map fst lenDefs ]
+    bareDefs = [ (x, rhs)
+               | (x, a@(FQBinPred FQEq (FQApp h [FQVar x']) rhs)) <- Map.toList (crLenDefs rec)
+               , x' == x, h `Set.member` lengthHeads
+               , a `elem` crFacts rec, a `elem` lhsFacts ]
+    -- AoC B5 (plan D7a): list-tail's Success lemma is guarded by the match
+    -- tag. Its conjunct listLen(t) = rhs defines L#t. Counted by position,
+    -- as a bare lemma is: the whole guarded part is a recorded call-post fact
+    -- of this constraint's lhs.
+    guardedDefs = [ (t, rhs)
+                  | (t, a@(FQOr [FQNot (FQVar _), FQAnd cs])) <- Map.toList (crLenDefs rec)
+                  , FQBinPred FQEq (FQApp h [FQVar t']) rhs <- cs
+                  , t' == t, h `Set.member` lengthHeads
+                  , a `elem` crFacts rec, a `elem` lhsFacts ]
+    lenDefs    = bareDefs ++ guardedDefs
+    -- The guarded part is not a length-equation atom: it stays a recorded
+    -- fact, which now names {g, L#t}.
+    lenEqAtoms = [ a | (x, a) <- Map.toList (crLenDefs rec), x `elem` map fst bareDefs ]
     defined = Set.fromList [ symOf x | (x, _) <- lenDefs ] `Set.union` Set.fromList (map fst aliases)
     syms = lenSymbols defined
     lhsAtoms = atomsOf (reftPred (conLhs c))

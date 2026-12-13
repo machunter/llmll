@@ -1,0 +1,2 @@
+(def cnt2arg [xs: list[int]] -> list[int] (match (list-tail xs) ((Success t) (list-prepend 0 t)) ((Error e) xs)))
+(check "cnt2 descent" (for-all [z: int] (< (list-length (cnt2arg [5])) (list-length [5]))))
