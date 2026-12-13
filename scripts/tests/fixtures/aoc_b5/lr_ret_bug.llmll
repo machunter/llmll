@@ -1,0 +1,2 @@
+(def-shell lr [xs: list[int]] -> list[int] (post (= (list-length result) (+ (list-length xs) 1))) (list-reverse xs))
+(check "lr" (for-all [z: int] (= (list-length (lr [1 2])) 3)))

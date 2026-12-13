@@ -2,14 +2,14 @@
 """Plausible wrong bodies for the core, each verified in a scratch copy.
 One at a time, never in parallel.
 
-A mutant is expected to be refuted (verify exits non-zero), except the two
-ybuf mutants that break only the length post of a returned slice. Those are
-expected to fall back, exit 0, with `abstraction:app:bytes-slice`: the
-compiler does not yet refute a wrong length of a returned slice
-(ABSTRACTION-RESULT-LEN-1, finding F-2 of EXAMPLES-BYTES-1). They are
-reported as "expected fallback", not as survivors. When that row ships they
-become refutations, and this script reports them as UNEXPECTED until the
-expectation here is changed.
+A mutant is expected to be refuted (verify exits non-zero), except one.
+Two ybuf mutants break only the length post of a returned slice (finding F-2
+of EXAMPLES-BYTES-1). Both fell back with `abstraction:app:bytes-slice` until
+ABSTRACTION-RESULT-LEN-1 was fixed for a variable result (AoC B5); crop-row
+(Y-4 B) is now refuted. luma-plane (Y-3) is still expected to fall back: its
+slice bound is a product, and the MUL-VAR-1 pass rewrites the length lemma,
+so the slice has no exact length definition. It is reported as "expected
+fallback", not as a survivor.
 
 usage: mutants.py WORKDIR
 """
@@ -49,7 +49,7 @@ MUTANTS = [
              "crop-row one column too wide (Y-4 A)", "refuted"),
     ("ybuf", "(bytes-slice (bytes-slice pl ro (+ ro pw)) x0 (+ x0 cw))",
              "(bytes-slice (bytes-slice pl ro (+ ro pw)) (+ x0 1) (+ x0 cw))",
-             "crop-row shifted right, one column short (Y-4 B)", ("fallback", "crop-row", F2)),
+             "crop-row shifted right, one column short (Y-4 B)", "refuted"),
     ("ybuf", "(bytes-get row (hflip-src (bytes-length row) ox))", "(bytes-get row (- (bytes-length row) ox))",
              "hflip-at off by one (Y-5)", "refuted"),
 ]

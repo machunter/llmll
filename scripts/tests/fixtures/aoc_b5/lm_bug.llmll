@@ -1,0 +1,3 @@
+(def inc [x: int] -> int (post (= result (+ x 1))) (+ x 1))
+(def-shell lmp [xs: list[int]] -> int (post (= result (- (list-length xs) 1))) (list-length (list-map xs inc)))
+(check "lm" (for-all [z: int] (= (list-length (list-map [1 2] (fn [x: int] (+ x 1)))) 1)))

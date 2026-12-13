@@ -1,0 +1,2 @@
+(def nn [x: int] -> int (pre (>= x 0)) (post (>= result 0)) x)
+(def-shell lmp [xs: list[int]] -> int (post (= result (list-length xs))) (list-length (list-map xs nn)))

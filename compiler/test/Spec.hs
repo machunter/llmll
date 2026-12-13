@@ -98,7 +98,7 @@ import LLMLL.DivergenceCheck
   , verdictLabel, probeSet )
 import LLMLL.PatchApply (applyOp, applyOps, validateScope, parsePatchOp, PatchOp(..), toPatchOpInfos, PatchResult(..), PatchedFn(..), VerifyUnavailable(..), PatchRequest(..), CalleePreUnmet(..), applyPatch, applyPatchWithMode, PatchScopeMode(..), hasContracts, patchTargetFns, notProvedMessage)
 import LLMLL.AbstractionVerdict (AbstractionOutcome(..), applyAbstractionVerdict, aoFallbackFns, aoReportCtx, aoCitedResult)
-import LLMLL.AbstractionCone (ConeRec(..), emptyConeRec, coneHits, clause1SeedUFs, coneFrozenHeads, exactLengthBuiltins)
+import LLMLL.AbstractionCone (ConeRec(..), emptyConeRec, coneHits, clause1SeedUFs, coneFrozenHeads, exactLengthBuiltins, ConeInput(..), coneInput)
 import System.FilePath ((</>), takeFileName)
 import LLMLL.WeaknessCheck (generateWeaknessCandidates, generateCDPCandidates, WeaknessCandidate(..), TrivialBody(..), wcSyntheticName)
 import LLMLL.CDP
@@ -11963,9 +11963,20 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
               -- BYTES-TABULATE-1: a clause refuses it (plan finding 8), so the
               -- length lemma takes case (a). The arm needs its generator in the
               -- ContractEnv.
-              , ("bytes-tabulate",    EApp "bytes-tabulate"    [ELit (LitInt 3), EVar "id-at"]) ]
+              , ("bytes-tabulate",    EApp "bytes-tabulate"    [ELit (LitInt 3), EVar "id-at"])
+              -- AoC B5 step 3: list builtins; a clause refuses each (M19), so each lemma takes case (a).
+              , ("list-empty",   EApp "list-empty"   [])
+              , ("list-prepend", EApp "list-prepend" [ELit (LitInt 1), EVar "ys"])
+              , ("list-append",  EApp "list-append"  [EVar "ys", ELit (LitInt 1)])
+              , ("list-reverse", EApp "list-reverse" [EVar "ys"])
+              , ("list-sort",    EApp "list-sort"    [EVar "ys"])
+              , ("list-sort-by", EApp "list-sort-by" [EVar "ys", EVar "id-at"])
+              , ("list-map",     EApp "list-map"     [EVar "ys", EVar "id-at"])
+              , ("list-filter",  EApp "list-filter"  [EVar "ys", EVar "is-pos"])
+              , ("range",        EApp "range"        [ELit (LitInt 0), ELit (LitInt 3)]) ]
             se = Map.fromList [ ("m$has", FQArr FQInt FQInt), ("m$val", FQArr FQInt FQInt), ("k", FQInt) ]
-            genEnv = Map.fromList [ ("id-at", ([("i", TInt)], Contract Nothing Nothing (Just (EApp "=" [EVar "result", EVar "i"])) Nothing Nothing [] [], Just TInt)) ]
+            genEnv = Map.fromList [ ("id-at", ([("i", TInt)], Contract Nothing Nothing (Just (EApp "=" [EVar "result", EVar "i"])) Nothing Nothing [] [], Just TInt))
+                                  , ("is-pos", ([("i", TInt)], Contract Nothing Nothing Nothing Nothing Nothing [] [], Just TBool)) ]
         Map.keysSet canon `shouldBe` sealedAxiomBuiltins
         forM_ (Map.toList canon) $ \(nm, call) ->
           case snd (bodyToPredFrom 0 se genEnv Set.empty call) of
@@ -17881,19 +17892,19 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
     -- CDP-BODYFAITHFUL-1..3: CDP deep-dive Rev 5 (item 5). checkCDPCandidate /
     -- checkWeaknessCandidate (Main.hs) ignored 'erBodyFallback' on the
     -- synthetic candidate's own emission, so a solver-SAFE verdict on a
-    -- body-fallback emission was (wrongly) trusted. list-valued return
-    -- expressions like '(list-empty)' are not in the body-VC-translatable
-    -- fragment (only 'list-length' on a bound *variable* is), so this is not
+    -- body-fallback emission was (wrongly) trusted. Since AoC B5 a list-valued
+    -- return such as '(list-empty)' translates (LIST-LEN-AXIOM-1), so example 1
+    -- takes its refusal from a post outside the fragment. This is not
     -- a stub-level regression check — it must exercise the real
     -- 'emitFixpointWith' translation to confirm the root-cause mechanism
     -- empirically, the same discipline that caught the TResult bug's real
     -- cause after two prior hand-offs got it wrong from source-reading alone.
     describe "CDP-BODYFAITHFUL: erBodyFallback-aware candidate exclusion (item 5)" $ do
 
-      it "CDP-BODYFAITHFUL-1 (root-cause confirmation) a list-empty candidate against a list-length postcondition falls back in the real emitter" $ do
+      it "CDP-BODYFAITHFUL-1 (root-cause confirmation) a list-empty candidate against a postcondition outside the fragment falls back in the real emitter (AoC B5)" $ do
         let stmt = SDef "make-two" [] (Just (TList TInt))
               (Contract Nothing Nothing
-                (Just (EApp "=" [EApp "list-length" [EVar "result"], ELit (LitInt 2)]))
+                (Just (EApp "=" [EApp "list-length" [EVar "result"], EApp "list-length" [EApp "string-split" [ELit (LitString "a,b"), ELit (LitString ",")]]]))
                 Nothing Nothing [] [])
               (EApp "list-prepend" [ELit (LitInt 1), EApp "list-prepend" [ELit (LitInt 2), EApp "list-empty" []]])
             candidates = generateCDPCandidates GrammarCoreInversion [stmt]
@@ -24516,10 +24527,10 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
         , "(check \"prepend-rev\" (for-all [xs: list[int]] (= (list-reverse (list-fold xs (list-empty) (fn [acc: list[int] x: int] (list-prepend x acc)))) (list-fold xs (list-empty) (fn [acc: list[int] x: int] (list-append acc x))))))"
         , "(check \"sort-idem\" (for-all [xs: list[int]] (= (list-sort (list-sort xs)) (list-sort xs))))" ]
       st `shouldBe` [PBTPassed, PBTPassed, PBTPassed]
-    it "LS-14 a length post over list-sort falls back, Refused by app:list-sort (LIST-LEN-AXIOM-1 witness)" $ do
+    it "LS-14 a length post over list-sort is body-faithful (LIST-LEN-AXIOM-1, AoC B5)" $ do
       er <- emitFC "(def srt [xs: list[int]] -> list[int] (post (= (list-length result) (list-length xs))) (list-sort xs))"
-      lookup "srt" (erBodyFallbackCauses er) `shouldBe` Just FallbackBody
-      lookup "srt" (erFallbackConstructs er) `shouldBe` Just ["app:list-sort"]
+      erBodyFaithfulFns er `shouldSatisfy` elem "srt"
+      lookup "srt" (erFallbackConstructs er) `shouldBe` Nothing
     it "LS-15 a lambda key that calls a non-terminating def-shell puts the caller in the termination-assumed closure" $ do
       let stmts = parsed
             [ "(def-shell spin [x: int] -> int (spin x))"
@@ -29335,9 +29346,21 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
             , ("bytes-to-list",     EApp "bytes-to-list"     [EVar "b"])
             , ("bytes-from-string", EApp "bytes-from-string" [EVar "s"])
             -- BYTES-TABULATE-1: T1 is the table's pre; T2 and T3 are cvPreParts.
-            , ("bytes-tabulate",    EApp "bytes-tabulate"    [ELit (LitInt 3), EVar "id-at"]) ]
+            , ("bytes-tabulate",    EApp "bytes-tabulate"    [ELit (LitInt 3), EVar "id-at"])
+            -- AoC B5 step 3: list builtins; a clause refuses each (M19), so each lemma takes case (a).
+            , ("list-empty",   EApp "list-empty"   [])
+            , ("list-prepend", EApp "list-prepend" [ELit (LitInt 1), EVar "ys"])
+            , ("list-append",  EApp "list-append"  [EVar "ys", ELit (LitInt 1)])
+            , ("list-reverse", EApp "list-reverse" [EVar "ys"])
+            , ("list-sort",    EApp "list-sort"    [EVar "ys"])
+            , ("list-sort-by", EApp "list-sort-by" [EVar "ys", EVar "id-at"])
+            , ("list-map",     EApp "list-map"     [EVar "ys", EVar "id-at"])
+            , ("list-filter",  EApp "list-filter"  [EVar "ys", EVar "is-pos"])
+            , ("range",        EApp "range"        [ELit (LitInt 0), ELit (LitInt 3)]) ]
           se = Map.fromList [ ("m$has", FQArr FQInt FQInt), ("m$val", FQArr FQInt FQInt), ("k", FQInt) ]
-          genEnv = Map.fromList [ ("id-at", ([("i", TInt)], Contract Nothing Nothing (Just (EApp "=" [EVar "result", EVar "i"])) Nothing Nothing [] [], Just TInt)) ]
+          genEnv = Map.fromList [ ("id-at", ([("i", TInt)], Contract Nothing Nothing (Just (EApp "=" [EVar "result", EVar "i"])) Nothing Nothing [] [], Just TInt))
+                                , ("is-pos", ([("i", TInt)], Contract Nothing Nothing Nothing Nothing Nothing [] [], Just TBool)) ]
+          -- AoC B5: the container arms are total (no pre), so no table entry.
           table nm as = case (nm, as) of
             ("map-get",   [h, _, k]) -> Just (PMapGet h k)
             ("bytes-get", [b', i])   -> Just (PBytesGet b' i)
@@ -31335,8 +31358,8 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
     it "BT-D-3 the T3 text names the generator and the repair" $
       tabulateObligationText "f" "call-pre:bytes-tabulate:byte-range:g" `shouldBe`
         Just "a value of generator 'g' is not proved to lie in 0..255 at every index of bytes-tabulate in 'f' (T3); its post must bound the result"
-    it "BT-S-1 the sets: bytes-tabulate is the fourteenth sealed builtin, abstracted, with an exact length" $ do
-      Set.size sealedAxiomBuiltins `shouldBe` 14
+    it "BT-S-1 the sets: bytes-tabulate is sealed, abstracted, with an exact length" $ do
+      Set.size sealedAxiomBuiltins `shouldBe` 23
       Set.member "bytes-tabulate" sealedAxiomBuiltins `shouldBe` True
       Set.member "bytes-tabulate" abstractedBuiltins `shouldBe` True
       Set.member "bytes-tabulate" exactSealedBuiltins `shouldBe` False
@@ -31889,6 +31912,10 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
   lenExactSpec
   -- AoC B5: the container length lemma table against the llmll test evaluator
   b5ParitySpec
+  b5ListSpec
+  -- AoC B5 (amendment 3): the result equation is a definition fact, and a
+  -- body alias carries an exact length
+  b5AliasSpec
 
 -- | GENERIC-COMPARE-PAIR-1 (GP-2..GP-4): a value of the test-only evaluator
 -- over the compare unfolding.
@@ -32255,10 +32282,12 @@ lenExactSpec = describe "ABSTRACTION-LEN-EXACT-1" $ do
     let d = sliceDef "x" (v "e") (v "s")
     hits (recP { crLenDefs = Map.fromList [d] }) ["x"] (con [snd d] (goalAt "x")) `shouldBe` True
 
-  it "LX-C1 exactLengthBuiltins is the seven rows and excludes the inexact four" $ do
+  it "LX-C1 exactLengthBuiltins is the settled exact rows and excludes the inexact ones" $ do
     -- BYTES-TABULATE-1 adds the seventh row, bytes-tabulate (bytesLen(r) = n).
-    exactLengthBuiltins `shouldBe` Set.fromList ["bytes-slice", "bytes-concat", "bytes-to-list", "string-from-code", "bytes-make", "bytes-set", "bytes-tabulate"]
-    Set.toList (Set.intersection exactLengthBuiltins (Set.fromList ["bytes-concat-many", "bytes-from-string", "string-code-at", "bytes-widen"])) `shouldBe` []
+    -- AoC B5 (LIST-LEN-AXIOM-1) adds the eight exact list rows; list-filter is a bound.
+    exactLengthBuiltins `shouldBe` Set.fromList ["bytes-slice", "bytes-concat", "bytes-to-list", "string-from-code", "bytes-make", "bytes-set", "bytes-tabulate"
+                                                , "list-empty", "list-prepend", "list-append", "list-reverse", "list-sort", "list-sort-by", "list-map", "range"]
+    Set.toList (Set.intersection exactLengthBuiltins (Set.fromList ["bytes-concat-many", "bytes-from-string", "string-code-at", "bytes-widen", "list-filter"])) `shouldBe` []
 
   -- S. solver-backed verdicts
   forM_ [ ("LX-S1", "n3_len_let", "via-len"), ("LX-S2", "n4_slice_index", "row-at")
@@ -32631,3 +32660,198 @@ b5ParitySpec = describe "B5-PARITY" $ do
         (obsRow, ref, take 5 (b5rFails run)) `shouldBe` (obsRow, ref, [])
         (obsRow, ref, Just (length (b5rLines run), b5Fnv (b5rLines run)))
           `shouldBe` (obsRow, ref, fp tsv obsRow)
+
+-- | AoC B5 step 3 (LIST-LEN-AXIOM-1, plan D4-D6): each list arm of
+-- 'bodyToPredM' emits a 'CallVC' whose parts are the lemma table's builder
+-- applied to the fresh result and the translated arguments.
+b5ListSpec :: Spec
+b5ListSpec = describe "B5-LIST" $ do
+  let se0 = Map.fromList [("a", FQInt), ("b", FQInt)] :: SortEnv
+      cenv0 = Map.fromList
+        [ ("id-at",  ([("i", TInt)], Contract Nothing Nothing (Just (EApp "=" [EVar "result", EVar "i"])) Nothing Nothing [] [], Just TInt))
+        , ("is-pos", ([("i", TInt)], Contract Nothing Nothing Nothing Nothing Nothing [] [], Just TBool)) ]
+      callOf e = snd (bodyToPredFrom 0 se0 cenv0 Set.empty e)
+      builderParts nm rv as = case lookupContainerLemma nm of
+        Just (LemmaRow _ _ (Plain b)) -> b (FQVar rv) as
+        _                             -> []
+      exactCases =
+        [ ("list-empty",   EApp "list-empty"   [])
+        , ("list-prepend", EApp "list-prepend" [ELit (LitInt 1), EVar "ys"])
+        , ("list-append",  EApp "list-append"  [EVar "ys", ELit (LitInt 1)])
+        , ("list-reverse", EApp "list-reverse" [EVar "ys"])
+        , ("list-sort",    EApp "list-sort"    [EVar "ys"])
+        , ("list-sort-by", EApp "list-sort-by" [EVar "ys", EVar "id-at"])
+        , ("list-map",     EApp "list-map"     [EVar "ys", EVar "id-at"])
+        , ("range",        EApp "range"        [EVar "a", EVar "b"]) ]
+  forM_ exactCases $ \(nm, call) ->
+    it ("B5-LIST " <> T.unpack nm <> " emits a CallVC whose parts are the table builder's (one exact lemma)") $
+      case callOf call of
+        Just cv@CallVC{} -> do
+          cvCallee cv `shouldBe` nm
+          cvResultSort cv `shouldBe` FQList
+          cvPreObligation cv `shouldBe` Nothing
+          cvPostParts cv `shouldBe` builderParts nm (cvResultVar cv) (cvArgs cv)
+          map fst (cvPostParts cv) `shouldBe` ["lemma"]
+          cvPostAssumption cv `shouldBe` Just (conjoinAll (map snd (cvPostParts cv)))
+        other -> expectationFailure (T.unpack nm <> ": no CallVC: " <> show other)
+  it "B5-LIST list-filter emits two \"bound\" parts and no \"lemma\" part" $
+    case callOf (EApp "list-filter" [EVar "ys", EVar "is-pos"]) of
+      Just cv@CallVC{} -> do
+        cvCallee cv `shouldBe` "list-filter"
+        map fst (cvPostParts cv) `shouldBe` ["bound", "bound"]
+        cvPostParts cv `shouldBe` builderParts "list-filter" (cvResultVar cv) (cvArgs cv)
+        Map.member (cvResultVar cv) (collectLenDefs cv) `shouldBe` False
+      other -> expectationFailure ("list-filter: no CallVC: " <> show other)
+  it "B5-LIST a function argument is not translated and owes nothing (a variable or a lambda)" $ do
+    let lam = ELambda [("x", TInt)] (EApp "+" [EVar "x", ELit (LitInt 1)])
+    forM_ [ EApp "list-map" [EVar "ys", EVar "id-at"], EApp "list-map" [EVar "ys", lam]
+          , EApp "list-filter" [EVar "ys", lam], EApp "list-sort-by" [EVar "ys", lam] ] $ \call ->
+      case callOf call of
+        Just cv@CallVC{} -> do
+          cvArgs cv `shouldBe` [FQVar "ys"]
+          cvPreObligation cv `shouldBe` Nothing
+          cvPreParts cv `shouldBe` []
+        other -> expectationFailure ("no CallVC: " <> show other)
+  it "B5-LIST [] and (list-empty) give the same arm" $
+    case (parseExpr "t" "[]", parseExpr "t" "(list-empty)") of
+      (Right e1, Right e2) -> do
+        e1 `shouldBe` e2
+        let strip cv = (cvCallee cv, cvPostParts cv, cvResultSort cv)
+        case (callOf e1, callOf e2) of
+          (Just c1@CallVC{}, Just c2@CallVC{}) -> strip c1 `shouldBe` strip c2
+          other -> expectationFailure ("no CallVC: " <> show other)
+      other -> expectationFailure ("parse failed: " <> show other)
+
+-- ---------------------------------------------------------------------------
+-- AoC B5 step 3, operator amendment 3 (professor consult
+-- b5-result-alias-consult.md, F3-F6 and recommendation 4): part (i) records the
+-- plain `result = e` equation as a cone definition fact; part (ii) lets an
+-- alias `y = x` from that equation or a counted let binder carry the exact
+-- length of x (L_y = L_x), never the content. N1, N2 and N7 pin what is NOT an
+-- alias source; N3 a chain; N4 a right side whose length reads D; N5 a bound;
+-- N6 true posts. A let-bound container alias (`(let [(z y)] ...)` with y a list
+-- or bytes value) is outside the body fragment on v0.48.0 and here, and a
+-- let-bound call is substituted by A-normalization, so the let-binder half of
+-- part (ii) is pinned on hand-built constraints.
+-- ---------------------------------------------------------------------------
+b5AliasSpec :: Spec
+b5AliasSpec = describe "B5-ALIAS" $ do
+  let parsedOk src = case parseStatements GrammarCoreInversion "<t>" (T.pack src) of
+        Left e   -> error (show e)
+        Right ss -> ss
+      emitSrc src = emitFixpointWithCache defaultEmitOptions { emitBodyVCs = True } "t.llmll" Map.empty Map.empty (parsedOk src)
+      solved src k = do
+        er <- emitSrc src
+        tmp <- getTemporaryDirectory
+        (fqPath, h) <- SIO.openTempFile tmp "b5-alias.fq"
+        SIO.hClose h
+        TIO.writeFile fqPath (erFQText er)
+        mLF <- do a <- findExecutable "liquid-fixpoint"
+                  maybe (findExecutable "fixpoint") (pure . Just) a
+        case mLF of
+          Nothing -> pendingWith "liquid-fixpoint/fixpoint not installed"
+          Just lf -> do
+            (code, out, err) <- solverRun lf ["-q", "--json", fqPath]
+            removeFile fqPath
+            k er (applyAbstractionVerdict Set.empty er (parseFQOutcome code (T.pack out <> T.pack err)))
+      v = FQVar
+      eq = FQBinPred FQEq
+      len x = FQApp "listLen" [v x]
+      lemR = eq (len "r") (len "xs")              -- list-reverse xs
+      goal x = eq (len x) (FQBinArith FQAdd (len "xs") (FQLit 1))
+      bnd i n p = FQBind i n (FQReft "v" FQList p)
+      envOf bs = Map.fromList [ (bindId b, b) | b <- bs ]
+      con env lhs rhs = FQConstraint 0 env (FQReft "result" FQList (FQAnd lhs)) (FQReft "result" FQList rhs) ["f", "body-post"]
+      recR = emptyConeRec { crParams = Set.fromList ["xs"], crFacts = [lemR], crLenDefs = Map.fromList [("r", lemR)] }
+      hits bs r c = coneHits (envOf bs) (Just r) (Set.fromList ["r"]) c
+      lenEqKeys bs r c = maybe [] (map fst . ciLenEqs) (coneInput (envOf bs) (Just r) (Set.fromList ["r"]) c)
+
+  it "B5-ALIAS N1 a path guard y = x is not an alias source, and an alias is read in one direction only" $ do
+    let g = eq (v "ys") (v "r")
+        c = con [] [lemR, g] (goal "ys")
+    hits [] recR { crGuards = [g] } c `shouldBe` True
+    lenEqKeys [] recR { crGuards = [g] } c `shouldBe` ["L#r"]
+    -- direction: a let binder z with its own exact length, defined as z = w;
+    -- w (a seed with no lemma) must not take L_z
+    let lemZ = eq (len "z") (FQLit 3)
+        z = bnd 1 "z" (eq (v "v") (v "w"))
+        rz = emptyConeRec { crParams = Set.fromList ["xs"], crFacts = [lemZ], crLenDefs = Map.fromList [("z", lemZ)], crLetBinds = Set.fromList [1] }
+        cz = con [1] [lemZ] (eq (len "w") (FQLit 4))
+    coneHits (envOf [z]) (Just rz) (Set.fromList ["w", "z"]) cz `shouldBe` True
+    maybe [] (map fst . ciLenEqs) (coneInput (envOf [z]) (Just rz) (Set.fromList ["w", "z"]) cz) `shouldBe` ["L#z"]
+
+  it "B5-ALIAS N2 a callee post (= result xs) on an exact builtin result is not an alias source" $ do
+    let cp = eq (v "c") (v "r")      -- the callee's post at the call, c its result
+        c = con [] [lemR, cp] (goal "c")
+    hits [] recR { crFacts = [lemR, cp] } c `shouldBe` True
+    lenEqKeys [] recR { crFacts = [lemR, cp] } c `shouldBe` ["L#r"]
+    solved (unlines
+      [ "(def-shell ident [xs: list[int]] -> list[int] (post (= result xs)) xs)"
+      , "(def-shell f [xs: list[int]] -> int (post (= result (+ (list-length xs) 1))) (list-length (ident (list-reverse xs))))" ]) $ \_ av -> do
+      map fst (aoReclassified av) `shouldBe` ["f"]
+      aoRefuted av `shouldBe` Set.empty
+
+  it "B5-ALIAS N3 a chain (let y = r, let z = y, result = z) carries L_r to the goal" $ do
+    let y = bnd 1 "y" (eq (v "v") (v "r"))
+        z = bnd 2 "z" (eq (v "v") (v "y"))
+        rc = recR { crLetBinds = Set.fromList [1, 2], crResultDef = Just (v "z") }
+        resEq = eq (v "result") (v "z")
+        c = con [1, 2] [lemR, resEq] (goal "result")
+    hits [y, z] rc c `shouldBe` False
+    -- every link is needed: drop part (i), or a link of the chain
+    hits [y, z] rc { crResultDef = Nothing } c `shouldBe` True
+    hits [y, z] rc { crLetBinds = Set.fromList [1] } c `shouldBe` True
+    hits [y, z] rc { crLetBinds = Set.fromList [2] } c `shouldBe` True
+    -- the content of the alias stays in D
+    hits [y, z] rc (con [1, 2] [lemR, resEq] (eq (v "result") (v "xs"))) `shouldBe` True
+    -- the map-return pin pair is not recorded, so it stays a path atom
+    hits [y, z] rc { crResultDef = Nothing } (con [1, 2] [lemR, eq (v "result$has") (v "z")] (goal "result")) `shouldBe` True
+
+  it "B5-ALIAS N4 an alias of a result whose length reads D stays a fallback" $ do
+    let lemRg = eq (len "r") (FQApp "max" [FQLit 0, v "n"])
+        nDef  = eq (v "n") (FQApp "strCode" [v "s", FQLit 0])
+        rr = emptyConeRec { crParams = Set.fromList ["s"], crFacts = [lemRg, nDef]
+                          , crLenDefs = Map.fromList [("r", lemRg)], crResultDef = Just (v "r") }
+        c = con [] [lemRg, nDef, eq (v "result") (v "r")] (eq (len "result") (FQLit 7))
+    hits [] rr c `shouldBe` True
+    solved "(def-shell rn [s: string] -> list[int] (pre (> (string-length s) 0)) (post (= (list-length result) 7)) (let [(n (string-code-at s 0))] (range 0 n)))" $ \_ av -> do
+      aoRefuted av `shouldBe` Set.empty
+      map fst (aoReclassified av) `shouldBe` ["rn"]
+
+  it "B5-ALIAS N5 a returned list-filter result (a bound) with a wrong length post stays a fallback" $ do
+    let c = con [] [eq (v "result") (v "r")] (goal "result")
+    hits [] emptyConeRec { crParams = Set.fromList ["xs"], crResultDef = Just (v "r") } c `shouldBe` True
+    solved (unlines
+      [ "(def pos [x: int] -> bool (post (= result (> x 0))) (> x 0))"
+      , "(def-shell fl [xs: list[int]] -> list[int] (post (= (list-length result) (+ (list-length xs) 1))) (list-filter xs pos))" ]) $ \_ av -> do
+      aoRefuted av `shouldBe` Set.empty
+      map fst (aoReclassified av) `shouldBe` ["fl"]
+
+  it "B5-ALIAS N6 returned results with true length posts are SAFE and body-faithful; wrong ones are refuted" $ do
+    let fns = ["fc", "bk", "lr", "lpr", "rg"]
+    solved (unlines
+      [ "(def-shell fc [x: int] -> string (pre (and (>= x 0) (< x 55296))) (post (= (string-length result) 1)) (string-from-code x))"
+      , "(def-shell bk [n: int] -> bytes (pre (>= n 0)) (post (= (bytes-length result) n)) (bytes-make n 0))"
+      , "(def-shell lr [xs: list[int]] -> list[int] (post (= (list-length result) (list-length xs))) (list-reverse xs))"
+      , "(def-shell lpr [x: int xs: list[int]] -> list[int] (post (= (list-length result) (+ 1 (list-length xs)))) (list-prepend x xs))"
+      , "(def-shell rg [a: int b: int] -> list[int] (post (= (list-length result) (max 0 (- b a)))) (range a b))" ]) $ \er av -> do
+      aoRefuted av `shouldBe` Set.empty
+      aoReclassified av `shouldBe` []
+      forM_ fns $ \fn -> erBodyFaithfulFns er `shouldSatisfy` elem fn
+    solved (unlines
+      [ "(def-shell fc [x: int] -> string (pre (and (>= x 0) (< x 55296))) (post (= (string-length result) 2)) (string-from-code x))"
+      , "(def-shell bk [n: int] -> bytes (pre (>= n 0)) (post (= (bytes-length result) (+ n 1))) (bytes-make n 0))" ]) $ \_ av -> do
+      aoRefuted av `shouldBe` Set.fromList ["fc", "bk"]
+      aoReclassified av `shouldBe` []
+
+  it "B5-ALIAS N7 a pre atom, or an env binder this site did not create, is not an alias source" $ do
+    let p = eq (v "ys") (v "r")
+        c = con [] [lemR, p] (goal "ys")
+    hits [] recR { crFacts = [lemR, p], crGuards = [p] } c `shouldBe` True
+    lenEqKeys [] recR { crFacts = [lemR, p], crGuards = [p] } c `shouldBe` ["L#r"]
+    let y = bnd 1 "y" (eq (v "v") (v "r"))
+        cy = con [1] [lemR] (goal "y")
+    hits [y] recR cy `shouldBe` True
+    lenEqKeys [y] recR cy `shouldBe` ["L#r"]
+    -- the same binder, created here (crLetBinds), is an alias
+    hits [y] recR { crLetBinds = Set.fromList [1] } cy `shouldBe` False

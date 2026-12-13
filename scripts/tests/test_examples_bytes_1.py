@@ -12,10 +12,13 @@ What a pass here means:
   breaks the outer slice's call pre, which rests on the exact length of the
   inner slice, so it pins ABSTRACTION-LEN-EXACT-1 on example code.
 * Y4M-M3, M4B: a wrong body of luma-plane (Y-3) and crop-row (Y-4 B) breaks
-  only the length post of the returned slice. Today that falls back, exit 0,
-  with `abstraction:app:bytes-slice` (finding F-2). These cells pin that
-  verdict; a fix of ABSTRACTION-RESULT-LEN-1 flips them to refuted, and the
-  cells must then be moved to the refuted list.
+  only the length post of the returned slice. Until AoC B5 both fell back,
+  exit 0, with `abstraction:app:bytes-slice` (finding F-2). The result
+  equation is now a definition fact and an alias of an exact-length result
+  carries its length (ABSTRACTION-RESULT-LEN-1, for a variable result), so
+  M4B is refuted, naming the function. M3 still falls back: its slice bound
+  `(* w (- h 1))` is a product, and the MUL-VAR-1 pass rewrites the length
+  lemma, so the slice has no exact length definition to carry.
 
 Each cell verifies private copies of the example modules, so no sidecar is
 written into the tree. The mutants are spelled out here rather than read
@@ -152,6 +155,10 @@ Y4M_REFUTED = [
 
 Y4M_FALLBACK = [
     ("M3", "luma-plane", "(bytes-slice fr 0 (* w h))", "(bytes-slice fr 0 (* w (- h 1)))"),
+]
+
+# ABSTRACTION-RESULT-LEN-1 (AoC B5): a wrong length of a returned slice.
+Y4M_RESULT_LEN = [
     ("M4B", "crop-row", "(bytes-slice (bytes-slice pl ro (+ ro pw)) x0 (+ x0 cw))",
      "(bytes-slice (bytes-slice pl ro (+ ro pw)) (+ x0 1) (+ x0 cw))"),
 ]
@@ -194,6 +201,20 @@ def test_y4m_mutant_result_length_falls_back(tmp_path, y4m_imports, cell, fn, ol
     assert doc["solver_verdict"] == "safe", doc
     assert doc["body_fallback_constructs"] == {fn: ["abstraction:app:bytes-slice"]}, doc
     assert [x for x in doc["diagnostics"] if x.get("kind") == "lh-unsafe"] == [], doc["diagnostics"]
+
+
+@pytest.mark.parametrize("cell,fn,old,new", Y4M_RESULT_LEN, ids=[c[0] for c in Y4M_RESULT_LEN])
+def test_y4m_mutant_result_length_refuted(tmp_path, y4m_imports, cell, fn, old, new):
+    """F-2 / ABSTRACTION-RESULT-LEN-1 (AoC B5): refuted, not a fallback."""
+    d = _y4m_copy(tmp_path, y4m_imports)
+    _mutate(d, old, new)
+    p, doc = _verify(d, "ybuf")
+    assert p.returncode == 1, p.stdout + p.stderr
+    assert doc["exit_code"] == 1, doc
+    assert doc["solver_verdict"] == "refuted", doc
+    assert fn not in doc.get("body_fallback_constructs", {}), doc
+    unsafe = [x["message"] for x in doc["diagnostics"] if x.get("kind") == "lh-unsafe"]
+    assert any(f"'{fn}'" in m for m in unsafe), doc["diagnostics"]
 
 
 # ─── netpbm-swarm ────────────────────────────────────────────────────────

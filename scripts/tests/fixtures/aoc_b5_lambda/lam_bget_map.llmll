@@ -1,0 +1,1 @@
+(def-shell lm [xs: list[int] b: bytes] -> list[int] (post (= (list-length result) (list-length xs))) (list-map xs (fn [y: int] (bytes-get b y))))

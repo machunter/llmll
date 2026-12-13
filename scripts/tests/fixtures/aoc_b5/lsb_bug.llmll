@@ -1,0 +1,3 @@
+(def neg [x: int] -> int (post (= result (- 0 x))) (- 0 x))
+(def-shell lsb [xs: list[int]] -> int (post (= result (+ (list-length xs) 1))) (list-length (list-sort-by xs neg)))
+(check "lsb" (for-all [z: int] (= (list-length (list-sort-by [1 2] (fn [x: int] (- 0 x)))) 3)))

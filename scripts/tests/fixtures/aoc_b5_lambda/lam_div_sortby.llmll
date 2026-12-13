@@ -1,0 +1,1 @@
+(def-shell ls [xs: list[int] d: int] -> list[int] (post (= (list-length result) (list-length xs))) (list-sort-by xs (fn [y: int] (/ y d))))

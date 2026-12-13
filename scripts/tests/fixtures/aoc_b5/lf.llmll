@@ -1,0 +1,2 @@
+(def pos [x: int] -> bool (post (= result (> x 0))) (> x 0))
+(def-shell lf [xs: list[int]] -> int (post (and (>= result 0) (<= result (list-length xs)))) (list-length (list-filter xs pos)))

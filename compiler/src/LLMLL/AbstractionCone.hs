@@ -28,10 +28,12 @@
 --     constraint ('crGuards'). An environment refinement is a fact only when
 --     its binder is a let binder this site created ('crLetBinds') and its name
 --     is bound once in the environment. No shape test makes an atom a fact.
+--     (AoC B5) The body-post constraint's own plain @result = e@ equation is
+--     a fact too ('crResultDef'; see ALIASES BY BODY DEFINITION below).
 --   * Path atoms: every other atom. A branch guard, a conjunct of the pre,
---     the result equation, a parameter refinement, an atom a later pass
---     rewrote (the MUL-VAR-1 product pass), a bool-value fact, an atom of
---     unknown origin. A misclassified fact can only be a path atom, which can
+--     the map-return result pin pair, an enum domain atom, a parameter
+--     refinement, an atom a later pass rewrote (the MUL-VAR-1 product pass),
+--     a bool-value fact, an atom of unknown origin. A misclassified fact can only be a path atom, which can
 --     only keep a mark.
 --   * Frozen symbols: the function's parameters and 'coneFrozenHeads'. A
 --     frozen symbol never joins D and never links two atoms.
@@ -105,12 +107,16 @@
 --     @bytes-get@, @bytes-set@, @bytes-zero@, @map-get@, @string-code-at@,
 --     @string-from-code@, @bytes-make@, @bytes-widen@, @bytes-slice@,
 --     @bytes-concat@, @bytes-concat-many@, @bytes-to-list@,
---     @bytes-from-string@ and (BYTES-TABULATE-1) @bytes-tabulate@. Each is in
+--     @bytes-from-string@, (BYTES-TABULATE-1) @bytes-tabulate@ and (AoC B5,
+--     LIST-LEN-AXIOM-1) the nine list arms @list-empty@, @list-prepend@,
+--     @list-append@, @list-reverse@, @list-sort@, @list-sort-by@,
+--     @list-map@, @list-filter@ and @range@. Each is in
 --     'sealedAxiomBuiltins'.
 --   * Each sealed name is in exactly one of @abstractedBuiltins@ (the result
 --     is reflected in part: @string-code-at@, @string-from-code@,
 --     @bytes-make@, @bytes-slice@, @bytes-concat@, @bytes-concat-many@,
---     @bytes-to-list@, @bytes-from-string@, @bytes-tabulate@) and 'exactSealedBuiltins' (the
+--     @bytes-to-list@, @bytes-from-string@, @bytes-tabulate@, the nine list
+--     arms: a length only) and 'exactSealedBuiltins' (the
 --     result is pinned by an exact reflection: @bytes-get@ and @map-get@ a
 --     read, @bytes-set@ a store, @bytes-zero@ the constant array, and
 --     @bytes-widen@ the identity). The CR-C1 test fails CI when a new sealed
@@ -149,8 +155,35 @@
 --      occurrence of @x@ (a @Map_select@, a @Map_store@, an array equality, a
 --      callee argument) still names @x@; only the length leaves.
 --
--- A length known only by congruence (an alias @y = x@, or @bytes-widen@) is
--- not a symbol: @bytesLen(y)@ names @y@, which is in D with @x@.
+-- ALIASES BY BODY DEFINITION (AoC B5 step 3, operator amendment 3; the
+-- professor consult b5-result-alias-consult.md, F1 and F3-F6). Two parts:
+--
+--   (i) The constraint's own result equation @result = e@ ('crResultDef',
+--       written by the emitter for the body-post constraint only) is a
+--       recorded fact, not a path atom. @result@ is a fresh binder that only
+--       this equation defines, so the equation is a definitional extension:
+--       rule (a) puts @result@ in D whenever @e@ names a D symbol. The enum
+--       domain atom and the map-return pin pair are not recorded and stay
+--       path atoms.
+--   (ii) An alias @y = x@ transfers the length: it adds @(L_y, {L_x})@ to the
+--       length equations and makes @y@ a defined result, so @listLen(y)@
+--       reads as @L_y@. The content @y@ stays in D with @x@. It applies only
+--       when ALL hold: the equation is the result equation of (i) (@y@ is
+--       @result@) or the refinement of a let binder this site created and
+--       counts (@letFact@), with @y@ that binder BY POSITION (the bound
+--       variable of its own refinement), never read off an @=@ atom's text;
+--       and the right side is a variable @x@ that is a length-defined result
+--       whose lemma counts on this path (C1, C2) or another alias that
+--       qualifies (chains, in any order: one more monotone link). A path
+--       guard, a pre atom, a callee post, an injected fact, a contract-side
+--       term or a guarded Result-arm lemma is never an alias source; a
+--       right side that is not a variable (an @ite@ result) gives no alias.
+--
+-- Soundness (F1): a body definition @y = x@ holds on every run that reaches
+-- the constraint, and @listLen@ is a function symbol in M, so
+-- @L_y(M) = L_x(M) = L_x(run) = L_y(run)@ whenever @L_x@ is outside D.
+-- @bytes-widen@ needs no rule of its own (F6): P2 reflects it as the
+-- identity, so @(let [y (bytes-widen x)] ...)@ gives the let alias @y = x@.
 --
 -- Rows ('exactLengthBuiltins'): @bytes-slice b s e@ (@bytesLen(r) = e - s@,
 -- exact when the slice pre holds), @bytes-concat a b@
@@ -161,9 +194,15 @@
 -- (@bytesLen(r) = bytesLen(b)@: a store keeps the length; @r@ is in D only
 -- through its reflection @r = Map_store(b, i, v)@ when @b@ is), and
 -- @bytes-tabulate n g …@ (@bytesLen(r) = n@: the runtime builds exactly @n@
--- bytes or stops, when T1 holds; BYTES-TABULATE-1). Not rows:
--- @bytes-concat-many@ (@bytesLen(r) >= 0@), @bytes-from-string@ (a range),
--- @string-code-at@ (no length), @bytes-widen@ (no lemma).
+-- bytes or stops, when T1 holds; BYTES-TABULATE-1), and (AoC B5,
+-- LIST-LEN-AXIOM-1) the eight exact list rows of 'LLMLL.ContainerLength':
+-- @list-empty@ (@listLen(r) = 0@), @list-prepend@ and @list-append@
+-- (@listLen(xs) + 1@), @list-reverse@, @list-sort@, @list-sort-by@ and
+-- @list-map@ (@listLen(xs)@), @range a b@ (@max(0, b - a)@); each is total.
+-- Not rows: @bytes-concat-many@ (@bytesLen(r) >= 0@), @bytes-from-string@
+-- (a range), @string-code-at@ (no length), @bytes-widen@ (no lemma), and
+-- list-filter (two @"bound"@ parts, @0 <= listLen(r) <= listLen(xs)@, which
+-- 'LLMLL.FixpointEmit.collectLenDefs' never reads).
 --
 -- Soundness, as the lemma: when the call's pre holds, the run meets the
 -- equation and its right side has the same value in the run and in M, so
@@ -213,19 +252,27 @@ data ConeRec = ConeRec
     -- the body (raw name) with the @"lemma"@ atom of its arm. It counts for a
     -- constraint only when the atom is also one of that constraint's recorded
     -- call-post facts ('crFacts') in its @lhs@
+  , crResultDef :: Maybe FQPred
+    -- ^ AoC B5 (amendment 3, part (i)): the right side @e@ of this
+    -- constraint's own plain @result = e@ equation (body-post only). The atom
+    -- is a fact when it is an @lhs@ atom of the constraint and not a guard
   } deriving (Show, Eq)
 
 emptyConeRec :: ConeRec
-emptyConeRec = ConeRec [] [] Set.empty [] Set.empty Map.empty
+emptyConeRec = ConeRec [] [] Set.empty [] Set.empty Map.empty Nothing
 
 -- | ABSTRACTION-LEN-EXACT-1 (Rev 2b item 7): the builtins whose length lemma
 -- is an exact equation. The engineer's adopted rows include @bytes-make@ and
 -- @bytes-set@. BYTES-TABULATE-1: @bytes-tabulate n g …@ (@bytesLen(r) = n@),
--- so L is exact when @n@ is (image-library-proposal edge case 4a).
+-- so L is exact when @n@ is (image-library-proposal edge case 4a). AoC B5
+-- (LIST-LEN-AXIOM-1): the eight exact list rows of 'LLMLL.ContainerLength';
+-- @list-filter@ is a bound and is not here.
 exactLengthBuiltins :: Set Text
 exactLengthBuiltins = Set.fromList
   [ "bytes-slice", "bytes-concat", "bytes-to-list", "string-from-code", "bytes-make", "bytes-set"
-  , "bytes-tabulate" ]
+  , "bytes-tabulate"
+  , "list-empty", "list-prepend", "list-append", "list-reverse", "list-sort"
+  , "list-sort-by", "list-map", "range" ]
 
 -- | The length heads a length symbol @L_x@ stands for.
 lengthHeads :: Set Text
@@ -277,8 +324,32 @@ coneInput bindById (Just rec) seedNames c = Just ConeInput
   , ciPath   = map syms (lhsPath ++ envPath)
   , ciKVar   = any hasKVar (lhsAtoms ++ rhsAtoms ++ concatMap snd envAtoms)
   , ciLenEqs = [ (lenSym (symOf x), syms rhs) | (x, rhs) <- lenDefs ]
+               ++ [ (lenSym y, Set.singleton (lenSym x)) | (y, x) <- aliases ]
   }
   where
+    -- AoC B5 part (i): the result equation, by position.
+    resultAtom = [ FQBinPred FQEq (FQVar "result") e | Just e <- [crResultDef rec] ]
+    -- AoC B5 part (ii): the alias candidates, each (defined binder, right-side
+    -- variable), emitted forms. Sources: the result equation (when it is a
+    -- fact here) and each counted let binder whose own refinement is
+    -- @w = x@ with @w@ its bound variable.
+    aliasCands =
+      [ (symOf "result", symOf x)
+      | a@(FQBinPred FQEq _ (FQVar x)) <- resultAtom, a `elem` lhsFacts ]
+      ++ [ (symOf (bindName b), symOf x)
+         | b <- envBinds, letFact b
+         , FQReft w _ (FQBinPred FQEq (FQVar w') (FQVar x)) <- [bindReft b]
+         , w' == w, x /= w ]
+    -- The qualifying aliases: right side a counted length-defined result, or
+    -- (chains) another qualifying alias. Least fixpoint; only adds.
+    lenKeys = Set.fromList [ symOf x | (x, _) <- lenDefs ]
+    aliases = goA lenKeys []
+      where
+        goA ok acc =
+          let new = [ (y, x) | (y, x) <- aliasCands, x `Set.member` ok
+                             , y /= x, (y, x) `notElem` acc ]
+          in if null new then acc
+             else goA (ok `Set.union` Set.fromList (map fst new)) (acc ++ new)
     -- ABSTRACTION-LEN-EXACT-1: the length equations that count here (by
     -- position: a call-post fact of this constraint's lhs), and the symbol
     -- reading that turns their lengths into @L_x@.
@@ -287,11 +358,11 @@ coneInput bindById (Just rec) seedNames c = Just ConeInput
               , x' == x, h `Set.member` lengthHeads
               , a `elem` crFacts rec, a `elem` lhsFacts ]
     lenEqAtoms = [ a | (x, a) <- Map.toList (crLenDefs rec), x `elem` map fst lenDefs ]
-    defined = Set.fromList [ symOf x | (x, _) <- lenDefs ]
+    defined = Set.fromList [ symOf x | (x, _) <- lenDefs ] `Set.union` Set.fromList (map fst aliases)
     syms = lenSymbols defined
     lhsAtoms = atomsOf (reftPred (conLhs c))
     rhsAtoms = atomsOf (reftPred (conRhs c))
-    isFact a = (a `elem` crFacts rec || a `elem` crInjected rec)
+    isFact a = (a `elem` crFacts rec || a `elem` crInjected rec || a `elem` resultAtom)
                && not (a `elem` crGuards rec)
     lhsFacts = filter isFact lhsAtoms
     lhsPath  = filter (not . isFact) lhsAtoms

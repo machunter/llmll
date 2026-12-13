@@ -1,0 +1,3 @@
+(def pos [x: int] -> bool (post (= result (> x 0))) (> x 0))
+(def-shell lf [xs: list[int]] -> int (post (= result (list-length xs))) (list-length (list-filter xs pos)))
+(check "lf" (for-all [z: int] (= (list-length (list-filter [1 -1] (fn [x: int] (> x 0)))) 2)))

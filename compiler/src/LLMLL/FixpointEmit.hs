@@ -55,6 +55,7 @@ module LLMLL.FixpointEmit
   , abstractedBuiltins            -- ABSTRACTION-VERDICT-1 clause 1: partially reflected builtins
   , exactSealedBuiltins           -- CALL-RESULT-MARK-1 (C6): the sealed builtins with an exact reflection
   , bytesCallNames                -- BYTES-UNSIZED-1: the step-3 byte operations the ANF pass hoists
+  , containerCallNames            -- AoC B5 (D5): the container builtins the ANF pass hoists
   , exactBitBuiltins              -- BITWISE-1: the names with an exact reflection
   , BitExact(..), bitExact, bitExactTerm  -- BITWISE-1: the exact-form recognizer (unit tests)
   , injectRangeFactsLabeled       -- TRUST-AXIOM family C: facts plus the families they belong to
@@ -211,6 +212,8 @@ import LLMLL.Syntax
 -- module's existing consumers are source-compatible.
 import LLMLL.TypeAdmissibility
 import LLMLL.FixpointIR
+import LLMLL.ContainerLength (LemmaRow(..), LemmaBuilder(..), lookupContainerLemma)
+import LLMLL.Contracts (clauseGuardedOps)
 import qualified LLMLL.ProductNF as PNF
 import qualified LLMLL.ProductFacts as PF
 import LLMLL.ProductFacts (hasProduct, hasVarDiv)
@@ -513,7 +516,8 @@ data BuiltinAxiom = BuiltinAxiom
 -- a discharged contract. These are the sealed builtin 'CallVC' arms of
 -- 'bodyToPredM': the four array arms, since CHAR-CODE-1 the two character
 -- arms, since BYTES-UNSIZED-1 the seven step-3 byte arms (thirteen), and since
--- BYTES-TABULATE-1 bytes-tabulate (fourteen). The exact bit forms are NOT here ('exactBitBuiltins'): each result is the
+-- BYTES-TABULATE-1 bytes-tabulate (fourteen), and since AoC B5
+-- (LIST-LEN-AXIOM-1) the nine list arms (twenty-three). The exact bit forms are NOT here ('exactBitBuiltins'): each result is the
 -- arithmetic term itself, which assumes nothing about the operation. A user
 -- function's 'CallVC' is NOT here: its post is the callee's own contract,
 -- discharged by the callee's body VC under assume-guarantee (LLMLL.md §5.3.4).
@@ -531,7 +535,11 @@ sealedAxiomBuiltins = Set.fromList
   , "bytes-make", "bytes-widen", "bytes-slice", "bytes-concat", "bytes-concat-many"
   , "bytes-to-list", "bytes-from-string"
   -- BYTES-TABULATE-1: a length lemma on a fresh term, no reflection; partial.
-  , "bytes-tabulate" ]
+  , "bytes-tabulate"
+  -- AoC B5, LIST-LEN-AXIOM-1: the nine list arms. A length lemma (list-filter:
+  -- two bounds) on a fresh term, no reflection; partial.
+  , "list-empty", "list-prepend", "list-append", "list-reverse", "list-sort"
+  , "list-sort-by", "list-map", "list-filter", "range" ]
 
 -- | ABSTRACTION-VERDICT-1, clause 1 of docs/design/byte-io-proposal.md Rev 2
 -- (Part 0): the builtins whose result the VC reflects only PARTIALLY, so an UNSAFE
@@ -552,7 +560,11 @@ abstractedBuiltins = Set.fromList
   , "bytes-slice", "bytes-concat", "bytes-concat-many", "bytes-to-list", "bytes-from-string"
   -- BYTES-TABULATE-1: the length only; the content (the generator's values)
   -- is not reflected.
-  , "bytes-tabulate" ]
+  , "bytes-tabulate"
+  -- AoC B5, LIST-LEN-AXIOM-1: the length only (list-filter: a bound); the
+  -- elements are not reflected.
+  , "list-empty", "list-prepend", "list-append", "list-reverse", "list-sort"
+  , "list-sort-by", "list-map", "list-filter", "range" ]
 
 -- | CALL-RESULT-MARK-1 (byte-io-proposal Rev 2b item 10, condition C6): the
 -- sealed builtins whose result an exact reflection pins: a read (@bytes-get@,
@@ -606,6 +618,38 @@ bytesCallNames = Set.fromList
   -- BYTES-TABULATE-1 step 1: hoisted, with no arm yet, so a caller falls back
   -- with app:bytes-tabulate.
   , "bytes-tabulate" ]
+
+-- | AoC B5 (plan D5): the container builtins the ANF pass hoists, so a nested
+-- call such as @(list-length (list-prepend 1 xs))@ or a call argument
+-- @(f (list-prepend i acc))@ reaches its 'bodyToPredM' arm as a `let` right
+-- side. The list half (LIST-LEN-AXIOM-1). The three @Result@ builtins
+-- (@list-tail@, @list-head@, @list-nth@) are not here. 'bytesCallNames' is
+-- unchanged.
+containerCallNames :: Set.Set Name
+containerCallNames = listContainerCallNames
+
+-- | AoC B5, LIST-LEN-AXIOM-1: the list builtins with a length-lemma arm.
+listContainerCallNames :: Set.Set Name
+listContainerCallNames = Set.fromList
+  [ "list-empty", "list-prepend", "list-append", "list-reverse", "list-sort"
+  , "list-sort-by", "list-map", "list-filter", "range" ]
+
+-- | How a list arm reads each surface argument (plan D6).
+data ListArgKind = LAList | LAInt | LAElem | LAFn
+  deriving (Show, Eq)
+
+listArgKinds :: Name -> Maybe [ListArgKind]
+listArgKinds f = case f of
+  "list-empty"   -> Just []
+  "list-prepend" -> Just [LAElem, LAList]
+  "list-append"  -> Just [LAList, LAElem]
+  "list-reverse" -> Just [LAList]
+  "list-sort"    -> Just [LAList]
+  "list-sort-by" -> Just [LAList, LAFn]
+  "list-map"     -> Just [LAList, LAFn]
+  "list-filter"  -> Just [LAList, LAFn]
+  "range"        -> Just [LAInt, LAInt]
+  _              -> Nothing
 
 -- | BITWISE-1: a bit application with an exact reflection. The field is the
 -- operand the solver still sees and the numeral the form divides or multiplies
@@ -3096,13 +3140,17 @@ emitFnConstraints opts srcFile freshCid freshBid addBind addConst0 addQuals
                           c = FQConstraint cid allEnvIds lhs rhs [name, tag]
                       -- CALL-RESULT-MARK-1 (C1): this constraint's facts are the
                       -- call posts on its path and its own let binders; the
-                      -- branch guards and the pre are path atoms.
+                      -- branch guards and the pre are path atoms. AoC B5
+                      -- (amendment 3, part (i)): the plain `result = e`
+                      -- equation is a definition fact; the map-return pin
+                      -- pair and the enum domain atom stay path atoms.
                       addConeRec cid emptyConeRec
                         { crFacts    = postAtoms
                         , crGuards   = guardAtoms ++ maybe [] atomsOf mPre
                         , crLetBinds = Set.fromList lbBindIds
                         , crParams   = coneParams
-                        , crLenDefs  = coneLenDefs }
+                        , crLenDefs  = coneLenDefs
+                        , crResultDef = if mapRetMode then Nothing else Just resultPred }
                       -- POST-TRUE-1: a post that is closed and true, `(post true)`
                       -- or `(post (>= 0 0))`, has nothing to prove, and
                       -- liquid-fixpoint's sanitizer rejects a `true` RHS ("RHS
@@ -5156,6 +5204,34 @@ bodyHasOverflowArith = go
     go (EPair l r)      = go l || go r
     go (EAwait e)       = go e
 
+-- | LAMBDA-BODY-OBLIG-1 (AoC B5 step 3, operator amendment 5): True when a
+-- function argument of a list arm applies or names a partial builtin
+-- ('LLMLL.Contracts.clauseGuardedOps', the one list of builtins with a
+-- runtime pre). The list arm never translates a function argument, so such a
+-- builtin's call-pre would be dropped; the arm falls back instead. A hole
+-- in the argument also counts (LAMBDA-HOLE-1). Any
+-- occurrence counts, as a call head or as a variable (a builtin passed as a
+-- value), so a local binder that shadows one of these names also falls back.
+mentionsPartialBuiltin :: Expr -> Bool
+mentionsPartialBuiltin = go
+  where
+    partial n = n `elem` clauseGuardedOps
+    go (EVar v)        = partial v
+    go (EApp f as)     = partial f || any go as
+    go (EOp f as)      = partial f || any go as
+    go (EIf c t e)     = go c || go t || go e
+    go (ELet bs b)     = go b || any (\(_, _, r) -> go r) bs
+    go (EMatch s as)   = go s || any (go . snd) as
+    go (ELambda _ b)   = go b
+    go (EDo steps)     = any (\(DoStep _ e _) -> go e) steps
+    go (EPair a b)     = go a || go b
+    go (EAwait e)      = go e
+    go (ELit _)        = False
+    -- LAMBDA-HOLE-1 (operator amendment 6): a hole of any kind compiles to a
+    -- run-time error and is not translatable, so a function argument that
+    -- holds one falls back like the same hole anywhere else in a body.
+    go (EHole _)       = True
+
 -- | CLAUSE-WELLDEF-1 (clause-welldef-proposal.md Rev 3 §4.1): one application
 -- of a partial builtin, over its reflected arguments.
 data PartialOp
@@ -6371,6 +6447,7 @@ anfCallNames :: ContractEnv -> Set.Set Name
 anfCallNames cenv =
   Map.keysSet cenv `Set.union` Set.fromList ["bytes-get", "bytes-set", "map-get"]
     `Set.union` bitCharCallNames `Set.union` bytesCallNames
+    `Set.union` containerCallNames  -- AoC B5 (plan D5)
 
 -- | AoC B4 R2 (PATH-CAP-TERM-1, if-term-proposal D1): may this part of a
 -- let-bound `if` (its condition or an arm, after A-normalization) be joined
@@ -7317,6 +7394,59 @@ bodyToPredM env se cenv sccSet (EApp "string-from-code" [cE])
           return . Just $ CallVC "string-from-code" [cP] [] (Just pre) (Just post) parts
                                  r FQStr (SimpleVC [] (FQVar r)) Nothing False []
         _ -> return Nothing
+
+-- AoC B5, LIST-LEN-AXIOM-1 (container-length-proposal Rev 1; plan D4, D6): the
+-- list builtins of 'listContainerCallNames', each on the `string-from-code`
+-- pattern. A fresh result per call, no pre (all are total), and an assumed
+-- post that is the row builder's parts from 'LLMLL.ContainerLength' (the one
+-- lemma table the parity check also reads): an exact @"lemma"@ equation
+-- @listLen(r) = rhs@, or (list-filter) @"bound"@ parts that the cone never
+-- reads as a length definition. No content fact and no reflection part, so
+-- each name is in 'abstractedBuiltins'.
+--
+-- Arguments (D6): a list argument is a variable (after ANF); an int argument
+-- (range) any 'SimpleVC' int term; an element (list-prepend, list-append) a
+-- variable or any 'SimpleVC' term, passed to the builder, which reads no
+-- element; a function argument (list-map,
+-- list-filter, list-sort-by) a variable or a lambda, never translated and with
+-- no obligation, so a function value keeps its call-pre edge
+-- (FN-PARAM-UF-1). A user callee inside a lambda keeps that edge too, but a
+-- partial builtin there has no edge and no obligation, so a function
+-- argument that names one ('mentionsPartialBuiltin', LAMBDA-BODY-OBLIG-1)
+-- is 'Nothing'. Anything else is 'Nothing': the caller falls back.
+bodyToPredM env se cenv sccSet (EApp f aEs)
+  | f `Set.member` listContainerCallNames
+  , Map.notMember f env
+  , Just (LemmaRow _ _ (Plain build)) <- lookupContainerLemma f
+  , Just kinds <- listArgKinds f
+  , length kinds == length aEs = do
+      let argTerm (LAList, EVar v) = return (Just [FQVar (fromMaybe v (Map.lookup v env))])
+          argTerm (LAList, _)      = return Nothing
+          argTerm (LAFn, a@(EVar _))
+            | mentionsPartialBuiltin a = return Nothing
+            | otherwise                = return (Just [])
+          argTerm (LAFn, a@ELambda{})
+            | mentionsPartialBuiltin a = return Nothing
+            | otherwise                = return (Just [])
+          argTerm (LAFn, _)        = return Nothing
+          argTerm (LAInt, a)       = do
+            mvc <- bodyToPredM env se cenv sccSet a
+            return $ case mvc of Just (SimpleVC [] p) -> Just [p]; _ -> Nothing
+          argTerm (LAElem, EVar v) = return (Just [FQVar (fromMaybe v (Map.lookup v env))])
+          argTerm (LAElem, a)      = do
+            mvc <- bodyToPredM env se cenv sccSet a
+            return $ case mvc of Just (SimpleVC [] p) -> Just [p]; _ -> Nothing
+      mAs <- mapM argTerm (zip kinds aEs)
+      case concat <$> sequence mAs of
+        Just aPs -> do
+          r <- freshName ("call_" <> T.replace "-" "_" f)
+          let parts = build (FQVar r) aPs
+              post  = conjoinAll (map snd parts)
+          if null parts
+            then return Nothing
+            else return . Just $ CallVC f aPs [] Nothing (Just post) parts
+                                        r FQList (SimpleVC [] (FQVar r)) Nothing False []
+        Nothing -> return Nothing
 
 -- BYTES-UNSIZED-1 (byte-io-proposal Part 4; step-3 plan, contract plan). The
 -- step-3 operations in the `bytes-get` shape: a fresh result, a PROVE-polarity
@@ -9284,6 +9414,12 @@ measureArgVars e = case e of
   EApp "string-code-at" [EVar v, i] -> Set.insert v (measureArgVars i)
   -- BYTES-UNSIZED-1: the string argument of the `strLen` lemma of bytes-from-string.
   EApp "bytes-from-string" [EVar v] -> Set.singleton v
+  -- AoC B5, LIST-LEN-AXIOM-1: the list argument of a list arm's `listLen`
+  -- lemma (plan D6: a variable).
+  EApp f args
+    | Just ks <- listArgKinds f, length ks == length args ->
+        Set.unions ([ Set.singleton v | (LAList, EVar v) <- zip ks args ]
+                    ++ map measureArgVars args)
   EApp _ args   -> Set.unions (map measureArgVars args)
   EOp _ args    -> Set.unions (map measureArgVars args)
   EIf a b c     -> Set.unions (map measureArgVars [a, b, c])
