@@ -205,6 +205,13 @@
 -- (a range), @string-code-at@ (no length), @bytes-widen@ (no lemma), and
 -- list-filter (two @"bound"@ parts, @0 <= listLen(r) <= listLen(xs)@, which
 -- 'LLMLL.FixpointEmit.collectLenDefs' never reads).
+-- (AoC B5, STRING-RESULT-FRAG-1) the five exact string rows: @string-concat a
+-- b@ (@strLen(r) = strLen(a) + strLen(b)@), @string-slice s a e@
+-- (@max(0, clamp(e) - clamp(a))@ with @clamp(v) = min(max(v, 0), strLen(s))@),
+-- @string-char-at s i@ (@ite(0 <= i < strLen(s), 1, 0)@), @string-lower@ and
+-- @string-upper@ (@strLen(s)@); each is total. Not rows: @string-trim@
+-- (bounds @0 <= strLen(r) <= strLen(s)@) and @int-to-string@ (the bound
+-- @strLen(r) >= 1@); both are @"bound"@ parts only.
 --
 -- Soundness, as the lemma: when the call's pre holds, the run meets the
 -- equation and its right side has the same value in the run and in M, so
@@ -303,7 +310,10 @@ exactLengthBuiltins = Set.fromList
   -- AoC B5 (LIST-TAIL-MATCH-1): the three Result builtins, exact as a pair
   -- (one guarded lemma per arm). Only list-tail's Success part defines a
   -- length (the payload's); see LENGTH OF A GUARDED RESULT below.
-  , "list-tail", "list-head", "list-nth" ]
+  , "list-tail", "list-head", "list-nth"
+  -- AoC B5 (STRING-RESULT-FRAG-1): the five exact string rows. string-trim
+  -- and int-to-string are bounds and are not here.
+  , "string-concat", "string-slice", "string-char-at", "string-lower", "string-upper" ]
 
 -- | The length heads a length symbol @L_x@ stands for.
 lengthHeads :: Set Text

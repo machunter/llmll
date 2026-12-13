@@ -1,0 +1,2 @@
+(def-shell show [n: int] -> string (pre (>= n 0)) (post (= (string-length result) 0)) (int-to-string n))
+(check "s" (for-all [z: int] (= (string-length (int-to-string 5)) 0)))

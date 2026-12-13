@@ -1,0 +1,2 @@
+(def-shell cc2 [a: string] -> string (pre (= (string-length a) 1)) (post (= result "xx")) (string-concat a a))
+(check "c" (for-all [z: int] (= (cc2 "b") "xx")))

@@ -1,0 +1,1 @@
+(def-shell rep-post [n: int acc: string] -> string (pre (>= n 0)) (post (= (string-length result) (+ (string-length acc) n))) (decreases n) (if (<= n 0) acc (rep-post (- n 1) (string-concat acc "#"))))

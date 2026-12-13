@@ -20,6 +20,17 @@ Plan: /Volumes/MindExt/llmll-worktrees/loop-runs/aoc-b5/plan.md, section
   fallback), and the cone reads `list-tail`'s guarded equation as the
   payload's length only. A Result builtin anywhere else (under `unwrap-or`,
   or as a `let` right side) has no arm and falls back as before.
+- STRING-RESULT-FRAG-1 (step 5): each string builtin (`string-concat`,
+  `string-slice`, `string-char-at`, `string-lower`, `string-upper`,
+  `string-trim`, `int-to-string`) in a body gives a fresh result whose
+  assumed post is its length lemma from the same table, with no content
+  fact. `string-slice` clamps both ends, `string-char-at` is one character in
+  range and empty outside it; `string-trim` and `int-to-string` are bounds
+  (`0 <= strLen(r) <= strLen(s)`, `strLen(r) >= 1`), so a refutation resting
+  on one is an abstraction fallback, never a refutation (edge case 8). With
+  the `string-slice` lemma a `(decreases (string-length s))` recursion on a
+  suffix proves its descent (DECREASES-IF-GUARD-1). A pre or post that calls
+  a string builtin is unchanged.
 
 Every cell copies its program into `tmp_path` and runs there, so no
 `.verified.json` is written in the repo. Each SAFE cell has a REFUTED or
@@ -436,3 +447,183 @@ def test_r_count_strict(tmp_path):
     name = _copy(tmp_path, B5 / "rl_count.llmll")
     code, out = _run(tmp_path, ["verify", "--strict-verified-core", name])
     assert code == 0, out
+
+
+# ---- step 5: STRING-RESULT-FRAG-1, DECREASES-IF-GUARD-1 descent ---------------
+
+def test_s_len_safe(tmp_path):
+    _safe(tmp_path, B5 / "s_len.llmll",
+          faithful=["sc", "s52", "sm31", "s0k", "sca", "scz", "slo", "sup"])
+
+
+def test_s_sg_refuted(tmp_path):
+    _refuted(tmp_path, B5 / "sg.llmll")
+
+
+def test_s_sg_pbt_fail(tmp_path):
+    _pbt_fail(tmp_path, B5 / "sg.llmll")
+
+
+def test_s_s52_bug_refuted(tmp_path):
+    _refuted(tmp_path, B5 / "s52_bug.llmll")
+
+
+def test_s_s52_bug_pbt_fail(tmp_path):
+    _pbt_fail(tmp_path, B5 / "s52_bug.llmll")
+
+
+def test_s_sm31_bug_refuted(tmp_path):
+    _refuted(tmp_path, B5 / "sm31_bug.llmll")
+
+
+def test_s_sm31_bug_pbt_fail(tmp_path):
+    _pbt_fail(tmp_path, B5 / "sm31_bug.llmll")
+
+
+def test_s_s0k_bug_refuted(tmp_path):
+    _refuted(tmp_path, B5 / "s0k_bug.llmll")
+
+
+def test_s_s0k_bug_pbt_fail(tmp_path):
+    _pbt_fail(tmp_path, B5 / "s0k_bug.llmll")
+
+
+def test_s_sca_bug_refuted(tmp_path):
+    _refuted(tmp_path, B5 / "sca_bug.llmll")
+
+
+def test_s_sca_bug_pbt_fail(tmp_path):
+    _pbt_fail(tmp_path, B5 / "sca_bug.llmll")
+
+
+def test_s_scz_bug_refuted(tmp_path):
+    _refuted(tmp_path, B5 / "scz_bug.llmll")
+
+
+def test_s_scz_bug_pbt_fail(tmp_path):
+    _pbt_fail(tmp_path, B5 / "scz_bug.llmll")
+
+
+def test_s_ca_bug_refuted(tmp_path):
+    _refuted(tmp_path, B5 / "ca_bug.llmll")
+
+
+def test_s_ca_bug_pbt_fail(tmp_path):
+    _pbt_fail(tmp_path, B5 / "ca_bug.llmll")
+
+
+def test_s_slo_bug_refuted(tmp_path):
+    _refuted(tmp_path, B5 / "slo_bug.llmll")
+
+
+def test_s_slo_bug_pbt_fail(tmp_path):
+    _pbt_fail(tmp_path, B5 / "slo_bug.llmll")
+
+
+def test_s_up_bug_refuted(tmp_path):
+    # Edge case 4 at the verifier: "straße" upper-cases to length 6.
+    _refuted(tmp_path, B5 / "up_bug.llmll")
+
+
+def test_s_up_bug_pbt_fail(tmp_path):
+    _pbt_fail(tmp_path, B5 / "up_bug.llmll")
+
+
+def test_s_i7(tmp_path):
+    name = _copy(tmp_path, AOC / "verifier" / "i7_string_build.llmll")
+    code, out = _run(tmp_path, ["verify", name])
+    assert code == 0, out
+    assert "SOLVER ERROR" not in out, out
+    assert "rep-post" in _line_names(out, "body-faithful"), out
+    data = json.loads((tmp_path / (name + ".verified.json")).read_text())
+    assert data.get("rep-post", {}).get("post", {}).get("termination_verified") is True, data
+    # rep-nopost has no post: B3 (NOPOST-BODY-VC-1), out of scope.
+    assert "rep-nopost" in _line_names(out, "body-fallback"), out
+    assert re.search(r"'rep-nopost' .*?\(no-post\)", out), out
+    assert "app:string-concat" not in out, out
+
+
+def test_s_rep_exact_safe(tmp_path):
+    _safe(tmp_path, B5 / "rep_exact.llmll", faithful=["rep-post"], term=["rep-post"])
+
+
+def test_s_rep_bug_refuted(tmp_path):
+    _refuted(tmp_path, B5 / "rep_bug.llmll")
+
+
+def test_s_rep_bug_pbt_fail(tmp_path):
+    _pbt_fail(tmp_path, B5 / "rep_bug.llmll")
+
+
+def test_s_i8(tmp_path):
+    _safe(tmp_path, AOC / "verifier" / "i8_int_to_string.llmll", faithful=["show"])
+
+
+def test_s_i8_bug_abstraction(tmp_path):
+    # A bound never refutes.
+    _abstr(tmp_path, B5 / "i8_bug.llmll", "show", "int-to-string")
+
+
+def test_s_i8_bug_pbt_fail(tmp_path):
+    _pbt_fail(tmp_path, B5 / "i8_bug.llmll")
+
+
+def test_s_dg_abstraction(tmp_path):
+    # Edge case 8: a correct program, must not be refuted.
+    _abstr(tmp_path, B5 / "dg.llmll", "digits", "int-to-string")
+
+
+def test_s_dg_ok_safe(tmp_path):
+    _safe(tmp_path, B5 / "dg_ok.llmll", faithful=["digits"])
+
+
+def test_s_dg_bug_abstraction(tmp_path):
+    _abstr(tmp_path, B5 / "dg_bug.llmll", "digits", "int-to-string")
+
+
+def test_s_dg_bug_pbt_fail(tmp_path):
+    _pbt_fail(tmp_path, B5 / "dg_bug.llmll")
+
+
+def test_s_e6c_abstraction(tmp_path):
+    # The content of a string-concat result stays abstract.
+    _abstr(tmp_path, B5 / "e6c.llmll", "cc2", "string-concat")
+
+
+def test_s_e6c_pbt_fail(tmp_path):
+    _pbt_fail(tmp_path, B5 / "e6c.llmll")
+
+
+def test_s_tr_safe(tmp_path):
+    _safe(tmp_path, B5 / "tr.llmll", faithful=["tr"])
+
+
+def test_s_tr_exact_abstraction(tmp_path):
+    _abstr(tmp_path, B5 / "tr_exact.llmll", "tr", "string-trim")
+
+
+def test_s_tr_exact_pbt_fail(tmp_path):
+    _pbt_fail(tmp_path, B5 / "tr_exact.llmll")
+
+
+def test_s_slen_safe(tmp_path):
+    _safe(tmp_path, B5 / "slen.llmll", faithful=["slen"], term=["slen"])
+
+
+def test_s_slen_bug_noterm(tmp_path):
+    _noterm(tmp_path, B5 / "slen_bug.llmll", "sl0")
+
+
+def test_s_slen_step_pbt_fail(tmp_path):
+    # User decision 4: the descent step of sl0 fails `llmll test` in bounded
+    # time (the recursion itself does not terminate).
+    name = _copy(tmp_path, B5 / "slen_step.llmll")
+    r = subprocess.run([os.environ["LLMLL_BIN"], "test", name], cwd=tmp_path,
+                       capture_output=True, text=True, timeout=60)
+    out = r.stdout + r.stderr
+    assert r.returncode == 1, out
+    assert "❌ Failed:  1" in out, out
+
+
+def test_s_len_det(tmp_path):
+    _det(tmp_path, B5 / "s_len.llmll")

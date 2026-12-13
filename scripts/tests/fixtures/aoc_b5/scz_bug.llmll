@@ -1,0 +1,2 @@
+(def-shell scz [s: string i: int] -> string (pre (>= i (string-length s))) (post (= (string-length result) 1)) (string-char-at s i))
+(check "c" (for-all [z: int] (= (string-length (string-char-at "ab" 2)) 1)))

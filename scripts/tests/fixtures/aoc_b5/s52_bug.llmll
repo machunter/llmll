@@ -1,0 +1,2 @@
+(def-shell s52 [s: string] -> string (pre (= (string-length s) 4)) (post (= (string-length result) 1)) (string-slice s 5 2))
+(check "s" (for-all [z: int] (= (string-length (string-slice "abcd" 5 2)) 1)))

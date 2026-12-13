@@ -1,0 +1,2 @@
+(def-shell tr [s: string] -> int (post (= result (string-length s))) (string-length (string-trim s)))
+(check "t" (for-all [z: int] (= (string-length (string-trim " a")) 2)))

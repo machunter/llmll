@@ -1,0 +1,1 @@
+(def-shell tr [s: string] -> int (post (and (>= result 0) (<= result (string-length s)))) (string-length (string-trim s)))

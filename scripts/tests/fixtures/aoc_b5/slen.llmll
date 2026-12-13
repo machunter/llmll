@@ -1,0 +1,2 @@
+(def-shell slen [s: string] -> int (post (= result (string-length s))) (decreases (string-length s)) (if (string-empty? s) 0 (+ 1 (slen (string-slice s 1 (string-length s))))))
+(check "slen" (for-all [z: int] (= (slen "abc") 3)))

@@ -517,7 +517,9 @@ data BuiltinAxiom = BuiltinAxiom
 -- 'bodyToPredM': the four array arms, since CHAR-CODE-1 the two character
 -- arms, since BYTES-UNSIZED-1 the seven step-3 byte arms (thirteen), and since
 -- BYTES-TABULATE-1 bytes-tabulate (fourteen), and since AoC B5
--- (LIST-LEN-AXIOM-1) the nine list arms (twenty-three). The exact bit forms are NOT here ('exactBitBuiltins'): each result is the
+-- (LIST-LEN-AXIOM-1) the nine list arms (twenty-three), the three Result arms
+-- (LIST-TAIL-MATCH-1, twenty-six) and the seven string arms
+-- (STRING-RESULT-FRAG-1, thirty-three). The exact bit forms are NOT here ('exactBitBuiltins'): each result is the
 -- arithmetic term itself, which assumes nothing about the operation. A user
 -- function's 'CallVC' is NOT here: its post is the callee's own contract,
 -- discharged by the callee's body VC under assume-guarantee (LLMLL.md §5.3.4).
@@ -543,7 +545,12 @@ sealedAxiomBuiltins = Set.fromList
   -- AoC B5, LIST-TAIL-MATCH-1: the three Result arms (a direct match
   -- scrutinee only). Two guarded length lemmas; the payload content is not
   -- reflected; partial.
-  , "list-tail", "list-head", "list-nth" ]
+  , "list-tail", "list-head", "list-nth"
+  -- AoC B5, STRING-RESULT-FRAG-1: the seven string arms. A length lemma
+  -- (string-trim, int-to-string: bounds) on a fresh term, no reflection;
+  -- partial.
+  , "string-concat", "string-slice", "string-char-at", "string-lower", "string-upper"
+  , "string-trim", "int-to-string" ]
 
 -- | ABSTRACTION-VERDICT-1, clause 1 of docs/design/byte-io-proposal.md Rev 2
 -- (Part 0): the builtins whose result the VC reflects only PARTIALLY, so an UNSAFE
@@ -571,7 +578,11 @@ abstractedBuiltins = Set.fromList
   , "list-sort-by", "list-map", "list-filter", "range"
   -- AoC B5, LIST-TAIL-MATCH-1: the arm lemmas state lengths only; the
   -- payloads (and the unnamed result binder) are seeds.
-  , "list-tail", "list-head", "list-nth" ]
+  , "list-tail", "list-head", "list-nth"
+  -- AoC B5, STRING-RESULT-FRAG-1: the length only (string-trim,
+  -- int-to-string: bounds); the characters are not reflected.
+  , "string-concat", "string-slice", "string-char-at", "string-lower", "string-upper"
+  , "string-trim", "int-to-string" ]
 
 -- | CALL-RESULT-MARK-1 (byte-io-proposal Rev 2b item 10, condition C6): the
 -- sealed builtins whose result an exact reflection pins: a read (@bytes-get@,
@@ -629,11 +640,34 @@ bytesCallNames = Set.fromList
 -- | AoC B5 (plan D5): the container builtins the ANF pass hoists, so a nested
 -- call such as @(list-length (list-prepend 1 xs))@ or a call argument
 -- @(f (list-prepend i acc))@ reaches its 'bodyToPredM' arm as a `let` right
--- side. The list half (LIST-LEN-AXIOM-1). The three @Result@ builtins
--- (@list-tail@, @list-head@, @list-nth@) are not here. 'bytesCallNames' is
--- unchanged.
+-- side. The list half (LIST-LEN-AXIOM-1) and the string half
+-- (STRING-RESULT-FRAG-1). The three @Result@ builtins (@list-tail@,
+-- @list-head@, @list-nth@) are not here. 'bytesCallNames' is unchanged.
 containerCallNames :: Set.Set Name
-containerCallNames = listContainerCallNames
+containerCallNames = listContainerCallNames `Set.union` stringContainerCallNames
+
+-- | AoC B5, STRING-RESULT-FRAG-1: the string builtins with a length-lemma arm.
+-- @string-trim@ and @int-to-string@ carry bounds only.
+stringContainerCallNames :: Set.Set Name
+stringContainerCallNames = Set.fromList
+  [ "string-concat", "string-slice", "string-char-at", "string-lower", "string-upper"
+  , "string-trim", "int-to-string" ]
+
+-- | How a string arm reads each surface argument (plan D6): a string through
+-- 'strArgTerm' (a variable or a literal), an int as any 'SimpleVC' int term.
+data StrArgKind = SAStr | SAInt
+  deriving (Show, Eq)
+
+strArgKinds :: Name -> Maybe [StrArgKind]
+strArgKinds f = case f of
+  "string-concat"  -> Just [SAStr, SAStr]
+  "string-slice"   -> Just [SAStr, SAInt, SAInt]
+  "string-char-at" -> Just [SAStr, SAInt]
+  "string-lower"   -> Just [SAStr]
+  "string-upper"   -> Just [SAStr]
+  "string-trim"    -> Just [SAStr]
+  "int-to-string"  -> Just [SAInt]
+  _                -> Nothing
 
 -- | AoC B5, LIST-LEN-AXIOM-1: the list builtins with a length-lemma arm.
 listContainerCallNames :: Set.Set Name
@@ -7481,6 +7515,39 @@ bodyToPredM env se cenv sccSet (EApp f aEs)
                                         r FQList (SimpleVC [] (FQVar r)) Nothing False []
         Nothing -> return Nothing
 
+-- AoC B5, STRING-RESULT-FRAG-1 (container-length-proposal Rev 1; plan D4,
+-- D6): the string builtins of 'stringContainerCallNames', each on the
+-- `string-from-code` pattern. A fresh result per call (CALL-RESULT-MARK-1),
+-- no pre (all are total), and an assumed post that is the row builder's parts
+-- from 'LLMLL.ContainerLength': an exact @"lemma"@ equation @strLen(r) = rhs@,
+-- or (string-trim, int-to-string) @"bound"@ parts that the cone never reads as
+-- a length definition. No content fact and no reflection part, so each name is
+-- in 'abstractedBuiltins'. A string argument is what 'strArgTerm' accepts (a
+-- variable or a literal; after ANF a nested call is a variable); an int
+-- argument any 'SimpleVC' int term. Anything else is 'Nothing': the caller
+-- falls back.
+bodyToPredM env se cenv sccSet (EApp f aEs)
+  | f `Set.member` stringContainerCallNames
+  , Map.notMember f env
+  , Just (LemmaRow _ _ (Plain build)) <- lookupContainerLemma f
+  , Just kinds <- strArgKinds f
+  , length kinds == length aEs = do
+      let argTerm (SAStr, a) = return (strArgTerm env se a)
+          argTerm (SAInt, a) = do
+            mvc <- bodyToPredM env se cenv sccSet a
+            return $ case mvc of Just (SimpleVC [] p) -> Just p; _ -> Nothing
+      mAs <- mapM argTerm (zip kinds aEs)
+      case sequence mAs of
+        Just aPs -> do
+          r <- freshName ("call_" <> T.replace "-" "_" f)
+          let parts = build (FQVar r) aPs
+              post  = conjoinAll (map snd parts)
+          if null parts
+            then return Nothing
+            else return . Just $ CallVC f aPs [] Nothing (Just post) parts
+                                        r FQStr (SimpleVC [] (FQVar r)) Nothing False []
+        Nothing -> return Nothing
+
 -- BYTES-UNSIZED-1 (byte-io-proposal Part 4; step-3 plan, contract plan). The
 -- step-3 operations in the `bytes-get` shape: a fresh result, a PROVE-polarity
 -- pre where the operation is partial (tag "call-pre:<name>"), and an assumed
@@ -9519,6 +9586,12 @@ measureArgVars e = case e of
   EApp f args
     | Just ks <- listArgKinds f, length ks == length args ->
         Set.unions ([ Set.singleton v | (LAList, EVar v) <- zip ks args ]
+                    ++ map measureArgVars args)
+  -- AoC B5, STRING-RESULT-FRAG-1: the string argument of a string arm's
+  -- `strLen` lemma (plan D6: a variable or a literal).
+  EApp f args
+    | Just ks <- strArgKinds f, length ks == length args ->
+        Set.unions ([ Set.singleton v | (SAStr, EVar v) <- zip ks args ]
                     ++ map measureArgVars args)
   EApp _ args   -> Set.unions (map measureArgVars args)
   EOp _ args    -> Set.unions (map measureArgVars args)

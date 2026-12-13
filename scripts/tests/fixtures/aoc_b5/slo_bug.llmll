@@ -1,0 +1,2 @@
+(def-shell slo [s: string] -> string (post (= (string-length result) (+ (string-length s) 1))) (string-lower s))
+(check "l" (for-all [z: int] (= (string-length (string-lower "AB")) 3)))

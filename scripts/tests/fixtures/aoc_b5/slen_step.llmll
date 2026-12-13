@@ -1,0 +1,2 @@
+(def sl0arg [s: string] -> string (string-slice s 0 (string-length s)))
+(check "sl0 descent" (for-all [z: int] (< (string-length (sl0arg "ab")) (string-length "ab"))))

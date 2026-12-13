@@ -10027,7 +10027,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
           "(def lenif [s: string] -> int (post (=> (= s \"ab\") (= result 3))) (if (= s \"ab\") (string-length s) 0))"
 
       it "SB-5 STRLIT-BODY-1 does not widen past the fragment: an operand built by string-concat still falls back" $ do
-        er <- emitA2 "(def cat-eq [s: string t: string] -> bool (post (=> result true)) (= s (string-concat t \"x\")))"
+        er <- emitA2 "(def cat-eq [s: string t: string] -> bool (post (=> result true)) (= s (string-concat t \"x\" \"y\")))"
         erBodyFallback er `shouldSatisfy` elem "cat-eq"
 
       it "SB-6 STRLIT-BODY-1 seeds only string operands: an int `=` body declares no Str binder" $ do
@@ -10086,7 +10086,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
         erFQText er `shouldNotSatisfy` T.isInfixOf "{ v : Str"
 
       it "SPC-8 STR-PAYLOAD-CTOR-1 seeds direct ctor arguments only: (Named (string-concat s \"x\")) still falls back" $ do
-        er <- emitA2 (tagT ++ "(def cat-named [s: string] -> Tag (post (= result (Named s))) (Named (string-concat s \"x\")))")
+        er <- emitA2 (tagT ++ "(def cat-named [s: string] -> Tag (post (= result (Named s))) (Named (string-concat s \"x\" \"y\")))")
         erBodyFallback er `shouldSatisfy` elem "cat-named"
 
       -- TAIL-VAR-1: a string param returned as a result leaf gets the Str body
@@ -11973,7 +11973,16 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
               , ("list-sort-by", EApp "list-sort-by" [EVar "ys", EVar "id-at"])
               , ("list-map",     EApp "list-map"     [EVar "ys", EVar "id-at"])
               , ("list-filter",  EApp "list-filter"  [EVar "ys", EVar "is-pos"])
-              , ("range",        EApp "range"        [ELit (LitInt 0), ELit (LitInt 3)]) ]
+              , ("range",        EApp "range"        [ELit (LitInt 0), ELit (LitInt 3)])
+              -- AoC B5 step 5: string builtins. A clause refuses each (M19), so each lemma takes case (a);
+              -- string-concat moves to case (b) in step 6.
+              , ("string-concat",  EApp "string-concat"  [EVar "s", EVar "u"])
+              , ("string-slice",   EApp "string-slice"   [EVar "s", ELit (LitInt 0), ELit (LitInt 1)])
+              , ("string-char-at", EApp "string-char-at" [EVar "s", ELit (LitInt 0)])
+              , ("string-lower",   EApp "string-lower"   [EVar "s"])
+              , ("string-upper",   EApp "string-upper"   [EVar "s"])
+              , ("string-trim",    EApp "string-trim"    [EVar "s"])
+              , ("int-to-string",  EApp "int-to-string"  [EVar "k"]) ]
             -- AoC B5 step 4 (plan D7): the Result builtins have a CallVC only as the
             -- scrutinee of a Success/Error match, never standalone, so they are not in
             -- 'canon'. A clause refuses each (M19), so each lemma takes case (a).
@@ -28744,9 +28753,9 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
       er <- emitF [ "(def-shell f [x: int] -> int (post (>= result 0)) (if (>= x 0) (let [[y (/ x 0)]] y) 0))" ]
       consOf "f" er `shouldBe` Just ["nonlinear:/"]
 
-    it "FAT-3 the innermost refused call is named: string-slice, not string-length" $ do
-      er <- emitF [ "(def-shell f [s: string] -> int (post (>= result 0)) (if (= s \"a\") (string-length (string-slice s 0 1)) 0))" ]
-      consOf "f" er `shouldBe` Just ["app:string-slice"]
+    it "FAT-3 the innermost refused call is named: string-split, not list-length" $ do
+      er <- emitF [ "(def-shell f [s: string] -> int (post (>= result 0)) (if (= s \"a\") (list-length (string-split s \",\")) 0))" ]
+      consOf "f" er `shouldBe` Just ["app:string-split"]
 
     it "FAT-4 a contracted callee, a function parameter and min are not named" $ do
       er <- emitF
@@ -28767,10 +28776,11 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
     it "FAT-5b a refused call is named beside a refused argument only when it refuses alone" $ do
       er <- emitF
         [ "(def-shell u [a: int b: int] -> int (post (>= result 0)) (unwrap-or (ok (if (<= a b) a b)) 0))"
-        , "(def-shell sl [s: string] -> int (post (>= result 0)) (string-length (string-slice s 0 1)))" ]
+        , "(def-shell sl [s: string] -> int (post (>= result 0)) (list-length (string-split s \",\")))" ]
       -- IF-ARG-1 (AoC B4 R1): the lifted `if` is not named, unwrap-or is.
       consOf "u" er `shouldBe` Just ["app:unwrap-or"]
-      consOf "sl" er `shouldBe` Just ["app:string-slice"]
+      -- AoC B5: string-slice translates since B5, so sl refuses on string-split.
+      consOf "sl" er `shouldBe` Just ["app:string-split"]
 
     it "FAT-6 a post that calls a function warns with contract-post-outside-fragment" $ do
       er <- emitF
@@ -29364,7 +29374,16 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
             , ("list-sort-by", EApp "list-sort-by" [EVar "ys", EVar "id-at"])
             , ("list-map",     EApp "list-map"     [EVar "ys", EVar "id-at"])
             , ("list-filter",  EApp "list-filter"  [EVar "ys", EVar "is-pos"])
-            , ("range",        EApp "range"        [ELit (LitInt 0), ELit (LitInt 3)]) ]
+            , ("range",        EApp "range"        [ELit (LitInt 0), ELit (LitInt 3)])
+            -- AoC B5 step 5: string builtins. A clause refuses each (M19), so each lemma takes case (a);
+            -- string-concat moves to case (b) in step 6.
+            , ("string-concat",  EApp "string-concat"  [EVar "s", EVar "u"])
+            , ("string-slice",   EApp "string-slice"   [EVar "s", ELit (LitInt 0), ELit (LitInt 1)])
+            , ("string-char-at", EApp "string-char-at" [EVar "s", ELit (LitInt 0)])
+            , ("string-lower",   EApp "string-lower"   [EVar "s"])
+            , ("string-upper",   EApp "string-upper"   [EVar "s"])
+            , ("string-trim",    EApp "string-trim"    [EVar "s"])
+            , ("int-to-string",  EApp "int-to-string"  [EVar "k"]) ]
           -- AoC B5 step 4 (plan D7): the Result builtins have a CallVC only as the
           -- scrutinee of a Success/Error match, never standalone, so they are not in
           -- 'canon'. A clause refuses each (M19), so each lemma takes case (a).
@@ -29435,7 +29454,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
         e3  = "(def-shell mk [n: int] -> map[int,int] (post (and (= (map-get result 3) 7) (map-has result 3))) (map-empty))"
         e4  = "(def-shell g [m: map[int,int]] -> int (pre (> (map-get m 3) 0)) (post (>= result 0)) 1)"
         e18 = "(type Idx (where [x: int] (and (>= x 0) (< (/ 16 (- 1 1)) 16))))\n(def-shell h [b: bytes[4] i: Idx] -> int (pre (> (bytes-get b i) 0)) (post (>= result 0)) 1)"
-        e20 = "(def-shell g [m: map[int,int] s: string] -> int (pre (> (map-get m 3) 0)) (post (>= result 0)) (string-length (string-concat s s)))"
+        e20 = "(def-shell g [m: map[int,int] s: string] -> int (pre (> (map-get m 3) 0)) (post (>= result 0)) (list-length (string-split s \",\")))"
         g5  = "(def-shell h [m: map[int,list[int]] k: int] -> int (pre (> (list-length (map-get m k)) 0)) (post (>= result 0)) 1)"
         holeS   = "(def-shell g [m: map[int,int]] -> int (pre (> (map-get m 3) 0)) (post (>= result 0)) ?impl)"
         nopostS = "(def-shell g [m: map[int,int]] -> int (pre (> (map-get m 3) 0)) 1)"
@@ -30108,7 +30127,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
             [FQBinPred FQEq (FQApp "strLen" [FQVar (cvResultVar cv)]) (FQLit 1)]
         other -> expectationFailure (show other)
     it "BC-35 a string argument that is neither a variable nor a literal falls back" $ do
-      isNothing (bodyOf [] (EApp "string-code-at" [EApp "string-lower" [EVar "s"], lint 0])) `shouldBe` True
+      isNothing (bodyOf [] (EApp "string-code-at" [EApp "string-concat-many" [EVar "xs"], lint 0])) `shouldBe` True
     it "BC-36 the sets: the character names are sealed and abstracted, the exact forms neither" $ do
       forM_ ["string-code-at", "string-from-code"] $ \n -> do
         Set.member n sealedAxiomBuiltins `shouldBe` True
@@ -31117,7 +31136,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
                 , "  (- 255 (bytes-get buf i)))" ]
         idAt  = [ "(def id-at [i: int] -> int (pre (and (>= i 0) (< i 256))) (post (= result i)) i)" ]
         fbAt  = [ "(def fb-at [i: int] -> int (post (and (>= result 0) (<= result 255)))"
-                , "  (mod (string-length (int-to-string i)) 256))" ]
+                , "  (mod (list-length (string-split (int-to-string i) \",\")) 256))" ]
         emitV ss = emitFixpointWithCache defaultEmitOptions { emitBodyVCs = True } "t.llmll" Map.empty Map.empty ss
         emitC cache ss = emitFixpointWithCache defaultEmitOptions { emitBodyVCs = True } "t.llmll" cache Map.empty ss
         clausesOf er fn = [ coClause o | o <- Map.elems (erConstraintTable er), coFunction o == fn ]
@@ -31358,7 +31377,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
               , "(def g2 [i: int] -> int (pre (and (>= i 0) (<= i 255))) (post (and (>= result 0) (<= result 255)))"
               , "  (bytes-length (bytes-tabulate i g1)))" ] ++
               [ "(def g1 [i: int] -> int (post (and (>= result 0) (<= result 255)))"
-              , "  (mod (string-length (int-to-string i)) 256))" ]))
+              , "  (mod (list-length (string-split (int-to-string i) \",\")) 256))" ]))
       erBodyFaithfulFns er `shouldBe` ["f", "g2"]
       let ao = verdict er FQSafe
       erBodyFaithfulFns (aoEmit ao) `shouldBe` []
@@ -31375,7 +31394,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
       tabulateObligationText "f" "call-pre:bytes-tabulate:byte-range:g" `shouldBe`
         Just "a value of generator 'g' is not proved to lie in 0..255 at every index of bytes-tabulate in 'f' (T3); its post must bound the result"
     it "BT-S-1 the sets: bytes-tabulate is sealed, abstracted, with an exact length" $ do
-      Set.size sealedAxiomBuiltins `shouldBe` 26
+      Set.size sealedAxiomBuiltins `shouldBe` 33
       Set.member "bytes-tabulate" sealedAxiomBuiltins `shouldBe` True
       Set.member "bytes-tabulate" abstractedBuiltins `shouldBe` True
       Set.member "bytes-tabulate" exactSealedBuiltins `shouldBe` False
@@ -31931,6 +31950,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
   b5ListSpec
   -- AoC B5 step 4: the arm-guarded Result lemmas (LIST-TAIL-MATCH-1)
   b5ResultSpec
+  b5StrSpec
   -- AoC B5 (amendment 3): the result equation is a definition fact, and a
   -- body alias carries an exact length
   b5AliasSpec
@@ -32306,8 +32326,10 @@ lenExactSpec = describe "ABSTRACTION-LEN-EXACT-1" $ do
     -- AoC B5 (LIST-TAIL-MATCH-1) adds the three Result builtins, exact as a pair.
     exactLengthBuiltins `shouldBe` Set.fromList ["bytes-slice", "bytes-concat", "bytes-to-list", "string-from-code", "bytes-make", "bytes-set", "bytes-tabulate"
                                                 , "list-empty", "list-prepend", "list-append", "list-reverse", "list-sort", "list-sort-by", "list-map", "range"
-                                                , "list-tail", "list-head", "list-nth"]
-    Set.toList (Set.intersection exactLengthBuiltins (Set.fromList ["bytes-concat-many", "bytes-from-string", "string-code-at", "bytes-widen", "list-filter"])) `shouldBe` []
+                                                , "list-tail", "list-head", "list-nth"
+                                                , "string-concat", "string-slice", "string-char-at", "string-lower", "string-upper"]
+    -- AoC B5 (STRING-RESULT-FRAG-1) adds the five exact string rows; string-trim and int-to-string are bounds.
+    Set.toList (Set.intersection exactLengthBuiltins (Set.fromList ["bytes-concat-many", "bytes-from-string", "string-code-at", "bytes-widen", "list-filter", "string-trim", "int-to-string"])) `shouldBe` []
 
   -- S. solver-backed verdicts
   forM_ [ ("LX-S1", "n3_len_let", "via-len"), ("LX-S2", "n4_slice_index", "row-at")
@@ -32741,6 +32763,61 @@ b5ListSpec = describe "B5-LIST" $ do
           (Just c1@CallVC{}, Just c2@CallVC{}) -> strip c1 `shouldBe` strip c2
           other -> expectationFailure ("no CallVC: " <> show other)
       other -> expectationFailure ("parse failed: " <> show other)
+
+-- | AoC B5 step 5 (STRING-RESULT-FRAG-1, plan D4, D6): each string arm of
+-- 'bodyToPredM' emits a 'CallVC' at 'FQStr' whose parts are the lemma table's
+-- builder applied to the fresh result and the translated arguments. A string
+-- argument goes through 'strArgTerm', an int argument through the body
+-- translator. string-trim and int-to-string are bounds.
+b5StrSpec :: Spec
+b5StrSpec = describe "B5-STR" $ do
+  let se0 = Map.fromList [("a", FQInt), ("b", FQInt)] :: SortEnv
+      callOf e = snd (bodyToPredFrom 0 se0 Map.empty Set.empty e)
+      builderParts nm rv as = case lookupContainerLemma nm of
+        Just (LemmaRow _ _ (Plain bld)) -> bld (FQVar rv) as
+        _                               -> []
+      cases =
+        [ ("string-concat",  EApp "string-concat"  [EVar "s", EVar "u"], ["lemma"])
+        , ("string-slice",   EApp "string-slice"   [EVar "s", EVar "a", EVar "b"], ["lemma"])
+        , ("string-char-at", EApp "string-char-at" [EVar "s", EVar "a"], ["lemma"])
+        , ("string-lower",   EApp "string-lower"   [EVar "s"], ["lemma"])
+        , ("string-upper",   EApp "string-upper"   [EVar "s"], ["lemma"])
+        , ("string-trim",    EApp "string-trim"    [EVar "s"], ["bound", "bound"])
+        , ("int-to-string",  EApp "int-to-string"  [EVar "a"], ["bound"]) ]
+  forM_ cases $ \(nm, call, tags) ->
+    it ("B5-STR " <> T.unpack nm <> " emits a CallVC whose parts are the table builder's") $
+      case callOf call of
+        Just cv@CallVC{} -> do
+          cvCallee cv `shouldBe` nm
+          cvResultSort cv `shouldBe` FQStr
+          cvPreObligation cv `shouldBe` Nothing
+          cvPreParts cv `shouldBe` []
+          cvPostParts cv `shouldBe` builderParts nm (cvResultVar cv) (cvArgs cv)
+          map fst (cvPostParts cv) `shouldBe` tags
+          cvPostAssumption cv `shouldBe` Just (conjoinAll (map snd (cvPostParts cv)))
+        other -> expectationFailure (T.unpack nm <> ": no CallVC: " <> show other)
+  it "B5-STR string-slice states the clamped length max(0, clamp(e) - clamp(a))" $
+    case callOf (EApp "string-slice" [EVar "s", EVar "a", EVar "b"]) of
+      Just cv@CallVC{} -> do
+        let r = FQVar (cvResultVar cv)
+            sl = FQApp "strLen" [FQVar "s"]
+            mx x y = FQIte (FQBinPred FQGe x y) x y
+            mn x y = FQIte (FQBinPred FQLe x y) x y
+            clamp v = mn (mx v (FQLit 0)) sl
+            rhs = mx (FQLit 0) (FQBinArith FQSub (clamp (FQVar "b")) (clamp (FQVar "a")))
+        cvArgs cv `shouldBe` [FQVar "s", FQVar "a", FQVar "b"]
+        cvPostParts cv `shouldBe` [("lemma", FQBinPred FQEq (FQApp "strLen" [r]) rhs)]
+      other -> expectationFailure ("string-slice: no CallVC: " <> show other)
+  it "B5-STR string-trim and int-to-string are bounds: tagged \"bound\", never a length definition" $ do
+    forM_ [ EApp "string-trim" [EVar "s"], EApp "int-to-string" [EVar "a"] ] $ \call ->
+      case callOf call of
+        Just cv@CallVC{} -> do
+          all ((== "bound") . fst) (cvPostParts cv) `shouldBe` True
+          Map.member (cvResultVar cv) (collectLenDefs cv) `shouldBe` False
+          Set.member (cvCallee cv) exactLengthBuiltins `shouldBe` False
+          Set.member (cvCallee cv) abstractedBuiltins `shouldBe` True
+          Set.member (cvCallee cv) exactSealedBuiltins `shouldBe` False
+        other -> expectationFailure ("no CallVC: " <> show other)
 
 -- ---------------------------------------------------------------------------
 -- AoC B5 step 4, LIST-TAIL-MATCH-1 (plan D7, D7a): list-tail, list-head and

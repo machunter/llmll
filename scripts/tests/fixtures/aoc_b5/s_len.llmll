@@ -1,0 +1,8 @@
+(def-shell sc [a: string b: string] -> string (post (= (string-length result) (+ (string-length a) (string-length b)))) (string-concat a b))
+(def-shell s52 [s: string] -> string (pre (= (string-length s) 4)) (post (= (string-length result) 0)) (string-slice s 5 2))
+(def-shell sm31 [s: string] -> string (pre (= (string-length s) 4)) (post (= (string-length result) 1)) (string-slice s -3 1))
+(def-shell s0k [s: string] -> string (pre (= (string-length s) 4)) (post (= (string-length result) 4)) (string-slice s 0 1000))
+(def-shell sca [s: string i: int] -> string (pre (and (>= i 0) (< i (string-length s)))) (post (= (string-length result) 1)) (string-char-at s i))
+(def-shell scz [s: string i: int] -> string (pre (>= i (string-length s))) (post (= (string-length result) 0)) (string-char-at s i))
+(def-shell slo [s: string] -> string (post (= (string-length result) (string-length s))) (string-lower s))
+(def-shell sup [s: string] -> string (post (= (string-length result) (string-length s))) (string-upper s))
