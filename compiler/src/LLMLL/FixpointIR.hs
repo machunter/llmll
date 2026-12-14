@@ -472,14 +472,28 @@ emitItem p                = emitPredParens p
 -- printer dropped that pair for the solver's parse cost. Nested chains are
 -- spliced in, as 'emitPred' does. Any other node, and everything below the top
 -- level, prints exactly as 'emitPred' prints it.
+--
+-- AoC B5 (ADV-8-PARENS): an item that is itself a chain of the other
+-- connective keeps its own pair, through 'emitPredParens'. 'emitPred' prints a
+-- chain with no outer pair, so the two guarded arm lemmas of a Result builtin
+-- (list-head, list-tail, list-nth), each a disjunction, read
+-- @a || b && c || d@ without it, which under the usual precedence is a
+-- different formula from the assumed @(a || b) && (c || d)@.
 emitDisclosure :: FQPred -> Text
 emitDisclosure (FQAnd ps) = case flattenAnd ps of
   []  -> "true"
-  qs  -> T.intercalate " && " (map emitPred qs)
+  qs  -> T.intercalate " && " (map discItem qs)
 emitDisclosure (FQOr ps) = case flattenOr ps of
   []  -> "false"
-  qs  -> T.intercalate " || " (map emitPred qs)
+  qs  -> T.intercalate " || " (map discItem qs)
 emitDisclosure p = emitPred p
+
+-- | A direct item of a disclosed top-level chain: a nested chain of the other
+-- connective in one pair, anything else as 'emitPred' prints it.
+discItem :: FQPred -> Text
+discItem p@(FQAnd _) = emitPredParens p
+discItem p@(FQOr  _) = emitPredParens p
+discItem p           = emitPred p
 
 -- | FQ-FLAT-NEST-1: splice nested 'FQAnd' operands into one list.
 flattenAnd :: [FQPred] -> [FQPred]

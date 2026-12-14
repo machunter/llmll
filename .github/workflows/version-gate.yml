@@ -893,8 +893,8 @@ jobs:
           if grep -q SKIPPED "$RUNNER_TEMP/aoc-b5.log"; then
             echo "an AoC B5 cell skipped; LLMLL_BIN must be set here"; exit 1
           fi
-          grep -q ' 136 passed' "$RUNNER_TEMP/aoc-b5.log" \
-            || { echo "AoC B5: expected 136 passed cells"; exit 1; }
+          grep -q ' 138 passed' "$RUNNER_TEMP/aoc-b5.log" \
+            || { echo "AoC B5: expected 138 passed cells"; exit 1; }
 
       # AoC 2026 batch 4: POST-SELF-EQ-1 (PS), PBT-XMOD-CTOR-1 (PX),
       # ARM-CALL-FREEVAR-1 (AC). Needs fixpoint and stack on PATH. Same skip

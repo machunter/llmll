@@ -106,7 +106,7 @@ def test_d1_edge_case_13(tmp_path):
     proc = _det(tmp_path)
     assert proc.returncode == 0, proc.stdout + proc.stderr
     doc = _json(proc)
-    assert doc["trust_report"]["trust_report_version"] == "1.13.0"
+    assert doc["trust_report"]["trust_report_version"] == "1.14.0"
     es = _entries(doc)
     for n in ("hflip-x", "hflip-range"):
         assert es[n]["effective_level"].startswith("verified"), es[n]

@@ -5595,8 +5595,8 @@ main = hspec $ do
           report   = buildTrustReport Map.empty [withdrawStmt] sidecar
           jsonText = formatTrustReportJson report
           jsonV    = decode (BLC.pack (T.unpack jsonText)) :: Maybe Value
-      -- trust_report_version now 1.13.0 (IMAGE-LIB-1; 1.12.0 BYTES-TABULATE-1; 1.11.0 CLAUSE-WELLDEF-1; 1.10.0 TRUST-REPORT-GATE-1; 1.9.0 MODE-CLI-1; 1.8.0 PARTIAL-FNS-GRAPH-1; 1.7.0 HEADLINE-TERM-1; 1.6.0 REC-PARTIAL-MARK)
-      jsonText `shouldSatisfy` T.isInfixOf "\"1.13.0\""
+      -- trust_report_version now 1.14.0 (AoC B5; 1.13.0 IMAGE-LIB-1; 1.12.0 BYTES-TABULATE-1; 1.11.0 CLAUSE-WELLDEF-1; 1.10.0 TRUST-REPORT-GATE-1; 1.9.0 MODE-CLI-1; 1.8.0 PARTIAL-FNS-GRAPH-1; 1.7.0 HEADLINE-TERM-1; 1.6.0 REC-PARTIAL-MARK)
+      jsonText `shouldSatisfy` T.isInfixOf "\"1.14.0\""
       case jsonV of
         Just (Object o) -> case KM.lookup "entries" o of
           Just (Array es) -> case [ ent | Object ent <- foldr (:) [] es
@@ -5887,8 +5887,8 @@ main = hspec $ do
           decoded  = decode (BLC.pack (T.unpack jsonText)) :: Maybe Value
       case decoded of
         Just (Object o) -> do
-          -- trust_report_version now 1.13.0 (IMAGE-LIB-1; 1.12.0 BYTES-TABULATE-1; 1.11.0 CLAUSE-WELLDEF-1; 1.10.0 TRUST-REPORT-GATE-1; 1.9.0 MODE-CLI-1; 1.8.0 PARTIAL-FNS-GRAPH-1; 1.7.0 HEADLINE-TERM-1; 1.6.0 REC-PARTIAL-MARK; was 1.4.0 TRUST-PRE).
-          KM.lookup "trust_report_version" o `shouldBe` Just (String "1.13.0")
+          -- trust_report_version now 1.14.0 (AoC B5; 1.13.0 IMAGE-LIB-1; 1.12.0 BYTES-TABULATE-1; 1.11.0 CLAUSE-WELLDEF-1; 1.10.0 TRUST-REPORT-GATE-1; 1.9.0 MODE-CLI-1; 1.8.0 PARTIAL-FNS-GRAPH-1; 1.7.0 HEADLINE-TERM-1; 1.6.0 REC-PARTIAL-MARK; was 1.4.0 TRUST-PRE).
+          KM.lookup "trust_report_version" o `shouldBe` Just (String "1.14.0")
           case KM.lookup "tier_profile" o of
             Just (Object tp) -> do
               -- All required fields present
@@ -16532,8 +16532,8 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
             jsonText = formatTrustReportJson report
         case decode (BLC.pack (T.unpack jsonText)) :: Maybe Value of
           Just (Object o) -> do
-            -- trust_report_version now 1.13.0 (IMAGE-LIB-1; 1.12.0 BYTES-TABULATE-1; 1.11.0 CLAUSE-WELLDEF-1; 1.10.0 TRUST-REPORT-GATE-1; 1.9.0 MODE-CLI-1; 1.8.0 PARTIAL-FNS-GRAPH-1; 1.7.0 HEADLINE-TERM-1; 1.6.0 REC-PARTIAL-MARK; was 1.4.0 TRUST-PRE).
-            KM.lookup "trust_report_version" o `shouldBe` Just (String "1.13.0")
+            -- trust_report_version now 1.14.0 (AoC B5; 1.13.0 IMAGE-LIB-1; 1.12.0 BYTES-TABULATE-1; 1.11.0 CLAUSE-WELLDEF-1; 1.10.0 TRUST-REPORT-GATE-1; 1.9.0 MODE-CLI-1; 1.8.0 PARTIAL-FNS-GRAPH-1; 1.7.0 HEADLINE-TERM-1; 1.6.0 REC-PARTIAL-MARK; was 1.4.0 TRUST-PRE).
+            KM.lookup "trust_report_version" o `shouldBe` Just (String "1.14.0")
             -- Scalar tier_profile unchanged in shape (six Int fields)
             case KM.lookup "tier_profile" o of
               Just (Object tp) -> do
@@ -16845,8 +16845,8 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
       it "J6 JSON emit additive: trust_report_version unchanged, joint_pbt_witnesses key present" $ do
         let report  = buildTrustReport Map.empty [] Map.empty
             jsonTxt = formatTrustReportJson report
-        -- trust_report_version now 1.13.0 (IMAGE-LIB-1; 1.12.0 BYTES-TABULATE-1; 1.11.0 CLAUSE-WELLDEF-1; 1.10.0 TRUST-REPORT-GATE-1; 1.9.0 MODE-CLI-1; 1.8.0 PARTIAL-FNS-GRAPH-1; 1.7.0 HEADLINE-TERM-1; TRUST-PRE was the 1.4.0 additive axis).
-        T.isInfixOf "\"trust_report_version\":\"1.13.0\"" jsonTxt `shouldBe` True
+        -- trust_report_version now 1.14.0 (AoC B5; 1.13.0 IMAGE-LIB-1; 1.12.0 BYTES-TABULATE-1; 1.11.0 CLAUSE-WELLDEF-1; 1.10.0 TRUST-REPORT-GATE-1; 1.9.0 MODE-CLI-1; 1.8.0 PARTIAL-FNS-GRAPH-1; 1.7.0 HEADLINE-TERM-1; TRUST-PRE was the 1.4.0 additive axis).
+        T.isInfixOf "\"trust_report_version\":\"1.14.0\"" jsonTxt `shouldBe` True
         T.isInfixOf "\"joint_pbt_witnesses\":"          jsonTxt `shouldBe` True
 
       -- J7 (OBLIG-PBT-5b): a joint-only clause renders the distinct 'tested-joint'
@@ -17400,10 +17400,10 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
         T.isInfixOf "\"headline\":\"measured\"" (formatTrustReportJson (buildTrustReportWithCDP Map.empty stmts Map.empty noWarning)) `shouldBe` True
         T.isInfixOf "\"headline\":\"not-requested\"" (formatTrustReportJson notRequested) `shouldBe` True
 
-      it "C18 trust_report_version is 1.13.0 (IMAGE-LIB-1 bump)" $ do
+      it "C18 trust_report_version is 1.14.0 (AoC B5 bump)" $ do
         let report  = buildTrustReport Map.empty [] Map.empty
             jsonTxt = formatTrustReportJson report
-        T.isInfixOf "\"trust_report_version\":\"1.13.0\"" jsonTxt `shouldBe` True
+        T.isInfixOf "\"trust_report_version\":\"1.14.0\"" jsonTxt `shouldBe` True
 
       -- REC-PARTIAL-MARK (increment 2/(a) of REC-BODY-VC): recursive-cycle
       -- members carry a derived 'termination_unverified' marker + a top-level
@@ -17615,10 +17615,10 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
         T.isInfixOf "\"over_annotation\":{" jsonTxt `shouldBe` True
         T.isInfixOf "\"warning\":false" jsonTxt `shouldBe` True
 
-      it "C27e over_annotation is an additive field (did not itself bump the version); version is 1.13.0 (IMAGE-LIB-1)" $ do
+      it "C27e over_annotation is an additive field (did not itself bump the version); version is 1.14.0 (AoC B5)" $ do
         let report  = buildTrustReport Map.empty stmtsAboveThreshold Map.empty
             jsonTxt = formatTrustReportJson report
-        T.isInfixOf "\"trust_report_version\":\"1.13.0\"" jsonTxt `shouldBe` True
+        T.isInfixOf "\"trust_report_version\":\"1.14.0\"" jsonTxt `shouldBe` True
 
     -- F6-1 through F6-6: F-006 / F-005 ancillary fixes
     describe "F6-1–F6-6 candidate generation (F-006 type-alias fix / F-005 unannotated-return fix)" $ do
@@ -21739,8 +21739,9 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
     -- CLAUSE-WELLDEF-1 moved it to 1.11.0 deliberately, for ill_defined_fns.
     -- BYTES-TABULATE-1 moved it to 1.12.0 deliberately, for generator dependencies.
     -- IMAGE-LIB-1 moved it to 1.13.0 deliberately, for the per-entry post_exact key.
+    -- 1.14.0 (AoC B5): a builtin_axioms conjunct may carry the tag "bound".
     it "the additive key does not bump trust_report_version" $
-      trustReportEmitVersion `shouldBe` "1.13.0"
+      trustReportEmitVersion `shouldBe` "1.14.0"
 
   describe "CodegenHs: wasi.http.post codegen warning (WASI-RT)" $ do
 
@@ -29823,8 +29824,8 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
     -- trust report version does not move (design decision 4).
     -- CALL-RESULT-MARK-1: 1.3.0 (the lh-may-fail diagnostics kind).
     -- CALLPRE-HEADLINE-JSON-1: 1.4.0 (the call_pre_unchecked key).
-    it "H-3 trust_report_version is 1.13.0 and verify_json_version is 1.4.0" $ do
-      trustReportEmitVersion `shouldBe` "1.13.0"
+    it "H-3 trust_report_version is 1.14.0 and verify_json_version is 1.4.0" $ do
+      trustReportEmitVersion `shouldBe` "1.14.0"
       verifyJsonVersion `shouldBe` "1.4.0"
 
   -- CLAUSE-WELLDEF-1 (commit 3 of 3): the run-time guard (clause-welldef-
@@ -31963,6 +31964,8 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
   b5StrlitSpec
   -- AoC B5 step 7: map arguments (TABULATE-MAP-ARG-1, MAP-PUT-LET-1)
   b5MapSpec
+  -- AoC B5 step 8: per-function lemma disclosure, exact or bound
+  b5DiscSpec
 
 -- | GENERIC-COMPARE-PAIR-1 (GP-2..GP-4): a value of the test-only evaluator
 -- over the compare unfolding.
@@ -33254,6 +33257,42 @@ b5StrlitSpec = describe "B5-STRLIT" $ do
 -- | AoC B5 step 7 (plan D13, D14): a map argument to a user call or to a
 -- bytes-tabulate generator passes as its component pair, and a contracted
 -- call is one step of a map-return chain.
+-- | AoC B5 step 8 (D10): each function's trust-report entry names the length
+-- lemmas its verdict rests on, and whether each is exact ("lemma") or a bound
+-- ("bound"). Emitted from the step-8 witness fixture @disc.llmll@.
+b5DiscSpec :: Spec
+b5DiscSpec = describe "B5-DISC" $ do
+  let parsedOk src = case parseStatements GrammarCoreInversion "<t>" (T.pack src) of
+        Left e   -> error (show e)
+        Right ss -> ss
+      discSrc = T.unpack <$> TIO.readFile "../scripts/tests/fixtures/aoc_b5/disc.llmll"
+      emitDisc = do
+        ss <- parsedOk <$> discSrc
+        er <- emitFixpointWithCache defaultEmitOptions { emitBodyVCs = True } "disc.llmll" Map.empty Map.empty ss
+        pure (ss, er)
+      rowsOf er fn b = [ a | (f, as) <- erBuiltinAxioms er, f == fn, a <- as, baBuiltin a == b ]
+
+  it "B5-DISC a list-tail row carries both arm lemmas, each tagged lemma" $ do
+    (_, er) <- emitDisc
+    map (map fst . baConjuncts) (rowsOf er "count" "list-tail") `shouldBe` [["lemma", "lemma"]]
+
+  it "B5-DISC an int-to-string row is tagged bound, never lemma" $ do
+    (_, er) <- emitDisc
+    map (map fst . baConjuncts) (rowsOf er "digits" "int-to-string") `shouldBe` [["bound"]]
+
+  it "B5-DISC the text line of a bound row says '; bound]' and ends with the ASSUMED note" $ do
+    (ss, er) <- emitDisc
+    let txt   = formatTrustReport (markBuiltinAxioms (erBuiltinAxioms er) (buildTrustReport Map.empty ss Map.empty))
+        line b = [ l | l <- map T.stripStart (T.lines txt), ("≈ assumes " <> b <> " ") `T.isPrefixOf` l ]
+        note  = "(ASSUMED, not proved: it rides codegen_semantics_version)"
+    [itos] <- pure (line "int-to-string")
+    itos `shouldSatisfy` T.isInfixOf "; bound]"
+    itos `shouldSatisfy` T.isSuffixOf note
+    -- contrast: an exact row reads as before, with no bound mark
+    [lt] <- pure (line "list-tail")
+    lt `shouldNotSatisfy` T.isInfixOf "; bound"
+    lt `shouldSatisfy` T.isSuffixOf note
+
 b5MapSpec :: Spec
 b5MapSpec = describe "B5-MAP" $ do
   let parsedOk src = case parseStatements GrammarCoreInversion "<t>" (T.pack src) of

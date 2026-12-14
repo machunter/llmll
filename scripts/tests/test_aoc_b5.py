@@ -49,6 +49,13 @@ Plan: /Volumes/MindExt/llmll-worktrees/loop-runs/aoc-b5/plan.md, section
   a contracted callee returning a map is one step of the chain: its pre is
   proved there and its post assumed after it. A key or value from a user call
   stays out, and value classes stay int, bool and string.
+- Per-function disclosure (step 8): each function's trust-report entry
+  names, in `builtin_axioms`, every length lemma its verdict rests on, one
+  row per builtin, with each conjunct tagged `lemma` (exact), `bound` (a
+  bound, never exact) or `reflection` (the `llmllStrCat` definition); a
+  clause-side concat lemma is the ground-fact family `string-concat-length`.
+  The text line of a row with a bound part reads `; bound` inside its
+  brackets, before the ASSUMED note. `trust_report_version` is 1.14.0.
 
 Every cell copies its program into `tmp_path` and runs there, so no
 `.verified.json` is written in the repo. Each SAFE cell has a REFUTED or
@@ -886,3 +893,46 @@ def test_m_i51_bug(tmp_path):
 
 def test_m_i51_bug_pbt_fail(tmp_path):
     _pbt_fail(tmp_path, B5 / "i51_bug.llmll")
+
+
+# ---------------------------------------------------------------------------
+# Step 8: per-function lemma disclosure (D10)
+# ---------------------------------------------------------------------------
+
+def _axioms(entry, builtin):
+    return [a for a in entry.get("builtin_axioms", []) if a["builtin"] == builtin]
+
+
+def test_d_rows(tmp_path):
+    name = _copy(tmp_path, B5 / "disc.llmll")
+    r = subprocess.run([os.environ["LLMLL_BIN"], "--json", "verify", "--trust-report", name],
+                       cwd=tmp_path, capture_output=True, text=True, timeout=TIMEOUT_S)
+    assert r.returncode == 0, r.stdout + r.stderr
+    doc = json.loads(r.stdout)
+    tr = doc["trust_report"]
+    assert tr["trust_report_version"] == "1.14.0", tr.get("trust_report_version")
+    by = {e["name"]: e for e in tr["entries"]}
+    tags = lambda row: [c["tag"] for c in row["conjuncts"]]
+    lt = _axioms(by["count"], "list-tail")
+    assert len(lt) == 1 and tags(lt[0]) == ["lemma", "lemma"], by["count"]
+    its = _axioms(by["digits"], "int-to-string")
+    assert len(its) == 1 and tags(its[0]) and all(t == "bound" for t in tags(its[0])), by["digits"]
+    lf = _axioms(by["lf"], "list-filter")
+    assert len(lf) == 1 and tags(lf[0]) and all(t == "bound" for t in tags(lf[0])), by["lf"]
+    sc = _axioms(by["sc"], "string-concat")
+    assert len(sc) == 1 and "lemma" in tags(sc[0]), by["sc"]
+    f = _axioms(by["f"], "string-concat")
+    assert len(f) == 1 and "reflection" in tags(f[0]) and "lemma" in tags(f[0]), by["f"]
+    assert "string-concat-length" in by["g"].get("ground_fact_families", []), by["g"]
+
+
+def test_d_text(tmp_path):
+    name = _copy(tmp_path, B5 / "disc.llmll")
+    code, out = _run(tmp_path, ["verify", "--trust-report", name])
+    assert code == 0, out
+    assert "≈ assumes list-tail" in out, out
+    lines = [ln.lstrip(" ") for ln in out.splitlines()
+             if ln.lstrip(" ").startswith("≈ assumes int-to-string")]
+    assert len(lines) == 1, out
+    assert "; bound]" in lines[0], lines[0]
+    assert lines[0].endswith("(ASSUMED, not proved: it rides codegen_semantics_version)"), lines[0]

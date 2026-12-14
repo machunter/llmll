@@ -490,8 +490,12 @@ data TierProfile = TierProfile
 -- verified module whose post level is verified). @true@ means the compiler
 -- proved the post's determinacy VC; @false@ means it did not (not exact, not
 -- proved, or the run gave no answer). Never persisted.
+-- AoC B5 (1.14.0): no new key. A 'builtin_axioms' conjunct may carry the tag
+-- @bound@ (a length bound, never an exact length), beside @reflection@ and
+-- @lemma@; the text line of a row with a bound part reads @; bound@ inside
+-- its brackets.
 trustReportEmitVersion :: Text
-trustReportEmitVersion = "1.13.0"
+trustReportEmitVersion = "1.14.0"
 
 -- | EFFECT-RESP: the harness-level residue a console program carries.
 --
@@ -2307,10 +2311,17 @@ formatEntry bodyFallback e =
       -- TRUST-AXIOM: one line per sealed-builtin axiom. The note repeats
       -- 'assumedNote' verbatim, because the two rows disclose the same class
       -- and a reader must not have to learn two phrasings for one fact.
+      -- AoC B5 (D10): a row with a "bound" part says so inside the brackets,
+      -- so a reader tells a length bound from an exact lemma; the ASSUMED
+      -- note stays at the end.
       axiomLines = map (\a -> "    ≈ assumes " <> baBuiltin a <> " " <> baPredicate a
-                              <> " [" <> baCategory a <> "; stamp: " <> baStamp a <> "]"
+                              <> " [" <> baCategory a <> "; stamp: " <> baStamp a
+                              <> boundMark a <> "]"
                               <> " (ASSUMED, not proved: it rides codegen_semantics_version)")
                        (teBuiltinAxioms e)
+      boundMark a
+        | any ((== "bound") . fst) (baConjuncts a) = "; bound"
+        | otherwise                                = ""
       -- TRUST-AXIOM: inherited rows read differently from own rows, so the
       -- verb differs. "inherits" names a dependency the reader must follow to
       -- the origin; "assumes" names one this body took on itself.

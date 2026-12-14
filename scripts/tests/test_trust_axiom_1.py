@@ -62,7 +62,8 @@ VERIFY_TIMEOUT_S = 300
 # CLAUSE-WELLDEF-1 moved it to 1.11.0 deliberately (ill_defined_fns).
 # BYTES-TABULATE-1 moved it to 1.12.0 deliberately (generator dependencies).
 # IMAGE-LIB-1 moved it to 1.13.0 deliberately (the per-entry post_exact key).
-TRUST_REPORT_VERSION = "1.13.0"
+# AoC B5 moved it to 1.14.0 (a builtin_axioms conjunct may carry the tag "bound").
+TRUST_REPORT_VERSION = "1.14.0"
 
 # A bytes-free and map-free program. It must disclose nothing, which is what
 # proves the activation gate is inherited rather than mirrored.

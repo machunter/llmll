@@ -1,0 +1,3 @@
+(def-shell hd [xs: list[int]] -> int (post (>= result 0)) (match (list-head xs) ((Success h) 1) ((Error e) 0)))
+(def-shell nt [xs: list[int] i: int] -> int (post (>= result 0)) (match (list-nth xs i) ((Success h) 1) ((Error e) 0)))
+(def-shell tl [xs: list[int]] -> int (post (>= result 0)) (match (list-tail xs) ((Success t) 1) ((Error e) 0)))
