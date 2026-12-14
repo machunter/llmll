@@ -58,7 +58,7 @@ SOURCES = {
     "e7.llmll": "(def-shell h [b: bytes[4]] -> int (post (>= (bytes-get (bytes-set b 9 300) 0) 0)) 0)\n",
     "e17.llmll": "(def-shell h [b: bytes[4]] -> int (post (= (bytes-get (bytes-set b 0 7) 1) (bytes-get b 1))) 0)\n",
     "a2s13.llmll": "(def bump [m: map[int,int] k: int] -> map[int,int] (pre (map-has m k)) (post (= (map-get result k) 7)) (map-put m k 7))\n(def-shell wrap [m: map[int,int] k: int] -> map[int,int] (pre (map-has m k)) (post (= (map-get result k) 7)) (bump m k))\n",
-    "e20.llmll": "(def-shell g [m: map[int,int] s: string] -> int (pre (> (map-get m 3) 0)) (post (>= result 0)) (string-length (string-concat s s)))\n",
+    "e20.llmll": "(def-shell g [m: map[int,int] s: string] -> int (pre (> (map-get m 3) 0)) (post (>= result 0)) (list-length (string-split s \",\")))\n",
 }
 
 

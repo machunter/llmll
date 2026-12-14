@@ -1,0 +1,2 @@
+(def-shell g [a: string b: string] -> int (post (= result (+ 1 (string-length (string-concat a b))))) (+ (string-length a) (string-length b)))
+(check "g" (for-all [z: int] (= (g "a" "b") (+ 1 (string-length (string-concat "a" "b"))))))

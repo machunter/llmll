@@ -30,7 +30,16 @@ Plan: /Volumes/MindExt/llmll-worktrees/loop-runs/aoc-b5/plan.md, section
   on one is an abstraction fallback, never a refutation (edge case 8). With
   the `string-slice` lemma a `(decreases (string-length s))` recursion on a
   suffix proves its descent (DECREASES-IF-GUARD-1). A pre or post that calls
-  a string builtin is unchanged.
+  a string builtin is unchanged in this step.
+- String concatenation in a clause (step 6, edge case 6): a body
+  `string-concat` also reflects onto the uninterpreted symbol `llmllStrCat`
+  (`r = llmllStrCat(a, b)`), and a binary `string-concat` in a clause
+  translates to the same symbol, with its length lemma injected under a
+  trivially true guard (family `string-concat-length`). `llmllStrCat` is a
+  seed of the abstraction cone, also when it occurs only in a clause, so a
+  refutation resting on it (a swapped argument, a unit or associativity law)
+  is an abstraction fallback, while one resting only on lengths is refuted.
+  No other builtin gets a clause arm.
 
 Every cell copies its program into `tmp_path` and runs there, so no
 `.verified.json` is written in the repo. Each SAFE cell has a REFUTED or
@@ -627,3 +636,66 @@ def test_s_slen_step_pbt_fail(tmp_path):
 
 def test_s_len_det(tmp_path):
     _det(tmp_path, B5 / "s_len.llmll")
+
+
+# ---- step 6: string-concat in a clause (edge case 6) ------------------------
+
+def test_c_e6_safe(tmp_path):
+    # Edge case 6, first half: the body's reflection r = llmllStrCat(a, b)
+    # meets the clause term llmllStrCat(a, b) by equality.
+    _safe(tmp_path, B5 / "e6.llmll", faithful=["f"])
+
+
+def test_c_e6_swap_abstraction(tmp_path):
+    # F2: the swapped-argument twin is not verified, and not refuted: the
+    # refutation rests on the uninterpreted llmllStrCat, a seed.
+    _abstr(tmp_path, B5 / "e6_swap.llmll", "f", "string-concat")
+
+
+def test_c_e6_swap_pbt_fail(tmp_path):
+    _pbt_fail(tmp_path, B5 / "e6_swap.llmll")
+
+
+def test_c_e6_len_refuted(tmp_path):
+    # The length-only twin rests on the exact length lemma alone.
+    _refuted(tmp_path, B5 / "e6_len.llmll")
+
+
+def test_c_e6_len_pbt_fail(tmp_path):
+    _pbt_fail(tmp_path, B5 / "e6_len.llmll")
+
+
+def test_c_e6_unit_abstraction(tmp_path):
+    # A true post whose only partial term is the clause symbol: the
+    # seed-by-name trigger marks it, so it is never a false refutation.
+    _abstr(tmp_path, B5 / "e6_unit.llmll", "ce", "string-concat")
+
+
+def test_c_e6_unit_l_abstraction(tmp_path):
+    _abstr(tmp_path, B5 / "e6_unit_l.llmll", "cl", "string-concat")
+
+
+def test_c_e6_cl_len_safe(tmp_path):
+    # The clause-side length lemma (family string-concat-length).
+    _safe(tmp_path, B5 / "e6_cl_len.llmll", faithful=["g"])
+
+
+def test_c_e6_cl_len_bug_abstraction(tmp_path):
+    _abstr(tmp_path, B5 / "e6_cl_len_bug.llmll", "g", "string-concat")
+
+
+def test_c_e6_cl_len_bug_pbt_fail(tmp_path):
+    _pbt_fail(tmp_path, B5 / "e6_cl_len_bug.llmll")
+
+
+def test_c_e6_assoc_abstraction(tmp_path):
+    # F3: llmllStrCat is not the solver's string concatenation, so
+    # associativity is not provable, and its refutation is not a run.
+    _abstr(tmp_path, B5 / "e6_assoc.llmll", "fa", "string-concat")
+
+
+def test_c_e6_char_fallback(tmp_path):
+    # Edge case 6, second half: string-char-at has no clause arm, so the
+    # function falls back at the clause, not at the cone.
+    _fallback(tmp_path, B5 / "e6_char.llmll", "fc", "contract-post-outside-fragment",
+              has=["app:string-char-at"])

@@ -16,7 +16,15 @@
 --
 --   * Seeds: each clause-1 result binder in the constraint's environment, and
 --     each uninterpreted symbol a clause-1 reflection introduces
---     ('clause1SeedUFs': @strCode@). A new partial UF is a seed by name.
+--     ('clause1SeedUFs': @strCode@ and, AoC B5 edge case 6, @llmllStrCat@,
+--     the uninterpreted concatenation a binary @string-concat@ reflects onto
+--     in a body and translates to in a clause). A new partial UF is a seed by
+--     name.
+--   * Seed-by-name trigger (AoC B5, plan D8b): clause 1 also runs on a kept
+--     constraint whose @lhs@, @rhs@ or an environment refinement names a
+--     'clause1SeedUFs' symbol as an application head, with no call result of
+--     the owning builtin in scope ('clause1SeedOwner'). A clause
+--     @llmllStrCat@ term alone is then enough. The trigger only adds marks.
 --   * Scan (condition C2): the @lhs@, the @rhs@, and the refinement of every
 --     bind id in the environment with its bound variable replaced by the
 --     binder name. A kvar anywhere sets the bit.
@@ -45,8 +53,9 @@
 --     body-post, call-pre, descent and return-payload: well-definedness, payload subtyping,
 --     measure well-foundedness, the closed RESP-FACT pre).
 --
--- When the environment holds no clause-1 result, clause 1 does not run, so
--- this module is not consulted ('LLMLL.FixpointEmit', @abstracted@).
+-- When the environment holds no clause-1 result and the constraint names no
+-- seed symbol, clause 1 does not run, so this module is not consulted
+-- ('LLMLL.FixpointEmit', @abstracted@).
 --
 -- SOUNDNESS LEMMA (Rev 2b item 5, with conditions C4, F-1, F-2, F-3).
 --
@@ -187,6 +196,22 @@
 -- @bytes-widen@ needs no rule of its own (F6): P2 reflects it as the
 -- identity, so @(let [y (bytes-widen x)] ...)@ gives the let alias @y = x@.
 --
+-- LENGTH OF A STRING LITERAL (AoC B5 step 6, operator amendment 8; professor
+-- consult b5-strlit-cone-consult.md, F1 and F2). @strLen(strlit_k)@ reads as
+-- a length symbol @L#strlit_k@ when the injected fact
+-- @strLen(strlit_k) = n@ is an @lhs@ atom of THIS constraint that
+-- 'LLMLL.FixpointEmit' injected here ('crInjected', by position). Its
+-- equation has no right-side symbol, so @L#strlit_k@ never joins D by rule
+-- (b), and it stays outside D: it is frozen (its value is the constant @n@
+-- in every model of the constraint), so a fact that names it beside a D
+-- symbol (the clause lemma over a body @llmllStrCat@ term) does not pull it
+-- in. The literal's CONTENT @strlit_k@ is not frozen: the solver fixes only
+-- its length and its distinctness, so a model may give it other characters,
+-- and it joins D by rule (a) like any other symbol. Soundness: @n@ is the
+-- runtime code-point length ('strlitLen'), so @L#strlit_k@ has its run value
+-- in every model of the constraint (kind 2 of the lemma). Without the
+-- injected fact the term reads as before (@strLen@ applied to the content).
+--
 -- Rows ('exactLengthBuiltins'): @bytes-slice b s e@ (@bytesLen(r) = e - s@,
 -- exact when the slice pre holds), @bytes-concat a b@
 -- (@bytesLen(r) = bytesLen(a) + bytesLen(b)@), @bytes-to-list b@
@@ -251,6 +276,7 @@ module LLMLL.AbstractionCone
   , coneBit
   , coneHits
   , clause1SeedUFs
+  , clause1SeedOwner
   , coneFrozenHeads
   , atomsOf
   , exactLengthBuiltins
@@ -258,6 +284,7 @@ module LLMLL.AbstractionCone
   ) where
 
 import Data.Text (Text)
+import qualified Data.Text as T
 import qualified Data.Map.Strict as Map
 import Data.Map.Strict (Map)
 import qualified Data.Set as Set
@@ -336,7 +363,14 @@ data ConeInput = ConeInput
 -- | Rev 2b item 2.1: the partial uninterpreted symbols a clause-1 reflection
 -- introduces. A seed by name. @band@ joins when BITWISE-WIDTH-1 ships.
 clause1SeedUFs :: Set Text
-clause1SeedUFs = Set.fromList ["strCode"]
+clause1SeedUFs = Set.fromList ["strCode", "llmllStrCat"]
+
+-- | AoC B5 (plan D8b): the builtin that owns each 'clause1SeedUFs' symbol.
+-- Clause 1 attributes a mark that only a seed symbol triggered to the
+-- owner, as @abstraction:app:<owner>@. Its key set is 'clause1SeedUFs'.
+clause1SeedOwner :: Map Text Text
+clause1SeedOwner = Map.fromList
+  [ ("strCode", "string-code-at"), ("llmllStrCat", "string-concat") ]
 
 -- | Rev 2b item 2.5: the interpreted symbols that are frozen. Each is
 -- realizable (C4). Nothing else is frozen except the owner's parameters.
@@ -359,13 +393,14 @@ coneInput :: Map FQBindId FQBind -> Maybe ConeRec -> Set Text -> FQConstraint ->
 coneInput _ Nothing _ _ = Nothing
 coneInput bindById (Just rec) seedNames c = Just ConeInput
   { ciSeeds  = Set.map symOf seedNames `Set.union` clause1SeedUFs
-  , ciFrozen = crParams rec `Set.union` coneFrozenHeads
+  , ciFrozen = crParams rec `Set.union` coneFrozenHeads `Set.union` Set.map lenSym litDefined
   , ciGoal   = Set.unions (map syms rhsAtoms)
-  , ciFacts  = map syms ([ a | a <- lhsFacts, a `notElem` lenEqAtoms ] ++ envFacts)
+  , ciFacts  = map syms ([ a | a <- lhsFacts, a `notElem` lenEqAtoms, a `notElem` litEqAtoms ] ++ envFacts)
   , ciPath   = map syms (lhsPath ++ envPath)
   , ciKVar   = any hasKVar (lhsAtoms ++ rhsAtoms ++ concatMap snd envAtoms)
   , ciLenEqs = [ (lenSym (symOf x), syms rhs) | (x, rhs) <- lenDefs ]
                ++ [ (lenSym y, Set.singleton (lenSym x)) | (y, x) <- aliases ]
+               ++ [ (lenSym (symOf n), Set.empty) | (n, _) <- litDefs ]
   }
   where
     -- AoC B5 part (i): the result equation, by position.
@@ -412,7 +447,17 @@ coneInput bindById (Just rec) seedNames c = Just ConeInput
     -- fact, which now names {g, L#t}.
     lenEqAtoms = [ a | (x, a) <- Map.toList (crLenDefs rec), x `elem` map fst bareDefs ]
     defined = Set.fromList [ symOf x | (x, _) <- lenDefs ] `Set.union` Set.fromList (map fst aliases)
-    syms = lenSymbols defined
+    -- AoC B5 step 6 (operator amendment 8, b5-strlit-cone-consult.md F2): a
+    -- string literal whose exact length fact strLen(strlit_k) = n was
+    -- injected into THIS constraint's lhs (crInjected, by position) has a
+    -- length symbol L#strlit_k with no right-side symbol. Its content
+    -- strlit_k is not frozen and still joins D by rule (a).
+    litDefs = [ (n, a)
+              | a@(FQBinPred FQEq (FQApp "strLen" [FQApp n []]) (FQLit _)) <- crInjected rec
+              , "strlit_" `T.isPrefixOf` n, a `elem` lhsFacts ]
+    litEqAtoms = map snd litDefs
+    litDefined = Set.fromList [ symOf n | (n, _) <- litDefs ]
+    syms = lenSymbols defined litDefined
     lhsAtoms = atomsOf (reftPred (conLhs c))
     rhsAtoms = atomsOf (reftPred (conRhs c))
     isFact a = (a `elem` crFacts rec || a `elem` crInjected rec || a `elem` resultAtom)
@@ -466,12 +511,15 @@ lenSym x = "L#" <> x
 
 -- | 'predSymbols', except that a length head applied to a defined result
 -- reads as its length symbol and does not name the result.
-lenSymbols :: Set Text -> FQPred -> Set Text
-lenSymbols defined = go
+lenSymbols :: Set Text -> Set Text -> FQPred -> Set Text
+lenSymbols defined litDefined = go
   where
     go p = case p of
       FQApp h [FQVar x]
         | h `Set.member` lengthHeads, symOf x `Set.member` defined -> Set.singleton (lenSym (symOf x))
+      -- AoC B5 (amendment 8): strLen of a literal whose length fact counts here
+      FQApp "strLen" [FQApp n []]
+        | symOf n `Set.member` litDefined -> Set.singleton (lenSym (symOf n))
       FQApp f as       -> Set.insert (symOf f) (Set.unions (map go as))
       FQNot q          -> go q
       FQAnd ps         -> Set.unions (map go ps)

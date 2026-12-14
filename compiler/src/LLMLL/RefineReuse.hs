@@ -282,13 +282,14 @@ reuseRetrieval mLF aliases spawned pool =
     clauseUF = maybe False ufBearing
     -- The UF/datatype-term classes exprToPred translates but this driver's
     -- standalone .fq cannot declare: measures, pair selectors/constructor,
-    -- Result builtins, uppercase constructor applications.
+    -- Result builtins, uppercase constructor applications, and the
+    -- string-concat reflection (`llmllStrCat`, AoC B5).
     ufBearing :: Expr -> Bool
     ufBearing e = case e of
       EVar v
         | not (T.null v) && isUpper (T.head v) -> True  -- nullary ctor term
       EApp f as
-        | f `elem` ["string-length", "list-length", "first", "second", "ok", "err"] -> True
+        | f `elem` ["string-length", "list-length", "first", "second", "ok", "err", "string-concat"] -> True
         | not (T.null f) && isUpper (T.head f) -> True
         | otherwise -> any ufBearing as
       EOp _ as  -> any ufBearing as

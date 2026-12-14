@@ -218,7 +218,7 @@ import qualified LLMLL.ProductNF as PNF
 import qualified LLMLL.ProductFacts as PF
 import LLMLL.ProductFacts (hasProduct, hasVarDiv)
 import LLMLL.DiagnosticFQ (ConstraintOrigin(..), ConstraintTable, isWdClause, FQVerifyResult(..))
-import LLMLL.AbstractionCone (ConeRec(..), emptyConeRec, coneHits, atomsOf, exactLengthBuiltins, lengthHeads)
+import LLMLL.AbstractionCone (ConeRec(..), emptyConeRec, coneHits, atomsOf, exactLengthBuiltins, lengthHeads, clause1SeedUFs, clause1SeedOwner)
 import LLMLL.Diagnostic (Diagnostic(..), mkWarning, mkError, mkBodyFallbackWarning, mkDecreasesUndischarged, mkBodyFallbackProduct, ProductWhy(..))
 import LLMLL.HoleAnalysis (buildCallGraph, tabulateGensScoped)
 import LLMLL.GuardClassifier (classifyGuardM, lookupPredOp, lookupArithOp, constArithTerm, intBuiltinTag, reflectCompare, isReflectedCompare, reflectMinMaxAbs, projTerm)
@@ -1849,18 +1849,34 @@ emitFixpointWithCache opts0 srcFile cache retTypes stmts = do
       bindNames = Map.fromList [ (bindId b, bindName b) | b <- binds ]
       bindById  = Map.fromList [ (bindId b, b) | b <- binds ]
       keptIds   = Set.fromList (map conId keptCons)
+      -- AoC B5 (plan D8b, user decision 7): the seed-by-name trigger. A kept
+      -- constraint whose lhs, rhs or an environment refinement names a
+      -- 'clause1SeedUFs' symbol as an application head also enters clause 1,
+      -- through the symbol's owning builtin ('clause1SeedOwner'), with no
+      -- call binder needed (a clause `llmllStrCat` term in a function whose
+      -- body is `0`). The owner is in 'abstractedBuiltins', so it qualifies
+      -- exactly when the cone hits, which a seed symbol in the goal or a path
+      -- atom does. It can only add marks.
+      seedOwnersOf c =
+        let heads = Set.unions
+              ( seedAppHeads (reftPred (conLhs c)) : seedAppHeads (reftPred (conRhs c))
+              : [ seedAppHeads (reftPred (bindReft b))
+                | bid <- conEnv c, Just b <- [Map.lookup bid bindById] ] )
+        in [ o | u <- Set.toAscList clause1SeedUFs, u `Set.member` heads
+               , Just o <- [Map.lookup u clause1SeedOwner] ]
       abstracted = Map.fromList
         [ (conId c, callee)
         | c <- keptCons
         , Just owner <- [ownerOf c]
-        , Just bmap <- [Map.lookup owner callBinders]
-        , let perCallee = Map.fromListWith Set.union
+        , let bmap = Map.findWithDefault Map.empty owner callBinders
+              perCallee = Map.fromListWith Set.union $
                 [ (cal, Set.singleton root)
                 | bid <- conEnv c
                 , Just nm <- [Map.lookup bid bindNames]
                 , Just b <- [Map.lookup nm bmap]
                 , cbAbstractable b || Set.member (cbCallee b) abstractedBuiltins
                 , let (cal, root) = (cbCallee b, cbRoot b) ]
+                ++ [ (o, Set.empty) | o <- seedOwnersOf c ]
               -- the seed binders: every clause-1 result in this environment
               seeds = Set.fromList
                 [ nm
@@ -5553,6 +5569,16 @@ exprToPredWD c (EApp "<=>" [p, q]) = do
 -- centrally at addConst, not here. Only string-length / list-length are admitted.
 exprToPredWD c (EApp "string-length" [a]) = wd1 c a (\x -> FQApp "strLen"  [x])
 exprToPredWD c (EApp "list-length"   [a]) = wd1 c a (\x -> FQApp "listLen" [x])
+-- AoC B5 (edge case 6; professor consult, condition 2): a binary
+-- `string-concat` reflects onto the uninterpreted symbol `llmllStrCat`, the
+-- same symbol the body arm's reflection part names. Total, so no obligation;
+-- the operands' own obligations ride along. Its length lemma reaches a
+-- constraint through the clause injector ('injectRangeFactsLabeledWith',
+-- family string-concat-length). A refutation resting on the symbol is marked
+-- by clause 1 ('clause1SeedUFs'). No other builtin gets a clause arm here;
+-- `string-concat-many` (three or more arguments) stays outside the fragment.
+exprToPredWD c (EApp "string-concat" [a, b]) =
+  (\(ps, os) -> (FQApp "llmllStrCat" ps, os)) <$> wdSeq id c [a, b]
 -- PAIR-RET: pair projections reflect to the native Pair2 selector terms, a pair
 -- construction to the constructor. The product is the single-constructor restriction
 -- of the COMP-4 datatype class (§5.3.3): the valid tester makes selectors total and
@@ -7540,7 +7566,15 @@ bodyToPredM env se cenv sccSet (EApp f aEs)
       case sequence mAs of
         Just aPs -> do
           r <- freshName ("call_" <> T.replace "-" "_" f)
-          let parts = build (FQVar r) aPs
+          -- AoC B5 (edge case 6): `string-concat` also reflects onto the
+          -- uninterpreted symbol `llmllStrCat`, before its length lemma, on
+          -- the `string-code-at` pattern. The result stays fresh.
+          let lemmas = build (FQVar r) aPs
+              reflection = case (f, aPs) of
+                ("string-concat", [aP, bP]) | not (null lemmas) ->
+                  [("reflection", FQBinPred FQEq (FQVar r) (FQApp "llmllStrCat" [aP, bP]))]
+                _ -> []
+              parts = reflection ++ lemmas
               post  = conjoinAll (map snd parts)
           if null parts
             then return Nothing
@@ -9704,6 +9738,15 @@ injectRangeFactsLabeledWith extra bytesArrs c =
       -- value, and no other encoding shares the head.
       factsFor a@(FQApp "bytesLen" [s@(FQApp "Map_store" _)]) =
         ("measure-nonneg", FQBinPred FQGe a (FQLit 0)) : storeLenFacts s
+      -- AoC B5 (edge case 6; user decision 5, BSL-9 case (b)): a clause
+      -- `llmllStrCat(x, y)` term gets the body arm's length lemma with
+      -- r := the term, guarded by the arm's pre (`true`), from the same
+      -- 'LLMLL.ContainerLength' builder. One fact per occurrence. The term is
+      -- Str-valued, so it gets no measure-nonneg fact.
+      factsFor a@(FQApp "llmllStrCat" [x, y]) =
+        [ ("string-concat-length", FQOr [FQNot FQTrue, lem])
+        | Just (LemmaRow _ _ (Plain build)) <- [lookupContainerLemma "string-concat"]
+        , ("lemma", lem) <- build a [x, y] ]
       factsFor a@(FQApp f args)
         | f `elem` nonNegMeasures = [ ("measure-nonneg", FQBinPred FQGe a (FQLit 0)) ]
         | f == "Map_select" = case args of
@@ -9866,6 +9909,21 @@ collectApps p = case p of
   FQIte c a b      -> concatMap collectApps [c, a, b]
   _                -> []
 
+-- | AoC B5 (plan D8b): every application head of a predicate, under any
+-- connective ('FQImplies' included), for the seed-by-name trigger.
+seedAppHeads :: FQPred -> Set.Set Text
+seedAppHeads p = case p of
+  FQApp f args     -> Set.insert f (Set.unions (map seedAppHeads args))
+  FQBinPred _ l r  -> Set.union (seedAppHeads l) (seedAppHeads r)
+  FQBinArith _ l r -> Set.union (seedAppHeads l) (seedAppHeads r)
+  FQAnd ps         -> Set.unions (map seedAppHeads ps)
+  FQOr  ps         -> Set.unions (map seedAppHeads ps)
+  FQNot q          -> seedAppHeads q
+  FQKVar _ args    -> Set.unions (map seedAppHeads args)
+  FQIte c a b      -> Set.unions (map seedAppHeads [c, a, b])
+  FQImplies a b    -> Set.union (seedAppHeads a) (seedAppHeads b)
+  _                -> Set.empty
+
 -- | Head symbol names of the measure applications in a predicate.
 appNames :: FQPred -> Set.Set Text
 appNames p = case p of
@@ -9894,7 +9952,12 @@ measureConstant "listLen"  = FQConstant "listLen"  [FQList] FQInt
 measureConstant "bytesLen" = FQConstant "bytesLen" [FQArr FQInt FQInt] FQInt
 -- CHAR-CODE-1: declared only when used, like the others.
 measureConstant "strCode"  = FQConstant "strCode"  [FQStr, FQInt] FQInt
-measureConstant n          = FQConstant n          [FQStr]  FQInt  -- strLen + default
+-- AoC B5 (edge case 6; professor consult F3): the uninterpreted concatenation
+-- symbol a binary `string-concat` reflects onto, in a body and in a clause.
+-- Str-valued, so it is not in 'nonNegMeasures'. LLMLL's own name, so the
+-- solver never reads it as the SMT string theory's concatenation.
+measureConstant "llmllStrCat" = FQConstant "llmllStrCat" [FQStr, FQStr] FQStr
+measureConstant n         = FQConstant n          [FQStr]  FQInt  -- strLen + default
 
 -- | F-NIW-1: collect every refinement predicate along a (possibly aliased) type's
 -- chain, with its binding variable. Stacked aliases (e.g. NonEmptyWord over Word,

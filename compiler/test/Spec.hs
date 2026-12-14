@@ -98,7 +98,7 @@ import LLMLL.DivergenceCheck
   , verdictLabel, probeSet )
 import LLMLL.PatchApply (applyOp, applyOps, validateScope, parsePatchOp, PatchOp(..), toPatchOpInfos, PatchResult(..), PatchedFn(..), VerifyUnavailable(..), PatchRequest(..), CalleePreUnmet(..), applyPatch, applyPatchWithMode, PatchScopeMode(..), hasContracts, patchTargetFns, notProvedMessage)
 import LLMLL.AbstractionVerdict (AbstractionOutcome(..), applyAbstractionVerdict, aoFallbackFns, aoReportCtx, aoCitedResult)
-import LLMLL.AbstractionCone (ConeRec(..), emptyConeRec, coneHits, clause1SeedUFs, coneFrozenHeads, exactLengthBuiltins, ConeInput(..), coneInput, atomsOf)
+import LLMLL.AbstractionCone (ConeRec(..), emptyConeRec, coneHits, clause1SeedUFs, clause1SeedOwner, coneFrozenHeads, exactLengthBuiltins, ConeInput(..), coneInput, atomsOf)
 import System.FilePath ((</>), takeFileName)
 import LLMLL.WeaknessCheck (generateWeaknessCandidates, generateCDPCandidates, WeaknessCandidate(..), TrivialBody(..), wcSyntheticName)
 import LLMLL.CDP
@@ -11975,7 +11975,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
               , ("list-filter",  EApp "list-filter"  [EVar "ys", EVar "is-pos"])
               , ("range",        EApp "range"        [ELit (LitInt 0), ELit (LitInt 3)])
               -- AoC B5 step 5: string builtins. A clause refuses each (M19), so each lemma takes case (a);
-              -- string-concat moves to case (b) in step 6.
+              -- string-concat: a clause translates it to llmllStrCat (AoC B5 step 6), so its lemma takes case (b): the clause injector adds the guarded lemma (family string-concat-length).
               , ("string-concat",  EApp "string-concat"  [EVar "s", EVar "u"])
               , ("string-slice",   EApp "string-slice"   [EVar "s", ELit (LitInt 0), ELit (LitInt 1)])
               , ("string-char-at", EApp "string-char-at" [EVar "s", ELit (LitInt 0)])
@@ -23934,12 +23934,12 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
       causeOf "nl" er `shouldBe` Just FallbackContractPost
       consOf  "nl" er `shouldBe` Just ["nonlinear:*"]
 
-    it "a string-valued call in the post names the callee" $ do
+    it "a string call with a list result in the post names the callee" $ do
       er <- emitFC (unlines
         [ "(def-shell sc [a: string b: string] -> int"
-        , "  (post (> (string-length (string-concat a b)) 0))"
+        , "  (post (> (list-length (string-split a b)) 0))"
         , "  1)" ])
-      consOf "sc" er `shouldBe` Just ["app:string-concat"]
+      consOf "sc" er `shouldBe` Just ["app:string-split"]
 
     -- AoC B4 CONTRACT-IF-1: an int or bool clause `if` now translates, so the
     -- refused construct is an `if` at a string sort.
@@ -31954,6 +31954,10 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
   -- AoC B5 (amendment 3): the result equation is a definition fact, and a
   -- body alias carries an exact length
   b5AliasSpec
+  -- AoC B5 step 6: string-concat in a clause (edge case 6)
+  b5CatSpec
+  -- AoC B5 step 6 (amendment 8): the exact length of a string literal in the cone
+  b5StrlitSpec
 
 -- | GENERIC-COMPARE-PAIR-1 (GP-2..GP-4): a value of the test-only evaluator
 -- over the compare unfolding.
@@ -32777,7 +32781,8 @@ b5StrSpec = describe "B5-STR" $ do
         Just (LemmaRow _ _ (Plain bld)) -> bld (FQVar rv) as
         _                               -> []
       cases =
-        [ ("string-concat",  EApp "string-concat"  [EVar "s", EVar "u"], ["lemma"])
+        -- AoC B5 step 6 (D8): string-concat's arm also has its "reflection" part
+        [ ("string-concat",  EApp "string-concat"  [EVar "s", EVar "u"], ["reflection", "lemma"])
         , ("string-slice",   EApp "string-slice"   [EVar "s", EVar "a", EVar "b"], ["lemma"])
         , ("string-char-at", EApp "string-char-at" [EVar "s", EVar "a"], ["lemma"])
         , ("string-lower",   EApp "string-lower"   [EVar "s"], ["lemma"])
@@ -32792,7 +32797,7 @@ b5StrSpec = describe "B5-STR" $ do
           cvResultSort cv `shouldBe` FQStr
           cvPreObligation cv `shouldBe` Nothing
           cvPreParts cv `shouldBe` []
-          cvPostParts cv `shouldBe` builderParts nm (cvResultVar cv) (cvArgs cv)
+          filter ((/= "reflection") . fst) (cvPostParts cv) `shouldBe` builderParts nm (cvResultVar cv) (cvArgs cv)
           map fst (cvPostParts cv) `shouldBe` tags
           cvPostAssumption cv `shouldBe` Just (conjoinAll (map snd (cvPostParts cv)))
         other -> expectationFailure (T.unpack nm <> ": no CallVC: " <> show other)
@@ -33073,3 +33078,170 @@ b5AliasSpec = describe "B5-ALIAS" $ do
     lenEqKeys [y] recR cy `shouldBe` ["L#r"]
     -- the same binder, created here (crLetBinds), is an alias
     hits [y] recR { crLetBinds = Set.fromList [1] } cy `shouldBe` False
+
+-- ---------------------------------------------------------------------------
+-- AoC B5 step 6 (edge case 6; professor consult b5-concat-contract-consult.md,
+-- user decisions 2, 5-7; plan D8, D8b): a binary string-concat reflects onto
+-- the uninterpreted symbol llmllStrCat in a body (a "reflection" part beside
+-- the length lemma) and translates to it in a clause, with the length lemma
+-- injected for each clause term. llmllStrCat is a clause-1 seed, also by name.
+-- ---------------------------------------------------------------------------
+b5CatSpec :: Spec
+b5CatSpec = describe "B5-CAT" $ do
+  let parsedOk src = case parseStatements GrammarCoreInversion "<t>" (T.pack src) of
+        Left e   -> error (show e)
+        Right ss -> ss
+      emitSrc src = emitFixpointWithCache defaultEmitOptions { emitBodyVCs = True } "t.llmll" Map.empty Map.empty (parsedOk src)
+      cat x y = FQApp "llmllStrCat" [x, y]
+      sl t = FQApp "strLen" [t]
+      vs = FQVar "s"
+      vu = FQVar "u"
+      conOf lhs rhs = FQConstraint 0 [] (FQReft "v" FQInt lhs) (FQReft "v" FQInt rhs) ["f", "body-post"]
+      conjuncts p = case p of
+        FQAnd ps -> concatMap conjuncts ps
+        q        -> [q]
+
+  it "B5-CAT 1 a clause (= result (string-concat a b)) translates to llmllStrCat, with no WD obligation" $
+    case exprToPredWD [] (EApp "=" [EVar "result", EApp "string-concat" [EVar "a", EVar "b"]]) of
+      Just (t, os) -> do
+        t `shouldBe` FQBinPred FQEq (FQVar "result") (cat (FQVar "a") (FQVar "b"))
+        length os `shouldBe` 0
+      Nothing -> expectationFailure "string-concat clause refused"
+
+  it "B5-CAT 2 a 3-argument string-concat (string-concat-many) in a clause stays outside the fragment" $
+    case parseExpr "<t>" "(= result (string-concat a b c))" of
+      Right e -> do
+        show e `shouldSatisfy` isInfixOf "string-concat-many"
+        isNothing (exprToPred e) `shouldBe` True
+      Left err -> expectationFailure (show err)
+
+  it "B5-CAT 3 the body arm's parts are [reflection, lemma]" $
+    case snd (bodyToPredFrom 0 Map.empty Map.empty Set.empty (EApp "string-concat" [EVar "s", EVar "u"])) of
+      Just cv@CallVC{} -> do
+        let r = FQVar (cvResultVar cv)
+        cvPostParts cv `shouldBe`
+          [ ("reflection", FQBinPred FQEq r (cat vs vu))
+          , ("lemma", FQBinPred FQEq (sl r) (FQBinArith FQAdd (sl vs) (sl vu))) ]
+        cvPostAssumption cv `shouldBe` Just (conjoinAll (map snd (cvPostParts cv)))
+      other -> expectationFailure ("no CallVC: " <> show other)
+
+  it "B5-CAT 4 llmllStrCat is a seed with an owner, and string-concat stays exact and abstracted" $ do
+    Set.member "llmllStrCat" clause1SeedUFs `shouldBe` True
+    Map.keysSet clause1SeedOwner `shouldBe` clause1SeedUFs
+    Map.lookup "llmllStrCat" clause1SeedOwner `shouldBe` Just "string-concat"
+    Set.member "string-concat" exactLengthBuiltins `shouldBe` True
+    Set.member "string-concat" exactSealedBuiltins `shouldBe` False
+
+  it "B5-CAT 5 the .fq of e6 declares llmllStrCat as a Str -> Str -> Str constant" $ do
+    er <- emitSrc "(def-shell f [a: string b: string] -> string (post (= result (string-concat a b))) (string-concat a b))"
+    T.lines (erFQText er) `shouldSatisfy` elem "constant llmllStrCat : (func(0 , [Str; Str; Str]))"
+
+  it "B5-CAT 6 the clause injector adds the guarded concat length lemma (family string-concat-length)" $ do
+    let t = cat vs vu
+        (c', labels) = injectRangeFactsLabeled Set.empty (conOf FQTrue (FQBinPred FQGe (sl t) (FQLit 0)))
+    Set.fromList labels `shouldBe` Set.fromList ["measure-nonneg", "string-concat-length"]
+    conjuncts (reftPred (conLhs c')) `shouldSatisfy`
+      elem (FQOr [FQNot FQTrue, FQBinPred FQEq (sl t) (FQBinArith FQAdd (sl vs) (sl vu))])
+
+  it "B5-CAT 7 the seed-by-name trigger marks e6_unit's post constraint as string-concat" $ do
+    er <- emitSrc "(def-shell ce [a: string] -> int (post (= (string-concat a \"\") a)) 0)"
+    let postIds = [ i | (i, o) <- Map.toList (erConstraintTable er)
+                      , coFunction o == "ce", "body-post" `T.isPrefixOf` coClause o ]
+    postIds `shouldSatisfy` (not . null)
+    forM_ postIds $ \i -> Map.lookup i (erAbstracted er) `shouldBe` Just "string-concat"
+
+  it "B5-CAT 8 no measure-nonneg fact is ever put on an llmllStrCat term" $ do
+    let t = cat vs (cat vu vs)
+        (c', labels) = injectRangeFactsLabeled Set.empty (conOf FQTrue (FQBinPred FQEq t vs))
+        isNonNegOnCat q = case q of
+          FQBinPred FQGe (FQApp "llmllStrCat" _) _ -> True
+          _                                        -> False
+    any isNonNegOnCat (conjuncts (reftPred (conLhs c'))) `shouldBe` False
+    labels `shouldBe` ["string-concat-length"]
+
+  it "B5-CAT 9 the refine-reuse driver abstains on a concat clause (ufBearing)" $ do
+    let ps = [("a", TString), ("b", TString)]
+        c  = Contract Nothing Nothing
+               (Just (EApp "=" [EVar "result", EApp "string-concat" [EVar "a", EVar "b"]]))
+               Nothing Nothing [] []
+    classifyContractFragment c `shouldBe` "qf_lia"
+    sugg <- reuseRetrieval Nothing Map.empty [("cs", ps, Just TString, c)] [("cd", ps, Just TString, c)]
+    map (\x -> (rsCandidate x, rsRelation x)) sugg `shouldBe` []
+
+-- ---------------------------------------------------------------------------
+-- AoC B5 step 6, operator amendment 8 (professor consult
+-- b5-strlit-cone-consult.md, F1, F2; option a'): strLen of a string literal
+-- reads as a length symbol L#strlit_k when its injected length fact is an lhs
+-- atom of the constraint. The literal's content is not frozen.
+-- ---------------------------------------------------------------------------
+b5StrlitSpec :: Spec
+b5StrlitSpec = describe "B5-STRLIT" $ do
+  let parsedOk src = case parseStatements GrammarCoreInversion "<t>" (T.pack src) of
+        Left e   -> error (show e)
+        Right ss -> ss
+      emitSrc src = emitFixpointWithCache defaultEmitOptions { emitBodyVCs = True } "t.llmll" Map.empty Map.empty (parsedOk src)
+      solved src k = do
+        er <- emitSrc src
+        tmp <- getTemporaryDirectory
+        (fqPath, h) <- SIO.openTempFile tmp "b5-strlit.fq"
+        SIO.hClose h
+        TIO.writeFile fqPath (erFQText er)
+        mLF <- do a <- findExecutable "liquid-fixpoint"
+                  maybe (findExecutable "fixpoint") (pure . Just) a
+        case mLF of
+          Nothing -> pendingWith "liquid-fixpoint/fixpoint not installed"
+          Just lf -> do
+            (code, out, err) <- solverRun lf ["-q", "--json", fqPath]
+            removeFile fqPath
+            k er (applyAbstractionVerdict Set.empty er (parseFQOutcome code (T.pack out <> T.pack err)))
+      v = FQVar
+      eq = FQBinPred FQEq
+      lit n = FQApp n []
+      hsh = "strlit_000023"                       -- the literal "#"
+      sl t = FQApp "strLen" [t]
+      refl = eq (v "r") (FQApp "llmllStrCat" [v "acc", lit hsh])
+      lemR = eq (sl (v "r")) (FQBinArith FQAdd (sl (v "acc")) (sl (lit hsh)))
+      litLen = eq (sl (lit hsh)) (FQLit 1)
+      con lhs rhs = FQConstraint 0 [] (FQReft "v" FQInt (FQAnd lhs)) (FQReft "v" FQInt rhs) ["f", "body-post"]
+      goalLen = eq (sl (v "r")) (FQBinArith FQAdd (sl (v "acc")) (FQLit 2))
+      recCat inj = emptyConeRec { crParams = Set.fromList ["acc"], crFacts = [refl, lemR]
+                                , crLenDefs = Map.fromList [("r", lemR)], crInjected = inj }
+      hitsR r c = coneHits Map.empty (Just r) (Set.fromList ["r"]) c
+      lenEqKeys r c = maybe [] (map fst . ciLenEqs) (coneInput Map.empty (Just r) (Set.fromList ["r"]) c)
+
+  it "B5-STRLIT T1 a refutation that needs a literal's content (through strCode) stays a fallback" $
+    solved "(def-shell t1 [a: string] -> int (post (= result 0)) (string-code-at (string-concat a \"#\") (string-length a)))" $ \_ av -> do
+      aoRefuted av `shouldBe` Set.empty
+      map fst (aoReclassified av) `shouldBe` ["t1"]
+
+  it "B5-STRLIT T2 a concat with a literal: a wrong length post refutes, a true one is SAFE" $ do
+    let c = con [refl, lemR, litLen] goalLen
+    hitsR (recCat [litLen]) c `shouldBe` False
+    solved (unlines
+      [ "(def-shell t2 [a: string] -> int (post (= result (+ (string-length a) 1))) (string-length (string-concat a \"#\")))"
+      , "(def-shell t2b [a: string] -> int (post (= result (+ (string-length a) 2))) (string-length (string-concat a \"#\")))" ]) $ \_ av -> do
+      aoRefuted av `shouldBe` Set.fromList ["t2b"]
+      aoReclassified av `shouldBe` []
+
+  it "B5-STRLIT T3 two literals: a wrong length refutes; a claim on their content never refutes" $ do
+    -- the content of a literal that a seed fact names is in D (no freezing)
+    let ab = lit "strlit_000061000062"
+        ba = lit "strlit_000062000061"
+        reflAB = eq (v "r") (FQApp "llmllStrCat" [ab, ba])
+        injAB = [eq (sl ab) (FQLit 2), eq (sl ba) (FQLit 2)]
+        rAB = emptyConeRec { crFacts = [reflAB], crInjected = injAB }
+    hitsR rAB (con (reflAB : injAB) (eq ab (v "w"))) `shouldBe` True
+    hitsR rAB (con (reflAB : injAB) (eq (sl ab) (FQLit 3))) `shouldBe` False
+    solved (unlines
+      [ "(def-shell t3 [z: int] -> int (post (= result 5)) (string-length (string-concat \"ab\" \"ba\")))"
+      , "(def-shell t3e [z: int] -> string (post (= result \"abba\")) (string-concat \"ab\" \"ba\"))" ]) $ \_ av -> do
+      aoRefuted av `shouldBe` Set.fromList ["t3"]
+
+  it "B5-STRLIT T4 without the injected length fact in this constraint the literal's length joins D" $ do
+    let c = con [refl, lemR, litLen] goalLen
+    hitsR (recCat []) c `shouldBe` True
+    lenEqKeys (recCat []) c `shouldBe` ["L#r"]
+    hitsR (recCat [litLen]) c `shouldBe` False
+    lenEqKeys (recCat [litLen]) c `shouldBe` ["L#r", "L#strlit_000023"]
+    -- the fact must also be an lhs atom here: a record entry alone does not count
+    hitsR (recCat [litLen]) (con [refl, lemR] goalLen) `shouldBe` True

@@ -524,7 +524,7 @@ def test_real_compiler_names_the_refusing_constructs():
     payload = verify_report("census-constructs.llmll")
     constructs = payload["body_fallback_constructs"]
     assert constructs["nonlinear_post"] == ["nonlinear:*"]
-    assert constructs["string_post"] == ["app:string-concat"]
+    assert constructs["string_post"] == ["app:string-split"]
     assert payload["body_fallback_causes"]["nonlinear_post"] == "contract-post-outside-fragment"
 
 

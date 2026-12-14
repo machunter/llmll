@@ -1,0 +1,1 @@
+(def-shell cl [a: string] -> int (post (= (string-concat "" a) a)) 0)
