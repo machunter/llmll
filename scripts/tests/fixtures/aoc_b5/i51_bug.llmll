@@ -1,0 +1,3 @@
+(def-shell put1 [m: map[int,int] k: int d: int] -> map[int,int] (post (map-has result k)) (map-put m k d))
+(def-shell fill_b [m: map[int,int] i: int n: int] -> map[int,int] (pre (<= i n)) (post (map-has result -2)) (decreases (- n i)) (if (>= i n) (map-put m -1 0) (fill_b (put1 m i i) (+ i 1) n)))
+(check "f" (for-all [z: int] (map-has (fill_b (map-empty) 0 0) -2)))

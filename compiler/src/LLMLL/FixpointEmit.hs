@@ -2855,7 +2855,11 @@ emitFnConstraints opts srcFile freshCid freshBid addBind addConst0 addQuals
                   | arrGate
                   , Just rt <- mRet
                   , mapArrEncodableTy aliases rt
-                  = mapRetChain (if mapStrValuedTy aliases rt then FQStr else FQInt)
+                  -- AoC B5 (MAP-PUT-LET-1, D13 (b)): a contracted call is one
+                  -- step of the chain; a callee in this function's own cycle is
+                  -- refused (this path emits no descent).
+                  = mapRetChainC cenv provedCallees (Set.insert name sccSet)
+                                (if mapStrValuedTy aliases rt then FQStr else FQInt)
                                 sortEnv bodyD
                   | otherwise = Nothing
             -- Commit the ANF counter only when the dedicated path is taken —
@@ -2896,6 +2900,8 @@ emitFnConstraints opts srcFile freshCid freshBid addBind addConst0 addQuals
                 -- than emitting past the cap.
                 let leaves = flattenMapRetTree tree
                     isMRGet MRGet{} = True
+                    -- AoC B5 (D13 (b)): a call step with a pre owes it too.
+                    isMRGet (MRCall _ _ (Just _) _ _ _) = True
                     isMRGet _       = False
                 if length (take 4097 leaves) > 4096
                   then do
@@ -2913,16 +2919,26 @@ emitFnConstraints opts srcFile freshCid freshBid addBind addConst0 addQuals
                     -- LEVER-A2.1: chain-step binders — pins ride the binder
                     -- refinement (the F-NIW-4b discipline), so both the presence
                     -- obligations and the final constraint see them via the env.
-                    stepBindIds <- forM steps $ \st -> do
+                    stepBindIdss <- forM steps $ \st -> do
                       bid <- freshBid
                       case st of
                         -- A2.2-string: the get-step binder carries the chain's value
                         -- sort (Str for a string-map read) so the pin is well-sorted.
-                        MRGet v _ sel vSort ->
+                        MRGet v _ sel vSort -> do
                           addBind (FQBind bid v (selfEqReft vSort sel))
-                        MRDef v t ->
+                          return [bid]
+                        MRDef v t -> do
                           addBind (FQBind bid v (selfEqReft FQInt t))
-                      return bid
+                          return [bid]
+                        -- AoC B5 (D13 (b)): the call result's fresh components,
+                        -- unconstrained; the callee post is a hypothesis of the
+                        -- obligations after this step and of the final constraint.
+                        MRCall v _ _ _ ms _ -> do
+                          addBind (FQBind bid (v <> "$has") (FQReft "v" (markerHasSort ms) FQTrue))
+                          vbid <- freshBid
+                          addBind (FQBind vbid (v <> "$val") (FQReft "v" (markerValSort ms) FQTrue))
+                          return [bid, vbid]
+                    let stepBindIds = concat stepBindIdss
                     -- A2.2-string: result$val threads the return type's value-array
                     -- sort ((Map_t int Str) for a string-valued map return).
                     rhbid <- freshBid
@@ -2935,16 +2951,28 @@ emitFnConstraints opts srcFile freshCid freshBid addBind addConst0 addQuals
                     -- F-011.3: the path guard gates each obligation — a shared get
                     -- ahead of a branch is proven under g and under ¬g (jointly
                     -- unconditional); an arm-local get only under its arm's guard.
-                    let getObls = [ pres | MRGet _ pres _ _ <- steps ]
-                    forM_ getObls $ \pres -> do
+                    -- AoC B5 (D13 (b)): a call step's pre is proved the same
+                    -- way, tag "call-pre:<callee>". Each obligation assumes the
+                    -- posts of the call steps BEFORE it only, in chain order.
+                    let stepPosts = [ [ q | MRCall _ _ _ (Just q) _ _ <- take i steps ]
+                                    | i <- [0 .. length steps] ]
+                        allPosts  = last stepPosts
+                        getObls = [ o | (st, prior) <- zip steps stepPosts
+                                      , o <- case st of
+                                          MRGet _ pres _ _ -> [(pres, "call-pre:map-get", prior, Nothing)]
+                                          MRCall _ f (Just q) _ _ as ->
+                                            [ (q, "call-pre:" <> f, prior
+                                              , if null as then Nothing else Just (renderCallSite params as)) ]
+                                          _ -> [] ]
+                    forM_ getObls $ \(pres, otag, prior, oSite) -> do
                       ocid <- freshCid
-                      let olhs = FQReft "v" FQInt (conjoinAll (maybe [] (:[]) mPre ++ guards))
+                      let olhs = FQReft "v" FQInt (conjoinAll (maybe [] (:[]) mPre ++ guards ++ prior))
                           orhs = FQReft "v" FQInt pres
                           oc = FQConstraint ocid (envIds ++ stepBindIds) olhs orhs
-                                 [name, "call-pre:map-get"]
+                                 [name, otag]
                       addConst oc
                       let optr = "/statements/" <> T.pack (show stmtIdx) <> "/body"
-                      addOrigin ocid (ConstraintOrigin name "call-pre:map-get" optr srcFile Nothing)
+                      addOrigin ocid (ConstraintOrigin name otag optr srcFile oSite)
                     cid <- freshCid
                     -- F-011.3: the else-arm's `result$has = m$has ∧ result$val = m$val`
                     -- for a returned param map is the body-VC aliasing of `result`
@@ -2954,7 +2982,7 @@ emitFnConstraints opts srcFile freshCid freshBid addBind addConst0 addQuals
                     -- discipline MAP-RET-CALL already ships for call tails.
                     let pins = [ FQBinPred FQEq (FQVar "result$has") hT
                                , FQBinPred FQEq (FQVar "result$val") vT ]
-                        lhsPred = conjoinAll (maybe [] (:[]) mPre ++ guards ++ pins)
+                        lhsPred = conjoinAll (maybe [] (:[]) mPre ++ guards ++ allPosts ++ pins)
                         lhs = FQReft "result" FQInt lhsPred
                         rhs = FQReft "result" FQInt postPred
                         tag = case prov of
@@ -4277,6 +4305,43 @@ mapPairTermsBWith es0 env se = go es0
     go es (EOp f as) = go es (EApp f as)
     go _ _ = Nothing
 
+-- | AoC B5 (MAP-PUT-LET-1, D13 (a); TABULATE-MAP-ARG-1, D14): a map ARGUMENT
+-- that is not a variable, as its component pair. Only a pure map term is
+-- admitted: a @map-put@ / @map-empty@ chain rooted at a split map variable or
+-- at @(map-empty)@, translated by 'mapPairTermsBWith' (value classes int, bool
+-- and string, as there). Its keys and values must be call-free: after
+-- A-normalization a call in an operand is a variable bound to the call's
+-- result (@_bv_call_*@ under the renaming env), and any such operand refuses
+-- the term, so a key or value from a user call stays out. The element sort
+-- seeds the @map-empty@ leaf for a string-valued parameter.
+pureMapArgPair :: FQSort -> Map Name Name -> SortEnv -> Expr -> Maybe (FQPred, FQPred)
+pureMapArgPair es env se e
+  | isChain e, all callFreeOp (operands e) = mapPairTermsBWith es env se e
+  | otherwise = Nothing
+  where
+    norm (EOp f as) = EApp f as
+    norm x          = x
+    isChain x = case norm x of
+      EApp "map-put" [mE, _, _] -> isChain mE || isVar mE
+      EApp "map-empty" []       -> True
+      _                         -> False
+    isVar x = case x of { EVar _ -> True; _ -> False }
+    operands x = case norm x of
+      EApp "map-put" [mE, kE, vE] -> kE : vE : operands mE
+      _                           -> []
+    callFreeOp x = case x of
+      EVar v    -> not ("_bv_call_" `T.isPrefixOf` fromMaybe v (Map.lookup v env))
+      EApp _ as -> all callFreeOp as
+      EOp _ as  -> all callFreeOp as
+      ELit _    -> True
+      _         -> False
+
+-- | AoC B5 (D13, D14): the element sort a map parameter's @map-empty@ leaf
+-- takes (the 'mapPairTermsBWith' seed): Str for a string-valued map.
+mapParamElemSort :: Type -> FQSort
+mapParamElemSort (TMap _ TString) = FQStr
+mapParamElemSort _                = FQInt
+
 -- | An int-in-context scalar term for map-op key/value positions (body
 -- channel): int literal, int-sorted in-scope variable, or +/- arithmetic over
 -- those. Deliberately narrow — contracted calls are ANF-hoisted into lets
@@ -4349,6 +4414,11 @@ mapKeyTerm env se kE = case scalarIntTerm env se kE of
 data MapRetStep
   = MRGet Name FQPred FQPred FQSort  -- ^ bound var, presence pred (PROVE), value select (pin), value sort (A2.2-string: Str for a string-map read, else int)
   | MRDef Name FQPred                 -- ^ bound var, defining scalar term (pin)
+  | MRCall Name Name (Maybe FQPred) (Maybe FQPred) FQSort [Expr]
+    -- ^ AoC B5 (MAP-PUT-LET-1, D13 (b)): bound var, contracted callee, its
+    --   substituted pre (PROVE on the chain's path), its substituted post
+    --   (ASSUMED from this step on, over the bound var's fresh components),
+    --   the callee's map-return marker sort, and the surface arguments.
 
 -- | F-011.3: a guarded tree of map-return leaves. A 'Leaf' carries the
 -- straight-line steps peeled on its path (each 'MRGet' its presence obligation
@@ -4375,10 +4445,52 @@ data MapRetTree
 -- put chain whose value doesn't reveal the sort) on a string-map return then
 -- emits the Str-defaulted value array (the hz1 elaborator-crash fix).
 mapRetChain :: FQSort -> SortEnv -> Expr -> Maybe MapRetTree
-mapRetChain esRet se0 = go se0
+mapRetChain = mapRetChainC Map.empty Set.empty Set.empty
+
+-- | AoC B5 (MAP-PUT-LET-1, D13 (b)): 'mapRetChain' with the contract env. A
+-- @let@ whose right side calls a contracted callee returning an
+-- array-encodable map is one step ('MRCall'): the callee's pre is proved on
+-- the chain's path, and its post is assumed over fresh components bound to
+-- the let binder, from that step on. Arguments are int or string scalar
+-- terms, or a map as its component pair (a split variable or a pure map
+-- term). Refused, so the whole body falls back: a callee in the @blocked@ set
+-- (the function's own cycle: this path emits no descent), a function-typed or
+-- other parameter, a pre or post that does not translate or names a callee
+-- symbol with no caller-side term, or one with a datatype term.
+mapRetChainC :: ContractEnv -> Set.Set Name -> Set.Set Name -> FQSort -> SortEnv -> Expr -> Maybe MapRetTree
+mapRetChainC cenv proved blocked esRet se0 = go se0
   where
     go se (ELet [(PVar v, _, rhs0)] body)
       | Map.member v se = Nothing            -- shadowing → fall back whole
+      | EApp f argEs <- normOp rhs0
+      , Just (ps, ct, Just rt) <- Map.lookup f cenv = do
+          guardM (f `Set.notMember` blocked && syntEncodableMapTy rt
+                  && length ps == length argEs
+                  && Map.notMember (v <> "$has") se && Map.notMember (v <> "$val") se)
+          argSubs <- mapM (callArg se) (zip ps argEs)
+          let subst    = Map.fromList (concat argSubs)
+              ms       = syntMapRetSort rt
+              resSubst = Map.fromList [ ("result$has", FQVar (v <> "$has"))
+                                      , ("result$val", FQVar (v <> "$val")) ]
+              ok keys p = not (predHasDataTerm p)
+                          && all (`Map.member` keys) (predVars p)
+          mPre <- case contractPre ct of
+            Nothing -> Just Nothing
+            Just pe -> do
+              p <- exprToPred pe
+              guardM (ok subst p)
+              Just (Just (applySubst subst p))
+          mPost <- case contractPost ct of
+            Nothing -> Just Nothing
+            Just pe -> do
+              p <- assumedPostWD (f `Set.member` proved) pe
+              let postKeys = Map.union resSubst subst
+              guardM (ok postKeys p)
+              Just (Just (applySubst postKeys p))
+          let se' = Map.insert (v <> "$has") (markerHasSort ms)
+                      (Map.insert (v <> "$val") (markerValSort ms) se)
+          sub <- go se' body
+          pure (prependStep (MRCall v f mPre mPost ms argEs) sub)
       | otherwise =
           case normOp rhs0 of
             EApp "map-get" [mE, kE] -> do
@@ -4416,6 +4528,19 @@ mapRetChain esRet se0 = go se0
     go se e                  = Leaf [] <$> mapPairTermsBWith esRet Map.empty se e
     normOp (EOp f as) = EApp f as
     normOp e          = e
+    guardM b = if b then Just () else Nothing
+    -- AoC B5 (D13 (b)): one argument of a call step, as the substitution
+    -- entries of its callee parameter.
+    callArg se ((p, t), a)
+      | syntEncodableMapTy t = do
+          (h, vl) <- case a of
+            EVar _ -> mapPairTermsB Map.empty se a
+            _      -> pureMapArgPair (mapParamElemSort t) Map.empty se a
+          Just [ (p <> "$has", h), (p <> "$val", vl) ]
+      | otherwise = case t of
+          TInt    -> (\x -> [(p, x)]) <$> scalarIntTerm Map.empty se a
+          TString -> (\x -> [(p, x)]) <$> strValTerm Map.empty se a
+          _       -> Nothing
     -- Push a peeled step down to every leaf it dominates (shared lets ahead of a
     -- branch land in both arms; each leaf then emits its own binder — safe, the
     -- generic per-path emission duplicates path binders the same way).
@@ -6926,8 +7051,17 @@ bodyToPredM env se cenv _sccSet (EApp fname args)
           Just (ps, _, _) -> map snd ps
           Nothing         -> []
         isFnTy t = case t of { TFn _ _ -> True; _ -> False }
+        -- AoC B5 (MAP-PUT-LET-1, D13 (a)): a pure map term at a map
+        -- parameter passes as its component pair ('mapCompSubst' below). The
+        -- slot holds a placeholder that the substitution never reads, and
+        -- 'mapTermPos' makes a clause that names the bare parameter fall back.
+        mapTermPair (a, mt) = case (a, mt) of
+          (EVar _, _) -> Nothing
+          (_, Just t) | syntEncodableMapTy t -> pureMapArgPair (mapParamElemSort t) env se a
+          _ -> Nothing
         translateArgAt (a, mt) = case mt of
           Just t | isFnTy t -> return (Just FQTrue)
+          _ | isJust (mapTermPair (a, mt)) -> return (Just FQTrue)
           _                 -> translateCallArg a
     mArgPredsList <- mapM translateArgAt (zip args (map Just calleeParamTys ++ repeat Nothing))
     let mArgPreds = sequence mArgPredsList
@@ -6987,7 +7121,12 @@ bodyToPredM env se cenv _sccSet (EApp fname args)
         let mapCompSubst = Map.fromList $ concat
               [ [ (p <> "$has", h), (p <> "$val", vl) ]
               | ((p, pt), aE) <- zip params args, syntEncodableMapTy pt
-              , Just (h, vl) <- [mapPairTermsB env se aE] ]
+              , Just (h, vl) <- [case aE of
+                                   EVar _ -> mapPairTermsB env se aE
+                                   _      -> mapTermPair (aE, Just pt)] ]
+            -- AoC B5 (D13 (a)): the map parameters given a pure map term.
+            mapTermPos = Set.fromList
+              [ p | ((p, pt), aE) <- zip params args, isJust (mapTermPair (aE, Just pt)) ]
             -- Component names a reflected callee clause could root that MUST
             -- have a substitution entry for the clause to be caller-meaningful.
             -- Checked on the PRE-substitution predicate (whose every var is
@@ -7006,11 +7145,13 @@ bodyToPredM env se cenv _sccSet (EApp fname args)
               any (\v -> (v `Set.member` calleeCompNames
                           && not (v `Map.member` mapCompSubst)
                           && not (v `Set.member` extraKeys))
-                       || v `Set.member` fnPosNames)
+                       || v `Set.member` fnPosNames
+                       || v `Set.member` mapTermPos)
                   (predVars p)
         let subst = Map.union mapCompSubst
                       (Map.fromList [ (q, a) | (q, a) <- zip paramNames argPreds
-                                             , not (q `Set.member` fnPosNames) ])
+                                             , not (q `Set.member` fnPosNames)
+                                             , not (q `Set.member` mapTermPos) ])
         -- Issue 1 resolution: three-way pre distinction (soundness-critical)
         --   callee has no pre        → no obligation, assumption valid
         --   callee has pre, translates → obligation emitted
@@ -7633,7 +7774,8 @@ bodyToPredM env se cenv sccSet (EApp "bytes-make" [nE, vE])
 -- drops the generator slot because T2 proves g's pre. So every condition below
 -- that cannot be met returns Nothing and the WHOLE caller falls back: an
 -- argument that does not translate, a generator parameter of a sort the arm
--- does not admit (int, bool, string, bytes only: plan finding 9), a pre or
+-- does not admit (int, bool, string, bytes: plan finding 9; and, from AoC B5
+-- TABULATE-MAP-ARG-1, an array-encodable map as its component pair), a pre or
 -- post outside the fragment, or one that applies a datatype term. Never an
 -- obligation dropped (the three-way rule of the user-call arm).
 bodyToPredM env se cenv sccSet (EApp "bytes-tabulate" (nE : EVar g : aEs))
@@ -7649,15 +7791,38 @@ bodyToPredM env se cenv sccSet (EApp "bytes-tabulate" (nE : EVar g : aEs))
           translateArg a = do
             mvc <- bodyToPredM env se cenv sccSet a
             return $ case mvc of Just (SimpleVC [] p) -> Just p; _ -> Nothing
-      mAs <- mapM translateArg aEs
+          -- AoC B5 (TABULATE-MAP-ARG-1, D14): a map argument (a split
+          -- variable or a pure map term) passes as its component pair; its
+          -- slot holds a placeholder the substitution never reads.
+          mapArgPair t a = case a of
+            EVar _ -> mapPairTermsB env se a
+            _      -> pureMapArgPair (mapParamElemSort t) env se a
+          translateArgAt (a, t)
+            | syntEncodableMapTy t = return (FQTrue <$ mapArgPair t a)
+            | otherwise            = translateArg a
+      mAs <- mapM translateArgAt (zip aEs (map snd gParams))
       case (mN, sequence mAs) of
         (Just (SimpleVC [] nP), Just aPs) -> do
           idx <- freshName "tab_idx"
           val <- freshName "tab_val"
           r   <- freshName "call_bytes_tabulate"
-          let subst     = Map.fromList (zip (map fst gParams) (aPs ++ [FQVar idx]))
+          let mapPos  = Set.fromList [ p | (p, t) <- gParams, syntEncodableMapTy t ]
+              mapComp = Map.fromList $ concat
+                [ [ (p <> "$has", h), (p <> "$val", vl) ]
+                | ((p, t), a) <- zip gParams aEs, syntEncodableMapTy t
+                , Just (h, vl) <- [mapArgPair t a] ]
+              -- A clause of g that names a map parameter bare, or one of its
+              -- components without a substitution, has no caller-side term:
+              -- the call is refused (the three-way rule of the user-call arm).
+              compNames = Set.fromList [ p <> sfx | p <- Set.toList mapPos, sfx <- ["$has", "$val"] ]
+              covered p = not (any (\v -> v `Set.member` mapPos
+                                          || (v `Set.member` compNames && Map.notMember v mapComp))
+                                   (predVars p))
+              subst     = Map.union mapComp
+                            (Map.fromList [ (q, a) | (q, a) <- zip (map fst gParams) (aPs ++ [FQVar idx])
+                                                   , q `Set.notMember` mapPos ])
               postSubst = Map.insert "result" (FQVar val) subst
-              noData p  = not (predHasDataTerm p)
+              noData p  = not (predHasDataTerm p) && covered p
               -- Nothing: refuse the call. Just Nothing: g has no pre.
               mPreG = case contractPre gContract of
                         Nothing -> Just Nothing
@@ -7696,7 +7861,8 @@ bodyToPredM env se cenv sccSet (EApp "bytes-tabulate" (nE : EVar g : aEs))
       TString  -> True
       TBytes _ -> True
       TBytesU  -> True
-      _        -> False
+      -- AoC B5 (TABULATE-MAP-ARG-1, D14): an array-encodable map.
+      _        -> syntEncodableMapTy t
 
 -- `bytes-widen b`: the identity on the array (exact, no lemma). The sized
 -- length is not restated, so a widened value has a length only where `b` has

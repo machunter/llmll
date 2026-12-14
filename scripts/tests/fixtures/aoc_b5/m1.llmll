@@ -1,0 +1,8 @@
+(def wr [m: map[int, int] k: int] -> map[int, int] (post (map-has result k)) (map-put m k 1))
+(def rd [m: map[int, int] k: int] -> int (pre (map-has m k)) (post (>= result 0)) (max 0 (map-get m k)))
+(def-shell xc [m: map[int, int] k: int] -> int (post (>= result 0)) (rd (wr m k) k))
+(def-shell xl [m: map[int, int] k: int] -> int (post (>= result 0)) (let [[m2 (wr m k)]] (rd m2 k)))
+(def-shell xp [m: map[int, int] k: int] -> int (post (>= result 0)) (rd (map-put m k 3) k))
+(def-shell xpl [m: map[int, int] k: int] -> int (post (>= result 0)) (let [[m2 (map-put m k 3)]] (rd m2 k)))
+(def pl [m: map[int, int] k: int] -> int (post (= result 3)) (let [[m2 (map-put m k 3)]] (map-get m2 k)))
+(def-shell ch [m: map[int, int] k: int] -> map[int, int] (post (map-has result k)) (let [[m2 (wr m k)]] (map-put m2 (+ k 1) 2)))

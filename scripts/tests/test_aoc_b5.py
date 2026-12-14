@@ -40,6 +40,15 @@ Plan: /Volumes/MindExt/llmll-worktrees/loop-runs/aoc-b5/plan.md, section
   refutation resting on it (a swapped argument, a unit or associativity law)
   is an abstraction fallback, while one resting only on lengths is refuted.
   No other builtin gets a clause arm.
+- Map arguments (step 7, TABULATE-MAP-ARG-1 and MAP-PUT-LET-1): a map
+  argument to a user call or to a `bytes-tabulate` generator, a split
+  variable or a pure map term (a `map-put` / `map-empty` chain over call-free
+  operands), passes as its component pair, and the callee's pre and post are
+  substituted by component; a generator's pre stays a call-site obligation
+  (T2, `gen-pre:<g>`). In a map-returning body, a `let` whose right side calls
+  a contracted callee returning a map is one step of the chain: its pre is
+  proved there and its post assumed after it. A key or value from a user call
+  stays out, and value classes stay int, bool and string.
 
 Every cell copies its program into `tmp_path` and runs there, so no
 `.verified.json` is written in the repo. Each SAFE cell has a REFUTED or
@@ -293,6 +302,16 @@ def _noterm(tmp_path, src, fn):
         assert data.get(fn, {}).get("post", {}).get("termination_verified") is not True, data
     assert re.search(re.escape(fn) + r"[\s\S]*?measure-not-decreasing", out) \
         or f"W-DECREASES-UNDISCHARGED: '{fn}'" in out, out
+
+
+def _notverified(tmp_path, src, fn):
+    name = _copy(tmp_path, src)
+    code, out = _run(tmp_path, ["verify", name])
+    assert "SOLVER ERROR" not in out, out
+    if code == 1:
+        assert "— REFUTED" in out, out
+    else:
+        assert fn not in _line_names(out, "body-faithful"), out
 
 
 def _nocrash(tmp_path, src):
@@ -699,3 +718,171 @@ def test_c_e6_char_fallback(tmp_path):
     # function falls back at the clause, not at the cone.
     _fallback(tmp_path, B5 / "e6_char.llmll", "fc", "contract-post-outside-fragment",
               has=["app:string-char-at"])
+
+
+# ---- step 7: map arguments (TABULATE-MAP-ARG-1, MAP-PUT-LET-1) --------------
+
+def test_m_i10(tmp_path):
+    out = _safe(tmp_path, AOC / "verifier" / "i10_tabulate_map.llmll",
+                faithful=["g1", "mk1", "g2", "mk2", "mk3"])
+    assert "call-pre unchecked: mk2 -> g2" not in out, out
+
+
+def test_m_e7_refuted(tmp_path):
+    # Edge case 7: the generator's pre (map-has m i) is owed at every index
+    # (T2), and the caller's pre gives only key 0. The CLI renders the
+    # constraint tag gen-pre:g3 as "the pre of generator 'g3' ... (T2)".
+    _refuted(tmp_path, B5 / "e7.llmll", text="the pre of generator 'g3' is not proved")
+
+
+def test_m_e7_pbt_fail(tmp_path):
+    _pbt_fail(tmp_path, B5 / "e7.llmll")
+
+
+def test_m_e7_ok_safe(tmp_path):
+    _safe(tmp_path, B5 / "e7_ok.llmll", faithful=["g4", "mko", "mkp"])
+
+
+def test_m_e7_val_safe(tmp_path):
+    # The generator's pre reads a map value, (map-get m 0): T2 is proved only
+    # if the map argument passes its value component too (a variable in mkv,
+    # a pure map term in mkq).
+    _safe(tmp_path, B5 / "e7_val.llmll", faithful=["g5", "mkv", "mkq"])
+
+
+def test_m_e7_val_refuted(tmp_path):
+    # Twin: the caller's pre does not bound the value at key 0, so T2 fails.
+    _refuted(tmp_path, B5 / "e7_val_bug.llmll", text="the pre of generator 'g5' is not proved")
+    _pbt_fail(tmp_path, B5 / "e7_val_bug.llmll")
+
+
+def test_m_m1_safe(tmp_path):
+    # M7 (MAP-PUT-LET-1 step 0): every shape of the probe discharges.
+    _safe(tmp_path, B5 / "m1.llmll",
+          faithful=["wr", "rd", "xc", "xl", "xp", "xpl", "pl", "ch"])
+
+
+def test_m_xp_bug_refuted(tmp_path):
+    _refuted(tmp_path, B5 / "xp_bug.llmll")
+
+
+def test_m_xp_bug_pbt_fail(tmp_path):
+    _pbt_fail(tmp_path, B5 / "xp_bug.llmll")
+
+
+def test_m_ch_bug_refuted(tmp_path):
+    _refuted(tmp_path, B5 / "ch_bug.llmll")
+
+
+def test_m_ch_bug_pbt_fail(tmp_path):
+    _pbt_fail(tmp_path, B5 / "ch_bug.llmll")
+
+
+def test_m_chp_bug_refuted(tmp_path):
+    # The chain's call step owes wr2's pre.
+    _refuted(tmp_path, B5 / "chp_bug.llmll")
+
+
+def test_m_chp_bug_pbt_fail(tmp_path):
+    _pbt_fail(tmp_path, B5 / "chp_bug.llmll")
+
+
+def test_m_b5_build(tmp_path):
+    _safe(tmp_path, AOC / "frontend" / "b5_build.llmll",
+          faithful=["bm", "bl", "bc"], term=["bm", "bl", "bc"])
+
+
+def test_m_bm_bug_refuted(tmp_path):
+    _refuted(tmp_path, B5 / "bm_bug.llmll")
+
+
+def test_m_bm_bug_pbt_fail(tmp_path):
+    _pbt_fail(tmp_path, B5 / "bm_bug.llmll")
+
+
+def test_m_b5_mapput2(tmp_path):
+    _safe(tmp_path, AOC / "frontend" / "b5_mapput2.llmll",
+          faithful=["sz", "q", "q2", "bm2"], term=["bm2"])
+
+
+def test_m_bm2_bug_refuted(tmp_path):
+    _refuted(tmp_path, B5 / "bm2_bug.llmll")
+
+
+def test_m_bm2_bug_pbt_fail(tmp_path):
+    _pbt_fail(tmp_path, B5 / "bm2_bug.llmll")
+
+
+def test_m_q_bug_notverified(tmp_path):
+    _notverified(tmp_path, B5 / "q_bug.llmll", "qb")
+
+
+def test_m_q_bug_pbt_fail(tmp_path):
+    _pbt_fail(tmp_path, B5 / "q_bug.llmll")
+
+
+def test_m_ms_fallback(tmp_path):
+    # A map value from a user call stays out.
+    _fallback(tmp_path, B5 / "ms.llmll", "ms", "body-outside-fragment",
+              has=["app:map-put"])
+
+
+def test_m_e0_safe(tmp_path):
+    # I28: (map-empty) as a bare call argument.
+    _safe(tmp_path, B5 / "e0.llmll", faithful=["sz", "e0"])
+
+
+def test_m_e0_bug_refuted(tmp_path):
+    out = _refuted(tmp_path, B5 / "e0_bug.llmll")
+    assert "e0b" in out, out
+
+
+def test_m_e0_bug_pbt_fail(tmp_path):
+    _pbt_fail(tmp_path, B5 / "e0_bug.llmll")
+
+
+def _i51(out, code, fn):
+    """'fallback', 'faithful' or None for the I51 shape's function fn."""
+    m = re.search(r"W-BODY-FALLBACK: '" + re.escape(fn) + r"' .*?\(body-outside-fragment\)"
+                  r".*?Refused by: ([^\n]*?)\.\s*$", out, re.M)
+    fb = bool(m) and "app:map-put" in [x.strip() for x in m.group(1).split(",")]
+    ft = fn in _line_names(out, "body-faithful") and "— SAFE" in out and code == 0
+    if fb and not ft:
+        return "fallback"
+    if ft and not fb:
+        return "faithful"
+    return None
+
+
+def test_m_i51_fill(tmp_path):
+    # D12: I51 is recorded, not pinned: the base fallback, or faithful and SAFE.
+    name = _copy(tmp_path, B5 / "i51_fill.llmll")
+    code, out = _run(tmp_path, ["verify", name])
+    assert "SOLVER ERROR" not in out, out
+    assert "— REFUTED" not in out, out
+    assert code == 0, out
+    verdict = _i51(out, code, "fill")
+    assert verdict is not None, out
+    print(f"I51: {verdict}")
+
+
+def test_m_i51_bug(tmp_path):
+    # fill_b is never verified; if fill is faithful, fill_b must be refuted.
+    a = tmp_path / "a"
+    b = tmp_path / "b"
+    a.mkdir()
+    b.mkdir()
+    na = _copy(a, B5 / "i51_fill.llmll")
+    ca, oa = _run(a, ["verify", na])
+    nb = _copy(b, B5 / "i51_bug.llmll")
+    cb, ob = _run(b, ["verify", nb])
+    assert "SOLVER ERROR" not in ob, ob
+    refuted = cb == 1 and re.search(r"— REFUTED.*fill_b", ob) is not None
+    fellback = cb == 0 and "W-BODY-FALLBACK: 'fill_b'" in ob
+    assert refuted or fellback, ob
+    if _i51(oa, ca, "fill") == "faithful":
+        assert refuted, ob
+
+
+def test_m_i51_bug_pbt_fail(tmp_path):
+    _pbt_fail(tmp_path, B5 / "i51_bug.llmll")

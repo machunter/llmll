@@ -1,0 +1,3 @@
+(def wr [m: map[int, int] k: int] -> map[int, int] (post (map-has result k)) (map-put m k 1))
+(def-shell chb [m: map[int, int] k: int] -> map[int, int] (post (map-has result (+ k 2))) (let [[m2 (wr m k)]] (map-put m2 (+ k 1) 2)))
+(check "c" (for-all [z: int] (map-has (chb (map-empty) 0) 2)))

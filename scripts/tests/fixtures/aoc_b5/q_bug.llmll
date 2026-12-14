@@ -1,0 +1,3 @@
+(def sz [m: map[int, int]] -> int (post (>= result 0)) 0)
+(def-shell qb [m: map[int, int] i: int] -> int (post (>= result 1)) (sz (map-put m i 1)))
+(check "q" (for-all [z: int] (>= (qb (map-empty) 0) 1)))

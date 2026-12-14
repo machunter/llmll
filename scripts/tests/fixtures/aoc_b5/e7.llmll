@@ -1,0 +1,3 @@
+(def g3 [m: map[int,int] i: int] -> int (pre (and (>= i 0) (map-has m i))) (post (and (>= result 0) (<= result 1))) (if (= (map-get m i) 0) 0 1))
+(def-shell mkt [m: map[int,int] n: int] -> bytes (pre (and (>= n 0) (map-has m 0))) (post (= (bytes-length result) n)) (bytes-tabulate n g3 m))
+(check "t" (for-all [z: int] (= (bytes-length (mkt (map-put (map-empty) 0 1) 2)) 2)))

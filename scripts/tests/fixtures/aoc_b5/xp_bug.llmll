@@ -1,0 +1,4 @@
+(def wr [m: map[int, int] k: int] -> map[int, int] (post (map-has result k)) (map-put m k 1))
+(def rd [m: map[int, int] k: int] -> int (pre (map-has m k)) (post (>= result 0)) (max 0 (map-get m k)))
+(def-shell xb [m: map[int, int] k: int] -> int (post (>= result 0)) (rd (map-put m k 3) (+ k 1)))
+(check "x" (for-all [z: int] (>= (xb (map-empty) 0) 0)))

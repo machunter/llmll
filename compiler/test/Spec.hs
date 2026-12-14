@@ -30994,14 +30994,16 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
     -- body-faithful now (its post is checked, so `post false` is not proved).
     -- A generator the arm cannot read still sends the caller to fallback with
     -- app:bytes-tabulate (BT-E-4, BT-E-5, BT-E-5b).
+    -- AoC B5 (TABULATE-MAP-ARG-1): a map extra argument is admitted now, so the
+    -- refused one is a list.
     it "BT-FB-1 a contracted caller is body-faithful; one whose generator the arm cannot read falls back with app:bytes-tabulate" $ do
       er <- emitFixpointWithCache defaultEmitOptions { emitBodyVCs = True } "t.llmll" Map.empty Map.empty
               (parsedB (invAt ++ [ "(def-shell wrong [buf: bytes] -> bytes (post false)"
                                  , "  (bytes-tabulate (bytes-length buf) inv-at buf))" ]))
       erBodyFaithfulFns er `shouldBe` ["inv-at", "wrong"]
       er2 <- emitFixpointWithCache defaultEmitOptions { emitBodyVCs = True } "t.llmll" Map.empty Map.empty
-              (parsedB [ "(def m-at [m: map[int, int] i: int] -> int (post (>= result 0)) 0)"
-                       , "(def-shell wrong [m: map[int, int] n: int] -> int (post (= result n))"
+              (parsedB [ "(def m-at [m: list[int] i: int] -> int (post (>= result 0)) 0)"
+                       , "(def-shell wrong [m: list[int] n: int] -> int (post (= result n))"
                        , "  (bytes-length (bytes-tabulate n m-at m)))" ])
       erBodyFaithfulFns er2 `shouldNotSatisfy` elem "wrong"
       lookup "wrong" (erFallbackConstructs er2) `shouldBe` Just ["app:bytes-tabulate"]
@@ -31172,7 +31174,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
                                                                , EApp "<" [EVar "i", ELit (LitInt 256)] ]))
                                                Nothing (Just (EApp "=" [EVar "result", EVar "i"])) Nothing Nothing [] [], Just TInt))
           , ("np-at", ([("i", TInt)], Contract Nothing Nothing (Just (EApp ">=" [EVar "result", ELit (LitInt 0)])) Nothing Nothing [] [], Just TInt))
-          , ("m-at",  ([("m", TMap TInt TInt), ("i", TInt)], Contract Nothing Nothing (Just (EApp ">=" [EVar "result", ELit (LitInt 0)])) Nothing Nothing [] [], Just TInt))
+          , ("m-at",  ([("m", TList TInt), ("i", TInt)], Contract Nothing Nothing (Just (EApp ">=" [EVar "result", ELit (LitInt 0)])) Nothing Nothing [] [], Just TInt))
           , ("up-at", ([("i", TInt)], Contract Nothing Nothing (Just (EApp ">=" [EVar "result", EApp "string-length" [EApp "int-to-string" [EVar "i"]]])) Nothing Nothing [] [], Just TInt))
           , ("upre-at", ([("i", TInt)], Contract (Just (EApp ">=" [EApp "string-length" [EApp "int-to-string" [EVar "i"]], ELit (LitInt 0)]))
                                                  Nothing (Just (EApp ">=" [EVar "result", ELit (LitInt 0)])) Nothing Nothing [] [], Just TInt)) ]
@@ -31224,7 +31226,8 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
       case armOf (EApp "bytes-tabulate" [EVar "n", EVar "np-at"]) of
         Just cv@CallVC{} -> map poTag (cvPreParts cv) `shouldBe` ["byte-range:np-at"]
         other -> expectationFailure ("no CallVC: " <> show other)
-    it "BT-E-4 a generator parameter of a map sort refuses the arm, so the caller falls back" $
+    -- AoC B5 (TABULATE-MAP-ARG-1): a map parameter is admitted now, so the refused one is a list.
+    it "BT-E-4 a generator parameter of a list sort refuses the arm, so the caller falls back" $
       isNothing (armOf (EApp "bytes-tabulate" [EVar "n", EVar "m-at", EVar "m"])) `shouldBe` True
     it "BT-E-5 a generator post outside the fragment refuses the arm; an unknown generator too" $ do
       isNothing (armOf (EApp "bytes-tabulate" [EVar "n", EVar "up-at"])) `shouldBe` True
@@ -31958,6 +31961,8 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
   b5CatSpec
   -- AoC B5 step 6 (amendment 8): the exact length of a string literal in the cone
   b5StrlitSpec
+  -- AoC B5 step 7: map arguments (TABULATE-MAP-ARG-1, MAP-PUT-LET-1)
+  b5MapSpec
 
 -- | GENERIC-COMPARE-PAIR-1 (GP-2..GP-4): a value of the test-only evaluator
 -- over the compare unfolding.
@@ -33245,3 +33250,78 @@ b5StrlitSpec = describe "B5-STRLIT" $ do
     lenEqKeys (recCat [litLen]) c `shouldBe` ["L#r", "L#strlit_000023"]
     -- the fact must also be an lhs atom here: a record entry alone does not count
     hitsR (recCat [litLen]) (con [refl, lemR] goalLen) `shouldBe` True
+
+-- | AoC B5 step 7 (plan D13, D14): a map argument to a user call or to a
+-- bytes-tabulate generator passes as its component pair, and a contracted
+-- call is one step of a map-return chain.
+b5MapSpec :: Spec
+b5MapSpec = describe "B5-MAP" $ do
+  let parsedOk src = case parseStatements GrammarCoreInversion "<t>" (T.pack src) of
+        Left e   -> error (show e)
+        Right ss -> ss
+      emitSrc src = emitFixpointWithCache defaultEmitOptions { emitBodyVCs = True } "t.llmll" Map.empty Map.empty (parsedOk (unlines src))
+      -- the (lhs, rhs) of every constraint of function fn whose origin clause is the tag
+      byTag er fn tag =
+        [ (l, r) | FQConstraint cid _ (FQReft _ _ l) (FQReft _ _ r) _ <- fqConstraints (erFQFile er)
+                 , Just o <- [Map.lookup cid (erConstraintTable er)]
+                 , coFunction o == fn, coClause o == tag ]
+      sel a k = FQApp "Map_select" [a, k]
+      sto a k x = FQApp "Map_store" [a, k, x]
+      rdSrc = "(def rd [m: map[int, int] k: int] -> int (pre (map-has m k)) (post (>= result 0)) (max 0 (map-get m k)))"
+
+  it "B5-MAP 1 a map argument passes two component terms (the callee pre reads $has over the put)" $ do
+    er <- emitSrc [ rdSrc
+                  , "(def-shell xp [m: map[int, int] k: int] -> int (post (>= result 0)) (rd (map-put m k 3) k))" ]
+    erBodyFaithfulFns er `shouldSatisfy` elem "xp"
+    map snd (byTag er "xp" "call-pre:rd") `shouldBe`
+      [ FQBinPred FQEq (sel (sto (FQVar "m$has") (FQVar "k") (FQLit 1)) (FQVar "k")) (FQLit 1) ]
+
+  it "B5-MAP 2 the substituted generator pre is gen-pre:<g> over the map's components" $ do
+    er <- emitSrc [ "(def g3 [m: map[int,int] i: int] -> int (pre (and (>= i 0) (map-has m i))) (post (and (>= result 0) (<= result 1))) (if (= (map-get m i) 0) 0 1))"
+                  , "(def-shell mkt [m: map[int,int] n: int] -> bytes (pre (and (>= n 0) (map-has m 0))) (post (= (bytes-length result) n)) (bytes-tabulate n g3 m))" ]
+    erBodyFaithfulFns er `shouldSatisfy` elem "mkt"
+    -- the T2 clause tag is call-pre:bytes-tabulate:gen-pre:<g>
+    let rs = map snd (byTag er "mkt" "call-pre:bytes-tabulate:gen-pre:g3")
+    length rs `shouldBe` 1
+    let vars = concatMap predVars' rs
+    vars `shouldSatisfy` elem "m$has"
+    vars `shouldNotSatisfy` elem "m"
+
+  it "B5-MAP 3 a pure map term as a call argument: (map-empty) is the default pair" $ do
+    er <- emitSrc [ rdSrc
+                  , "(def-shell e0b [k: int] -> int (post (>= result 0)) (rd (map-empty) k))" ]
+    erBodyFaithfulFns er `shouldSatisfy` elem "e0b"
+    map snd (byTag er "e0b" "call-pre:rd") `shouldBe`
+      [ FQBinPred FQEq (sel (FQApp "Map_default" [FQLit 0]) (FQVar "k")) (FQLit 1) ]
+
+  it "B5-MAP 4 a call step in a map-return chain proves the callee pre and assumes its post after it" $ do
+    er <- emitSrc [ "(def wr2 [m: map[int, int] k: int] -> map[int, int] (pre (>= k 0)) (post (map-has result k)) (map-put m k 1))"
+                  , "(def-shell chp [m: map[int, int] k: int] -> map[int, int] (post (map-has result (+ k 1))) (let [[m2 (wr2 m k)]] (map-put m2 (+ k 1) 2)))" ]
+    erBodyFaithfulFns er `shouldSatisfy` elem "chp"
+    -- the pre obligation, with no callee post among its hypotheses
+    byTag er "chp" "call-pre:wr2" `shouldBe` [(FQTrue, FQBinPred FQGe (FQVar "k") (FQLit 0))]
+    -- the body post assumes wr2's post over the binder's components
+    let posts = [ l | (l, _) <- byTag er "chp" "body-post" ]
+        postFact = FQBinPred FQEq (sel (FQVar "m2$has") (FQVar "k")) (FQLit 1)
+    length posts `shouldBe` 1
+    concatMap conjs posts `shouldSatisfy` elem postFact
+
+  it "B5-MAP 5 a map value from a user call is still refused" $ do
+    er <- emitSrc [ "(def kind [b: int] -> int (post (>= result 0)) (max b 0))"
+                  , "(def sz [m: map[int, int]] -> int (post (>= result 0)) 0)"
+                  , "(def-shell ms [m: map[int, int] k: int b: int] -> int (post (>= result 0)) (sz (map-put m k (kind b))))" ]
+    erBodyFaithfulFns er `shouldNotSatisfy` elem "ms"
+    lookup "ms" (erBodyFallbackCauses er) `shouldBe` Just FallbackBody
+  where
+    conjs p = case p of
+      FQAnd ps -> concatMap conjs ps
+      q        -> [q]
+    predVars' p = case p of
+      FQVar v           -> [v]
+      FQBinPred _ a b   -> predVars' a ++ predVars' b
+      FQBinArith _ a b  -> predVars' a ++ predVars' b
+      FQAnd ps          -> concatMap predVars' ps
+      FQOr ps           -> concatMap predVars' ps
+      FQNot a           -> predVars' a
+      FQApp _ as        -> concatMap predVars' as
+      _                 -> []
