@@ -1,0 +1,1 @@
+(def-shell t1 [xs: list[bool]] -> int (post (= result (list-length xs))) (list-length (list-map xs (fn [b: bool] (match b (true 1))))))

@@ -1,0 +1,1 @@
+(def-shell lf [xs: list[int]] -> list[int] (post (<= (list-length result) (list-length xs))) (list-filter xs (fn [y: int] ?todo)))

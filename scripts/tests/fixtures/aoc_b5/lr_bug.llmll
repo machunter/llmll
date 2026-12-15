@@ -1,0 +1,2 @@
+(def lrv [xs: list[int]] -> int (post (= result (+ (list-length xs) 1))) (list-length (list-reverse xs)))
+(check "lr" (for-all [z: int] (= (list-length (list-reverse [1 2])) 3)))

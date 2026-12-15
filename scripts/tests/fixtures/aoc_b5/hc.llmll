@@ -1,0 +1,2 @@
+(def-shell hc [xs: list[int]] -> int (post (>= result 0)) (match (list-head xs) ((Success h) h) ((Error e) 0)))
+(check "hc" (for-all [z: int] (>= (hc [-1]) 0)))

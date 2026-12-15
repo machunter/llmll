@@ -1,0 +1,2 @@
+(def sz [m: map[int, int]] -> int (post (>= result 0)) 0)
+(def-shell e0 [k: int] -> int (post (>= result 0)) (sz (map-empty)))

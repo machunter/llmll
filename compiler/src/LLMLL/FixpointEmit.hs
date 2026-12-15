@@ -55,6 +55,7 @@ module LLMLL.FixpointEmit
   , abstractedBuiltins            -- ABSTRACTION-VERDICT-1 clause 1: partially reflected builtins
   , exactSealedBuiltins           -- CALL-RESULT-MARK-1 (C6): the sealed builtins with an exact reflection
   , bytesCallNames                -- BYTES-UNSIZED-1: the step-3 byte operations the ANF pass hoists
+  , containerCallNames            -- AoC B5 (D5): the container builtins the ANF pass hoists
   , exactBitBuiltins              -- BITWISE-1: the names with an exact reflection
   , BitExact(..), bitExact, bitExactTerm  -- BITWISE-1: the exact-form recognizer (unit tests)
   , injectRangeFactsLabeled       -- TRUST-AXIOM family C: facts plus the families they belong to
@@ -175,7 +176,11 @@ module LLMLL.FixpointEmit
   , exprMentionsArrOp
     -- * COMP-3b-general Phase 1 (exported for testing)
   , desugarCtorValues
+  , desugarCtorValuesA
   , buildCtorTagMap
+  , buildCtorSiblings
+    -- * LAMBDA-MATCH-1 (AoC B5 step 9 adversary F4): the function-argument allow-list (exported for testing)
+  , fnArgMayStop
     -- * UPPER-BINDER-VERIFY-1 (D8): constructor references (exported for testing)
   , markCtorRefs
   , markBodyCtorRefs
@@ -211,11 +216,13 @@ import LLMLL.Syntax
 -- module's existing consumers are source-compatible.
 import LLMLL.TypeAdmissibility
 import LLMLL.FixpointIR
+import LLMLL.ContainerLength (LemmaKind(..), LemmaRow(..), LemmaBuilder(..), lookupContainerLemma)
+import LLMLL.Contracts (clauseGuardedOps)
 import qualified LLMLL.ProductNF as PNF
 import qualified LLMLL.ProductFacts as PF
 import LLMLL.ProductFacts (hasProduct, hasVarDiv)
 import LLMLL.DiagnosticFQ (ConstraintOrigin(..), ConstraintTable, isWdClause, FQVerifyResult(..))
-import LLMLL.AbstractionCone (ConeRec(..), emptyConeRec, coneHits, atomsOf, exactLengthBuiltins, lengthHeads)
+import LLMLL.AbstractionCone (ConeRec(..), emptyConeRec, coneHits, atomsOf, exactLengthBuiltins, lengthHeads, clause1SeedUFs, clause1SeedOwner)
 import LLMLL.Diagnostic (Diagnostic(..), mkWarning, mkError, mkBodyFallbackWarning, mkDecreasesUndischarged, mkBodyFallbackProduct, ProductWhy(..))
 import LLMLL.HoleAnalysis (buildCallGraph, tabulateGensScoped)
 import LLMLL.GuardClassifier (classifyGuardM, lookupPredOp, lookupArithOp, constArithTerm, intBuiltinTag, reflectCompare, isReflectedCompare, reflectMinMaxAbs, projTerm)
@@ -513,7 +520,10 @@ data BuiltinAxiom = BuiltinAxiom
 -- a discharged contract. These are the sealed builtin 'CallVC' arms of
 -- 'bodyToPredM': the four array arms, since CHAR-CODE-1 the two character
 -- arms, since BYTES-UNSIZED-1 the seven step-3 byte arms (thirteen), and since
--- BYTES-TABULATE-1 bytes-tabulate (fourteen). The exact bit forms are NOT here ('exactBitBuiltins'): each result is the
+-- BYTES-TABULATE-1 bytes-tabulate (fourteen), and since AoC B5
+-- (LIST-LEN-AXIOM-1) the nine list arms (twenty-three), the three Result arms
+-- (LIST-TAIL-MATCH-1, twenty-six) and the seven string arms
+-- (STRING-RESULT-FRAG-1, thirty-three). The exact bit forms are NOT here ('exactBitBuiltins'): each result is the
 -- arithmetic term itself, which assumes nothing about the operation. A user
 -- function's 'CallVC' is NOT here: its post is the callee's own contract,
 -- discharged by the callee's body VC under assume-guarantee (LLMLL.md §5.3.4).
@@ -531,7 +541,20 @@ sealedAxiomBuiltins = Set.fromList
   , "bytes-make", "bytes-widen", "bytes-slice", "bytes-concat", "bytes-concat-many"
   , "bytes-to-list", "bytes-from-string"
   -- BYTES-TABULATE-1: a length lemma on a fresh term, no reflection; partial.
-  , "bytes-tabulate" ]
+  , "bytes-tabulate"
+  -- AoC B5, LIST-LEN-AXIOM-1: the nine list arms. A length lemma (list-filter:
+  -- two bounds) on a fresh term, no reflection; partial.
+  , "list-empty", "list-prepend", "list-append", "list-reverse", "list-sort"
+  , "list-sort-by", "list-map", "list-filter", "range"
+  -- AoC B5, LIST-TAIL-MATCH-1: the three Result arms (a direct match
+  -- scrutinee only). Two guarded length lemmas; the payload content is not
+  -- reflected; partial.
+  , "list-tail", "list-head", "list-nth"
+  -- AoC B5, STRING-RESULT-FRAG-1: the seven string arms. A length lemma
+  -- (string-trim, int-to-string: bounds) on a fresh term, no reflection;
+  -- partial.
+  , "string-concat", "string-slice", "string-char-at", "string-lower", "string-upper"
+  , "string-trim", "int-to-string" ]
 
 -- | ABSTRACTION-VERDICT-1, clause 1 of docs/design/byte-io-proposal.md Rev 2
 -- (Part 0): the builtins whose result the VC reflects only PARTIALLY, so an UNSAFE
@@ -552,7 +575,18 @@ abstractedBuiltins = Set.fromList
   , "bytes-slice", "bytes-concat", "bytes-concat-many", "bytes-to-list", "bytes-from-string"
   -- BYTES-TABULATE-1: the length only; the content (the generator's values)
   -- is not reflected.
-  , "bytes-tabulate" ]
+  , "bytes-tabulate"
+  -- AoC B5, LIST-LEN-AXIOM-1: the length only (list-filter: a bound); the
+  -- elements are not reflected.
+  , "list-empty", "list-prepend", "list-append", "list-reverse", "list-sort"
+  , "list-sort-by", "list-map", "list-filter", "range"
+  -- AoC B5, LIST-TAIL-MATCH-1: the arm lemmas state lengths only; the
+  -- payloads (and the unnamed result binder) are seeds.
+  , "list-tail", "list-head", "list-nth"
+  -- AoC B5, STRING-RESULT-FRAG-1: the length only (string-trim,
+  -- int-to-string: bounds); the characters are not reflected.
+  , "string-concat", "string-slice", "string-char-at", "string-lower", "string-upper"
+  , "string-trim", "int-to-string" ]
 
 -- | CALL-RESULT-MARK-1 (byte-io-proposal Rev 2b item 10, condition C6): the
 -- sealed builtins whose result an exact reflection pins: a read (@bytes-get@,
@@ -606,6 +640,67 @@ bytesCallNames = Set.fromList
   -- BYTES-TABULATE-1 step 1: hoisted, with no arm yet, so a caller falls back
   -- with app:bytes-tabulate.
   , "bytes-tabulate" ]
+
+-- | AoC B5 (plan D5): the container builtins the ANF pass hoists, so a nested
+-- call such as @(list-length (list-prepend 1 xs))@ or a call argument
+-- @(f (list-prepend i acc))@ reaches its 'bodyToPredM' arm as a `let` right
+-- side. The list half (LIST-LEN-AXIOM-1) and the string half
+-- (STRING-RESULT-FRAG-1). The three @Result@ builtins (@list-tail@,
+-- @list-head@, @list-nth@) are not here. 'bytesCallNames' is unchanged.
+containerCallNames :: Set.Set Name
+containerCallNames = listContainerCallNames `Set.union` stringContainerCallNames
+
+-- | AoC B5, STRING-RESULT-FRAG-1: the string builtins with a length-lemma arm.
+-- @string-trim@ and @int-to-string@ carry bounds only.
+stringContainerCallNames :: Set.Set Name
+stringContainerCallNames = Set.fromList
+  [ "string-concat", "string-slice", "string-char-at", "string-lower", "string-upper"
+  , "string-trim", "int-to-string" ]
+
+-- | How a string arm reads each surface argument (plan D6): a string through
+-- 'strArgTerm' (a variable or a literal), an int as any 'SimpleVC' int term.
+data StrArgKind = SAStr | SAInt
+  deriving (Show, Eq)
+
+strArgKinds :: Name -> Maybe [StrArgKind]
+strArgKinds f = case f of
+  "string-concat"  -> Just [SAStr, SAStr]
+  "string-slice"   -> Just [SAStr, SAInt, SAInt]
+  "string-char-at" -> Just [SAStr, SAInt]
+  "string-lower"   -> Just [SAStr]
+  "string-upper"   -> Just [SAStr]
+  "string-trim"    -> Just [SAStr]
+  "int-to-string"  -> Just [SAInt]
+  _                -> Nothing
+
+-- | AoC B5, LIST-LEN-AXIOM-1: the list builtins with a length-lemma arm.
+listContainerCallNames :: Set.Set Name
+listContainerCallNames = Set.fromList
+  [ "list-empty", "list-prepend", "list-append", "list-reverse", "list-sort"
+  , "list-sort-by", "list-map", "list-filter", "range" ]
+
+-- | AoC B5, LIST-TAIL-MATCH-1 (plan D7): the Result builtins. Each has a
+-- 'CallVC' only as the direct scrutinee of a two-arm Success/Error match,
+-- never standalone, and is not hoisted by the ANF pass.
+resultArmBuiltins :: Set.Set Name
+resultArmBuiltins = Set.fromList ["list-tail", "list-head", "list-nth"]
+
+-- | How a list arm reads each surface argument (plan D6).
+data ListArgKind = LAList | LAInt | LAElem | LAFn
+  deriving (Show, Eq)
+
+listArgKinds :: Name -> Maybe [ListArgKind]
+listArgKinds f = case f of
+  "list-empty"   -> Just []
+  "list-prepend" -> Just [LAElem, LAList]
+  "list-append"  -> Just [LAList, LAElem]
+  "list-reverse" -> Just [LAList]
+  "list-sort"    -> Just [LAList]
+  "list-sort-by" -> Just [LAList, LAFn]
+  "list-map"     -> Just [LAList, LAFn]
+  "list-filter"  -> Just [LAList, LAFn]
+  "range"        -> Just [LAInt, LAInt]
+  _              -> Nothing
 
 -- | BITWISE-1: a bit application with an exact reflection. The field is the
 -- operand the solver still sees and the numeral the form divides or multiplies
@@ -820,7 +915,7 @@ buildContractEnvWith am stmts = Map.fromList $ mapMaybe go stmts
     -- caller-assumable guarantee, consumed via assume-guarantee), the dual of
     -- the param-refinement pre fold. Unconditional/syntactic; verdict-gating is
     -- the downstream trust closure (refutedClosure / asserted-floor meet).
-    ctorTags = buildCtorTagMap am
+    ctorDs = desugarCtorValuesA am  -- ENUM-MATCH-EXHAUST-1: real enum constructor sets
     -- COMP-3c / COMP-3b-general (cenv-desugar fix): desugar nullary-enum
     -- constructors in the STORED contract, not just at the definition site
     -- (emitFnConstraints, ~:415-419). The ContractEnv is consumed by CALLERS via
@@ -829,7 +924,7 @@ buildContractEnvWith am stmts = Map.fromList $ mapMaybe go stmts
     -- "Constraint with free vars" crash. The per-function bound-set (params)
     -- preserves shadowing, exactly as the definition-site desugar does.
     dsContract params c =
-      let ds = desugarCtorValues ctorTags (Set.fromList (map fst params))
+      let ds = ctorDs (Set.fromList (map fst params))
       in c { contractPre = ds <$> contractPre c, contractPost = ds <$> contractPost c }
     aug params mRet c = dsContract params (augmentContractPost am mRet (augmentContractPre am params c))
     -- R1 (bool-ret-synth): the ContractEnv third slot is the return type that CallVC's
@@ -1368,10 +1463,9 @@ emitFixpointWithCache opts0 srcFile cache retTypes stmts = do
                              , Just (n, params, _, c, _) <- [normalizeDefStmt s], n == d ]
             $ \(di, params, contract) -> do
         let fact      = psFact ps
-            ctorTags  = buildCtorTagMap aliases
             -- UPPER-BINDER-VERIFY-1 (D8): marked with the def's parameters.
             dsE       = markCtorRefs ctorSet (Set.fromList (map fst params))
-                          . desugarCtorValues ctorTags (Set.fromList (map fst params))
+                          . desugarCtorValuesA aliases (Set.fromList (map fst params))
             scalarPs  = [ (n, t) | (n, t) <- params, isScalarLike aliases t ]
             preUsable e = not (any (\(n, t) -> not (isScalarLike aliases t) && exprMentionsVar n e) params)
             mPre = case contractPre (augmentContractPre aliases params contract) of
@@ -1758,18 +1852,34 @@ emitFixpointWithCache opts0 srcFile cache retTypes stmts = do
       bindNames = Map.fromList [ (bindId b, bindName b) | b <- binds ]
       bindById  = Map.fromList [ (bindId b, b) | b <- binds ]
       keptIds   = Set.fromList (map conId keptCons)
+      -- AoC B5 (plan D8b, user decision 7): the seed-by-name trigger. A kept
+      -- constraint whose lhs, rhs or an environment refinement names a
+      -- 'clause1SeedUFs' symbol as an application head also enters clause 1,
+      -- through the symbol's owning builtin ('clause1SeedOwner'), with no
+      -- call binder needed (a clause `llmllStrCat` term in a function whose
+      -- body is `0`). The owner is in 'abstractedBuiltins', so it qualifies
+      -- exactly when the cone hits, which a seed symbol in the goal or a path
+      -- atom does. It can only add marks.
+      seedOwnersOf c =
+        let heads = Set.unions
+              ( seedAppHeads (reftPred (conLhs c)) : seedAppHeads (reftPred (conRhs c))
+              : [ seedAppHeads (reftPred (bindReft b))
+                | bid <- conEnv c, Just b <- [Map.lookup bid bindById] ] )
+        in [ o | u <- Set.toAscList clause1SeedUFs, u `Set.member` heads
+               , Just o <- [Map.lookup u clause1SeedOwner] ]
       abstracted = Map.fromList
         [ (conId c, callee)
         | c <- keptCons
         , Just owner <- [ownerOf c]
-        , Just bmap <- [Map.lookup owner callBinders]
-        , let perCallee = Map.fromListWith Set.union
+        , let bmap = Map.findWithDefault Map.empty owner callBinders
+              perCallee = Map.fromListWith Set.union $
                 [ (cal, Set.singleton root)
                 | bid <- conEnv c
                 , Just nm <- [Map.lookup bid bindNames]
                 , Just b <- [Map.lookup nm bmap]
                 , cbAbstractable b || Set.member (cbCallee b) abstractedBuiltins
                 , let (cal, root) = (cbCallee b, cbRoot b) ]
+                ++ [ (o, Set.empty) | o <- seedOwnersOf c ]
               -- the seed binders: every clause-1 result in this environment
               seeds = Set.fromList
                 [ nm
@@ -2095,8 +2205,7 @@ emitFnConstraints opts srcFile freshCid freshBid addBind addConst0 addQuals
   -- the contract (and, below, the body) before translation, so an idiomatic enum
   -- function reduces to the int-tag QF-LIA form the verifier already discharges.
   let contractAug = augmentContractPost aliases mRet (augmentContractPre aliases params contract0)
-      ctorTags    = buildCtorTagMap aliases
-      dsExpr      = desugarCtorValues ctorTags (Set.fromList (map fst params))
+      dsExpr      = desugarCtorValuesA aliases (Set.fromList (map fst params))
       -- MATCH-WIDEN STRETCH (v0.14.12): a scrutinee-constructor clause `(= sig Continue)`
       -- over a two-arm PAYLOAD-bearing sum param rewrites to `(= sig$tag k)` (k = the
       -- constructor's declaration-order tag), discharging against the seeded free int
@@ -2748,7 +2857,11 @@ emitFnConstraints opts srcFile freshCid freshBid addBind addConst0 addQuals
                   | arrGate
                   , Just rt <- mRet
                   , mapArrEncodableTy aliases rt
-                  = mapRetChain (if mapStrValuedTy aliases rt then FQStr else FQInt)
+                  -- AoC B5 (MAP-PUT-LET-1, D13 (b)): a contracted call is one
+                  -- step of the chain; a callee in this function's own cycle is
+                  -- refused (this path emits no descent).
+                  = mapRetChainC cenv provedCallees (Set.insert name sccSet)
+                                (if mapStrValuedTy aliases rt then FQStr else FQInt)
                                 sortEnv bodyD
                   | otherwise = Nothing
             -- Commit the ANF counter only when the dedicated path is taken —
@@ -2789,6 +2902,8 @@ emitFnConstraints opts srcFile freshCid freshBid addBind addConst0 addQuals
                 -- than emitting past the cap.
                 let leaves = flattenMapRetTree tree
                     isMRGet MRGet{} = True
+                    -- AoC B5 (D13 (b)): a call step with a pre owes it too.
+                    isMRGet (MRCall _ _ (Just _) _ _ _) = True
                     isMRGet _       = False
                 if length (take 4097 leaves) > 4096
                   then do
@@ -2806,16 +2921,26 @@ emitFnConstraints opts srcFile freshCid freshBid addBind addConst0 addQuals
                     -- LEVER-A2.1: chain-step binders — pins ride the binder
                     -- refinement (the F-NIW-4b discipline), so both the presence
                     -- obligations and the final constraint see them via the env.
-                    stepBindIds <- forM steps $ \st -> do
+                    stepBindIdss <- forM steps $ \st -> do
                       bid <- freshBid
                       case st of
                         -- A2.2-string: the get-step binder carries the chain's value
                         -- sort (Str for a string-map read) so the pin is well-sorted.
-                        MRGet v _ sel vSort ->
+                        MRGet v _ sel vSort -> do
                           addBind (FQBind bid v (selfEqReft vSort sel))
-                        MRDef v t ->
+                          return [bid]
+                        MRDef v t -> do
                           addBind (FQBind bid v (selfEqReft FQInt t))
-                      return bid
+                          return [bid]
+                        -- AoC B5 (D13 (b)): the call result's fresh components,
+                        -- unconstrained; the callee post is a hypothesis of the
+                        -- obligations after this step and of the final constraint.
+                        MRCall v _ _ _ ms _ -> do
+                          addBind (FQBind bid (v <> "$has") (FQReft "v" (markerHasSort ms) FQTrue))
+                          vbid <- freshBid
+                          addBind (FQBind vbid (v <> "$val") (FQReft "v" (markerValSort ms) FQTrue))
+                          return [bid, vbid]
+                    let stepBindIds = concat stepBindIdss
                     -- A2.2-string: result$val threads the return type's value-array
                     -- sort ((Map_t int Str) for a string-valued map return).
                     rhbid <- freshBid
@@ -2828,16 +2953,28 @@ emitFnConstraints opts srcFile freshCid freshBid addBind addConst0 addQuals
                     -- F-011.3: the path guard gates each obligation — a shared get
                     -- ahead of a branch is proven under g and under ¬g (jointly
                     -- unconditional); an arm-local get only under its arm's guard.
-                    let getObls = [ pres | MRGet _ pres _ _ <- steps ]
-                    forM_ getObls $ \pres -> do
+                    -- AoC B5 (D13 (b)): a call step's pre is proved the same
+                    -- way, tag "call-pre:<callee>". Each obligation assumes the
+                    -- posts of the call steps BEFORE it only, in chain order.
+                    let stepPosts = [ [ q | MRCall _ _ _ (Just q) _ _ <- take i steps ]
+                                    | i <- [0 .. length steps] ]
+                        allPosts  = last stepPosts
+                        getObls = [ o | (st, prior) <- zip steps stepPosts
+                                      , o <- case st of
+                                          MRGet _ pres _ _ -> [(pres, "call-pre:map-get", prior, Nothing)]
+                                          MRCall _ f (Just q) _ _ as ->
+                                            [ (q, "call-pre:" <> f, prior
+                                              , if null as then Nothing else Just (renderCallSite params as)) ]
+                                          _ -> [] ]
+                    forM_ getObls $ \(pres, otag, prior, oSite) -> do
                       ocid <- freshCid
-                      let olhs = FQReft "v" FQInt (conjoinAll (maybe [] (:[]) mPre ++ guards))
+                      let olhs = FQReft "v" FQInt (conjoinAll (maybe [] (:[]) mPre ++ guards ++ prior))
                           orhs = FQReft "v" FQInt pres
                           oc = FQConstraint ocid (envIds ++ stepBindIds) olhs orhs
-                                 [name, "call-pre:map-get"]
+                                 [name, otag]
                       addConst oc
                       let optr = "/statements/" <> T.pack (show stmtIdx) <> "/body"
-                      addOrigin ocid (ConstraintOrigin name "call-pre:map-get" optr srcFile Nothing)
+                      addOrigin ocid (ConstraintOrigin name otag optr srcFile oSite)
                     cid <- freshCid
                     -- F-011.3: the else-arm's `result$has = m$has ∧ result$val = m$val`
                     -- for a returned param map is the body-VC aliasing of `result`
@@ -2847,7 +2984,7 @@ emitFnConstraints opts srcFile freshCid freshBid addBind addConst0 addQuals
                     -- discipline MAP-RET-CALL already ships for call tails.
                     let pins = [ FQBinPred FQEq (FQVar "result$has") hT
                                , FQBinPred FQEq (FQVar "result$val") vT ]
-                        lhsPred = conjoinAll (maybe [] (:[]) mPre ++ guards ++ pins)
+                        lhsPred = conjoinAll (maybe [] (:[]) mPre ++ guards ++ allPosts ++ pins)
                         lhs = FQReft "result" FQInt lhsPred
                         rhs = FQReft "result" FQInt postPred
                         tag = case prov of
@@ -3096,13 +3233,17 @@ emitFnConstraints opts srcFile freshCid freshBid addBind addConst0 addQuals
                           c = FQConstraint cid allEnvIds lhs rhs [name, tag]
                       -- CALL-RESULT-MARK-1 (C1): this constraint's facts are the
                       -- call posts on its path and its own let binders; the
-                      -- branch guards and the pre are path atoms.
+                      -- branch guards and the pre are path atoms. AoC B5
+                      -- (amendment 3, part (i)): the plain `result = e`
+                      -- equation is a definition fact; the map-return pin
+                      -- pair and the enum domain atom stay path atoms.
                       addConeRec cid emptyConeRec
                         { crFacts    = postAtoms
                         , crGuards   = guardAtoms ++ maybe [] atomsOf mPre
                         , crLetBinds = Set.fromList lbBindIds
                         , crParams   = coneParams
-                        , crLenDefs  = coneLenDefs }
+                        , crLenDefs  = coneLenDefs
+                        , crResultDef = if mapRetMode then Nothing else Just resultPred }
                       -- POST-TRUE-1: a post that is closed and true, `(post true)`
                       -- or `(post (>= 0 0))`, has nothing to prove, and
                       -- liquid-fixpoint's sanitizer rejects a `true` RHS ("RHS
@@ -4166,6 +4307,43 @@ mapPairTermsBWith es0 env se = go es0
     go es (EOp f as) = go es (EApp f as)
     go _ _ = Nothing
 
+-- | AoC B5 (MAP-PUT-LET-1, D13 (a); TABULATE-MAP-ARG-1, D14): a map ARGUMENT
+-- that is not a variable, as its component pair. Only a pure map term is
+-- admitted: a @map-put@ / @map-empty@ chain rooted at a split map variable or
+-- at @(map-empty)@, translated by 'mapPairTermsBWith' (value classes int, bool
+-- and string, as there). Its keys and values must be call-free: after
+-- A-normalization a call in an operand is a variable bound to the call's
+-- result (@_bv_call_*@ under the renaming env), and any such operand refuses
+-- the term, so a key or value from a user call stays out. The element sort
+-- seeds the @map-empty@ leaf for a string-valued parameter.
+pureMapArgPair :: FQSort -> Map Name Name -> SortEnv -> Expr -> Maybe (FQPred, FQPred)
+pureMapArgPair es env se e
+  | isChain e, all callFreeOp (operands e) = mapPairTermsBWith es env se e
+  | otherwise = Nothing
+  where
+    norm (EOp f as) = EApp f as
+    norm x          = x
+    isChain x = case norm x of
+      EApp "map-put" [mE, _, _] -> isChain mE || isVar mE
+      EApp "map-empty" []       -> True
+      _                         -> False
+    isVar x = case x of { EVar _ -> True; _ -> False }
+    operands x = case norm x of
+      EApp "map-put" [mE, kE, vE] -> kE : vE : operands mE
+      _                           -> []
+    callFreeOp x = case x of
+      EVar v    -> not ("_bv_call_" `T.isPrefixOf` fromMaybe v (Map.lookup v env))
+      EApp _ as -> all callFreeOp as
+      EOp _ as  -> all callFreeOp as
+      ELit _    -> True
+      _         -> False
+
+-- | AoC B5 (D13, D14): the element sort a map parameter's @map-empty@ leaf
+-- takes (the 'mapPairTermsBWith' seed): Str for a string-valued map.
+mapParamElemSort :: Type -> FQSort
+mapParamElemSort (TMap _ TString) = FQStr
+mapParamElemSort _                = FQInt
+
 -- | An int-in-context scalar term for map-op key/value positions (body
 -- channel): int literal, int-sorted in-scope variable, or +/- arithmetic over
 -- those. Deliberately narrow — contracted calls are ANF-hoisted into lets
@@ -4238,6 +4416,11 @@ mapKeyTerm env se kE = case scalarIntTerm env se kE of
 data MapRetStep
   = MRGet Name FQPred FQPred FQSort  -- ^ bound var, presence pred (PROVE), value select (pin), value sort (A2.2-string: Str for a string-map read, else int)
   | MRDef Name FQPred                 -- ^ bound var, defining scalar term (pin)
+  | MRCall Name Name (Maybe FQPred) (Maybe FQPred) FQSort [Expr]
+    -- ^ AoC B5 (MAP-PUT-LET-1, D13 (b)): bound var, contracted callee, its
+    --   substituted pre (PROVE on the chain's path), its substituted post
+    --   (ASSUMED from this step on, over the bound var's fresh components),
+    --   the callee's map-return marker sort, and the surface arguments.
 
 -- | F-011.3: a guarded tree of map-return leaves. A 'Leaf' carries the
 -- straight-line steps peeled on its path (each 'MRGet' its presence obligation
@@ -4264,10 +4447,52 @@ data MapRetTree
 -- put chain whose value doesn't reveal the sort) on a string-map return then
 -- emits the Str-defaulted value array (the hz1 elaborator-crash fix).
 mapRetChain :: FQSort -> SortEnv -> Expr -> Maybe MapRetTree
-mapRetChain esRet se0 = go se0
+mapRetChain = mapRetChainC Map.empty Set.empty Set.empty
+
+-- | AoC B5 (MAP-PUT-LET-1, D13 (b)): 'mapRetChain' with the contract env. A
+-- @let@ whose right side calls a contracted callee returning an
+-- array-encodable map is one step ('MRCall'): the callee's pre is proved on
+-- the chain's path, and its post is assumed over fresh components bound to
+-- the let binder, from that step on. Arguments are int or string scalar
+-- terms, or a map as its component pair (a split variable or a pure map
+-- term). Refused, so the whole body falls back: a callee in the @blocked@ set
+-- (the function's own cycle: this path emits no descent), a function-typed or
+-- other parameter, a pre or post that does not translate or names a callee
+-- symbol with no caller-side term, or one with a datatype term.
+mapRetChainC :: ContractEnv -> Set.Set Name -> Set.Set Name -> FQSort -> SortEnv -> Expr -> Maybe MapRetTree
+mapRetChainC cenv proved blocked esRet se0 = go se0
   where
     go se (ELet [(PVar v, _, rhs0)] body)
       | Map.member v se = Nothing            -- shadowing → fall back whole
+      | EApp f argEs <- normOp rhs0
+      , Just (ps, ct, Just rt) <- Map.lookup f cenv = do
+          guardM (f `Set.notMember` blocked && syntEncodableMapTy rt
+                  && length ps == length argEs
+                  && Map.notMember (v <> "$has") se && Map.notMember (v <> "$val") se)
+          argSubs <- mapM (callArg se) (zip ps argEs)
+          let subst    = Map.fromList (concat argSubs)
+              ms       = syntMapRetSort rt
+              resSubst = Map.fromList [ ("result$has", FQVar (v <> "$has"))
+                                      , ("result$val", FQVar (v <> "$val")) ]
+              ok keys p = not (predHasDataTerm p)
+                          && all (`Map.member` keys) (predVars p)
+          mPre <- case contractPre ct of
+            Nothing -> Just Nothing
+            Just pe -> do
+              p <- exprToPred pe
+              guardM (ok subst p)
+              Just (Just (applySubst subst p))
+          mPost <- case contractPost ct of
+            Nothing -> Just Nothing
+            Just pe -> do
+              p <- assumedPostWD (f `Set.member` proved) pe
+              let postKeys = Map.union resSubst subst
+              guardM (ok postKeys p)
+              Just (Just (applySubst postKeys p))
+          let se' = Map.insert (v <> "$has") (markerHasSort ms)
+                      (Map.insert (v <> "$val") (markerValSort ms) se)
+          sub <- go se' body
+          pure (prependStep (MRCall v f mPre mPost ms argEs) sub)
       | otherwise =
           case normOp rhs0 of
             EApp "map-get" [mE, kE] -> do
@@ -4305,6 +4530,19 @@ mapRetChain esRet se0 = go se0
     go se e                  = Leaf [] <$> mapPairTermsBWith esRet Map.empty se e
     normOp (EOp f as) = EApp f as
     normOp e          = e
+    guardM b = if b then Just () else Nothing
+    -- AoC B5 (D13 (b)): one argument of a call step, as the substitution
+    -- entries of its callee parameter.
+    callArg se ((p, t), a)
+      | syntEncodableMapTy t = do
+          (h, vl) <- case a of
+            EVar _ -> mapPairTermsB Map.empty se a
+            _      -> pureMapArgPair (mapParamElemSort t) Map.empty se a
+          Just [ (p <> "$has", h), (p <> "$val", vl) ]
+      | otherwise = case t of
+          TInt    -> (\x -> [(p, x)]) <$> scalarIntTerm Map.empty se a
+          TString -> (\x -> [(p, x)]) <$> strValTerm Map.empty se a
+          _       -> Nothing
     -- Push a peeled step down to every leaf it dominates (shared lets ahead of a
     -- branch land in both arms; each leaf then emits its own binder — safe, the
     -- generic per-path emission duplicates path binders the same way).
@@ -4919,8 +5157,44 @@ buildCtorSums am localSums =
 -- The bound-set makes a @let@/param sharing a constructor's name win (it stays a
 -- variable). Payload-bearing constructors and payload-projecting posts are left
 -- alone (→ 'asserted'), keeping the QF-LIA boundary intact (no datatype theory).
+--
+-- ENUM-MATCH-EXHAUST-1 / LAMBDA-ENUM-1 (AoC B5 step 9, operator amendment 11):
+-- a match is lowered by (b) or (c) only when its arms COVER the enum: a
+-- catch-all arm, or every constructor of each arm constructor's enum named
+-- by an arm. The chain's last arm is the bare else, which assumes coverage;
+-- 'TypeCheck.checkExhaustive' does not establish it when the scrutinee's type
+-- is unknown (a call to a @def@ with no return annotation, or a let-bound
+-- value of one), and codegen then emits a run-time @non-exhaustive match@.
+-- An incomplete match stays a match ('buildOpaqueSumBranchN' refuses it too),
+-- so the function falls back.
+--
+-- This form has only the tag table, so it takes every tagged constructor as
+-- the enum (sound: a match judged covering names every constructor of its
+-- real enum). The emitter calls 'desugarCtorValuesA', which reads the real
+-- constructor sets from the AliasMap.
 desugarCtorValues :: Map Name Int -> Set.Set Name -> Expr -> Expr
-desugarCtorValues tags bound0 e0 = evalState (go bound0 e0) (0 :: Int)
+desugarCtorValues tags = desugarCtorValuesCov (Map.map (const (Map.keysSet tags)) tags) tags
+
+-- | 'desugarCtorValues' with each enum's own constructor set
+-- ('buildCtorSiblings'), as the emitter uses it.
+desugarCtorValuesA :: AliasMap -> Set.Set Name -> Expr -> Expr
+desugarCtorValuesA am = desugarCtorValuesCov (buildCtorSiblings am) (buildCtorTagMap am)
+
+-- | ENUM-MATCH-EXHAUST-1: constructor → every constructor of its all-nullary
+-- enum. The domain is 'buildCtorTagMap''s (a constructor of two enums is left
+-- out, so a match naming it is never lowered).
+buildCtorSiblings :: AliasMap -> Map Name (Set.Set Name)
+buildCtorSiblings am =
+  let perEnum = [ (c, Set.fromList (map fst ctors))
+                | t <- Map.elems am
+                , TSumType ctors <- [t]
+                , all (\(_, mp) -> case mp of Nothing -> True; Just _ -> False) ctors
+                , (c, _) <- ctors ]
+      grouped = Map.fromListWith (++) [ (c, [s]) | (c, s) <- perEnum ]
+  in Map.fromList [ (c, s) | (c, [s]) <- Map.toList grouped ]
+
+desugarCtorValuesCov :: Map Name (Set.Set Name) -> Map Name Int -> Set.Set Name -> Expr -> Expr
+desugarCtorValuesCov sibs tags bound0 e0 = evalState (go bound0 e0) (0 :: Int)
   where
     tagLit c = ELit (LitInt (toInteger (tags Map.! c)))
 
@@ -4952,11 +5226,11 @@ desugarCtorValues tags bound0 e0 = evalState (go bound0 e0) (0 :: Int)
         ELet binds' <$> go bound' body
       EDo steps   -> EDo <$> mapM (\(DoStep mn se dsc) -> (\se' -> DoStep mn se' dsc) <$> go bound se) steps
       EMatch scr arms
-        | EVar _ <- scr, not (null arms), all (rewritableArm . fst) arms
+        | EVar _ <- scr, not (null arms), all (rewritableArm . fst) arms, coversEnum arms
           -> do scr' <- go bound scr
                 buildChain scr' bound arms
         -- (c) SCRUT-CALL-ENUM-1: a non-variable scrutinee of a nullary enum.
-        | not (null arms), all (callArm . fst) arms, any (isCtorArm . fst) arms
+        | not (null arms), all (callArm . fst) arms, any (isCtorArm . fst) arms, coversEnum arms
           -> do scr' <- go bound scr
                 n <- get
                 put (n + 1)
@@ -4979,9 +5253,19 @@ desugarCtorValues tags bound0 e0 = evalState (go bound0 e0) (0 :: Int)
     isCtorArm (PConstructor _ []) = True
     isCtorArm _                   = False
 
-    -- Right-nested EIf. The LAST arm is the bare else (exhaustiveness — enforced
-    -- by the type checker — guarantees it covers the remaining constructor); a
-    -- PVar/PWildcard arm is a catch-all and becomes the else, ignoring later arms.
+    -- ENUM-MATCH-EXHAUST-1: a catch-all arm, or every arm constructor's enum
+    -- named in full by the arms. A constructor with no sibling entry never covers.
+    coversEnum arms =
+      let ps      = map fst arms
+          named   = Set.fromList [ c | PConstructor c [] <- ps ]
+          isCatch p = case p of { PVar _ -> True; PWildcard -> True; _ -> False }
+      in any isCatch ps
+         || all (\c -> maybe False (`Set.isSubsetOf` named) (Map.lookup c sibs)) (Set.toList named)
+
+    -- Right-nested EIf. The LAST arm is the bare else; 'coversEnum' holds, so
+    -- it covers the remaining constructor (the type checker's exhaustiveness
+    -- check does not run on a scrutinee of unknown type); a PVar/PWildcard arm
+    -- is a catch-all and becomes the else, ignoring later arms.
     buildChain scr' bound [(p, b)]        = catchAll scr' bound p b
     buildChain scr' bound ((p, b) : rest) = case p of
       PConstructor c [] -> EIf (EOp "=" [scr', tagLit c]) <$> go bound b <*> buildChain scr' bound rest
@@ -5155,6 +5439,65 @@ bodyHasOverflowArith = go
     go (EDo steps)      = any (\(DoStep _ e _) -> go e) steps
     go (EPair l r)      = go l || go r
     go (EAwait e)       = go e
+
+-- | LAMBDA-BODY-OBLIG-1 (AoC B5 step 3, operator amendment 5), LAMBDA-HOLE-1
+-- (amendment 6), LAMBDA-MATCH-1 (amendment 10): True when a function argument
+-- of a list arm may stop at run time. The list arm never translates a function
+-- argument, so nothing in it is checked; the arm falls back instead.
+--
+-- An ALLOW-LIST of total constructs (amendment 10), not a deny-list: the
+-- deny-list missed a partial builtin's call-pre (amendment 5), a hole
+-- (amendment 6) and a non-exhaustive literal match (amendment 10), one twin at
+-- a time. A construct is total when it is
+--
+--   * a literal, or a variable that does not name a partial builtin
+--     ('LLMLL.Contracts.clauseGuardedOps', the one list of builtins with a
+--     runtime pre; a builtin passed as a value counts, and so does a local
+--     binder that shadows one of these names);
+--   * an application or operator whose head is not such a builtin, over total
+--     arguments (a user callee keeps its disclosed call-pre edge,
+--     FN-PARAM-UF-1);
+--   * an @if@, a pair or a lambda over total parts;
+--   * a @let@ whose patterns are irrefutable (a name, @_@, a pair of them)
+--     and whose right sides and body are total;
+--   * a @match@ over a total scrutinee with total arm bodies whose arms cover
+--     every value syntactically: a catch-all arm (a name or @_@), Success and
+--     Error arms with irrefutable payloads, or both bool literals.
+--
+-- Anything else stops the argument from being total: a hole (it compiles to a
+-- run-time error), a @do@ or @await@, a literal or nested pattern with no
+-- catch-all, a user sum match with no catch-all (its coverage rests on the
+-- scrutinee's type, which this syntactic walk does not see), and any construct
+-- added later.
+fnArgMayStop :: Expr -> Bool
+fnArgMayStop = not . total
+  where
+    partial n = n `elem` clauseGuardedOps
+    total (ELit _)      = True
+    total (EVar v)      = not (partial v)
+    total (EApp f as)   = not (partial f) && all total as
+    total (EOp f as)    = not (partial f) && all total as
+    total (EIf c t e)   = total c && total t && total e
+    total (EPair a b)   = total a && total b
+    total (ELambda _ b) = total b
+    total (ELet bs b)   = all (\(p, _, r) -> irrefutable p && total r) bs && total b
+    total (EMatch s as) = total s && covers (map fst as) && all (total . snd) as
+    total _             = False
+    irrefutable (PVar _)                    = True
+    irrefutable PWildcard                   = True
+    irrefutable (PConstructor "pair" [a, b]) = irrefutable a && irrefutable b
+    irrefutable _                           = False
+    catchAll (PVar _)  = True
+    catchAll PWildcard = True
+    catchAll _         = False
+    ctorArm c (PConstructor c' [p]) = c == c' && irrefutable p
+    ctorArm _ _                     = False
+    covers ps =
+         any catchAll ps
+      || (all (\p -> ctorArm "Success" p || ctorArm "Error" p) ps
+          && any (ctorArm "Success") ps && any (ctorArm "Error") ps)
+      || (all (`elem` [PLiteral (LitBool True), PLiteral (LitBool False)]) ps
+          && PLiteral (LitBool True) `elem` ps && PLiteral (LitBool False) `elem` ps)
 
 -- | CLAUSE-WELLDEF-1 (clause-welldef-proposal.md Rev 3 §4.1): one application
 -- of a partial builtin, over its reflected arguments.
@@ -5430,6 +5773,16 @@ exprToPredWD c (EApp "<=>" [p, q]) = do
 -- centrally at addConst, not here. Only string-length / list-length are admitted.
 exprToPredWD c (EApp "string-length" [a]) = wd1 c a (\x -> FQApp "strLen"  [x])
 exprToPredWD c (EApp "list-length"   [a]) = wd1 c a (\x -> FQApp "listLen" [x])
+-- AoC B5 (edge case 6; professor consult, condition 2): a binary
+-- `string-concat` reflects onto the uninterpreted symbol `llmllStrCat`, the
+-- same symbol the body arm's reflection part names. Total, so no obligation;
+-- the operands' own obligations ride along. Its length lemma reaches a
+-- constraint through the clause injector ('injectRangeFactsLabeledWith',
+-- family string-concat-length). A refutation resting on the symbol is marked
+-- by clause 1 ('clause1SeedUFs'). No other builtin gets a clause arm here;
+-- `string-concat-many` (three or more arguments) stays outside the fragment.
+exprToPredWD c (EApp "string-concat" [a, b]) =
+  (\(ps, os) -> (FQApp "llmllStrCat" ps, os)) <$> wdSeq id c [a, b]
 -- PAIR-RET: pair projections reflect to the native Pair2 selector terms, a pair
 -- construction to the constructor. The product is the single-constructor restriction
 -- of the COMP-4 datatype class (§5.3.3): the valid tester makes selectors total and
@@ -6198,11 +6551,17 @@ data CallCtorEqCtx = CallCtorEqCtx
     -- the guard channel only ('lengthGuardSorts'), never by the body sort env,
     -- so a string param used only in a length guard frees no other read.
   , cceGuardSorts :: SortEnv
+    -- AoC B5 (LIST-TAIL-MATCH-1, plan D7): each parameter declared
+    -- @list[int]@, @list[bool]@ or @list[string]@, at its element sort. The
+    -- element payload of a @list-head@ / @list-nth@ match over such a
+    -- parameter is declared at this sort; over any other list only an unused
+    -- payload is admitted.
+  , cceListElemSorts :: SortEnv
   }
 
 -- | No rewrite: every caller without the context ('bodyToPredFromRS').
 emptyCallCtorEqCtx :: CallCtorEqCtx
-emptyCallCtorEqCtx = CallCtorEqCtx Set.empty Map.empty Map.empty Map.empty Map.empty
+emptyCallCtorEqCtx = CallCtorEqCtx Set.empty Map.empty Map.empty Map.empty Map.empty Map.empty
 
 -- | CALLEE-POST-CTOR-EQ-1: the 'CallCtorEqCtx' of a function with these
 -- parameters and this function-level 'scrutTagMap'.
@@ -6217,7 +6576,21 @@ buildCallCtorEqCtx am params stm =
        , cceTags    = stm
        , cceNullary = Map.fromList [ (c, tags) | (c, [(True, tags)]) <- Map.toList grouped ]
        , cceEnumArity = Map.empty
-       , cceGuardSorts = lengthCarrierSorts am params }
+       , cceGuardSorts = lengthCarrierSorts am params
+       , cceListElemSorts = listElemSorts am params }
+
+-- | AoC B5 (plan D7): the element sort of each @list[int]@, @list[bool]@ or
+-- @list[string]@ parameter, for 'cceListElemSorts'.
+listElemSorts :: AliasMap -> [(Name, Type)] -> SortEnv
+listElemSorts am ps = Map.fromList
+  [ (n, s) | (n, t) <- ps
+  , TList e <- [resolveAliasTy am t]
+  , Just s <- [elemSort (resolveAliasTy am e)] ]
+  where
+    elemSort TInt    = Just FQInt
+    elemSort TBool   = Just FQBool
+    elemSort TString = Just FQStr
+    elemSort _       = Nothing
 
 -- | DECREASES-IF-GUARD-1 guard half (AoC B4): the string and list parameters
 -- of a function at their carrier sort, for 'cceGuardSorts'.
@@ -6371,6 +6744,7 @@ anfCallNames :: ContractEnv -> Set.Set Name
 anfCallNames cenv =
   Map.keysSet cenv `Set.union` Set.fromList ["bytes-get", "bytes-set", "map-get"]
     `Set.union` bitCharCallNames `Set.union` bytesCallNames
+    `Set.union` containerCallNames  -- AoC B5 (plan D5)
 
 -- | AoC B4 R2 (PATH-CAP-TERM-1, if-term-proposal D1): may this part of a
 -- let-bound `if` (its condition or an arm, after A-normalization) be joined
@@ -6756,8 +7130,17 @@ bodyToPredM env se cenv _sccSet (EApp fname args)
           Just (ps, _, _) -> map snd ps
           Nothing         -> []
         isFnTy t = case t of { TFn _ _ -> True; _ -> False }
+        -- AoC B5 (MAP-PUT-LET-1, D13 (a)): a pure map term at a map
+        -- parameter passes as its component pair ('mapCompSubst' below). The
+        -- slot holds a placeholder that the substitution never reads, and
+        -- 'mapTermPos' makes a clause that names the bare parameter fall back.
+        mapTermPair (a, mt) = case (a, mt) of
+          (EVar _, _) -> Nothing
+          (_, Just t) | syntEncodableMapTy t -> pureMapArgPair (mapParamElemSort t) env se a
+          _ -> Nothing
         translateArgAt (a, mt) = case mt of
           Just t | isFnTy t -> return (Just FQTrue)
+          _ | isJust (mapTermPair (a, mt)) -> return (Just FQTrue)
           _                 -> translateCallArg a
     mArgPredsList <- mapM translateArgAt (zip args (map Just calleeParamTys ++ repeat Nothing))
     let mArgPreds = sequence mArgPredsList
@@ -6817,7 +7200,12 @@ bodyToPredM env se cenv _sccSet (EApp fname args)
         let mapCompSubst = Map.fromList $ concat
               [ [ (p <> "$has", h), (p <> "$val", vl) ]
               | ((p, pt), aE) <- zip params args, syntEncodableMapTy pt
-              , Just (h, vl) <- [mapPairTermsB env se aE] ]
+              , Just (h, vl) <- [case aE of
+                                   EVar _ -> mapPairTermsB env se aE
+                                   _      -> mapTermPair (aE, Just pt)] ]
+            -- AoC B5 (D13 (a)): the map parameters given a pure map term.
+            mapTermPos = Set.fromList
+              [ p | ((p, pt), aE) <- zip params args, isJust (mapTermPair (aE, Just pt)) ]
             -- Component names a reflected callee clause could root that MUST
             -- have a substitution entry for the clause to be caller-meaningful.
             -- Checked on the PRE-substitution predicate (whose every var is
@@ -6836,11 +7224,13 @@ bodyToPredM env se cenv _sccSet (EApp fname args)
               any (\v -> (v `Set.member` calleeCompNames
                           && not (v `Map.member` mapCompSubst)
                           && not (v `Set.member` extraKeys))
-                       || v `Set.member` fnPosNames)
+                       || v `Set.member` fnPosNames
+                       || v `Set.member` mapTermPos)
                   (predVars p)
         let subst = Map.union mapCompSubst
                       (Map.fromList [ (q, a) | (q, a) <- zip paramNames argPreds
-                                             , not (q `Set.member` fnPosNames) ])
+                                             , not (q `Set.member` fnPosNames)
+                                             , not (q `Set.member` mapTermPos) ])
         -- Issue 1 resolution: three-way pre distinction (soundness-critical)
         --   callee has no pre        → no obligation, assumption valid
         --   callee has pre, translates → obligation emitted
@@ -7318,6 +7708,100 @@ bodyToPredM env se cenv sccSet (EApp "string-from-code" [cE])
                                  r FQStr (SimpleVC [] (FQVar r)) Nothing False []
         _ -> return Nothing
 
+-- AoC B5, LIST-LEN-AXIOM-1 (container-length-proposal Rev 1; plan D4, D6): the
+-- list builtins of 'listContainerCallNames', each on the `string-from-code`
+-- pattern. A fresh result per call, no pre (all are total), and an assumed
+-- post that is the row builder's parts from 'LLMLL.ContainerLength' (the one
+-- lemma table the parity check also reads): an exact @"lemma"@ equation
+-- @listLen(r) = rhs@, or (list-filter) @"bound"@ parts that the cone never
+-- reads as a length definition. No content fact and no reflection part, so
+-- each name is in 'abstractedBuiltins'.
+--
+-- Arguments (D6): a list argument is a variable (after ANF); an int argument
+-- (range) any 'SimpleVC' int term; an element (list-prepend, list-append) a
+-- variable or any 'SimpleVC' term, passed to the builder, which reads no
+-- element; a function argument (list-map,
+-- list-filter, list-sort-by) a variable or a lambda, never translated and with
+-- no obligation, so a function value keeps its call-pre edge
+-- (FN-PARAM-UF-1). A user callee inside a lambda keeps that edge too, but a
+-- partial builtin there has no edge and no obligation, so a function
+-- argument that names one (LAMBDA-BODY-OBLIG-1), or that holds anything
+-- else that may stop ('fnArgMayStop', LAMBDA-MATCH-1), is 'Nothing'. Anything else is 'Nothing': the caller falls back.
+bodyToPredM env se cenv sccSet (EApp f aEs)
+  | f `Set.member` listContainerCallNames
+  , Map.notMember f env
+  , Just (LemmaRow _ _ (Plain build)) <- lookupContainerLemma f
+  , Just kinds <- listArgKinds f
+  , length kinds == length aEs = do
+      let argTerm (LAList, EVar v) = return (Just [FQVar (fromMaybe v (Map.lookup v env))])
+          argTerm (LAList, _)      = return Nothing
+          argTerm (LAFn, a@(EVar _))
+            | fnArgMayStop a = return Nothing
+            | otherwise                = return (Just [])
+          argTerm (LAFn, a@ELambda{})
+            | fnArgMayStop a = return Nothing
+            | otherwise                = return (Just [])
+          argTerm (LAFn, _)        = return Nothing
+          argTerm (LAInt, a)       = do
+            mvc <- bodyToPredM env se cenv sccSet a
+            return $ case mvc of Just (SimpleVC [] p) -> Just [p]; _ -> Nothing
+          argTerm (LAElem, EVar v) = return (Just [FQVar (fromMaybe v (Map.lookup v env))])
+          argTerm (LAElem, a)      = do
+            mvc <- bodyToPredM env se cenv sccSet a
+            return $ case mvc of Just (SimpleVC [] p) -> Just [p]; _ -> Nothing
+      mAs <- mapM argTerm (zip kinds aEs)
+      case concat <$> sequence mAs of
+        Just aPs -> do
+          r <- freshName ("call_" <> T.replace "-" "_" f)
+          let parts = build (FQVar r) aPs
+              post  = conjoinAll (map snd parts)
+          if null parts
+            then return Nothing
+            else return . Just $ CallVC f aPs [] Nothing (Just post) parts
+                                        r FQList (SimpleVC [] (FQVar r)) Nothing False []
+        Nothing -> return Nothing
+
+-- AoC B5, STRING-RESULT-FRAG-1 (container-length-proposal Rev 1; plan D4,
+-- D6): the string builtins of 'stringContainerCallNames', each on the
+-- `string-from-code` pattern. A fresh result per call (CALL-RESULT-MARK-1),
+-- no pre (all are total), and an assumed post that is the row builder's parts
+-- from 'LLMLL.ContainerLength': an exact @"lemma"@ equation @strLen(r) = rhs@,
+-- or (string-trim, int-to-string) @"bound"@ parts that the cone never reads as
+-- a length definition. No content fact and no reflection part, so each name is
+-- in 'abstractedBuiltins'. A string argument is what 'strArgTerm' accepts (a
+-- variable or a literal; after ANF a nested call is a variable); an int
+-- argument any 'SimpleVC' int term. Anything else is 'Nothing': the caller
+-- falls back.
+bodyToPredM env se cenv sccSet (EApp f aEs)
+  | f `Set.member` stringContainerCallNames
+  , Map.notMember f env
+  , Just (LemmaRow _ _ (Plain build)) <- lookupContainerLemma f
+  , Just kinds <- strArgKinds f
+  , length kinds == length aEs = do
+      let argTerm (SAStr, a) = return (strArgTerm env se a)
+          argTerm (SAInt, a) = do
+            mvc <- bodyToPredM env se cenv sccSet a
+            return $ case mvc of Just (SimpleVC [] p) -> Just p; _ -> Nothing
+      mAs <- mapM argTerm (zip kinds aEs)
+      case sequence mAs of
+        Just aPs -> do
+          r <- freshName ("call_" <> T.replace "-" "_" f)
+          -- AoC B5 (edge case 6): `string-concat` also reflects onto the
+          -- uninterpreted symbol `llmllStrCat`, before its length lemma, on
+          -- the `string-code-at` pattern. The result stays fresh.
+          let lemmas = build (FQVar r) aPs
+              reflection = case (f, aPs) of
+                ("string-concat", [aP, bP]) | not (null lemmas) ->
+                  [("reflection", FQBinPred FQEq (FQVar r) (FQApp "llmllStrCat" [aP, bP]))]
+                _ -> []
+              parts = reflection ++ lemmas
+              post  = conjoinAll (map snd parts)
+          if null parts
+            then return Nothing
+            else return . Just $ CallVC f aPs [] Nothing (Just post) parts
+                                        r FQStr (SimpleVC [] (FQVar r)) Nothing False []
+        Nothing -> return Nothing
+
 -- BYTES-UNSIZED-1 (byte-io-proposal Part 4; step-3 plan, contract plan). The
 -- step-3 operations in the `bytes-get` shape: a fresh result, a PROVE-polarity
 -- pre where the operation is partial (tag "call-pre:<name>"), and an assumed
@@ -7369,7 +7853,8 @@ bodyToPredM env se cenv sccSet (EApp "bytes-make" [nE, vE])
 -- drops the generator slot because T2 proves g's pre. So every condition below
 -- that cannot be met returns Nothing and the WHOLE caller falls back: an
 -- argument that does not translate, a generator parameter of a sort the arm
--- does not admit (int, bool, string, bytes only: plan finding 9), a pre or
+-- does not admit (int, bool, string, bytes: plan finding 9; and, from AoC B5
+-- TABULATE-MAP-ARG-1, an array-encodable map as its component pair), a pre or
 -- post outside the fragment, or one that applies a datatype term. Never an
 -- obligation dropped (the three-way rule of the user-call arm).
 bodyToPredM env se cenv sccSet (EApp "bytes-tabulate" (nE : EVar g : aEs))
@@ -7385,15 +7870,38 @@ bodyToPredM env se cenv sccSet (EApp "bytes-tabulate" (nE : EVar g : aEs))
           translateArg a = do
             mvc <- bodyToPredM env se cenv sccSet a
             return $ case mvc of Just (SimpleVC [] p) -> Just p; _ -> Nothing
-      mAs <- mapM translateArg aEs
+          -- AoC B5 (TABULATE-MAP-ARG-1, D14): a map argument (a split
+          -- variable or a pure map term) passes as its component pair; its
+          -- slot holds a placeholder the substitution never reads.
+          mapArgPair t a = case a of
+            EVar _ -> mapPairTermsB env se a
+            _      -> pureMapArgPair (mapParamElemSort t) env se a
+          translateArgAt (a, t)
+            | syntEncodableMapTy t = return (FQTrue <$ mapArgPair t a)
+            | otherwise            = translateArg a
+      mAs <- mapM translateArgAt (zip aEs (map snd gParams))
       case (mN, sequence mAs) of
         (Just (SimpleVC [] nP), Just aPs) -> do
           idx <- freshName "tab_idx"
           val <- freshName "tab_val"
           r   <- freshName "call_bytes_tabulate"
-          let subst     = Map.fromList (zip (map fst gParams) (aPs ++ [FQVar idx]))
+          let mapPos  = Set.fromList [ p | (p, t) <- gParams, syntEncodableMapTy t ]
+              mapComp = Map.fromList $ concat
+                [ [ (p <> "$has", h), (p <> "$val", vl) ]
+                | ((p, t), a) <- zip gParams aEs, syntEncodableMapTy t
+                , Just (h, vl) <- [mapArgPair t a] ]
+              -- A clause of g that names a map parameter bare, or one of its
+              -- components without a substitution, has no caller-side term:
+              -- the call is refused (the three-way rule of the user-call arm).
+              compNames = Set.fromList [ p <> sfx | p <- Set.toList mapPos, sfx <- ["$has", "$val"] ]
+              covered p = not (any (\v -> v `Set.member` mapPos
+                                          || (v `Set.member` compNames && Map.notMember v mapComp))
+                                   (predVars p))
+              subst     = Map.union mapComp
+                            (Map.fromList [ (q, a) | (q, a) <- zip (map fst gParams) (aPs ++ [FQVar idx])
+                                                   , q `Set.notMember` mapPos ])
               postSubst = Map.insert "result" (FQVar val) subst
-              noData p  = not (predHasDataTerm p)
+              noData p  = not (predHasDataTerm p) && covered p
               -- Nothing: refuse the call. Just Nothing: g has no pre.
               mPreG = case contractPre gContract of
                         Nothing -> Just Nothing
@@ -7432,7 +7940,8 @@ bodyToPredM env se cenv sccSet (EApp "bytes-tabulate" (nE : EVar g : aEs))
       TString  -> True
       TBytes _ -> True
       TBytesU  -> True
-      _        -> False
+      -- AoC B5 (TABULATE-MAP-ARG-1, D14): an array-encodable map.
+      _        -> syntEncodableMapTy t
 
 -- `bytes-widen b`: the identity on the array (exact, no lemma). The sized
 -- length is not restated, so a widened value has a length only where `b` has
@@ -7810,7 +8319,8 @@ bodyToPredM env se cenv sccSet (EMatch (EVar r) arms)
 -- BranchVC chain (first-match ¬prior), n=2 being byte-identical to the prior
 -- binary encoding. A payload arm requires its `<r>$<Ctor>` sort key (admissible
 -- payload); an arm whose key is absent (non-admissible/recursive) → whole match
--- falls back. Exhaustiveness is upstream (TypeCheck.checkExhaustive).
+-- falls back. With no wildcard, the arms must name every constructor
+-- (ENUM-MATCH-EXHAUST-1, checked in buildOpaqueSumBranchN).
 -- SCRUT-SHADOW-TAG-1: not for a shadowed parameter (see the Result clause
 -- above); that scrutinee takes MATCH-SCRUT-BIND below.
 bodyToPredM env se cenv sccSet (EMatch (EVar r) arms)
@@ -7947,24 +8457,56 @@ bodyToPredM env se cenv sccSet (EMatch scrutinee arms)
   -- Must be exactly 2 arms with Success and Error constructors
   | Just (successVar, successBody, errorVar, errorBody) <- classifyResultArms arms
   = do
-    -- Translate scrutinee
-    mScrutVC <- bodyToPredM env se cenv sccSet scrutinee
-    case mScrutVC of
+    (_, _, _, _, _, cceB5) <- ask
+    -- AoC B5, LIST-TAIL-MATCH-1 (plan D7): a DIRECT scrutinee that is one of
+    -- the three Result builtins (list-tail, list-head, list-nth) has no
+    -- scrutinee VC of its own. Its 'CallVC' is built below, after the match
+    -- guard is fresh, because both of its post parts name the guard. A list
+    -- argument is a variable; list-nth's index any 'SimpleVC' int term.
+    -- Anything else, a let-bound scrutinee among them, falls back as before.
+    let listArgB5 v = FQVar (fromMaybe v (Map.lookup v env))
+        elemOfB5 v | Map.notMember v env = Map.lookup v (cceListElemSorts cceB5)
+                   | otherwise           = Nothing
+    mScrut <- case scrutinee of
+      EApp f aEs | f `Set.member` resultArmBuiltins, Map.notMember f env ->
+        case (f, aEs) of
+          ("list-nth", [EVar v, iE]) -> do
+            mi <- bodyToPredM env se cenv sccSet iE
+            return $ case mi of
+              Just (SimpleVC [] iP) -> Just (Left (f, [listArgB5 v, iP], elemOfB5 v))
+              _                     -> Nothing
+          (_, [EVar v]) | f /= "list-nth" -> return (Just (Left (f, [listArgB5 v], elemOfB5 v)))
+          _ -> return Nothing
+      _ -> fmap Right <$> bodyToPredM env se cenv sccSet scrutinee
+    case mScrut of
       Nothing -> return Nothing
-      Just scrutVC -> do
+      -- D7: an element payload over a list whose element sort is unknown is
+      -- admitted only when the arm does not read it.
+      Just (Left (f, _, Nothing))
+        | f /= "list-tail", exprMentionsVar successVar successBody -> return Nothing
+      Just scrut -> do
+        -- AoC B5: a Result builtin has no scrutinee VC; @true@ links nothing
+        -- (no 'linkVar', no B2c payload refinement: 'callRef' is 'Nothing').
+        let scrutVC = either (const (SimpleVC [] FQTrue)) id scrut
         -- Determine the ok/err sorts from the scrutinee's type
         -- For EVar: look up in sort env (conservative: assume FQInt)
         -- For CallVC: use the callee's return type from ContractEnv
-        let (okSort, errSort) = case scrutinee of
-              EApp fname _ | fname `Map.member` cenv ->
+        -- AoC B5 (D7): list-tail's payload is a list; list-head's and
+        -- list-nth's the parameter's element sort (or, unused, int); the
+        -- Error payload a string.
+        let (okSort, errSort) = case scrut of
+              Left (f, _, mElem) ->
+                (if f == "list-tail" then FQList else fromMaybe FQInt mElem, FQStr)
+              _ -> case scrutinee of
+               EApp fname _ | fname `Map.member` cenv ->
                 let (_, _, mRetType) = cenv Map.! fname
                 in case mRetType of
                      Just (TResult okT errT) -> (typeToSort okT, typeToSort errT)
                      _                       -> (FQInt, FQInt)
-              -- SUM-VALUE-1: a variable with the Result datatype sort (a
-              -- hoisted call result) carries its payload sorts.
-              _ | Just (FQDataApp "Result" [a, b]) <- scrutResultSort -> (a, b)
-              _ -> (FQInt, FQInt)  -- fallback: assume int payloads
+               -- SUM-VALUE-1: a variable with the Result datatype sort (a
+               -- hoisted call result) carries its payload sorts.
+               _ | Just (FQDataApp "Result" [a, b]) <- scrutResultSort -> (a, b)
+               _ -> (FQInt, FQInt)  -- fallback: assume int payloads
             scrutResultSort = case scrutVC of
               SimpleVC [] (FQVar rv) -> Map.lookup rv se
               _                      -> Nothing
@@ -8039,7 +8581,25 @@ bodyToPredM env se cenv sccSet (EMatch scrutinee arms)
             mFactName <- if pathLocal || not (null refFacts) then Just <$> freshName "tagfact" else return Nothing
             let withFact vc = maybe vc (\fn -> prependLB (LetFact fn FQBool (FQAnd factConj)) vc) mFactName
                 branch = withFact (BranchVC (FQVar guardVar) matchBinders svc evc)
-            case scrutVC of
+            case scrut of
+             -- AoC B5, LIST-TAIL-MATCH-1 (plan D7): the builtin's 'CallVC',
+             -- with the branch as its continuation. No pre (each is total).
+             -- Its post is the lemma table's two guarded parts, Success then
+             -- Error, each read only under its own arm's guard. The result
+             -- binder is at int, never the Result datatype sort (D7 (a)):
+             -- no part names it, so it carries no fact and links no arm.
+             Left (f, aPs, _) -> do
+              rv <- freshName ("call_" <> T.replace "-" "_" f)
+              let parts = case lookupContainerLemma f of
+                    Just (LemmaRow _ ArmPair (Arms build)) ->
+                      build (FQVar guardVar) (FQVar successRenamed) aPs
+                    _ -> []
+              if length parts /= 2
+                then return Nothing
+                else return . Just $
+                  CallVC f aPs [] Nothing (Just (conjoinAll (map snd parts))) parts
+                         rv FQInt branch Nothing False []
+             Right _ -> case scrutVC of
               SimpleVC [] _scrutPred ->
                 return (Just branch)
               CallVC { cvResultVar = rv, cvContinuation = k } | isIdentityCont rv k ->
@@ -8211,9 +8771,9 @@ buildOpaqueSumBranch env se cenv sccSet scrutVar tag1 (mp1, b1) (mp2, b2) = do
 -- and every arm's payload skolem binder ride the OUTERMOST branch's binder field
 -- (declared by 'collectBranchBinders'); inner branches carry none. At n=2 with no
 -- wildcard this is byte-identical to 'buildOpaqueSumBranch' (one BranchVC, the
--- tag binder + both payload binders, then=arm1, else=arm2). Exhaustiveness is
--- guaranteed upstream (TypeCheck.checkExhaustive), so the terminal else soundly
--- covers the remaining constructor(s). Any arm body outside the fragment (Nothing)
+-- tag binder + both payload binders, then=arm1, else=arm2). With no wildcard,
+-- the arms must name every constructor (checked below, ENUM-MATCH-EXHAUST-1),
+-- so the terminal else soundly covers the remaining constructor. Any arm body outside the fragment (Nothing)
 -- → whole match falls back. Stays QF-LIA (no datatype testers).
 -- | ARM-BINDER-SHADOW (AoC B2b step 7, adversary F1, site (b)): a final
 -- 'PVar' catch-all arm binder scopes over its arm body and denotes the
@@ -8265,6 +8825,16 @@ buildOpaqueSumBranchN
   -> [(Int, Maybe (Name, FQSort, Maybe (Name, Expr)), Expr)] -- ^ constructor arms: (tag, optional payload, body)
   -> Maybe Expr                                              -- ^ optional wildcard-tail body (terminal else)
   -> ReaderT BodyCtx (State Int) (Maybe BodyVC)
+-- ENUM-MATCH-EXHAUST-1 (AoC B5 step 9, operator amendment 11): with no
+-- wildcard tail, the last arm is the terminal else, which is sound only when
+-- the arms name every constructor of the sum. 'TypeCheck.checkExhaustive' does
+-- not establish that when the scrutinee's type is unknown (a call to a @def@
+-- with no return annotation, or a let-bound value of one), and codegen then
+-- emits a run-time @non-exhaustive match@. Such a match is not translated; the
+-- function falls back.
+buildOpaqueSumBranchN _ _ _ _ _ tags arms Nothing
+  | not (Set.fromList (Map.elems tags) `Set.isSubsetOf` Set.fromList [ t | (t, _, _) <- arms ])
+  = return Nothing
 buildOpaqueSumBranchN env se cenv sccSet scrutVar tags arms mWild = do
   let nCtors  = Map.size tags
       tagVar  = scrutVar <> "$tag"
@@ -8816,8 +9386,17 @@ collectCallBinders (SimpleVC _ _)     = []
 collectCallBinders (BranchVC _ _ t e) = collectCallBinders t ++ collectCallBinders e
 collectCallBinders (CallVC c _ _ _ _ parts rv rs cont ck pu _) =
   [ (b, cb) | b <- rv : [ rv <> sfx | isMapArrRetSort rs, sfx <- ["$has", "$val"] ] ]
+    ++ payloadSeeds
     ++ collectCallBinders cont
   where
+    -- AoC B5, LIST-TAIL-MATCH-1 (plan D7 "Seeds"): the payload binders of a
+    -- Result builtin's match belong to the call, so each is a clause-1 seed
+    -- ('abstractedBuiltins'): a refutation that reads a payload's content
+    -- falls back, @abstraction:app:<name>@.
+    payloadSeeds = case cont of
+      BranchVC _ [_, (sB, _, _), (eB, _, _)] _ _
+        | Set.member c resultArmBuiltins -> [(sB, cb), (eB, cb)]
+      _ -> []
     exactBit = Set.member c (exactBitBuiltins `Set.union` exactDivBuiltins) && not (null parts)
     cb = CallBinder
       { cbCallee       = c
@@ -8839,11 +9418,19 @@ collectLenDefs (BranchVC _ _ t e) = Map.union (collectLenDefs t) (collectLenDefs
 collectLenDefs (CallVC c _ _ _ _ parts rv _ cont _ _ _) =
   Map.union here (collectLenDefs cont)
   where
-    here = Map.fromList
+    here = Map.fromList $
       [ (rv, a)
       | Set.member c exactLengthBuiltins
       , ("lemma", a@(FQBinPred FQEq (FQApp h [FQVar r]) _)) <- parts
       , r == rv, Set.member h lengthHeads ]
+      -- AoC B5 (plan D7a): list-tail's Success part, guarded by the match
+      -- tag, keyed by the payload binder its equation defines. The cone
+      -- reads only that equation's length as the payload's length symbol;
+      -- the whole part stays a recorded fact ('LLMLL.AbstractionCone').
+      ++ [ (t, a)
+         | c == "list-tail", Set.member c exactLengthBuiltins
+         , ("lemma", a@(FQOr [FQNot (FQVar _), FQAnd cs])) <- parts
+         , FQBinPred FQEq (FQApp "listLen" [FQVar t]) _ <- cs ]
 
 -- OBLIG-D4: each obligation also carries the call's SURFACE argument vector,
 -- which names the call site (two calls to one callee from one body are
@@ -9284,10 +9871,27 @@ measureArgVars e = case e of
   EApp "string-code-at" [EVar v, i] -> Set.insert v (measureArgVars i)
   -- BYTES-UNSIZED-1: the string argument of the `strLen` lemma of bytes-from-string.
   EApp "bytes-from-string" [EVar v] -> Set.singleton v
+  -- AoC B5, LIST-LEN-AXIOM-1: the list argument of a list arm's `listLen`
+  -- lemma (plan D6: a variable).
+  EApp f args
+    | Just ks <- listArgKinds f, length ks == length args ->
+        Set.unions ([ Set.singleton v | (LAList, EVar v) <- zip ks args ]
+                    ++ map measureArgVars args)
+  -- AoC B5, STRING-RESULT-FRAG-1: the string argument of a string arm's
+  -- `strLen` lemma (plan D6: a variable or a literal).
+  EApp f args
+    | Just ks <- strArgKinds f, length ks == length args ->
+        Set.unions ([ Set.singleton v | (SAStr, EVar v) <- zip ks args ]
+                    ++ map measureArgVars args)
   EApp _ args   -> Set.unions (map measureArgVars args)
   EOp _ args    -> Set.unions (map measureArgVars args)
   EIf a b c     -> Set.unions (map measureArgVars [a, b, c])
   ELet bs body  -> Set.unions (measureArgVars body : [measureArgVars r | (_, _, r) <- bs])
+  -- AoC B5, LIST-TAIL-MATCH-1: the list argument of a Result builtin that is
+  -- a direct match scrutinee, named by its arm lemmas' `listLen` (plan D7).
+  EMatch s@(EApp f (EVar v : _)) arms
+    | f `Set.member` resultArmBuiltins ->
+        Set.unions (Set.singleton v : measureArgVars s : map (measureArgVars . snd) arms)
   EMatch s arms -> Set.unions (measureArgVars s : map (measureArgVars . snd) arms)
   EPair a b     -> Set.union (measureArgVars a) (measureArgVars b)
   ELambda _ b   -> measureArgVars b
@@ -9390,6 +9994,15 @@ injectRangeFactsLabeledWith extra bytesArrs c =
       -- value, and no other encoding shares the head.
       factsFor a@(FQApp "bytesLen" [s@(FQApp "Map_store" _)]) =
         ("measure-nonneg", FQBinPred FQGe a (FQLit 0)) : storeLenFacts s
+      -- AoC B5 (edge case 6; user decision 5, BSL-9 case (b)): a clause
+      -- `llmllStrCat(x, y)` term gets the body arm's length lemma with
+      -- r := the term, guarded by the arm's pre (`true`), from the same
+      -- 'LLMLL.ContainerLength' builder. One fact per occurrence. The term is
+      -- Str-valued, so it gets no measure-nonneg fact.
+      factsFor a@(FQApp "llmllStrCat" [x, y]) =
+        [ ("string-concat-length", FQOr [FQNot FQTrue, lem])
+        | Just (LemmaRow _ _ (Plain build)) <- [lookupContainerLemma "string-concat"]
+        , ("lemma", lem) <- build a [x, y] ]
       factsFor a@(FQApp f args)
         | f `elem` nonNegMeasures = [ ("measure-nonneg", FQBinPred FQGe a (FQLit 0)) ]
         | f == "Map_select" = case args of
@@ -9552,6 +10165,21 @@ collectApps p = case p of
   FQIte c a b      -> concatMap collectApps [c, a, b]
   _                -> []
 
+-- | AoC B5 (plan D8b): every application head of a predicate, under any
+-- connective ('FQImplies' included), for the seed-by-name trigger.
+seedAppHeads :: FQPred -> Set.Set Text
+seedAppHeads p = case p of
+  FQApp f args     -> Set.insert f (Set.unions (map seedAppHeads args))
+  FQBinPred _ l r  -> Set.union (seedAppHeads l) (seedAppHeads r)
+  FQBinArith _ l r -> Set.union (seedAppHeads l) (seedAppHeads r)
+  FQAnd ps         -> Set.unions (map seedAppHeads ps)
+  FQOr  ps         -> Set.unions (map seedAppHeads ps)
+  FQNot q          -> seedAppHeads q
+  FQKVar _ args    -> Set.unions (map seedAppHeads args)
+  FQIte c a b      -> Set.unions (map seedAppHeads [c, a, b])
+  FQImplies a b    -> Set.union (seedAppHeads a) (seedAppHeads b)
+  _                -> Set.empty
+
 -- | Head symbol names of the measure applications in a predicate.
 appNames :: FQPred -> Set.Set Text
 appNames p = case p of
@@ -9580,7 +10208,12 @@ measureConstant "listLen"  = FQConstant "listLen"  [FQList] FQInt
 measureConstant "bytesLen" = FQConstant "bytesLen" [FQArr FQInt FQInt] FQInt
 -- CHAR-CODE-1: declared only when used, like the others.
 measureConstant "strCode"  = FQConstant "strCode"  [FQStr, FQInt] FQInt
-measureConstant n          = FQConstant n          [FQStr]  FQInt  -- strLen + default
+-- AoC B5 (edge case 6; professor consult F3): the uninterpreted concatenation
+-- symbol a binary `string-concat` reflects onto, in a body and in a clause.
+-- Str-valued, so it is not in 'nonNegMeasures'. LLMLL's own name, so the
+-- solver never reads it as the SMT string theory's concatenation.
+measureConstant "llmllStrCat" = FQConstant "llmllStrCat" [FQStr, FQStr] FQStr
+measureConstant n         = FQConstant n          [FQStr]  FQInt  -- strLen + default
 
 -- | F-NIW-1: collect every refinement predicate along a (possibly aliased) type's
 -- chain, with its binding variable. Stacked aliases (e.g. NonEmptyWord over Word,

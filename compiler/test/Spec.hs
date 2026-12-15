@@ -5,6 +5,9 @@ import Test.Hspec
 import Control.Monad (forM_, when, unless)
 import Control.Exception (SomeException, finally, try)
 import Data.Word (Word8)
+import Data.List (genericLength)
+import Data.Word (Word64)                                   -- AoC B5 (FNV-1a fingerprints)
+import LLMLL.ContainerLength (LemmaKind(..), LemmaBuilder(..), LemmaRow(..), containerLemmas, lookupContainerLemma, containerLemmaNames)  -- AoC B5
 import System.Exit (ExitCode(..), exitWith, exitSuccess, exitFailure)
 import Data.IORef (newIORef, readIORef, writeIORef)
 import Data.Maybe (fromJust, isJust, isNothing, listToMaybe, mapMaybe, fromMaybe)
@@ -32,7 +35,7 @@ import LLMLL.ObligationAssembly
 import LLMLL.ObligationMining (mineObligations, formatObligations, formatObligationsJson, ObligationSuggestion(..), SuggestionStrength(..), isQfLia, isSigmaAuto, clauseStrength, generateCandidates, CandidateExpr(..))
 import LLMLL.DiagnosticFQ (ConstraintOrigin(..), FQVerifyResult(..), parseFQResult, parseFQResultJSON, parseFQOutcome, fqPathFor, runDirFor, resolveTempRoot, fqResultToReport, fqResultToReportWD, WdReportCtx(..), WdFailKind(..), emptyWdReportCtx, isWdClause, runFQSolver, resourceStopText, resourceStopValue, parseFQNumCstr, decideSolved, solveFQText)
 import LLMLL.SolverGuard (SolverLimits(..), defaultSolverLimits, setSolverLimits, renderLimits, parseLimits, StopKind(..), ResourceStop(..), runSolverGuarded, sumGroupRssKb, QualSyntax(..), decideQualSyntax)
-import LLMLL.FixpointEmit (bodyToPredFrom, BodyVC(..), LetBinding(..), SortEnv, flattenBodyVC, countPathsBounded, EmitResult(..), FallbackCause(..), renderFallbackCause, emitFixpoint, emitFixpointWith, emitFixpointWithCache, EmitOptions(..), defaultEmitOptions, exprToPred, strlitConst, strlitLen, ContractEnv, buildContractEnv, applySubst, isConstructorDependent, collectCallPreObligations, buildAliasMap, isIntLike, bodyHasOverflowArith, augmentContractPost, desugarCtorValues, buildCtorTagMap, pathBranchSides, collectBranchBinders, bodyToPredFromR, cacheAwareContractEnv, renderCallSite, BuiltinAxiom(..), payloadRefinement, payloadArms, admissibleDatatype, sortableComponent, resultReturnUnsafe, typeToSortA, typeToSort, typeSorts, fieldSort, buildCtorSums, sealedAxiomBuiltins, buildSortEnv, contractSigGuardsBlock, contractArrGuardsBlock, contractMentionsArrOp, exprMentionsArrOp, hasHole, refusedConstructs, buildKeyEnv, injectRangeFactsLabeled, envMeasureTerms, pairParamSorts, bodyRefusalLabels, aNormalizeBody, evalClosedFQ, exprToPredWD, WDObl(..), PartialOp(..), partialPre, bytesSetSpec, mapRetChain, MapRetTree(..), MapRetStep(..), selfEqReft, arrayTheorySyms, abstractedBuiltins, exactSealedBuiltins, flattenBodyVCTagged, collectLenDefs)
+import LLMLL.FixpointEmit (bodyToPredFrom, BodyVC(..), LetBinding(..), SortEnv, flattenBodyVC, countPathsBounded, EmitResult(..), FallbackCause(..), renderFallbackCause, emitFixpoint, emitFixpointWith, emitFixpointWithCache, EmitOptions(..), defaultEmitOptions, exprToPred, strlitConst, strlitLen, ContractEnv, buildContractEnv, applySubst, isConstructorDependent, collectCallPreObligations, buildAliasMap, isIntLike, bodyHasOverflowArith, augmentContractPost, desugarCtorValues, desugarCtorValuesA, fnArgMayStop, buildCtorTagMap, pathBranchSides, collectBranchBinders, bodyToPredFromR, cacheAwareContractEnv, renderCallSite, BuiltinAxiom(..), payloadRefinement, payloadArms, admissibleDatatype, sortableComponent, resultReturnUnsafe, typeToSortA, typeToSort, typeSorts, fieldSort, buildCtorSums, sealedAxiomBuiltins, buildSortEnv, contractSigGuardsBlock, contractArrGuardsBlock, contractMentionsArrOp, exprMentionsArrOp, hasHole, refusedConstructs, buildKeyEnv, injectRangeFactsLabeled, envMeasureTerms, pairParamSorts, bodyRefusalLabels, aNormalizeBody, evalClosedFQ, exprToPredWD, WDObl(..), PartialOp(..), partialPre, bytesSetSpec, mapRetChain, MapRetTree(..), MapRetStep(..), selfEqReft, arrayTheorySyms, abstractedBuiltins, exactSealedBuiltins, flattenBodyVCTagged, collectLenDefs)
 import LLMLL.FixpointIR (FQPred(..), FQBinOp(..), FQSort(..), FQDataDecl(..), emitPred, emitDisclosure, emitFQFile, FQFile(..), FQQualifier(..), emptyFQFile, qualifiersToBraces, FQConstant(..), fqCtorSym, emitSort, FQConstraint(..), FQReft(..), FQBind(..), fqNameCollisions, fqFreeSymbols, fqCtorSymCollisions, CtorSymSource(..), CtorSymRole(..))
 import LLMLL.Feasibility (feasibilityOf, FeasVerdict(..), renderWitness, fqPredToSMT, minimizeWitness, buildQuery, Query(..), scriptOf, scriptOfOpt)
 import LLMLL.RefineReuse (ReuseSuggestion(..), reuseRetrieval, signatureCompatible, canonicalContractKey, buildSubsumptionFQ)
@@ -95,7 +98,7 @@ import LLMLL.DivergenceCheck
   , verdictLabel, probeSet )
 import LLMLL.PatchApply (applyOp, applyOps, validateScope, parsePatchOp, PatchOp(..), toPatchOpInfos, PatchResult(..), PatchedFn(..), VerifyUnavailable(..), PatchRequest(..), CalleePreUnmet(..), applyPatch, applyPatchWithMode, PatchScopeMode(..), hasContracts, patchTargetFns, notProvedMessage)
 import LLMLL.AbstractionVerdict (AbstractionOutcome(..), applyAbstractionVerdict, aoFallbackFns, aoReportCtx, aoCitedResult)
-import LLMLL.AbstractionCone (ConeRec(..), emptyConeRec, coneHits, clause1SeedUFs, coneFrozenHeads, exactLengthBuiltins)
+import LLMLL.AbstractionCone (ConeRec(..), emptyConeRec, coneHits, clause1SeedUFs, clause1SeedOwner, coneFrozenHeads, exactLengthBuiltins, ConeInput(..), coneInput, atomsOf)
 import System.FilePath ((</>), takeFileName)
 import LLMLL.WeaknessCheck (generateWeaknessCandidates, generateCDPCandidates, WeaknessCandidate(..), TrivialBody(..), wcSyntheticName)
 import LLMLL.CDP
@@ -2366,7 +2369,10 @@ main = hspec $ do
         dlListBad  = "(def-shell g [n: int xs: list[int]] -> int (pre (>= n 0)) (post (>= result 0)) (decreases (list-length xs)) (if (= n 0) 0 (+ 1 (g (- n 1) xs))))"
         dlStrBad   = "(def-shell g [n: int s: string] -> int (pre (>= n 0)) (post (>= result 0)) (decreases (string-length s)) (if (= n 0) 0 (+ 1 (g (- n 1) s))))"
         dlListGood = "(def-shell g [n: int xs: list[int]] -> int (pre (>= n 0)) (post (>= result 0)) (decreases (+ n (list-length xs))) (if (= n 0) 0 (+ 1 (g (- n 1) xs))))"
-        dlMatch    = "(def-shell count [xs: list[int]] -> int (pre true) (post (>= result 0)) (decreases (list-length xs)) (match (list-tail xs) ((Success t) (+ 1 (count t))) ((Error e) 0)))"
+        -- AoC B5 (operator amendment 10): `(list-tail xs)` as a match scrutinee is
+        -- in the fragment since LIST-TAIL-MATCH-1, so the fallback now comes from
+        -- `string-split`, which B5 does not touch.
+        dlMatch    = "(def-shell count [xs: list[int]] -> int (pre true) (post (>= result 0)) (decreases (list-length xs)) (match (list-tail xs) ((Success t) (+ (list-length (string-split \"a\" \",\")) (count t))) ((Error e) 0)))"
 
     it "DL-1: a list-length measure that does not decrease stays body-faithful, emits 'descent', and the solver refutes it" $ do
       er <- dlEmit dlListBad
@@ -5592,8 +5598,8 @@ main = hspec $ do
           report   = buildTrustReport Map.empty [withdrawStmt] sidecar
           jsonText = formatTrustReportJson report
           jsonV    = decode (BLC.pack (T.unpack jsonText)) :: Maybe Value
-      -- trust_report_version now 1.13.0 (IMAGE-LIB-1; 1.12.0 BYTES-TABULATE-1; 1.11.0 CLAUSE-WELLDEF-1; 1.10.0 TRUST-REPORT-GATE-1; 1.9.0 MODE-CLI-1; 1.8.0 PARTIAL-FNS-GRAPH-1; 1.7.0 HEADLINE-TERM-1; 1.6.0 REC-PARTIAL-MARK)
-      jsonText `shouldSatisfy` T.isInfixOf "\"1.13.0\""
+      -- trust_report_version now 1.14.0 (AoC B5; 1.13.0 IMAGE-LIB-1; 1.12.0 BYTES-TABULATE-1; 1.11.0 CLAUSE-WELLDEF-1; 1.10.0 TRUST-REPORT-GATE-1; 1.9.0 MODE-CLI-1; 1.8.0 PARTIAL-FNS-GRAPH-1; 1.7.0 HEADLINE-TERM-1; 1.6.0 REC-PARTIAL-MARK)
+      jsonText `shouldSatisfy` T.isInfixOf "\"1.14.0\""
       case jsonV of
         Just (Object o) -> case KM.lookup "entries" o of
           Just (Array es) -> case [ ent | Object ent <- foldr (:) [] es
@@ -5884,8 +5890,8 @@ main = hspec $ do
           decoded  = decode (BLC.pack (T.unpack jsonText)) :: Maybe Value
       case decoded of
         Just (Object o) -> do
-          -- trust_report_version now 1.13.0 (IMAGE-LIB-1; 1.12.0 BYTES-TABULATE-1; 1.11.0 CLAUSE-WELLDEF-1; 1.10.0 TRUST-REPORT-GATE-1; 1.9.0 MODE-CLI-1; 1.8.0 PARTIAL-FNS-GRAPH-1; 1.7.0 HEADLINE-TERM-1; 1.6.0 REC-PARTIAL-MARK; was 1.4.0 TRUST-PRE).
-          KM.lookup "trust_report_version" o `shouldBe` Just (String "1.13.0")
+          -- trust_report_version now 1.14.0 (AoC B5; 1.13.0 IMAGE-LIB-1; 1.12.0 BYTES-TABULATE-1; 1.11.0 CLAUSE-WELLDEF-1; 1.10.0 TRUST-REPORT-GATE-1; 1.9.0 MODE-CLI-1; 1.8.0 PARTIAL-FNS-GRAPH-1; 1.7.0 HEADLINE-TERM-1; 1.6.0 REC-PARTIAL-MARK; was 1.4.0 TRUST-PRE).
+          KM.lookup "trust_report_version" o `shouldBe` Just (String "1.14.0")
           case KM.lookup "tier_profile" o of
             Just (Object tp) -> do
               -- All required fields present
@@ -10024,7 +10030,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
           "(def lenif [s: string] -> int (post (=> (= s \"ab\") (= result 3))) (if (= s \"ab\") (string-length s) 0))"
 
       it "SB-5 STRLIT-BODY-1 does not widen past the fragment: an operand built by string-concat still falls back" $ do
-        er <- emitA2 "(def cat-eq [s: string t: string] -> bool (post (=> result true)) (= s (string-concat t \"x\")))"
+        er <- emitA2 "(def cat-eq [s: string t: string] -> bool (post (=> result true)) (= s (string-concat t \"x\" \"y\")))"
         erBodyFallback er `shouldSatisfy` elem "cat-eq"
 
       it "SB-6 STRLIT-BODY-1 seeds only string operands: an int `=` body declares no Str binder" $ do
@@ -10083,7 +10089,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
         erFQText er `shouldNotSatisfy` T.isInfixOf "{ v : Str"
 
       it "SPC-8 STR-PAYLOAD-CTOR-1 seeds direct ctor arguments only: (Named (string-concat s \"x\")) still falls back" $ do
-        er <- emitA2 (tagT ++ "(def cat-named [s: string] -> Tag (post (= result (Named s))) (Named (string-concat s \"x\")))")
+        er <- emitA2 (tagT ++ "(def cat-named [s: string] -> Tag (post (= result (Named s))) (Named (string-concat s \"x\" \"y\")))")
         erBodyFallback er `shouldSatisfy` elem "cat-named"
 
       -- TAIL-VAR-1: a string param returned as a result leaf gets the Str body
@@ -11960,10 +11966,38 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
               -- BYTES-TABULATE-1: a clause refuses it (plan finding 8), so the
               -- length lemma takes case (a). The arm needs its generator in the
               -- ContractEnv.
-              , ("bytes-tabulate",    EApp "bytes-tabulate"    [ELit (LitInt 3), EVar "id-at"]) ]
+              , ("bytes-tabulate",    EApp "bytes-tabulate"    [ELit (LitInt 3), EVar "id-at"])
+              -- AoC B5 step 3: list builtins; a clause refuses each (M19), so each lemma takes case (a).
+              , ("list-empty",   EApp "list-empty"   [])
+              , ("list-prepend", EApp "list-prepend" [ELit (LitInt 1), EVar "ys"])
+              , ("list-append",  EApp "list-append"  [EVar "ys", ELit (LitInt 1)])
+              , ("list-reverse", EApp "list-reverse" [EVar "ys"])
+              , ("list-sort",    EApp "list-sort"    [EVar "ys"])
+              , ("list-sort-by", EApp "list-sort-by" [EVar "ys", EVar "id-at"])
+              , ("list-map",     EApp "list-map"     [EVar "ys", EVar "id-at"])
+              , ("list-filter",  EApp "list-filter"  [EVar "ys", EVar "is-pos"])
+              , ("range",        EApp "range"        [ELit (LitInt 0), ELit (LitInt 3)])
+              -- AoC B5 step 5: string builtins. A clause refuses each (M19), so each lemma takes case (a);
+              -- string-concat: a clause translates it to llmllStrCat (AoC B5 step 6), so its lemma takes case (b): the clause injector adds the guarded lemma (family string-concat-length).
+              , ("string-concat",  EApp "string-concat"  [EVar "s", EVar "u"])
+              , ("string-slice",   EApp "string-slice"   [EVar "s", ELit (LitInt 0), ELit (LitInt 1)])
+              , ("string-char-at", EApp "string-char-at" [EVar "s", ELit (LitInt 0)])
+              , ("string-lower",   EApp "string-lower"   [EVar "s"])
+              , ("string-upper",   EApp "string-upper"   [EVar "s"])
+              , ("string-trim",    EApp "string-trim"    [EVar "s"])
+              , ("int-to-string",  EApp "int-to-string"  [EVar "k"]) ]
+            -- AoC B5 step 4 (plan D7): the Result builtins have a CallVC only as the
+            -- scrutinee of a Success/Error match, never standalone, so they are not in
+            -- 'canon'. A clause refuses each (M19), so each lemma takes case (a).
+            resultArmOnly = Map.fromList
+              [ ("list-tail", EApp "list-tail" [EVar "ys"])
+              , ("list-head", EApp "list-head" [EVar "ys"])
+              , ("list-nth",  EApp "list-nth"  [EVar "ys", ELit (LitInt 0)]) ]
             se = Map.fromList [ ("m$has", FQArr FQInt FQInt), ("m$val", FQArr FQInt FQInt), ("k", FQInt) ]
-            genEnv = Map.fromList [ ("id-at", ([("i", TInt)], Contract Nothing Nothing (Just (EApp "=" [EVar "result", EVar "i"])) Nothing Nothing [] [], Just TInt)) ]
-        Map.keysSet canon `shouldBe` sealedAxiomBuiltins
+            genEnv = Map.fromList [ ("id-at", ([("i", TInt)], Contract Nothing Nothing (Just (EApp "=" [EVar "result", EVar "i"])) Nothing Nothing [] [], Just TInt))
+                                  , ("is-pos", ([("i", TInt)], Contract Nothing Nothing Nothing Nothing Nothing [] [], Just TBool)) ]
+        Map.keysSet canon `Set.union` Map.keysSet resultArmOnly `shouldBe` sealedAxiomBuiltins
+        forM_ (Map.elems resultArmOnly) $ \call -> isNothing (exprToPred call) `shouldBe` True
         forM_ (Map.toList canon) $ \(nm, call) ->
           case snd (bodyToPredFrom 0 se genEnv Set.empty call) of
             Just cv@CallVC{} -> do
@@ -13461,6 +13495,44 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
           <> "(match c ((Red) Green) ((Green) Yellow) ((Yellow) Red)))" )
         erBodyFaithfulFns er `shouldSatisfy` elem "nextlight"
         erBodyFallback er    `shouldSatisfy` not . elem "nextlight"
+
+      -- ENUM-MATCH-EXHAUST-1 / LAMBDA-ENUM-1 (AoC B5 step 9, operator
+      -- amendment 11): the chain's last arm is the bare else, so a match whose
+      -- arms miss a constructor (reachable when the scrutinee's type is unknown
+      -- to the checker) is not lowered, and the function falls back.
+      it "EME-1: an enum match missing a constructor is not lowered (variable and call scrutinee)" $ do
+        let incomplete s = EMatch s [ (PConstructor "Red" [], ELit (LitInt 1))
+                                    , (PConstructor "Green" [], ELit (LitInt 2)) ]
+        desugarCtorValuesA colorAliases Set.empty (incomplete (EVar "c")) `shouldBe` incomplete (EVar "c")
+        desugarCtorValuesA colorAliases Set.empty (incomplete (EApp "mk" [EVar "n"]))
+          `shouldBe` incomplete (EApp "mk" [EVar "n"])
+        desugarCtorValues colorTags Set.empty (incomplete (EVar "c")) `shouldBe` incomplete (EVar "c")
+
+      it "EME-2: a body match on an unannotated callee missing a constructor falls back (nullary and payload)" $ do
+        enumEr <- emitSrc
+          ( "(type Color (| Red) (| Green) (| Blue))\n"
+          <> "(def mk [n: int] (post (= 1 1)) (if (> n 0) Red Blue))\n"
+          <> "(def-shell bed [n: int] -> int (post (>= result 1)) (match (mk n) ((Red) 1) ((Green) 2)))" )
+        erBodyFaithfulFns enumEr `shouldSatisfy` notElem "bed"
+        payEr <- emitSrc
+          ( "(type Sh (| Circle int) (| Sq int) (| Tri int))\n"
+          <> "(def mk [n: int] (post (= 1 1)) (if (> n 0) (Circle n) (Tri n)))\n"
+          <> "(def-shell pm [n: int] -> int (post (= result 1)) (match (mk n) ((Circle r) 1) ((Sq s) 1)))" )
+        erBodyFaithfulFns payEr `shouldSatisfy` notElem "pm"
+
+      it "EME-3: the same match naming every constructor stays body-faithful" $ do
+        er <- emitSrc
+          ( "(type Color (| Red) (| Green) (| Blue))\n"
+          <> "(def mk [n: int] (post (= 1 1)) (if (> n 0) Red Blue))\n"
+          <> "(def-shell bed [n: int] -> int (post (>= result 1)) (match (mk n) ((Red) 1) ((Green) 2) ((Blue) 3)))" )
+        erBodyFaithfulFns er `shouldSatisfy` elem "bed"
+
+      -- Adopted from the step-9 attempt-3 full adversary (F4, mutant M15): a
+      -- Success arm without the Error arm does not cover a Result.
+      it "B5-ADV9-F4: fnArgMayStop counts a Success arm without its Error arm as able to stop" $
+        fnArgMayStop (ELambda [("r", TResult TInt TString)]
+                        (EMatch (EVar "r") [(PConstructor "Success" [PVar "v"], EVar "v")]))
+          `shouldBe` True
 
       -- SCRUT-CALL-ENUM-1 (AoC B2b step 7, D9): a match written on an
       -- enum-returning call is lowered to the let-bound form, so the arm
@@ -16501,8 +16573,8 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
             jsonText = formatTrustReportJson report
         case decode (BLC.pack (T.unpack jsonText)) :: Maybe Value of
           Just (Object o) -> do
-            -- trust_report_version now 1.13.0 (IMAGE-LIB-1; 1.12.0 BYTES-TABULATE-1; 1.11.0 CLAUSE-WELLDEF-1; 1.10.0 TRUST-REPORT-GATE-1; 1.9.0 MODE-CLI-1; 1.8.0 PARTIAL-FNS-GRAPH-1; 1.7.0 HEADLINE-TERM-1; 1.6.0 REC-PARTIAL-MARK; was 1.4.0 TRUST-PRE).
-            KM.lookup "trust_report_version" o `shouldBe` Just (String "1.13.0")
+            -- trust_report_version now 1.14.0 (AoC B5; 1.13.0 IMAGE-LIB-1; 1.12.0 BYTES-TABULATE-1; 1.11.0 CLAUSE-WELLDEF-1; 1.10.0 TRUST-REPORT-GATE-1; 1.9.0 MODE-CLI-1; 1.8.0 PARTIAL-FNS-GRAPH-1; 1.7.0 HEADLINE-TERM-1; 1.6.0 REC-PARTIAL-MARK; was 1.4.0 TRUST-PRE).
+            KM.lookup "trust_report_version" o `shouldBe` Just (String "1.14.0")
             -- Scalar tier_profile unchanged in shape (six Int fields)
             case KM.lookup "tier_profile" o of
               Just (Object tp) -> do
@@ -16814,8 +16886,8 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
       it "J6 JSON emit additive: trust_report_version unchanged, joint_pbt_witnesses key present" $ do
         let report  = buildTrustReport Map.empty [] Map.empty
             jsonTxt = formatTrustReportJson report
-        -- trust_report_version now 1.13.0 (IMAGE-LIB-1; 1.12.0 BYTES-TABULATE-1; 1.11.0 CLAUSE-WELLDEF-1; 1.10.0 TRUST-REPORT-GATE-1; 1.9.0 MODE-CLI-1; 1.8.0 PARTIAL-FNS-GRAPH-1; 1.7.0 HEADLINE-TERM-1; TRUST-PRE was the 1.4.0 additive axis).
-        T.isInfixOf "\"trust_report_version\":\"1.13.0\"" jsonTxt `shouldBe` True
+        -- trust_report_version now 1.14.0 (AoC B5; 1.13.0 IMAGE-LIB-1; 1.12.0 BYTES-TABULATE-1; 1.11.0 CLAUSE-WELLDEF-1; 1.10.0 TRUST-REPORT-GATE-1; 1.9.0 MODE-CLI-1; 1.8.0 PARTIAL-FNS-GRAPH-1; 1.7.0 HEADLINE-TERM-1; TRUST-PRE was the 1.4.0 additive axis).
+        T.isInfixOf "\"trust_report_version\":\"1.14.0\"" jsonTxt `shouldBe` True
         T.isInfixOf "\"joint_pbt_witnesses\":"          jsonTxt `shouldBe` True
 
       -- J7 (OBLIG-PBT-5b): a joint-only clause renders the distinct 'tested-joint'
@@ -17369,10 +17441,10 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
         T.isInfixOf "\"headline\":\"measured\"" (formatTrustReportJson (buildTrustReportWithCDP Map.empty stmts Map.empty noWarning)) `shouldBe` True
         T.isInfixOf "\"headline\":\"not-requested\"" (formatTrustReportJson notRequested) `shouldBe` True
 
-      it "C18 trust_report_version is 1.13.0 (IMAGE-LIB-1 bump)" $ do
+      it "C18 trust_report_version is 1.14.0 (AoC B5 bump)" $ do
         let report  = buildTrustReport Map.empty [] Map.empty
             jsonTxt = formatTrustReportJson report
-        T.isInfixOf "\"trust_report_version\":\"1.13.0\"" jsonTxt `shouldBe` True
+        T.isInfixOf "\"trust_report_version\":\"1.14.0\"" jsonTxt `shouldBe` True
 
       -- REC-PARTIAL-MARK (increment 2/(a) of REC-BODY-VC): recursive-cycle
       -- members carry a derived 'termination_unverified' marker + a top-level
@@ -17584,10 +17656,10 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
         T.isInfixOf "\"over_annotation\":{" jsonTxt `shouldBe` True
         T.isInfixOf "\"warning\":false" jsonTxt `shouldBe` True
 
-      it "C27e over_annotation is an additive field (did not itself bump the version); version is 1.13.0 (IMAGE-LIB-1)" $ do
+      it "C27e over_annotation is an additive field (did not itself bump the version); version is 1.14.0 (AoC B5)" $ do
         let report  = buildTrustReport Map.empty stmtsAboveThreshold Map.empty
             jsonTxt = formatTrustReportJson report
-        T.isInfixOf "\"trust_report_version\":\"1.13.0\"" jsonTxt `shouldBe` True
+        T.isInfixOf "\"trust_report_version\":\"1.14.0\"" jsonTxt `shouldBe` True
 
     -- F6-1 through F6-6: F-006 / F-005 ancillary fixes
     describe "F6-1–F6-6 candidate generation (F-006 type-alias fix / F-005 unannotated-return fix)" $ do
@@ -17878,19 +17950,19 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
     -- CDP-BODYFAITHFUL-1..3: CDP deep-dive Rev 5 (item 5). checkCDPCandidate /
     -- checkWeaknessCandidate (Main.hs) ignored 'erBodyFallback' on the
     -- synthetic candidate's own emission, so a solver-SAFE verdict on a
-    -- body-fallback emission was (wrongly) trusted. list-valued return
-    -- expressions like '(list-empty)' are not in the body-VC-translatable
-    -- fragment (only 'list-length' on a bound *variable* is), so this is not
+    -- body-fallback emission was (wrongly) trusted. Since AoC B5 a list-valued
+    -- return such as '(list-empty)' translates (LIST-LEN-AXIOM-1), so example 1
+    -- takes its refusal from a post outside the fragment. This is not
     -- a stub-level regression check — it must exercise the real
     -- 'emitFixpointWith' translation to confirm the root-cause mechanism
     -- empirically, the same discipline that caught the TResult bug's real
     -- cause after two prior hand-offs got it wrong from source-reading alone.
     describe "CDP-BODYFAITHFUL: erBodyFallback-aware candidate exclusion (item 5)" $ do
 
-      it "CDP-BODYFAITHFUL-1 (root-cause confirmation) a list-empty candidate against a list-length postcondition falls back in the real emitter" $ do
+      it "CDP-BODYFAITHFUL-1 (root-cause confirmation) a list-empty candidate against a postcondition outside the fragment falls back in the real emitter (AoC B5)" $ do
         let stmt = SDef "make-two" [] (Just (TList TInt))
               (Contract Nothing Nothing
-                (Just (EApp "=" [EApp "list-length" [EVar "result"], ELit (LitInt 2)]))
+                (Just (EApp "=" [EApp "list-length" [EVar "result"], EApp "list-length" [EApp "string-split" [ELit (LitString "a,b"), ELit (LitString ",")]]]))
                 Nothing Nothing [] [])
               (EApp "list-prepend" [ELit (LitInt 1), EApp "list-prepend" [ELit (LitInt 2), EApp "list-empty" []]])
             candidates = generateCDPCandidates GrammarCoreInversion [stmt]
@@ -21708,8 +21780,9 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
     -- CLAUSE-WELLDEF-1 moved it to 1.11.0 deliberately, for ill_defined_fns.
     -- BYTES-TABULATE-1 moved it to 1.12.0 deliberately, for generator dependencies.
     -- IMAGE-LIB-1 moved it to 1.13.0 deliberately, for the per-entry post_exact key.
+    -- 1.14.0 (AoC B5): a builtin_axioms conjunct may carry the tag "bound".
     it "the additive key does not bump trust_report_version" $
-      trustReportEmitVersion `shouldBe` "1.13.0"
+      trustReportEmitVersion `shouldBe` "1.14.0"
 
   describe "CodegenHs: wasi.http.post codegen warning (WASI-RT)" $ do
 
@@ -23484,9 +23557,9 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
       -- DIV-POST-WD-EVIDENCE-1 to "11", DESCENT-SCC-1 step 2b to "12",
       -- SCRUT-SHADOW-TAG-1 / PAYLOAD-REFINE-GUARD-1 to "13", BV-NAME-RESERVE-1
       -- to "14", AoC B2a to "15", AoC B2b to "16", AoC B2c to "17", AoC B4 to
-      -- "18" (pinned by T-V24); FS-13 pins "3" as discarded.
-      it "RF-P4 checker_soundness_version is \"18\" (AoC B4): a sidecar stamped \"1\" or \"2\" is discarded" $ do
-        checkerSoundnessVersion `shouldBe` "18"
+      -- "18", AoC B5 to "19" (pinned by T-V24); FS-13 pins "3" as discarded.
+      it "RF-P4 checker_soundness_version is \"19\" (AoC B5): a sidecar stamped \"1\" or \"2\" is discarded" $ do
+        checkerSoundnessVersion `shouldBe` "19"
         sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "2")]) `shouldBe` True
         sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "1")]) `shouldBe` True
 
@@ -23903,12 +23976,12 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
       causeOf "nl" er `shouldBe` Just FallbackContractPost
       consOf  "nl" er `shouldBe` Just ["nonlinear:*"]
 
-    it "a string-valued call in the post names the callee" $ do
+    it "a string call with a list result in the post names the callee" $ do
       er <- emitFC (unlines
         [ "(def-shell sc [a: string b: string] -> int"
-        , "  (post (> (string-length (string-concat a b)) 0))"
+        , "  (post (> (list-length (string-split a b)) 0))"
         , "  1)" ])
-      consOf "sc" er `shouldBe` Just ["app:string-concat"]
+      consOf "sc" er `shouldBe` Just ["app:string-split"]
 
     -- AoC B4 CONTRACT-IF-1: an int or bool clause `if` now translates, so the
     -- refused construct is an `if` at a string sort.
@@ -24513,10 +24586,10 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
         , "(check \"prepend-rev\" (for-all [xs: list[int]] (= (list-reverse (list-fold xs (list-empty) (fn [acc: list[int] x: int] (list-prepend x acc)))) (list-fold xs (list-empty) (fn [acc: list[int] x: int] (list-append acc x))))))"
         , "(check \"sort-idem\" (for-all [xs: list[int]] (= (list-sort (list-sort xs)) (list-sort xs))))" ]
       st `shouldBe` [PBTPassed, PBTPassed, PBTPassed]
-    it "LS-14 a length post over list-sort falls back, Refused by app:list-sort (LIST-LEN-AXIOM-1 witness)" $ do
+    it "LS-14 a length post over list-sort is body-faithful (LIST-LEN-AXIOM-1, AoC B5)" $ do
       er <- emitFC "(def srt [xs: list[int]] -> list[int] (post (= (list-length result) (list-length xs))) (list-sort xs))"
-      lookup "srt" (erBodyFallbackCauses er) `shouldBe` Just FallbackBody
-      lookup "srt" (erFallbackConstructs er) `shouldBe` Just ["app:list-sort"]
+      erBodyFaithfulFns er `shouldSatisfy` elem "srt"
+      lookup "srt" (erFallbackConstructs er) `shouldBe` Nothing
     it "LS-15 a lambda key that calls a non-terminating def-shell puts the caller in the termination-assumed closure" $ do
       let stmts = parsed
             [ "(def-shell spin [x: int] -> int (spin x))"
@@ -28722,9 +28795,9 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
       er <- emitF [ "(def-shell f [x: int] -> int (post (>= result 0)) (if (>= x 0) (let [[y (/ x 0)]] y) 0))" ]
       consOf "f" er `shouldBe` Just ["nonlinear:/"]
 
-    it "FAT-3 the innermost refused call is named: string-slice, not string-length" $ do
-      er <- emitF [ "(def-shell f [s: string] -> int (post (>= result 0)) (if (= s \"a\") (string-length (string-slice s 0 1)) 0))" ]
-      consOf "f" er `shouldBe` Just ["app:string-slice"]
+    it "FAT-3 the innermost refused call is named: string-split, not list-length" $ do
+      er <- emitF [ "(def-shell f [s: string] -> int (post (>= result 0)) (if (= s \"a\") (list-length (string-split s \",\")) 0))" ]
+      consOf "f" er `shouldBe` Just ["app:string-split"]
 
     it "FAT-4 a contracted callee, a function parameter and min are not named" $ do
       er <- emitF
@@ -28745,10 +28818,11 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
     it "FAT-5b a refused call is named beside a refused argument only when it refuses alone" $ do
       er <- emitF
         [ "(def-shell u [a: int b: int] -> int (post (>= result 0)) (unwrap-or (ok (if (<= a b) a b)) 0))"
-        , "(def-shell sl [s: string] -> int (post (>= result 0)) (string-length (string-slice s 0 1)))" ]
+        , "(def-shell sl [s: string] -> int (post (>= result 0)) (list-length (string-split s \",\")))" ]
       -- IF-ARG-1 (AoC B4 R1): the lifted `if` is not named, unwrap-or is.
       consOf "u" er `shouldBe` Just ["app:unwrap-or"]
-      consOf "sl" er `shouldBe` Just ["app:string-slice"]
+      -- AoC B5: string-slice translates since B5, so sl refuses on string-split.
+      consOf "sl" er `shouldBe` Just ["app:string-split"]
 
     it "FAT-6 a post that calls a function warns with contract-post-outside-fragment" $ do
       er <- emitF
@@ -29183,7 +29257,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
     -- step 5 past "9", DIV-POST-WD-EVIDENCE-1 past "10", DESCENT-SCC-1 step 2b
     -- past "11", SCRUT-SHADOW-TAG-1 / PAYLOAD-REFINE-GUARD-1 past "12",
     -- BV-NAME-RESERVE-1 past "13", AoC B2a past "14", AoC B2b past "15", AoC B2c
-    -- past "16", AoC B4 past "17" (T-V24 pins "18").
+    -- past "16", AoC B4 past "17", AoC B5 past "18" (T-V24 pins "19").
     it "AGP-9 a sidecar stamped \"5\" or \"7\" is discarded" $ do
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "5")]) `shouldBe` True
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "7")]) `shouldBe` True
@@ -29332,9 +29406,37 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
             , ("bytes-to-list",     EApp "bytes-to-list"     [EVar "b"])
             , ("bytes-from-string", EApp "bytes-from-string" [EVar "s"])
             -- BYTES-TABULATE-1: T1 is the table's pre; T2 and T3 are cvPreParts.
-            , ("bytes-tabulate",    EApp "bytes-tabulate"    [ELit (LitInt 3), EVar "id-at"]) ]
+            , ("bytes-tabulate",    EApp "bytes-tabulate"    [ELit (LitInt 3), EVar "id-at"])
+            -- AoC B5 step 3: list builtins; a clause refuses each (M19), so each lemma takes case (a).
+            , ("list-empty",   EApp "list-empty"   [])
+            , ("list-prepend", EApp "list-prepend" [ELit (LitInt 1), EVar "ys"])
+            , ("list-append",  EApp "list-append"  [EVar "ys", ELit (LitInt 1)])
+            , ("list-reverse", EApp "list-reverse" [EVar "ys"])
+            , ("list-sort",    EApp "list-sort"    [EVar "ys"])
+            , ("list-sort-by", EApp "list-sort-by" [EVar "ys", EVar "id-at"])
+            , ("list-map",     EApp "list-map"     [EVar "ys", EVar "id-at"])
+            , ("list-filter",  EApp "list-filter"  [EVar "ys", EVar "is-pos"])
+            , ("range",        EApp "range"        [ELit (LitInt 0), ELit (LitInt 3)])
+            -- AoC B5 step 5: string builtins. A clause refuses each (M19), so each lemma takes case (a);
+            -- string-concat moves to case (b) in step 6.
+            , ("string-concat",  EApp "string-concat"  [EVar "s", EVar "u"])
+            , ("string-slice",   EApp "string-slice"   [EVar "s", ELit (LitInt 0), ELit (LitInt 1)])
+            , ("string-char-at", EApp "string-char-at" [EVar "s", ELit (LitInt 0)])
+            , ("string-lower",   EApp "string-lower"   [EVar "s"])
+            , ("string-upper",   EApp "string-upper"   [EVar "s"])
+            , ("string-trim",    EApp "string-trim"    [EVar "s"])
+            , ("int-to-string",  EApp "int-to-string"  [EVar "k"]) ]
+          -- AoC B5 step 4 (plan D7): the Result builtins have a CallVC only as the
+          -- scrutinee of a Success/Error match, never standalone, so they are not in
+          -- 'canon'. A clause refuses each (M19), so each lemma takes case (a).
+          resultArmOnly = Map.fromList
+            [ ("list-tail", EApp "list-tail" [EVar "ys"])
+            , ("list-head", EApp "list-head" [EVar "ys"])
+            , ("list-nth",  EApp "list-nth"  [EVar "ys", ELit (LitInt 0)]) ]
           se = Map.fromList [ ("m$has", FQArr FQInt FQInt), ("m$val", FQArr FQInt FQInt), ("k", FQInt) ]
-          genEnv = Map.fromList [ ("id-at", ([("i", TInt)], Contract Nothing Nothing (Just (EApp "=" [EVar "result", EVar "i"])) Nothing Nothing [] [], Just TInt)) ]
+          genEnv = Map.fromList [ ("id-at", ([("i", TInt)], Contract Nothing Nothing (Just (EApp "=" [EVar "result", EVar "i"])) Nothing Nothing [] [], Just TInt))
+                                , ("is-pos", ([("i", TInt)], Contract Nothing Nothing Nothing Nothing Nothing [] [], Just TBool)) ]
+          -- AoC B5: the container arms are total (no pre), so no table entry.
           table nm as = case (nm, as) of
             ("map-get",   [h, _, k]) -> Just (PMapGet h k)
             ("bytes-get", [b', i])   -> Just (PBytesGet b' i)
@@ -29345,7 +29447,8 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
             ("bytes-slice", [b', st, en]) -> Just (PBytesSlice b' st en)
             ("bytes-tabulate", [n])       -> Just (PBytesTabulate n)
             _                        -> Nothing
-      Map.keysSet canon `shouldBe` sealedAxiomBuiltins
+      Map.keysSet canon `Set.union` Map.keysSet resultArmOnly `shouldBe` sealedAxiomBuiltins
+      forM_ (Map.elems resultArmOnly) $ \call -> isNothing (exprToPred call) `shouldBe` True
       forM_ (Map.toList canon) $ \(nm, call) ->
         case snd (bodyToPredFrom 0 se genEnv Set.empty call) of
           Just cv@CallVC{} -> case cvPreObligation cv of
@@ -29393,7 +29496,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
         e3  = "(def-shell mk [n: int] -> map[int,int] (post (and (= (map-get result 3) 7) (map-has result 3))) (map-empty))"
         e4  = "(def-shell g [m: map[int,int]] -> int (pre (> (map-get m 3) 0)) (post (>= result 0)) 1)"
         e18 = "(type Idx (where [x: int] (and (>= x 0) (< (/ 16 (- 1 1)) 16))))\n(def-shell h [b: bytes[4] i: Idx] -> int (pre (> (bytes-get b i) 0)) (post (>= result 0)) 1)"
-        e20 = "(def-shell g [m: map[int,int] s: string] -> int (pre (> (map-get m 3) 0)) (post (>= result 0)) (string-length (string-concat s s)))"
+        e20 = "(def-shell g [m: map[int,int] s: string] -> int (pre (> (map-get m 3) 0)) (post (>= result 0)) (list-length (string-split s \",\")))"
         g5  = "(def-shell h [m: map[int,list[int]] k: int] -> int (pre (> (list-length (map-get m k)) 0)) (post (>= result 0)) 1)"
         holeS   = "(def-shell g [m: map[int,int]] -> int (pre (> (map-get m 3) 0)) (post (>= result 0)) ?impl)"
         nopostS = "(def-shell g [m: map[int,int]] -> int (pre (> (map-get m 3) 0)) 1)"
@@ -29713,7 +29816,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
 
     it "A4 the writer emits the epoch member" $ do
       let js = BLC.unpack (encode liveComposedVersions)
-      js `shouldSatisfy` isInfixOf "\"checker_soundness_version\":\"18\""
+      js `shouldSatisfy` isInfixOf "\"checker_soundness_version\":\"19\""
 
     it "A5 proof_artifact_version is 0.4.0 (BYTES-TABULATE-1)" $
       proofArtifactVersion `shouldBe` "0.4.0"
@@ -29762,8 +29865,8 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
     -- trust report version does not move (design decision 4).
     -- CALL-RESULT-MARK-1: 1.3.0 (the lh-may-fail diagnostics kind).
     -- CALLPRE-HEADLINE-JSON-1: 1.4.0 (the call_pre_unchecked key).
-    it "H-3 trust_report_version is 1.13.0 and verify_json_version is 1.4.0" $ do
-      trustReportEmitVersion `shouldBe` "1.13.0"
+    it "H-3 trust_report_version is 1.14.0 and verify_json_version is 1.4.0" $ do
+      trustReportEmitVersion `shouldBe` "1.14.0"
       verifyJsonVersion `shouldBe` "1.4.0"
 
   -- CLAUSE-WELLDEF-1 (commit 3 of 3): the run-time guard (clause-welldef-
@@ -30066,7 +30169,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
             [FQBinPred FQEq (FQApp "strLen" [FQVar (cvResultVar cv)]) (FQLit 1)]
         other -> expectationFailure (show other)
     it "BC-35 a string argument that is neither a variable nor a literal falls back" $ do
-      isNothing (bodyOf [] (EApp "string-code-at" [EApp "string-lower" [EVar "s"], lint 0])) `shouldBe` True
+      isNothing (bodyOf [] (EApp "string-code-at" [EApp "string-concat-many" [EVar "xs"], lint 0])) `shouldBe` True
     it "BC-36 the sets: the character names are sealed and abstracted, the exact forms neither" $ do
       forM_ ["string-code-at", "string-from-code"] $ \n -> do
         Set.member n sealedAxiomBuiltins `shouldBe` True
@@ -30933,14 +31036,16 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
     -- body-faithful now (its post is checked, so `post false` is not proved).
     -- A generator the arm cannot read still sends the caller to fallback with
     -- app:bytes-tabulate (BT-E-4, BT-E-5, BT-E-5b).
+    -- AoC B5 (TABULATE-MAP-ARG-1): a map extra argument is admitted now, so the
+    -- refused one is a list.
     it "BT-FB-1 a contracted caller is body-faithful; one whose generator the arm cannot read falls back with app:bytes-tabulate" $ do
       er <- emitFixpointWithCache defaultEmitOptions { emitBodyVCs = True } "t.llmll" Map.empty Map.empty
               (parsedB (invAt ++ [ "(def-shell wrong [buf: bytes] -> bytes (post false)"
                                  , "  (bytes-tabulate (bytes-length buf) inv-at buf))" ]))
       erBodyFaithfulFns er `shouldBe` ["inv-at", "wrong"]
       er2 <- emitFixpointWithCache defaultEmitOptions { emitBodyVCs = True } "t.llmll" Map.empty Map.empty
-              (parsedB [ "(def m-at [m: map[int, int] i: int] -> int (post (>= result 0)) 0)"
-                       , "(def-shell wrong [m: map[int, int] n: int] -> int (post (= result n))"
+              (parsedB [ "(def m-at [m: list[int] i: int] -> int (post (>= result 0)) 0)"
+                       , "(def-shell wrong [m: list[int] n: int] -> int (post (= result n))"
                        , "  (bytes-length (bytes-tabulate n m-at m)))" ])
       erBodyFaithfulFns er2 `shouldNotSatisfy` elem "wrong"
       lookup "wrong" (erFallbackConstructs er2) `shouldBe` Just ["app:bytes-tabulate"]
@@ -31075,7 +31180,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
                 , "  (- 255 (bytes-get buf i)))" ]
         idAt  = [ "(def id-at [i: int] -> int (pre (and (>= i 0) (< i 256))) (post (= result i)) i)" ]
         fbAt  = [ "(def fb-at [i: int] -> int (post (and (>= result 0) (<= result 255)))"
-                , "  (mod (string-length (int-to-string i)) 256))" ]
+                , "  (mod (list-length (string-split (int-to-string i) \",\")) 256))" ]
         emitV ss = emitFixpointWithCache defaultEmitOptions { emitBodyVCs = True } "t.llmll" Map.empty Map.empty ss
         emitC cache ss = emitFixpointWithCache defaultEmitOptions { emitBodyVCs = True } "t.llmll" cache Map.empty ss
         clausesOf er fn = [ coClause o | o <- Map.elems (erConstraintTable er), coFunction o == fn ]
@@ -31111,7 +31216,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
                                                                , EApp "<" [EVar "i", ELit (LitInt 256)] ]))
                                                Nothing (Just (EApp "=" [EVar "result", EVar "i"])) Nothing Nothing [] [], Just TInt))
           , ("np-at", ([("i", TInt)], Contract Nothing Nothing (Just (EApp ">=" [EVar "result", ELit (LitInt 0)])) Nothing Nothing [] [], Just TInt))
-          , ("m-at",  ([("m", TMap TInt TInt), ("i", TInt)], Contract Nothing Nothing (Just (EApp ">=" [EVar "result", ELit (LitInt 0)])) Nothing Nothing [] [], Just TInt))
+          , ("m-at",  ([("m", TList TInt), ("i", TInt)], Contract Nothing Nothing (Just (EApp ">=" [EVar "result", ELit (LitInt 0)])) Nothing Nothing [] [], Just TInt))
           , ("up-at", ([("i", TInt)], Contract Nothing Nothing (Just (EApp ">=" [EVar "result", EApp "string-length" [EApp "int-to-string" [EVar "i"]]])) Nothing Nothing [] [], Just TInt))
           , ("upre-at", ([("i", TInt)], Contract (Just (EApp ">=" [EApp "string-length" [EApp "int-to-string" [EVar "i"]], ELit (LitInt 0)]))
                                                  Nothing (Just (EApp ">=" [EVar "result", ELit (LitInt 0)])) Nothing Nothing [] [], Just TInt)) ]
@@ -31163,7 +31268,8 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
       case armOf (EApp "bytes-tabulate" [EVar "n", EVar "np-at"]) of
         Just cv@CallVC{} -> map poTag (cvPreParts cv) `shouldBe` ["byte-range:np-at"]
         other -> expectationFailure ("no CallVC: " <> show other)
-    it "BT-E-4 a generator parameter of a map sort refuses the arm, so the caller falls back" $
+    -- AoC B5 (TABULATE-MAP-ARG-1): a map parameter is admitted now, so the refused one is a list.
+    it "BT-E-4 a generator parameter of a list sort refuses the arm, so the caller falls back" $
       isNothing (armOf (EApp "bytes-tabulate" [EVar "n", EVar "m-at", EVar "m"])) `shouldBe` True
     it "BT-E-5 a generator post outside the fragment refuses the arm; an unknown generator too" $ do
       isNothing (armOf (EApp "bytes-tabulate" [EVar "n", EVar "up-at"])) `shouldBe` True
@@ -31316,7 +31422,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
               , "(def g2 [i: int] -> int (pre (and (>= i 0) (<= i 255))) (post (and (>= result 0) (<= result 255)))"
               , "  (bytes-length (bytes-tabulate i g1)))" ] ++
               [ "(def g1 [i: int] -> int (post (and (>= result 0) (<= result 255)))"
-              , "  (mod (string-length (int-to-string i)) 256))" ]))
+              , "  (mod (list-length (string-split (int-to-string i) \",\")) 256))" ]))
       erBodyFaithfulFns er `shouldBe` ["f", "g2"]
       let ao = verdict er FQSafe
       erBodyFaithfulFns (aoEmit ao) `shouldBe` []
@@ -31332,8 +31438,8 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
     it "BT-D-3 the T3 text names the generator and the repair" $
       tabulateObligationText "f" "call-pre:bytes-tabulate:byte-range:g" `shouldBe`
         Just "a value of generator 'g' is not proved to lie in 0..255 at every index of bytes-tabulate in 'f' (T3); its post must bound the result"
-    it "BT-S-1 the sets: bytes-tabulate is the fourteenth sealed builtin, abstracted, with an exact length" $ do
-      Set.size sealedAxiomBuiltins `shouldBe` 14
+    it "BT-S-1 the sets: bytes-tabulate is sealed, abstracted, with an exact length" $ do
+      Set.size sealedAxiomBuiltins `shouldBe` 33
       Set.member "bytes-tabulate" sealedAxiomBuiltins `shouldBe` True
       Set.member "bytes-tabulate" abstractedBuiltins `shouldBe` True
       Set.member "bytes-tabulate" exactSealedBuiltins `shouldBe` False
@@ -31679,8 +31785,8 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "10")]) `shouldBe` True
     it "T-V23 a sidecar stamped \"11\" (v0.44.0) is discarded (DESCENT-SCC-1 step 2b)" $
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "11")]) `shouldBe` True
-    it "T-V24 checker_soundness_version is \"18\" (AoC B4): a sidecar stamped \"12\", \"13\", \"14\", \"15\", \"16\" or \"17\" is discarded" $ do
-      checkerSoundnessVersion `shouldBe` "18"
+    it "T-V24 checker_soundness_version is \"19\" (AoC B5): a sidecar stamped \"12\", \"13\", \"14\", \"15\", \"16\" or \"17\" is discarded" $ do
+      checkerSoundnessVersion `shouldBe` "19"
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "12")]) `shouldBe` True
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "13")]) `shouldBe` True
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "14")]) `shouldBe` True
@@ -31696,9 +31802,10 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
     it "T-V27 a sidecar stamped \"17\" (v0.47.1) is revalidated, as is one stamped \"16\"" $ do
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "17")]) `shouldBe` True
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "16")]) `shouldBe` True
-    it "T-V28 a sidecar stamped \"18\" is not revalidated; one stamped \"17\" is (AoC B4)" $ do
-      sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "18")]) `shouldBe` False
+    it "T-V28 a sidecar stamped \"18\" or \"17\" is revalidated (AoC B5)" $ do
+      sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "18")]) `shouldBe` True
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "17")]) `shouldBe` True
+    it "T-V29 a sidecar stamped \"19\" is not revalidated (AoC B5)" $ sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "19")]) `shouldBe` False
 
   -- -----------------------------------------------------------------------
   -- BYTE-IO step 3, S6 (BYTES-READ-1): the sixth Response arm, RBytes. It sits
@@ -31884,6 +31991,23 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
   callResultMarkSpec
   -- ABSTRACTION-LEN-EXACT-1: the length of a partial result
   lenExactSpec
+  -- AoC B5: the container length lemma table against the llmll test evaluator
+  b5ParitySpec
+  b5ListSpec
+  -- AoC B5 step 4: the arm-guarded Result lemmas (LIST-TAIL-MATCH-1)
+  b5ResultSpec
+  b5StrSpec
+  -- AoC B5 (amendment 3): the result equation is a definition fact, and a
+  -- body alias carries an exact length
+  b5AliasSpec
+  -- AoC B5 step 6: string-concat in a clause (edge case 6)
+  b5CatSpec
+  -- AoC B5 step 6 (amendment 8): the exact length of a string literal in the cone
+  b5StrlitSpec
+  -- AoC B5 step 7: map arguments (TABULATE-MAP-ARG-1, MAP-PUT-LET-1)
+  b5MapSpec
+  -- AoC B5 step 8: per-function lemma disclosure, exact or bound
+  b5DiscSpec
 
 -- | GENERIC-COMPARE-PAIR-1 (GP-2..GP-4): a value of the test-only evaluator
 -- over the compare unfolding.
@@ -32250,10 +32374,16 @@ lenExactSpec = describe "ABSTRACTION-LEN-EXACT-1" $ do
     let d = sliceDef "x" (v "e") (v "s")
     hits (recP { crLenDefs = Map.fromList [d] }) ["x"] (con [snd d] (goalAt "x")) `shouldBe` True
 
-  it "LX-C1 exactLengthBuiltins is the seven rows and excludes the inexact four" $ do
+  it "LX-C1 exactLengthBuiltins is the settled exact rows and excludes the inexact ones" $ do
     -- BYTES-TABULATE-1 adds the seventh row, bytes-tabulate (bytesLen(r) = n).
-    exactLengthBuiltins `shouldBe` Set.fromList ["bytes-slice", "bytes-concat", "bytes-to-list", "string-from-code", "bytes-make", "bytes-set", "bytes-tabulate"]
-    Set.toList (Set.intersection exactLengthBuiltins (Set.fromList ["bytes-concat-many", "bytes-from-string", "string-code-at", "bytes-widen"])) `shouldBe` []
+    -- AoC B5 (LIST-LEN-AXIOM-1) adds the eight exact list rows; list-filter is a bound.
+    -- AoC B5 (LIST-TAIL-MATCH-1) adds the three Result builtins, exact as a pair.
+    exactLengthBuiltins `shouldBe` Set.fromList ["bytes-slice", "bytes-concat", "bytes-to-list", "string-from-code", "bytes-make", "bytes-set", "bytes-tabulate"
+                                                , "list-empty", "list-prepend", "list-append", "list-reverse", "list-sort", "list-sort-by", "list-map", "range"
+                                                , "list-tail", "list-head", "list-nth"
+                                                , "string-concat", "string-slice", "string-char-at", "string-lower", "string-upper"]
+    -- AoC B5 (STRING-RESULT-FRAG-1) adds the five exact string rows; string-trim and int-to-string are bounds.
+    Set.toList (Set.intersection exactLengthBuiltins (Set.fromList ["bytes-concat-many", "bytes-from-string", "string-code-at", "bytes-widen", "list-filter", "string-trim", "int-to-string"])) `shouldBe` []
 
   -- S. solver-backed verdicts
   forM_ [ ("LX-S1", "n3_len_let", "via-len"), ("LX-S2", "n4_slice_index", "row-at")
@@ -32268,3 +32398,1011 @@ lenExactSpec = describe "ABSTRACTION-LEN-EXACT-1" $ do
     it (cell ++ " " ++ n ++ " stays a fallback") $ fixture n >>= \src -> solved src $ \_ av -> do
       map fst (aoReclassified av) `shouldBe` [T.pack fn]
       aoRefuted av `shouldBe` Set.empty
+
+-- ---------------------------------------------------------------------------
+-- AoC B5 (plan D3): every row of the container length lemma table
+-- ('LLMLL.ContainerLength') checked exhaustively in a small scope against the
+-- llmll test evaluator ('evalExprStatic') and the RuntimePure definitions it
+-- delegates to. Scope: strings of length 0-3 over {a, space, U+00DF, U+1F600,
+-- U+DCFF} (156), lists of length 0-4 over [0, 1] (31), ints in [-3, 6]
+-- (int-to-string adds -10^20 and 10^20, after the ten small ints). Each point
+-- is one observation line <row>|<args>|<obs>; a row's lines hash (FNV-1a 64)
+-- to its line of scripts/tests/fixtures/aoc_b5/parity/fingerprints.tsv, which
+-- the built-program half (step 2) shares. LitString holds Text, which maps
+-- U+DCFF to U+FFFD, so the evaluator half sees U+FFFD at scope string 5; the
+-- surrogate example calls RuntimePure on String values holding U+DCFF.
+-- ---------------------------------------------------------------------------
+
+-- | A value of the test-only evaluator of the lemma builders (AoC B5).
+data B5V = B5I Integer | B5B Bool
+  deriving (Eq, Show)
+
+-- | One argument of a scope point: a scope string or a scope list (by index), or an int.
+data B5Arg = B5Str Int | B5Lst Int | B5Int Integer
+  deriving (Eq, Show)
+
+-- | An argument as a runtime receives it.
+data B5In = B5InS String | B5InL [Integer] | B5InI Integer
+  deriving (Eq, Show)
+
+-- | The observed result of one point: a length, a Success (with list-tail's
+-- payload length) or an Error.
+data B5Out = B5Len Integer | B5Ok (Maybe Integer) | B5Err
+  deriving (Eq, Show)
+
+b5Alphabet :: [Char]
+b5Alphabet = ['a', ' ', '\xDF', '\x1F600', '\xDCFF']
+
+-- | By length, then lexicographically by alphabet position (index 0 is "").
+b5Strings :: [String]
+b5Strings = concat [ sequence (replicate k b5Alphabet) | k <- [0 .. 3 :: Int] ]
+
+b5Lists :: [[Integer]]
+b5Lists = concat [ sequence (replicate k [0, 1]) | k <- [0 .. 4 :: Int] ]
+
+b5Ints :: [Integer]
+b5Ints = [-3 .. 6]
+
+-- | Points per row (plan D3, pinned).
+b5Pins :: Map.Map T.Text Int
+b5Pins = Map.fromList
+  [ ("list-empty", 1), ("list-prepend", 310), ("list-append", 310), ("list-reverse", 31)
+  , ("list-sort", 31), ("list-sort-by", 31), ("list-map", 31), ("list-filter", 31)
+  , ("range", 100), ("list-tail", 31), ("list-head", 31), ("list-nth", 310)
+  , ("string-concat", 24336), ("int-to-string", 12), ("string-slice", 15600)
+  , ("string-char-at", 1560), ("string-lower", 156), ("string-upper", 156)
+  , ("string-trim", 156), ("slice-cached", 15600), ("char-at-cached", 1560) ]
+
+-- | The scope points of an observation row, first argument outermost.
+b5Points :: T.Text -> [[B5Arg]]
+b5Points row = case row of
+  "list-empty"     -> [[]]
+  "list-prepend"   -> [ [B5Int x, B5Lst l] | x <- b5Ints, l <- ls ]
+  "list-append"    -> [ [B5Lst l, B5Int x] | l <- ls, x <- b5Ints ]
+  "list-nth"       -> [ [B5Lst l, B5Int i] | l <- ls, i <- b5Ints ]
+  "range"          -> [ [B5Int a, B5Int b] | a <- b5Ints, b <- b5Ints ]
+  "string-concat"  -> [ [B5Str a, B5Str b] | a <- ss, b <- ss ]
+  "int-to-string"  -> [ [B5Int n] | n <- b5Ints ++ [negate (10 ^ (20 :: Int)), 10 ^ (20 :: Int)] ]
+  "string-slice"   -> slicePts
+  "slice-cached"   -> slicePts
+  "string-char-at" -> charPts
+  "char-at-cached" -> charPts
+  _ | "string-" `T.isPrefixOf` row -> [ [B5Str s] | s <- ss ]
+    | otherwise                    -> [ [B5Lst l] | l <- ls ]
+  where
+    ls       = [0 .. length b5Lists - 1]
+    ss       = [0 .. length b5Strings - 1]
+    slicePts = [ [B5Str s, B5Int a, B5Int e] | s <- ss, a <- b5Ints, e <- b5Ints ]
+    charPts  = [ [B5Str s, B5Int i] | s <- ss, i <- b5Ints ]
+
+b5ArgText :: B5Arg -> String
+b5ArgText (B5Str i) = show i
+b5ArgText (B5Lst i) = show i
+b5ArgText (B5Int n) = show n
+
+-- | The inputs of a point. A cached row prefixes each string with 35 'a' and
+-- adds 35 to each index, so every index lies in [32, 41] (the cached path).
+b5Inputs :: (String -> String) -> T.Text -> [B5Arg] -> [B5In]
+b5Inputs conv row = map inp
+  where
+    cached = row `elem` ["slice-cached", "char-at-cached"]
+    inp (B5Str i) = B5InS ((if cached then (replicate 35 'a' ++) else id) (conv (b5Strings !! i)))
+    inp (B5Lst i) = B5InL (b5Lists !! i)
+    inp (B5Int n) = B5InI (if cached then n + 35 else n)
+
+b5ObsText :: B5Out -> String
+b5ObsText (B5Len n)        = show n
+b5ObsText (B5Ok (Just n))  = "S:" ++ show n
+b5ObsText (B5Ok Nothing)   = "S"
+b5ObsText B5Err            = "E"
+
+-- | The length head of a row's result.
+b5ResultHead :: T.Text -> T.Text
+b5ResultHead n
+  | "list-" `T.isPrefixOf` n || n == "range" = "listLen"
+  | otherwise                                = "strLen"
+
+-- | The llmll test evaluator on one point.
+b5EvalRun :: T.Text -> [B5In] -> Either String B5Out
+b5EvalRun f ins = case evalExprStatic Map.empty (EApp f (map toE ins ++ fnArg)) of
+  Nothing -> Left "the evaluator did not reduce"
+  Just e  -> readOut e
+  where
+    toE (B5InS s) = ELit (LitString (T.pack s))
+    toE (B5InL l) = foldr (\v acc -> EApp "cons" [ELit (LitInt v), acc]) (EApp "nil" []) l
+    toE (B5InI n) = ELit (LitInt n)
+    x = EVar "x"
+    fnArg = case f of
+      "list-map"     -> [ELambda [("x", TInt)] (EOp "+" [x, ELit (LitInt 1)])]
+      "list-filter"  -> [ELambda [("x", TInt)] (EOp ">" [x, ELit (LitInt 0)])]
+      "list-sort-by" -> [ELambda [("x", TInt)] (EOp "-" [ELit (LitInt 0), x])]
+      _              -> []
+    consLen (EApp "nil" [])       = Just 0
+    consLen (EApp "cons" [_, tl]) = (+ 1) <$> consLen tl
+    consLen _                     = Nothing
+    readOut e = case e of
+      ELit (LitString t)  -> Right (B5Len (toInteger (length (T.unpack t))))
+      EApp "Success" [p]
+        | f == "list-tail" -> maybe (Left ("payload " ++ show p)) (Right . B5Ok . Just) (consLen p)
+        | otherwise        -> Right (B5Ok Nothing)
+      EApp "Error" [_]     -> Right B5Err
+      _ -> maybe (Left ("result " ++ show e)) (Right . B5Len) (consLen e)
+
+-- | The RuntimePure string functions on one point (the reference definitions when asked).
+b5RpRun :: Bool -> T.Text -> [B5In] -> Either String B5Out
+b5RpRun ref f ins = case (f, ins) of
+  ("string-concat",  [B5InS a, B5InS b])          -> len (RP.string_concat a b)
+  ("string-slice",   [B5InS s, B5InI a, B5InI e]) -> len ((if ref then RP.string_slice_ref else RP.string_slice) s a e)
+  ("string-char-at", [B5InS s, B5InI i])          -> len ((if ref then RP.string_char_at_ref else RP.string_char_at) s i)
+  ("string-lower",   [B5InS s])                   -> len (RP.string_lower s)
+  ("string-upper",   [B5InS s])                   -> len (RP.string_upper s)
+  ("string-trim",    [B5InS s])                   -> len (RP.string_trim s)
+  _ -> Left ("no RuntimePure case for " ++ T.unpack f)
+  where len = Right . B5Len . genericLength
+
+-- | The test-only evaluator of builder parts. Any other constructor fails.
+b5EvalFQ :: Map.Map T.Text B5V -> Map.Map (T.Text, T.Text) Integer -> FQPred -> Either String B5V
+b5EvalFQ vs ls = go
+  where
+    go p = case p of
+      FQTrue  -> Right (B5B True)
+      FQFalse -> Right (B5B False)
+      FQLit n -> Right (B5I n)
+      FQVar v -> maybe (Left ("unbound " ++ T.unpack v)) Right (Map.lookup v vs)
+      FQApp h [FQVar v] | h `elem` ["strLen", "listLen"] ->
+        maybe (Left ("unbound " ++ T.unpack h ++ "(" ++ T.unpack v ++ ")")) (Right . B5I) (Map.lookup (h, v) ls)
+      FQBinArith FQAdd a b -> B5I <$> ((+) <$> int a <*> int b)
+      FQBinArith FQSub a b -> B5I <$> ((-) <$> int a <*> int b)
+      FQIte c a b -> bool c >>= \cv -> if cv then go a else go b
+      FQBinPred op a b -> do
+        av <- int a
+        bv <- int b
+        B5B <$> case op of
+          FQGe  -> Right (av >= bv)
+          FQGt  -> Right (av >  bv)
+          FQLe  -> Right (av <= bv)
+          FQLt  -> Right (av <  bv)
+          FQEq  -> Right (av == bv)
+          FQNeq -> Right (av /= bv)
+          _     -> Left ("comparison " ++ show op)
+      FQAnd qs -> B5B <$> allS qs
+      FQOr  qs -> B5B <$> anyS qs
+      FQNot q  -> B5B . not <$> bool q
+      _ -> Left ("evalFQ does not cover " ++ show p)
+    int p  = go p >>= \v -> case v of { B5I n -> Right n; _ -> Left ("not an int: " ++ show p) }
+    bool p = go p >>= \v -> case v of { B5B b -> Right b; _ -> Left ("not a bool: " ++ show p) }
+    -- short-circuit, left to right: an arm's lemma names the payload only past its guard
+    allS []       = Right True
+    allS (q : qs) = bool q >>= \b -> if b then allS qs else Right False
+    anyS []       = Right False
+    anyS (q : qs) = bool q >>= \b -> if b then Right True else anyS qs
+
+-- | The builder's parts at one point, with the bindings evalFQ reads: argument
+-- k is FQVar "xk" (an int bound to its value, a container to its length), the
+-- result is FQVar "r", the match guard FQVar "g" and list-tail's payload FQVar "t".
+b5PartsAt :: LemmaRow -> [B5In] -> B5Out -> ([(T.Text, FQPred)], Map.Map T.Text B5V, Map.Map (T.Text, T.Text) Integer)
+b5PartsAt row ins out = (parts, Map.fromList (vars ++ outVars), Map.fromList (lens ++ outLens))
+  where
+    names = [ T.pack ("x" ++ show k) | k <- [0 .. length ins - 1] ]
+    args  = map FQVar names
+    vars  = [ (n, B5I v) | (n, B5InI v) <- zip names ins ]
+    lens  = [ (("strLen", n), genericLength s) | (n, B5InS s) <- zip names ins ]
+         ++ [ (("listLen", n), genericLength l) | (n, B5InL l) <- zip names ins ]
+    (outVars, outLens) = case out of
+      B5Len n        -> ([], [((b5ResultHead (lrName row), "r"), n)])
+      B5Ok (Just n)  -> ([("g", B5B True)], [(("listLen", "t"), n)])
+      B5Ok Nothing   -> ([("g", B5B True)], [])
+      B5Err          -> ([("g", B5B False)], [])
+    parts = case lrBuilder row of
+      Plain b -> b (FQVar "r") args
+      Arms b  -> b (FQVar "g") (FQVar "t") args
+
+-- | A row's run: its observation lines, the points where a part is not true,
+-- and for each part whether it held with equality at some point (tightness).
+data B5Run = B5Run { b5rLines :: [String], b5rFails :: [String], b5rTight :: [Bool] }
+
+b5RunRow :: LemmaRow -> (T.Text -> [B5In] -> Either String B5Out) -> (String -> String) -> T.Text -> B5Run
+b5RunRow row run conv obsRow = B5Run (map fst pts) [ e | (_, Left e) <- pts ] tight
+  where
+    pts = map point (b5Points obsRow)
+    point as =
+      let ins  = b5Inputs conv obsRow as
+          line o = T.unpack obsRow ++ "|" ++ intercalate "," (map b5ArgText as) ++ "|" ++ o
+      in case run (lrName row) ins of
+           Left err -> (line "?", Left (line "?" ++ ": " ++ err))
+           Right o  ->
+             let (parts, vs, ls) = b5PartsAt row ins o
+                 bad = [ (tg, either id show r') | (tg, p) <- parts
+                       , let r' = b5EvalFQ vs ls p, r' /= Right (B5B True) ]
+                 eqs = [ either (const False) id ((==) <$> b5EvalFQ vs ls a <*> b5EvalFQ vs ls b)
+                       | (_, p) <- parts, let (a, b) = sides p ]
+             in (line (b5ObsText o), if null bad then Right eqs else Left (line (b5ObsText o) ++ ": " ++ show bad))
+    sides (FQBinPred _ a b) = (a, b)
+    sides _                 = (FQTrue, FQFalse)
+    tight = foldr (zipWith (||)) (repeat False) [ e | (_, Right e) <- pts ]
+
+-- | FNV-1a 64 over the UTF-8 bytes of the lines, each ending in a newline.
+b5Fnv :: [String] -> String
+b5Fnv ls = replicate (16 - length h) '0' ++ h
+  where
+    h = GNNum.showHex (BSS.foldl' step (0xcbf29ce484222325 :: Word64)
+                         (TE.encodeUtf8 (T.pack (concatMap (++ "\n") ls)))) ""
+    step acc b = (acc `Bits.xor` fromIntegral b) * 0x100000001b3
+
+b5Tsv :: IO (Map.Map T.Text (Int, String))
+b5Tsv = do
+  src <- TIO.readFile "../scripts/tests/fixtures/aoc_b5/parity/fingerprints.tsv"
+  pure (Map.fromList [ (r, (read (T.unpack n), T.unpack h))
+                     | l <- T.lines src, [r, n, h] <- [T.splitOn "\t" l] ])
+
+-- | The arity of a row (non-function arguments).
+b5Arity :: T.Text -> Int
+b5Arity n = case b5Points n of
+  (p : _) -> length p
+  []      -> 0
+
+-- | The shape a row's kind requires, on symbolic arguments.
+b5Shape :: LemmaRow -> Either String ()
+b5Shape row = case (lrKind row, parts) of
+  (Exact, [("lemma", FQBinPred FQEq (FQApp h [FQVar "r"]) _)])
+    | h == b5ResultHead (lrName row) -> Right ()
+  (Bound, ps@(_ : _))
+    | all (\(tg, p) -> tg == "bound" && isCmp p) ps -> Right ()
+  (ArmPair, [("lemma", FQOr [FQNot (FQVar "g"), _]), ("lemma", FQOr [FQVar "g", _])]) -> Right ()
+  _ -> Left (show (lrKind row) ++ " row has the wrong shape: " ++ show parts)
+  where
+    args  = [ FQVar (T.pack ("x" ++ show k)) | k <- [0 .. b5Arity (lrName row) - 1] ]
+    parts = case lrBuilder row of
+      Plain b -> b (FQVar "r") args
+      Arms b  -> b (FQVar "g") (FQVar "t") args
+    isCmp (FQBinPred op _ _) = op `elem` [FQLe, FQGe, FQLt, FQGt]
+    isCmp _                  = False
+
+b5ParitySpec :: Spec
+b5ParitySpec = describe "B5-PARITY" $ do
+  let textStr = T.unpack . T.pack   -- what a LitString holds
+      fp tsv r = Map.lookup r tsv
+      pinOf r  = Map.lookup r b5Pins
+
+  -- 19 rows: the builder holds at every point of the evaluator, the shape
+  -- holds, and the row's observations match fingerprints.tsv and the pin.
+  forM_ containerLemmas $ \row -> it ("B5-PARITY " ++ T.unpack (lrName row)) $ do
+    tsv <- b5Tsv
+    let n   = lrName row
+        run = b5RunRow row b5EvalRun textStr n
+    b5Shape row `shouldBe` Right ()
+    take 5 (b5rFails run) `shouldBe` []
+    when (lrKind row == Bound) $ (n, b5rTight run) `shouldSatisfy` (and . snd)
+    Just (length (b5rLines run)) `shouldBe` pinOf n
+    Just (length (b5rLines run), b5Fnv (b5rLines run)) `shouldBe` fp tsv n
+
+  -- The cached rows: 35-char prefix, every index + 35 (STR-INDEX-LINEAR-1's
+  -- cached path). The evaluator and the reference definitions agree.
+  forM_ [("slice-cached", "string-slice"), ("char-at-cached", "string-char-at")] $ \(cr, b) ->
+    it ("B5-PARITY " ++ T.unpack cr) $ do
+      tsv <- b5Tsv
+      let row  = fromJust (lookupContainerLemma b)
+          ev   = b5RunRow row b5EvalRun textStr cr
+          ref  = b5RunRow row (b5RpRun True) textStr cr
+      take 5 (b5rFails ev) `shouldBe` []
+      take 5 (b5rFails ref) `shouldBe` []
+      length (b5rLines ev) `shouldBe` length (b5rLines ref)
+      take 3 [ (a, c) | (a, c) <- zip (b5rLines ev) (b5rLines ref), a /= c ] `shouldBe` []
+      Just (length (b5rLines ev)) `shouldBe` pinOf cr
+      Just (length (b5rLines ev), b5Fnv (b5rLines ev)) `shouldBe` fp tsv cr
+
+  it "B5-PARITY kinds" $ do
+    let names k = sort [ lrName r | r <- containerLemmas, lrKind r == k ]
+        exact13 = [ "list-empty", "list-prepend", "list-append", "list-reverse", "list-sort"
+                  , "list-sort-by", "list-map", "range", "string-concat", "string-slice"
+                  , "string-char-at", "string-lower", "string-upper" ]
+        arms3   = ["list-head", "list-nth", "list-tail"]
+    length containerLemmas `shouldBe` 19
+    nub containerLemmaNames `shouldBe` containerLemmaNames
+    names Bound `shouldBe` sort ["list-filter", "string-trim", "int-to-string"]
+    names ArmPair `shouldBe` arms3
+    names Exact `shouldBe` sort exact13
+    -- the 16 exact-length names (the exact rows and the arm pairs); never a bound
+    sort (names Exact ++ names ArmPair) `shouldBe` sort (exact13 ++ arms3)
+    [ lrName r | r <- containerLemmas
+               , case (lrKind r, lrBuilder r) of
+                   (ArmPair, Arms _) -> False
+                   (ArmPair, _)      -> True
+                   (_, Arms _)       -> True
+                   _                 -> False ] `shouldBe` []
+
+  -- ADV-B5-STRENGTH-1 (adversary, aoc-b5 step 1): the truth check alone lets a
+  -- row's lemma be weakened to a tautology (Exact: L(r) = L(r); ArmPair: an
+  -- arm FQTrue). Strength: at every point, an Exact row's parts must be false
+  -- once the result length is off by one, and an ArmPair row's parts must be
+  -- false once the match guard is flipped (the arms decide the outcome).
+  it "B5-PARITY strength (Exact pins the length, ArmPair decides the arm)" $ do
+    let allTrue vs ls ps = all (\(_, p) -> b5EvalFQ vs ls p == Right (B5B True)) ps
+        weak row = take 3
+          [ (lrName row, map b5ArgText as, o)
+          | as <- b5Points (lrName row)
+          , let ins = b5Inputs textStr (lrName row) as
+          , Right o <- [b5EvalRun (lrName row) ins]
+          , let (ps, vs, ls) = b5PartsAt row ins o
+                hd = b5ResultHead (lrName row)
+          , case (lrKind row, o) of
+              (Exact, B5Len n) ->
+                any (\d -> allTrue vs (Map.insert (hd, "r") (n + d) ls) ps) [-1, 1]
+              (ArmPair, _) ->
+                let flipG (B5B b) = B5B (not b)
+                    flipG v       = v
+                in allTrue (Map.adjust flipG "g" vs) ls ps
+              _ -> False ]
+    concatMap weak containerLemmas `shouldBe` []
+
+  -- Review S1: the string rows through RuntimePure on String values that hold
+  -- the real U+DCFF (never through Text).
+  it "B5-PARITY surrogate (RuntimePure)" $ do
+    tsv <- b5Tsv
+    let conv = id :: String -> String
+        s5   = conv (b5Strings !! 5)
+    length s5 `shouldBe` 1
+    map fromEnum s5 `shouldBe` [0xDCFF]
+    forM_ [ ("string-concat", "string-concat", False)
+          , ("string-slice", "string-slice", False), ("string-slice", "string-slice", True)
+          , ("string-char-at", "string-char-at", False), ("string-char-at", "string-char-at", True)
+          , ("string-lower", "string-lower", False), ("string-upper", "string-upper", False)
+          , ("string-trim", "string-trim", False)
+          , ("slice-cached", "string-slice", False), ("slice-cached", "string-slice", True)
+          , ("char-at-cached", "string-char-at", False), ("char-at-cached", "string-char-at", True) ] $
+      \(obsRow, b, ref) -> do
+        let row = fromJust (lookupContainerLemma b)
+            run = b5RunRow row (b5RpRun ref) conv obsRow
+        (obsRow, ref, take 5 (b5rFails run)) `shouldBe` (obsRow, ref, [])
+        (obsRow, ref, Just (length (b5rLines run), b5Fnv (b5rLines run)))
+          `shouldBe` (obsRow, ref, fp tsv obsRow)
+
+-- | AoC B5 step 3 (LIST-LEN-AXIOM-1, plan D4-D6): each list arm of
+-- 'bodyToPredM' emits a 'CallVC' whose parts are the lemma table's builder
+-- applied to the fresh result and the translated arguments.
+b5ListSpec :: Spec
+b5ListSpec = describe "B5-LIST" $ do
+  let se0 = Map.fromList [("a", FQInt), ("b", FQInt)] :: SortEnv
+      cenv0 = Map.fromList
+        [ ("id-at",  ([("i", TInt)], Contract Nothing Nothing (Just (EApp "=" [EVar "result", EVar "i"])) Nothing Nothing [] [], Just TInt))
+        , ("is-pos", ([("i", TInt)], Contract Nothing Nothing Nothing Nothing Nothing [] [], Just TBool)) ]
+      callOf e = snd (bodyToPredFrom 0 se0 cenv0 Set.empty e)
+      builderParts nm rv as = case lookupContainerLemma nm of
+        Just (LemmaRow _ _ (Plain b)) -> b (FQVar rv) as
+        _                             -> []
+      exactCases =
+        [ ("list-empty",   EApp "list-empty"   [])
+        , ("list-prepend", EApp "list-prepend" [ELit (LitInt 1), EVar "ys"])
+        , ("list-append",  EApp "list-append"  [EVar "ys", ELit (LitInt 1)])
+        , ("list-reverse", EApp "list-reverse" [EVar "ys"])
+        , ("list-sort",    EApp "list-sort"    [EVar "ys"])
+        , ("list-sort-by", EApp "list-sort-by" [EVar "ys", EVar "id-at"])
+        , ("list-map",     EApp "list-map"     [EVar "ys", EVar "id-at"])
+        , ("range",        EApp "range"        [EVar "a", EVar "b"]) ]
+  forM_ exactCases $ \(nm, call) ->
+    it ("B5-LIST " <> T.unpack nm <> " emits a CallVC whose parts are the table builder's (one exact lemma)") $
+      case callOf call of
+        Just cv@CallVC{} -> do
+          cvCallee cv `shouldBe` nm
+          cvResultSort cv `shouldBe` FQList
+          cvPreObligation cv `shouldBe` Nothing
+          cvPostParts cv `shouldBe` builderParts nm (cvResultVar cv) (cvArgs cv)
+          map fst (cvPostParts cv) `shouldBe` ["lemma"]
+          cvPostAssumption cv `shouldBe` Just (conjoinAll (map snd (cvPostParts cv)))
+        other -> expectationFailure (T.unpack nm <> ": no CallVC: " <> show other)
+  it "B5-LIST list-filter emits two \"bound\" parts and no \"lemma\" part" $
+    case callOf (EApp "list-filter" [EVar "ys", EVar "is-pos"]) of
+      Just cv@CallVC{} -> do
+        cvCallee cv `shouldBe` "list-filter"
+        map fst (cvPostParts cv) `shouldBe` ["bound", "bound"]
+        cvPostParts cv `shouldBe` builderParts "list-filter" (cvResultVar cv) (cvArgs cv)
+        Map.member (cvResultVar cv) (collectLenDefs cv) `shouldBe` False
+      other -> expectationFailure ("list-filter: no CallVC: " <> show other)
+  it "B5-LIST a function argument is not translated and owes nothing (a variable or a lambda)" $ do
+    let lam = ELambda [("x", TInt)] (EApp "+" [EVar "x", ELit (LitInt 1)])
+    forM_ [ EApp "list-map" [EVar "ys", EVar "id-at"], EApp "list-map" [EVar "ys", lam]
+          , EApp "list-filter" [EVar "ys", lam], EApp "list-sort-by" [EVar "ys", lam] ] $ \call ->
+      case callOf call of
+        Just cv@CallVC{} -> do
+          cvArgs cv `shouldBe` [FQVar "ys"]
+          cvPreObligation cv `shouldBe` Nothing
+          cvPreParts cv `shouldBe` []
+        other -> expectationFailure ("no CallVC: " <> show other)
+  it "B5-LIST [] and (list-empty) give the same arm" $
+    case (parseExpr "t" "[]", parseExpr "t" "(list-empty)") of
+      (Right e1, Right e2) -> do
+        e1 `shouldBe` e2
+        let strip cv = (cvCallee cv, cvPostParts cv, cvResultSort cv)
+        case (callOf e1, callOf e2) of
+          (Just c1@CallVC{}, Just c2@CallVC{}) -> strip c1 `shouldBe` strip c2
+          other -> expectationFailure ("no CallVC: " <> show other)
+      other -> expectationFailure ("parse failed: " <> show other)
+
+-- | AoC B5 step 5 (STRING-RESULT-FRAG-1, plan D4, D6): each string arm of
+-- 'bodyToPredM' emits a 'CallVC' at 'FQStr' whose parts are the lemma table's
+-- builder applied to the fresh result and the translated arguments. A string
+-- argument goes through 'strArgTerm', an int argument through the body
+-- translator. string-trim and int-to-string are bounds.
+b5StrSpec :: Spec
+b5StrSpec = describe "B5-STR" $ do
+  let se0 = Map.fromList [("a", FQInt), ("b", FQInt)] :: SortEnv
+      callOf e = snd (bodyToPredFrom 0 se0 Map.empty Set.empty e)
+      builderParts nm rv as = case lookupContainerLemma nm of
+        Just (LemmaRow _ _ (Plain bld)) -> bld (FQVar rv) as
+        _                               -> []
+      cases =
+        -- AoC B5 step 6 (D8): string-concat's arm also has its "reflection" part
+        [ ("string-concat",  EApp "string-concat"  [EVar "s", EVar "u"], ["reflection", "lemma"])
+        , ("string-slice",   EApp "string-slice"   [EVar "s", EVar "a", EVar "b"], ["lemma"])
+        , ("string-char-at", EApp "string-char-at" [EVar "s", EVar "a"], ["lemma"])
+        , ("string-lower",   EApp "string-lower"   [EVar "s"], ["lemma"])
+        , ("string-upper",   EApp "string-upper"   [EVar "s"], ["lemma"])
+        , ("string-trim",    EApp "string-trim"    [EVar "s"], ["bound", "bound"])
+        , ("int-to-string",  EApp "int-to-string"  [EVar "a"], ["bound"]) ]
+  forM_ cases $ \(nm, call, tags) ->
+    it ("B5-STR " <> T.unpack nm <> " emits a CallVC whose parts are the table builder's") $
+      case callOf call of
+        Just cv@CallVC{} -> do
+          cvCallee cv `shouldBe` nm
+          cvResultSort cv `shouldBe` FQStr
+          cvPreObligation cv `shouldBe` Nothing
+          cvPreParts cv `shouldBe` []
+          filter ((/= "reflection") . fst) (cvPostParts cv) `shouldBe` builderParts nm (cvResultVar cv) (cvArgs cv)
+          map fst (cvPostParts cv) `shouldBe` tags
+          cvPostAssumption cv `shouldBe` Just (conjoinAll (map snd (cvPostParts cv)))
+        other -> expectationFailure (T.unpack nm <> ": no CallVC: " <> show other)
+  it "B5-STR string-slice states the clamped length max(0, clamp(e) - clamp(a))" $
+    case callOf (EApp "string-slice" [EVar "s", EVar "a", EVar "b"]) of
+      Just cv@CallVC{} -> do
+        let r = FQVar (cvResultVar cv)
+            sl = FQApp "strLen" [FQVar "s"]
+            mx x y = FQIte (FQBinPred FQGe x y) x y
+            mn x y = FQIte (FQBinPred FQLe x y) x y
+            clamp v = mn (mx v (FQLit 0)) sl
+            rhs = mx (FQLit 0) (FQBinArith FQSub (clamp (FQVar "b")) (clamp (FQVar "a")))
+        cvArgs cv `shouldBe` [FQVar "s", FQVar "a", FQVar "b"]
+        cvPostParts cv `shouldBe` [("lemma", FQBinPred FQEq (FQApp "strLen" [r]) rhs)]
+      other -> expectationFailure ("string-slice: no CallVC: " <> show other)
+  it "B5-STR string-trim and int-to-string are bounds: tagged \"bound\", never a length definition" $ do
+    forM_ [ EApp "string-trim" [EVar "s"], EApp "int-to-string" [EVar "a"] ] $ \call ->
+      case callOf call of
+        Just cv@CallVC{} -> do
+          all ((== "bound") . fst) (cvPostParts cv) `shouldBe` True
+          Map.member (cvResultVar cv) (collectLenDefs cv) `shouldBe` False
+          Set.member (cvCallee cv) exactLengthBuiltins `shouldBe` False
+          Set.member (cvCallee cv) abstractedBuiltins `shouldBe` True
+          Set.member (cvCallee cv) exactSealedBuiltins `shouldBe` False
+        other -> expectationFailure ("no CallVC: " <> show other)
+
+-- ---------------------------------------------------------------------------
+-- AoC B5 step 4, LIST-TAIL-MATCH-1 (plan D7, D7a): list-tail, list-head and
+-- list-nth as the direct scrutinee of a Success/Error match. The clause builds
+-- the builtin's CallVC after the match guard is fresh: no pre, the table's two
+-- guarded parts (Success when the guard holds), a result binder at int (never
+-- the Result datatype sort), and the branch as its continuation. The cone
+-- reads list-tail's guarded Success equation as the payload's length symbol.
+-- ---------------------------------------------------------------------------
+b5ResultSpec :: Spec
+b5ResultSpec = describe "B5-RESULT" $ do
+  let parsedOk src = case parseStatements GrammarCoreInversion "<t>" (T.pack src) of
+        Left e   -> error (show e)
+        Right ss -> ss
+      emitSrc src = emitFixpointWithCache defaultEmitOptions { emitBodyVCs = True } "t.llmll" Map.empty Map.empty (parsedOk src)
+      fixture n = T.unpack <$> TIO.readFile ("../scripts/tests/fixtures/aoc_b5/" ++ n ++ ".llmll")
+      emitFix n = fixture n >>= emitSrc
+      ex src = case parseExpr "t" src of
+        Right e -> e
+        Left err -> error (show err)
+      callOf e = snd (bodyToPredFrom 0 Map.empty Map.empty Set.empty e)
+      cases =
+        [ ("list-tail", "(match (list-tail ys) ((Success t) 1) ((Error e) 0))")
+        , ("list-head", "(match (list-head ys) ((Success h) 1) ((Error e) 0))")
+        , ("list-nth",  "(match (list-nth ys 2) ((Success h) 1) ((Error e) 0))") ]
+      -- the match guard and the Success payload of a Result builtin's CallVC
+      guardAndPayload cv = case cvContinuation cv of
+        BranchVC (FQVar g) [_, (s', _, _), _] _ _ -> Just (g, s')
+        _                                        -> Nothing
+      builderParts nm g s' as = case lookupContainerLemma nm of
+        Just (LemmaRow _ ArmPair (Arms b)) -> b (FQVar g) (FQVar s') as
+        _                                  -> []
+      idsOf er fn cl = [ i | (i, o) <- Map.toList (erConstraintTable er), coFunction o == fn, coClause o == cl ]
+      lhsAtoms c = atomsOf (reftPred (conLhs c))
+      mentions x p = FQApp "listLen" [FQVar x] `elem` subterms p
+      subterms p = p : case p of
+        FQNot q          -> subterms q
+        FQAnd ps         -> concatMap subterms ps
+        FQOr ps          -> concatMap subterms ps
+        FQBinPred _ a b  -> subterms a ++ subterms b
+        FQBinArith _ a b -> subterms a ++ subterms b
+        FQApp _ as       -> concatMap subterms as
+        FQIte a b q      -> concatMap subterms [a, b, q]
+        FQImplies a b    -> subterms a ++ subterms b
+        _                -> []
+      nonneg x = FQBinPred FQGe (FQApp "listLen" [FQVar x]) (FQLit 0)
+      bindNamed er pre = [ bindName b | b <- fqBinds (erFQFile er), pre `T.isPrefixOf` bindName b ]
+
+  forM_ cases $ \(nm, src) ->
+    it ("B5-RESULT " <> T.unpack nm <> " as a match scrutinee emits both guarded arm lemmas") $
+      case callOf (ex src) of
+        Just cv@CallVC{} -> do
+          cvCallee cv `shouldBe` nm
+          cvPreObligation cv `shouldBe` Nothing
+          map fst (cvPostParts cv) `shouldBe` ["lemma", "lemma"]
+          cvPostAssumption cv `shouldBe` Just (conjoinAll (map snd (cvPostParts cv)))
+        other -> expectationFailure (T.unpack nm <> ": no CallVC: " <> show other)
+
+  it "B5-RESULT the polarity: the Success part is FQOr [not g, _], the Error part FQOr [g, _]" $
+    forM_ cases $ \(nm, src) -> case callOf (ex src) of
+      Just cv@CallVC{} | Just (g, _) <- guardAndPayload cv ->
+        case cvPostParts cv of
+          [(_, FQOr [FQNot (FQVar g1), _]), (_, FQOr [FQVar g2, _])] -> (g1, g2) `shouldBe` (g, g)
+          other -> expectationFailure (T.unpack nm <> ": parts " <> show other)
+      other -> expectationFailure (T.unpack nm <> ": no CallVC over a branch: " <> show other)
+
+  it "B5-RESULT the emitted .fq of rl_count has no unguarded lemma" $ do
+    er <- emitFix "rl_count"
+    [g] <- pure (bindNamed er "_bv__match_success")
+    let atoms = concatMap lhsAtoms (fqConstraints (erFQFile er))
+        lemmaAtoms = [ a | a <- atoms, mentions "xs" a, a /= nonneg "xs" ]
+    lemmaAtoms `shouldSatisfy` (not . null)
+    forM_ lemmaAtoms $ \a -> a `shouldSatisfy` \p -> case p of
+      FQOr [FQNot (FQVar g'), _] -> g' == g
+      FQOr [FQVar g', _]         -> g' == g
+      _                          -> False
+
+  it "B5-RESULT a list-tail under unwrap-or, and a let-bound list-tail scrutinee, emit no lemma" $ do
+    callOf (ex "(list-length (unwrap-or (list-tail ys) ys))") `shouldSatisfy` isNothing
+    callOf (ex "(let [[r (list-tail ys)]] (match r ((Success t) 1) ((Error e) 0)))") `shouldSatisfy` isNothing
+    er <- emitFix "rl_let"
+    erBodyFallback er `shouldBe` ["cl"]
+    maybe [] (map baBuiltin) (lookup "cl" (erBuiltinAxioms er)) `shouldSatisfy` notElem "list-tail"
+
+  it "B5-RESULT the emitted parts are the table builder's, and the scrutinee CallVC is at int" $
+    forM_ cases $ \(nm, src) -> case callOf (ex src) of
+      Just cv@CallVC{} | Just (g, s') <- guardAndPayload cv -> do
+        cvPostParts cv `shouldBe` builderParts nm g s' (cvArgs cv)
+        cvResultSort cv `shouldBe` FQInt
+        cvArgExprs cv `shouldBe` []
+      other -> expectationFailure (T.unpack nm <> ": no CallVC over a branch: " <> show other)
+
+  it "B5-RESULT (D7a) rl_count_bug's Error-arm constraint is consulted by the cone and not marked" $ do
+    er <- emitFix "rl_count_bug"
+    cids <- pure (idsOf er "count" "body-post-else")
+    cids `shouldSatisfy` (not . null)
+    forM_ cids $ \cid -> do
+      Map.lookup cid (erAbstracted er) `shouldBe` Nothing
+      Map.member cid (erConeRecs er) `shouldBe` True
+
+  it "B5-RESULT (D7a) pe_bug's Success-arm constraint is consulted by the cone and not marked" $ do
+    er <- emitFix "pe_bug"
+    cids <- pure (idsOf er "pe" "body-post-then")
+    cids `shouldSatisfy` (not . null)
+    forM_ cids $ \cid -> do
+      Map.lookup cid (erAbstracted er) `shouldBe` Nothing
+      Map.member cid (erConeRecs er) `shouldBe` True
+
+  it "B5-RESULT (D7a) listLen of the Success payload is never in a binder refinement and only guarded in an lhs" $ do
+    er <- emitFix "rl_count"
+    [g] <- pure (bindNamed er "_bv__match_success")
+    [t] <- pure (bindNamed er "_bv_t_")
+    forM_ (fqBinds (erFQFile er)) $ \b ->
+      reftPred (bindReft b) `shouldSatisfy` (not . mentions t)
+    -- the measure-nonneg ground fact listLen(t) >= 0 holds of every list and
+    -- is the one unguarded atom allowed
+    let atoms = [ a | c <- fqConstraints (erFQFile er), a <- lhsAtoms c, mentions t a, a /= nonneg t ]
+    atoms `shouldSatisfy` (not . null)
+    forM_ atoms $ \a -> a `shouldSatisfy` \p -> case p of
+      FQOr (FQNot (FQVar g') : _) -> g' == g
+      _                           -> False
+
+-- ---------------------------------------------------------------------------
+-- AoC B5 step 3, operator amendment 3 (professor consult
+-- b5-result-alias-consult.md, F3-F6 and recommendation 4): part (i) records the
+-- plain `result = e` equation as a cone definition fact; part (ii) lets an
+-- alias `y = x` from that equation or a counted let binder carry the exact
+-- length of x (L_y = L_x), never the content. N1, N2 and N7 pin what is NOT an
+-- alias source; N3 a chain; N4 a right side whose length reads D; N5 a bound;
+-- N6 true posts. A let-bound container alias (`(let [(z y)] ...)` with y a list
+-- or bytes value) is outside the body fragment on v0.48.0 and here, and a
+-- let-bound call is substituted by A-normalization, so the let-binder half of
+-- part (ii) is pinned on hand-built constraints.
+-- ---------------------------------------------------------------------------
+b5AliasSpec :: Spec
+b5AliasSpec = describe "B5-ALIAS" $ do
+  let parsedOk src = case parseStatements GrammarCoreInversion "<t>" (T.pack src) of
+        Left e   -> error (show e)
+        Right ss -> ss
+      emitSrc src = emitFixpointWithCache defaultEmitOptions { emitBodyVCs = True } "t.llmll" Map.empty Map.empty (parsedOk src)
+      solved src k = do
+        er <- emitSrc src
+        tmp <- getTemporaryDirectory
+        (fqPath, h) <- SIO.openTempFile tmp "b5-alias.fq"
+        SIO.hClose h
+        TIO.writeFile fqPath (erFQText er)
+        mLF <- do a <- findExecutable "liquid-fixpoint"
+                  maybe (findExecutable "fixpoint") (pure . Just) a
+        case mLF of
+          Nothing -> pendingWith "liquid-fixpoint/fixpoint not installed"
+          Just lf -> do
+            (code, out, err) <- solverRun lf ["-q", "--json", fqPath]
+            removeFile fqPath
+            k er (applyAbstractionVerdict Set.empty er (parseFQOutcome code (T.pack out <> T.pack err)))
+      v = FQVar
+      eq = FQBinPred FQEq
+      len x = FQApp "listLen" [v x]
+      lemR = eq (len "r") (len "xs")              -- list-reverse xs
+      goal x = eq (len x) (FQBinArith FQAdd (len "xs") (FQLit 1))
+      bnd i n p = FQBind i n (FQReft "v" FQList p)
+      envOf bs = Map.fromList [ (bindId b, b) | b <- bs ]
+      con env lhs rhs = FQConstraint 0 env (FQReft "result" FQList (FQAnd lhs)) (FQReft "result" FQList rhs) ["f", "body-post"]
+      recR = emptyConeRec { crParams = Set.fromList ["xs"], crFacts = [lemR], crLenDefs = Map.fromList [("r", lemR)] }
+      hits bs r c = coneHits (envOf bs) (Just r) (Set.fromList ["r"]) c
+      lenEqKeys bs r c = maybe [] (map fst . ciLenEqs) (coneInput (envOf bs) (Just r) (Set.fromList ["r"]) c)
+
+  it "B5-ALIAS N1 a path guard y = x is not an alias source, and an alias is read in one direction only" $ do
+    let g = eq (v "ys") (v "r")
+        c = con [] [lemR, g] (goal "ys")
+    hits [] recR { crGuards = [g] } c `shouldBe` True
+    lenEqKeys [] recR { crGuards = [g] } c `shouldBe` ["L#r"]
+    -- direction: a let binder z with its own exact length, defined as z = w;
+    -- w (a seed with no lemma) must not take L_z
+    let lemZ = eq (len "z") (FQLit 3)
+        z = bnd 1 "z" (eq (v "v") (v "w"))
+        rz = emptyConeRec { crParams = Set.fromList ["xs"], crFacts = [lemZ], crLenDefs = Map.fromList [("z", lemZ)], crLetBinds = Set.fromList [1] }
+        cz = con [1] [lemZ] (eq (len "w") (FQLit 4))
+    coneHits (envOf [z]) (Just rz) (Set.fromList ["w", "z"]) cz `shouldBe` True
+    maybe [] (map fst . ciLenEqs) (coneInput (envOf [z]) (Just rz) (Set.fromList ["w", "z"]) cz) `shouldBe` ["L#z"]
+
+  it "B5-ALIAS N2 a callee post (= result xs) on an exact builtin result is not an alias source" $ do
+    let cp = eq (v "c") (v "r")      -- the callee's post at the call, c its result
+        c = con [] [lemR, cp] (goal "c")
+    hits [] recR { crFacts = [lemR, cp] } c `shouldBe` True
+    lenEqKeys [] recR { crFacts = [lemR, cp] } c `shouldBe` ["L#r"]
+    solved (unlines
+      [ "(def-shell ident [xs: list[int]] -> list[int] (post (= result xs)) xs)"
+      , "(def-shell f [xs: list[int]] -> int (post (= result (+ (list-length xs) 1))) (list-length (ident (list-reverse xs))))" ]) $ \_ av -> do
+      map fst (aoReclassified av) `shouldBe` ["f"]
+      aoRefuted av `shouldBe` Set.empty
+
+  it "B5-ALIAS N3 a chain (let y = r, let z = y, result = z) carries L_r to the goal" $ do
+    let y = bnd 1 "y" (eq (v "v") (v "r"))
+        z = bnd 2 "z" (eq (v "v") (v "y"))
+        rc = recR { crLetBinds = Set.fromList [1, 2], crResultDef = Just (v "z") }
+        resEq = eq (v "result") (v "z")
+        c = con [1, 2] [lemR, resEq] (goal "result")
+    hits [y, z] rc c `shouldBe` False
+    -- every link is needed: drop part (i), or a link of the chain
+    hits [y, z] rc { crResultDef = Nothing } c `shouldBe` True
+    hits [y, z] rc { crLetBinds = Set.fromList [1] } c `shouldBe` True
+    hits [y, z] rc { crLetBinds = Set.fromList [2] } c `shouldBe` True
+    -- the content of the alias stays in D
+    hits [y, z] rc (con [1, 2] [lemR, resEq] (eq (v "result") (v "xs"))) `shouldBe` True
+    -- the map-return pin pair is not recorded, so it stays a path atom
+    hits [y, z] rc { crResultDef = Nothing } (con [1, 2] [lemR, eq (v "result$has") (v "z")] (goal "result")) `shouldBe` True
+
+  it "B5-ALIAS N4 an alias of a result whose length reads D stays a fallback" $ do
+    let lemRg = eq (len "r") (FQApp "max" [FQLit 0, v "n"])
+        nDef  = eq (v "n") (FQApp "strCode" [v "s", FQLit 0])
+        rr = emptyConeRec { crParams = Set.fromList ["s"], crFacts = [lemRg, nDef]
+                          , crLenDefs = Map.fromList [("r", lemRg)], crResultDef = Just (v "r") }
+        c = con [] [lemRg, nDef, eq (v "result") (v "r")] (eq (len "result") (FQLit 7))
+    hits [] rr c `shouldBe` True
+    solved "(def-shell rn [s: string] -> list[int] (pre (> (string-length s) 0)) (post (= (list-length result) 7)) (let [(n (string-code-at s 0))] (range 0 n)))" $ \_ av -> do
+      aoRefuted av `shouldBe` Set.empty
+      map fst (aoReclassified av) `shouldBe` ["rn"]
+
+  it "B5-ALIAS N5 a returned list-filter result (a bound) with a wrong length post stays a fallback" $ do
+    let c = con [] [eq (v "result") (v "r")] (goal "result")
+    hits [] emptyConeRec { crParams = Set.fromList ["xs"], crResultDef = Just (v "r") } c `shouldBe` True
+    solved (unlines
+      [ "(def pos [x: int] -> bool (post (= result (> x 0))) (> x 0))"
+      , "(def-shell fl [xs: list[int]] -> list[int] (post (= (list-length result) (+ (list-length xs) 1))) (list-filter xs pos))" ]) $ \_ av -> do
+      aoRefuted av `shouldBe` Set.empty
+      map fst (aoReclassified av) `shouldBe` ["fl"]
+
+  it "B5-ALIAS N6 returned results with true length posts are SAFE and body-faithful; wrong ones are refuted" $ do
+    let fns = ["fc", "bk", "lr", "lpr", "rg"]
+    solved (unlines
+      [ "(def-shell fc [x: int] -> string (pre (and (>= x 0) (< x 55296))) (post (= (string-length result) 1)) (string-from-code x))"
+      , "(def-shell bk [n: int] -> bytes (pre (>= n 0)) (post (= (bytes-length result) n)) (bytes-make n 0))"
+      , "(def-shell lr [xs: list[int]] -> list[int] (post (= (list-length result) (list-length xs))) (list-reverse xs))"
+      , "(def-shell lpr [x: int xs: list[int]] -> list[int] (post (= (list-length result) (+ 1 (list-length xs)))) (list-prepend x xs))"
+      , "(def-shell rg [a: int b: int] -> list[int] (post (= (list-length result) (max 0 (- b a)))) (range a b))" ]) $ \er av -> do
+      aoRefuted av `shouldBe` Set.empty
+      aoReclassified av `shouldBe` []
+      forM_ fns $ \fn -> erBodyFaithfulFns er `shouldSatisfy` elem fn
+    solved (unlines
+      [ "(def-shell fc [x: int] -> string (pre (and (>= x 0) (< x 55296))) (post (= (string-length result) 2)) (string-from-code x))"
+      , "(def-shell bk [n: int] -> bytes (pre (>= n 0)) (post (= (bytes-length result) (+ n 1))) (bytes-make n 0))" ]) $ \_ av -> do
+      aoRefuted av `shouldBe` Set.fromList ["fc", "bk"]
+      aoReclassified av `shouldBe` []
+
+  it "B5-ALIAS N7 a pre atom, or an env binder this site did not create, is not an alias source" $ do
+    let p = eq (v "ys") (v "r")
+        c = con [] [lemR, p] (goal "ys")
+    hits [] recR { crFacts = [lemR, p], crGuards = [p] } c `shouldBe` True
+    lenEqKeys [] recR { crFacts = [lemR, p], crGuards = [p] } c `shouldBe` ["L#r"]
+    let y = bnd 1 "y" (eq (v "v") (v "r"))
+        cy = con [1] [lemR] (goal "y")
+    hits [y] recR cy `shouldBe` True
+    lenEqKeys [y] recR cy `shouldBe` ["L#r"]
+    -- the same binder, created here (crLetBinds), is an alias
+    hits [y] recR { crLetBinds = Set.fromList [1] } cy `shouldBe` False
+
+-- ---------------------------------------------------------------------------
+-- AoC B5 step 6 (edge case 6; professor consult b5-concat-contract-consult.md,
+-- user decisions 2, 5-7; plan D8, D8b): a binary string-concat reflects onto
+-- the uninterpreted symbol llmllStrCat in a body (a "reflection" part beside
+-- the length lemma) and translates to it in a clause, with the length lemma
+-- injected for each clause term. llmllStrCat is a clause-1 seed, also by name.
+-- ---------------------------------------------------------------------------
+b5CatSpec :: Spec
+b5CatSpec = describe "B5-CAT" $ do
+  let parsedOk src = case parseStatements GrammarCoreInversion "<t>" (T.pack src) of
+        Left e   -> error (show e)
+        Right ss -> ss
+      emitSrc src = emitFixpointWithCache defaultEmitOptions { emitBodyVCs = True } "t.llmll" Map.empty Map.empty (parsedOk src)
+      cat x y = FQApp "llmllStrCat" [x, y]
+      sl t = FQApp "strLen" [t]
+      vs = FQVar "s"
+      vu = FQVar "u"
+      conOf lhs rhs = FQConstraint 0 [] (FQReft "v" FQInt lhs) (FQReft "v" FQInt rhs) ["f", "body-post"]
+      conjuncts p = case p of
+        FQAnd ps -> concatMap conjuncts ps
+        q        -> [q]
+
+  it "B5-CAT 1 a clause (= result (string-concat a b)) translates to llmllStrCat, with no WD obligation" $
+    case exprToPredWD [] (EApp "=" [EVar "result", EApp "string-concat" [EVar "a", EVar "b"]]) of
+      Just (t, os) -> do
+        t `shouldBe` FQBinPred FQEq (FQVar "result") (cat (FQVar "a") (FQVar "b"))
+        length os `shouldBe` 0
+      Nothing -> expectationFailure "string-concat clause refused"
+
+  it "B5-CAT 2 a 3-argument string-concat (string-concat-many) in a clause stays outside the fragment" $
+    case parseExpr "<t>" "(= result (string-concat a b c))" of
+      Right e -> do
+        show e `shouldSatisfy` isInfixOf "string-concat-many"
+        isNothing (exprToPred e) `shouldBe` True
+      Left err -> expectationFailure (show err)
+
+  it "B5-CAT 3 the body arm's parts are [reflection, lemma]" $
+    case snd (bodyToPredFrom 0 Map.empty Map.empty Set.empty (EApp "string-concat" [EVar "s", EVar "u"])) of
+      Just cv@CallVC{} -> do
+        let r = FQVar (cvResultVar cv)
+        cvPostParts cv `shouldBe`
+          [ ("reflection", FQBinPred FQEq r (cat vs vu))
+          , ("lemma", FQBinPred FQEq (sl r) (FQBinArith FQAdd (sl vs) (sl vu))) ]
+        cvPostAssumption cv `shouldBe` Just (conjoinAll (map snd (cvPostParts cv)))
+      other -> expectationFailure ("no CallVC: " <> show other)
+
+  it "B5-CAT 4 llmllStrCat is a seed with an owner, and string-concat stays exact and abstracted" $ do
+    Set.member "llmllStrCat" clause1SeedUFs `shouldBe` True
+    Map.keysSet clause1SeedOwner `shouldBe` clause1SeedUFs
+    Map.lookup "llmllStrCat" clause1SeedOwner `shouldBe` Just "string-concat"
+    Set.member "string-concat" exactLengthBuiltins `shouldBe` True
+    Set.member "string-concat" exactSealedBuiltins `shouldBe` False
+
+  it "B5-CAT 5 the .fq of e6 declares llmllStrCat as a Str -> Str -> Str constant" $ do
+    er <- emitSrc "(def-shell f [a: string b: string] -> string (post (= result (string-concat a b))) (string-concat a b))"
+    T.lines (erFQText er) `shouldSatisfy` elem "constant llmllStrCat : (func(0 , [Str; Str; Str]))"
+
+  it "B5-CAT 6 the clause injector adds the guarded concat length lemma (family string-concat-length)" $ do
+    let t = cat vs vu
+        (c', labels) = injectRangeFactsLabeled Set.empty (conOf FQTrue (FQBinPred FQGe (sl t) (FQLit 0)))
+    Set.fromList labels `shouldBe` Set.fromList ["measure-nonneg", "string-concat-length"]
+    conjuncts (reftPred (conLhs c')) `shouldSatisfy`
+      elem (FQOr [FQNot FQTrue, FQBinPred FQEq (sl t) (FQBinArith FQAdd (sl vs) (sl vu))])
+
+  it "B5-CAT 7 the seed-by-name trigger marks e6_unit's post constraint as string-concat" $ do
+    er <- emitSrc "(def-shell ce [a: string] -> int (post (= (string-concat a \"\") a)) 0)"
+    let postIds = [ i | (i, o) <- Map.toList (erConstraintTable er)
+                      , coFunction o == "ce", "body-post" `T.isPrefixOf` coClause o ]
+    postIds `shouldSatisfy` (not . null)
+    forM_ postIds $ \i -> Map.lookup i (erAbstracted er) `shouldBe` Just "string-concat"
+
+  it "B5-CAT 8 no measure-nonneg fact is ever put on an llmllStrCat term" $ do
+    let t = cat vs (cat vu vs)
+        (c', labels) = injectRangeFactsLabeled Set.empty (conOf FQTrue (FQBinPred FQEq t vs))
+        isNonNegOnCat q = case q of
+          FQBinPred FQGe (FQApp "llmllStrCat" _) _ -> True
+          _                                        -> False
+    any isNonNegOnCat (conjuncts (reftPred (conLhs c'))) `shouldBe` False
+    labels `shouldBe` ["string-concat-length"]
+
+  it "B5-CAT 9 the refine-reuse driver abstains on a concat clause (ufBearing)" $ do
+    let ps = [("a", TString), ("b", TString)]
+        c  = Contract Nothing Nothing
+               (Just (EApp "=" [EVar "result", EApp "string-concat" [EVar "a", EVar "b"]]))
+               Nothing Nothing [] []
+    classifyContractFragment c `shouldBe` "qf_lia"
+    sugg <- reuseRetrieval Nothing Map.empty [("cs", ps, Just TString, c)] [("cd", ps, Just TString, c)]
+    map (\x -> (rsCandidate x, rsRelation x)) sugg `shouldBe` []
+
+-- ---------------------------------------------------------------------------
+-- AoC B5 step 6, operator amendment 8 (professor consult
+-- b5-strlit-cone-consult.md, F1, F2; option a'): strLen of a string literal
+-- reads as a length symbol L#strlit_k when its injected length fact is an lhs
+-- atom of the constraint. The literal's content is not frozen.
+-- ---------------------------------------------------------------------------
+b5StrlitSpec :: Spec
+b5StrlitSpec = describe "B5-STRLIT" $ do
+  let parsedOk src = case parseStatements GrammarCoreInversion "<t>" (T.pack src) of
+        Left e   -> error (show e)
+        Right ss -> ss
+      emitSrc src = emitFixpointWithCache defaultEmitOptions { emitBodyVCs = True } "t.llmll" Map.empty Map.empty (parsedOk src)
+      solved src k = do
+        er <- emitSrc src
+        tmp <- getTemporaryDirectory
+        (fqPath, h) <- SIO.openTempFile tmp "b5-strlit.fq"
+        SIO.hClose h
+        TIO.writeFile fqPath (erFQText er)
+        mLF <- do a <- findExecutable "liquid-fixpoint"
+                  maybe (findExecutable "fixpoint") (pure . Just) a
+        case mLF of
+          Nothing -> pendingWith "liquid-fixpoint/fixpoint not installed"
+          Just lf -> do
+            (code, out, err) <- solverRun lf ["-q", "--json", fqPath]
+            removeFile fqPath
+            k er (applyAbstractionVerdict Set.empty er (parseFQOutcome code (T.pack out <> T.pack err)))
+      v = FQVar
+      eq = FQBinPred FQEq
+      lit n = FQApp n []
+      hsh = "strlit_000023"                       -- the literal "#"
+      sl t = FQApp "strLen" [t]
+      refl = eq (v "r") (FQApp "llmllStrCat" [v "acc", lit hsh])
+      lemR = eq (sl (v "r")) (FQBinArith FQAdd (sl (v "acc")) (sl (lit hsh)))
+      litLen = eq (sl (lit hsh)) (FQLit 1)
+      con lhs rhs = FQConstraint 0 [] (FQReft "v" FQInt (FQAnd lhs)) (FQReft "v" FQInt rhs) ["f", "body-post"]
+      goalLen = eq (sl (v "r")) (FQBinArith FQAdd (sl (v "acc")) (FQLit 2))
+      recCat inj = emptyConeRec { crParams = Set.fromList ["acc"], crFacts = [refl, lemR]
+                                , crLenDefs = Map.fromList [("r", lemR)], crInjected = inj }
+      hitsR r c = coneHits Map.empty (Just r) (Set.fromList ["r"]) c
+      lenEqKeys r c = maybe [] (map fst . ciLenEqs) (coneInput Map.empty (Just r) (Set.fromList ["r"]) c)
+
+  it "B5-STRLIT T1 a refutation that needs a literal's content (through strCode) stays a fallback" $
+    solved "(def-shell t1 [a: string] -> int (post (= result 0)) (string-code-at (string-concat a \"#\") (string-length a)))" $ \_ av -> do
+      aoRefuted av `shouldBe` Set.empty
+      map fst (aoReclassified av) `shouldBe` ["t1"]
+
+  it "B5-STRLIT T2 a concat with a literal: a wrong length post refutes, a true one is SAFE" $ do
+    let c = con [refl, lemR, litLen] goalLen
+    hitsR (recCat [litLen]) c `shouldBe` False
+    solved (unlines
+      [ "(def-shell t2 [a: string] -> int (post (= result (+ (string-length a) 1))) (string-length (string-concat a \"#\")))"
+      , "(def-shell t2b [a: string] -> int (post (= result (+ (string-length a) 2))) (string-length (string-concat a \"#\")))" ]) $ \_ av -> do
+      aoRefuted av `shouldBe` Set.fromList ["t2b"]
+      aoReclassified av `shouldBe` []
+
+  it "B5-STRLIT T3 two literals: a wrong length refutes; a claim on their content never refutes" $ do
+    -- the content of a literal that a seed fact names is in D (no freezing)
+    let ab = lit "strlit_000061000062"
+        ba = lit "strlit_000062000061"
+        reflAB = eq (v "r") (FQApp "llmllStrCat" [ab, ba])
+        injAB = [eq (sl ab) (FQLit 2), eq (sl ba) (FQLit 2)]
+        rAB = emptyConeRec { crFacts = [reflAB], crInjected = injAB }
+    hitsR rAB (con (reflAB : injAB) (eq ab (v "w"))) `shouldBe` True
+    hitsR rAB (con (reflAB : injAB) (eq (sl ab) (FQLit 3))) `shouldBe` False
+    solved (unlines
+      [ "(def-shell t3 [z: int] -> int (post (= result 5)) (string-length (string-concat \"ab\" \"ba\")))"
+      , "(def-shell t3e [z: int] -> string (post (= result \"abba\")) (string-concat \"ab\" \"ba\"))" ]) $ \_ av -> do
+      aoRefuted av `shouldBe` Set.fromList ["t3"]
+
+  it "B5-STRLIT T4 without the injected length fact in this constraint the literal's length joins D" $ do
+    let c = con [refl, lemR, litLen] goalLen
+    hitsR (recCat []) c `shouldBe` True
+    lenEqKeys (recCat []) c `shouldBe` ["L#r"]
+    hitsR (recCat [litLen]) c `shouldBe` False
+    lenEqKeys (recCat [litLen]) c `shouldBe` ["L#r", "L#strlit_000023"]
+    -- the fact must also be an lhs atom here: a record entry alone does not count
+    hitsR (recCat [litLen]) (con [refl, lemR] goalLen) `shouldBe` True
+
+-- | AoC B5 step 7 (plan D13, D14): a map argument to a user call or to a
+-- bytes-tabulate generator passes as its component pair, and a contracted
+-- call is one step of a map-return chain.
+-- | AoC B5 step 8 (D10): each function's trust-report entry names the length
+-- lemmas its verdict rests on, and whether each is exact ("lemma") or a bound
+-- ("bound"). Emitted from the step-8 witness fixture @disc.llmll@.
+b5DiscSpec :: Spec
+b5DiscSpec = describe "B5-DISC" $ do
+  let parsedOk src = case parseStatements GrammarCoreInversion "<t>" (T.pack src) of
+        Left e   -> error (show e)
+        Right ss -> ss
+      discSrc = T.unpack <$> TIO.readFile "../scripts/tests/fixtures/aoc_b5/disc.llmll"
+      emitDisc = do
+        ss <- parsedOk <$> discSrc
+        er <- emitFixpointWithCache defaultEmitOptions { emitBodyVCs = True } "disc.llmll" Map.empty Map.empty ss
+        pure (ss, er)
+      rowsOf er fn b = [ a | (f, as) <- erBuiltinAxioms er, f == fn, a <- as, baBuiltin a == b ]
+
+  it "B5-DISC a list-tail row carries both arm lemmas, each tagged lemma" $ do
+    (_, er) <- emitDisc
+    map (map fst . baConjuncts) (rowsOf er "count" "list-tail") `shouldBe` [["lemma", "lemma"]]
+
+  it "B5-DISC an int-to-string row is tagged bound, never lemma" $ do
+    (_, er) <- emitDisc
+    map (map fst . baConjuncts) (rowsOf er "digits" "int-to-string") `shouldBe` [["bound"]]
+
+  it "B5-DISC the text line of a bound row says '; bound]' and ends with the ASSUMED note" $ do
+    (ss, er) <- emitDisc
+    let txt   = formatTrustReport (markBuiltinAxioms (erBuiltinAxioms er) (buildTrustReport Map.empty ss Map.empty))
+        line b = [ l | l <- map T.stripStart (T.lines txt), ("≈ assumes " <> b <> " ") `T.isPrefixOf` l ]
+        note  = "(ASSUMED, not proved: it rides codegen_semantics_version)"
+    [itos] <- pure (line "int-to-string")
+    itos `shouldSatisfy` T.isInfixOf "; bound]"
+    itos `shouldSatisfy` T.isSuffixOf note
+    -- contrast: an exact row reads as before, with no bound mark
+    [lt] <- pure (line "list-tail")
+    lt `shouldNotSatisfy` T.isInfixOf "; bound"
+    lt `shouldSatisfy` T.isSuffixOf note
+
+b5MapSpec :: Spec
+b5MapSpec = describe "B5-MAP" $ do
+  let parsedOk src = case parseStatements GrammarCoreInversion "<t>" (T.pack src) of
+        Left e   -> error (show e)
+        Right ss -> ss
+      emitSrc src = emitFixpointWithCache defaultEmitOptions { emitBodyVCs = True } "t.llmll" Map.empty Map.empty (parsedOk (unlines src))
+      -- the (lhs, rhs) of every constraint of function fn whose origin clause is the tag
+      byTag er fn tag =
+        [ (l, r) | FQConstraint cid _ (FQReft _ _ l) (FQReft _ _ r) _ <- fqConstraints (erFQFile er)
+                 , Just o <- [Map.lookup cid (erConstraintTable er)]
+                 , coFunction o == fn, coClause o == tag ]
+      sel a k = FQApp "Map_select" [a, k]
+      sto a k x = FQApp "Map_store" [a, k, x]
+      rdSrc = "(def rd [m: map[int, int] k: int] -> int (pre (map-has m k)) (post (>= result 0)) (max 0 (map-get m k)))"
+
+  it "B5-MAP 1 a map argument passes two component terms (the callee pre reads $has over the put)" $ do
+    er <- emitSrc [ rdSrc
+                  , "(def-shell xp [m: map[int, int] k: int] -> int (post (>= result 0)) (rd (map-put m k 3) k))" ]
+    erBodyFaithfulFns er `shouldSatisfy` elem "xp"
+    map snd (byTag er "xp" "call-pre:rd") `shouldBe`
+      [ FQBinPred FQEq (sel (sto (FQVar "m$has") (FQVar "k") (FQLit 1)) (FQVar "k")) (FQLit 1) ]
+
+  it "B5-MAP 2 the substituted generator pre is gen-pre:<g> over the map's components" $ do
+    er <- emitSrc [ "(def g3 [m: map[int,int] i: int] -> int (pre (and (>= i 0) (map-has m i))) (post (and (>= result 0) (<= result 1))) (if (= (map-get m i) 0) 0 1))"
+                  , "(def-shell mkt [m: map[int,int] n: int] -> bytes (pre (and (>= n 0) (map-has m 0))) (post (= (bytes-length result) n)) (bytes-tabulate n g3 m))" ]
+    erBodyFaithfulFns er `shouldSatisfy` elem "mkt"
+    -- the T2 clause tag is call-pre:bytes-tabulate:gen-pre:<g>
+    let rs = map snd (byTag er "mkt" "call-pre:bytes-tabulate:gen-pre:g3")
+    length rs `shouldBe` 1
+    let vars = concatMap predVars' rs
+    vars `shouldSatisfy` elem "m$has"
+    vars `shouldNotSatisfy` elem "m"
+
+  it "B5-MAP 3 a pure map term as a call argument: (map-empty) is the default pair" $ do
+    er <- emitSrc [ rdSrc
+                  , "(def-shell e0b [k: int] -> int (post (>= result 0)) (rd (map-empty) k))" ]
+    erBodyFaithfulFns er `shouldSatisfy` elem "e0b"
+    map snd (byTag er "e0b" "call-pre:rd") `shouldBe`
+      [ FQBinPred FQEq (sel (FQApp "Map_default" [FQLit 0]) (FQVar "k")) (FQLit 1) ]
+
+  it "B5-MAP 4 a call step in a map-return chain proves the callee pre and assumes its post after it" $ do
+    er <- emitSrc [ "(def wr2 [m: map[int, int] k: int] -> map[int, int] (pre (>= k 0)) (post (map-has result k)) (map-put m k 1))"
+                  , "(def-shell chp [m: map[int, int] k: int] -> map[int, int] (post (map-has result (+ k 1))) (let [[m2 (wr2 m k)]] (map-put m2 (+ k 1) 2)))" ]
+    erBodyFaithfulFns er `shouldSatisfy` elem "chp"
+    -- the pre obligation, with no callee post among its hypotheses
+    byTag er "chp" "call-pre:wr2" `shouldBe` [(FQTrue, FQBinPred FQGe (FQVar "k") (FQLit 0))]
+    -- the body post assumes wr2's post over the binder's components
+    let posts = [ l | (l, _) <- byTag er "chp" "body-post" ]
+        postFact = FQBinPred FQEq (sel (FQVar "m2$has") (FQVar "k")) (FQLit 1)
+    length posts `shouldBe` 1
+    concatMap conjs posts `shouldSatisfy` elem postFact
+
+  it "B5-MAP 5 a map value from a user call is still refused" $ do
+    er <- emitSrc [ "(def kind [b: int] -> int (post (>= result 0)) (max b 0))"
+                  , "(def sz [m: map[int, int]] -> int (post (>= result 0)) 0)"
+                  , "(def-shell ms [m: map[int, int] k: int b: int] -> int (post (>= result 0)) (sz (map-put m k (kind b))))" ]
+    erBodyFaithfulFns er `shouldNotSatisfy` elem "ms"
+    lookup "ms" (erBodyFallbackCauses er) `shouldBe` Just FallbackBody
+  where
+    conjs p = case p of
+      FQAnd ps -> concatMap conjs ps
+      q        -> [q]
+    predVars' p = case p of
+      FQVar v           -> [v]
+      FQBinPred _ a b   -> predVars' a ++ predVars' b
+      FQBinArith _ a b  -> predVars' a ++ predVars' b
+      FQAnd ps          -> concatMap predVars' ps
+      FQOr ps           -> concatMap predVars' ps
+      FQNot a           -> predVars' a
+      FQApp _ as        -> concatMap predVars' as
+      _                 -> []

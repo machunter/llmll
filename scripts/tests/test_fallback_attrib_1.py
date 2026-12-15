@@ -48,7 +48,7 @@ def test_body_fallback_names_the_refused_term(tmp_path):
     w = _warnings(tmp_path)
     assert w.get("div-pos") == {("body-outside-fragment", "nonlinear:/")}, w
     assert w.get("div-let") == {("body-outside-fragment", "nonlinear:/")}, w
-    assert w.get("first-len") == {("body-outside-fragment", "app:string-slice")}, w
+    assert w.get("first-len") == {("body-outside-fragment", "app:string-split")}, w
     assert w.get("quot") == {("body-outside-fragment", "nonlinear:/")}, w
     # IF-ARG-1 (AoC B4 R1): the argument-position `if` is lifted to a let.
     assert "if-arg" not in w, w

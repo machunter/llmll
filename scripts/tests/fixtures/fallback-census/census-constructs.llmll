@@ -9,5 +9,5 @@
   (+ n n))
 
 (def-shell string_post [a: string b: string] -> int
-  (post (> (string-length (string-concat a b)) 0))
+  (post (> (list-length (string-split a b)) 0))
   1)

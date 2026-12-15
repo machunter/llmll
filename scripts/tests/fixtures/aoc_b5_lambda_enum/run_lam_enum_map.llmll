@@ -1,0 +1,7 @@
+(type Color (| Red) (| Green) (| Blue))
+(def mk [n: int] (post (= 1 1)) (if (> n 0) Red Blue))
+(def-shell lem [xs: list[int]] -> int (post (= result (list-length xs))) (list-length (list-map xs (fn [y: int] (match (mk y) ((Red) 1) ((Green) 2))))))
+(import wasi.io (capability stdout :deterministic false))
+(def-main :mode console
+  :init (pair 0 (wasi.io.stdout (int-to-string (lem [0 1]))))
+  :step (fn [s: int line: string _r: Response] (pair s (wasi.io.stdout ""))))

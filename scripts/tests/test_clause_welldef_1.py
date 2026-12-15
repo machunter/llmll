@@ -58,7 +58,7 @@ SOURCES = {
     "e7.llmll": "(def-shell h [b: bytes[4]] -> int (post (>= (bytes-get (bytes-set b 9 300) 0) 0)) 0)\n",
     "e17.llmll": "(def-shell h [b: bytes[4]] -> int (post (= (bytes-get (bytes-set b 0 7) 1) (bytes-get b 1))) 0)\n",
     "a2s13.llmll": "(def bump [m: map[int,int] k: int] -> map[int,int] (pre (map-has m k)) (post (= (map-get result k) 7)) (map-put m k 7))\n(def-shell wrap [m: map[int,int] k: int] -> map[int,int] (pre (map-has m k)) (post (= (map-get result k) 7)) (bump m k))\n",
-    "e20.llmll": "(def-shell g [m: map[int,int] s: string] -> int (pre (> (map-get m 3) 0)) (post (>= result 0)) (string-length (string-concat s s)))\n",
+    "e20.llmll": "(def-shell g [m: map[int,int] s: string] -> int (pre (> (map-get m 3) 0)) (post (>= result 0)) (list-length (string-split s \",\")))\n",
 }
 
 
@@ -167,7 +167,7 @@ def test_proof_artifact_carries_epoch_and_ill_defined(tmp_path):
     # DIV-POST-WD-EVIDENCE-1 to "11";
     # BYTES-TABULATE-1 moved the artifact alone, to 0.4.0.
     assert art["proof_artifact_version"] == "0.4.0"
-    assert art["composed_versions"]["checker_soundness_version"] == "18"
+    assert art["composed_versions"]["checker_soundness_version"] == "19"
     mk = next(f for f in art["functions"] if f["name"] == "mk")
     assert mk["ill_defined"] is True
     assert mk["evidence_level"] != "verified"

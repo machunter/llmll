@@ -1,0 +1,2 @@
+(def rg [a: int b: int] -> int (post (= result (- b a))) (list-length (range a b)))
+(check "rg" (for-all [z: int] (= (list-length (range 1 0)) -1)))

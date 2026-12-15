@@ -599,8 +599,10 @@ recheckSpec = describe "MUL-VAR-1 product pass, mark and native recheck" $ do
             [ "(module m (export f)"
             , "  (def-shell f [x: int y: int z: int] -> bool"
             , "    (post (= result true))"
-            , "    (let [(s (string-concat \"a\" \"b\"))]"
-            , "      (> (+ (string-length s) (* x y)) z))))" ]
+            -- AoC B5 (operator amendment 10): `string-concat` is in the fragment
+            -- since STRING-RESULT-FRAG-1, so the other cause is `string-split`.
+            , "    (let [(s (string-split \"a\" \",\"))]"
+            , "      (> (+ (list-length s) (* x y)) z))))" ]
           ds = coreKinds (coreAdmission src (Just assertedCS))
       map diagMessage ds `shouldSatisfy` all (T.isInfixOf "holds a product of two non-constant terms at (* x y);")
       length ds `shouldBe` 1

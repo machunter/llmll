@@ -1,0 +1,3 @@
+(type Color (| Red) (| Green) (| Blue))
+(def mk [n: int] (post (= 1 1)) (if (> n 0) Red Blue))
+(def-shell lel [xs: list[int]] -> int (post (= result (list-length xs))) (list-length (list-map xs (fn [y: int] (let [[c (mk y)]] (match c ((Red) 1) ((Green) 2)))))))

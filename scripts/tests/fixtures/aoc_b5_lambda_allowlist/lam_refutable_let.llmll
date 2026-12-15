@@ -1,0 +1,1 @@
+(def-shell lm [xs: list[Result[int, string]]] -> int (post (= result (list-length xs))) (list-length (list-map xs (fn [r: Result[int, string]] (let [[(Success v) r]] v)))))

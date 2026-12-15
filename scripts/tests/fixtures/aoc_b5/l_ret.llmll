@@ -1,0 +1,2 @@
+(def-shell lr [xs: list[int]] -> list[int] (post (= (list-length result) (list-length xs))) (list-reverse xs))
+(def-shell lpr [x: int xs: list[int]] -> list[int] (post (= (list-length result) (+ 1 (list-length xs)))) (list-prepend x xs))

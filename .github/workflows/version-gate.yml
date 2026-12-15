@@ -859,6 +859,43 @@ jobs:
           grep -q ' 14 passed' "$RUNNER_TEMP/aoc-b4-strlit.log" \
             || { echo "AoC B4 strlit: expected 14 passed cells"; exit 1; }
 
+      # AoC B5: built-program parity of the container length lemmas. One cli
+      # program, built with GHC, computes every lemma row over the exhaustive
+      # small scope of the hspec B5-PARITY group (strings of length 0-3 over
+      # 'a', ' ', U+00DF, U+1F600 and a lone surrogate passed as argv byte
+      # 0xFF; lists of length 0-4 over [0, 1]; ints in [-3, 6]; the cached
+      # string-char-at / string-slice path at indices 32-41) and must hash to
+      # fingerprints.tsv row by row: 21 rows, the argv sanity cell, one
+      # fixed llmll test file and a guard that the cached rows really reach
+      # the cached branch. Needs stack on PATH. Same skip and count guards.
+      - name: Run AoC B5 parity cells (pytest, needs the solver and the toolchain)
+        run: |
+          set -euo pipefail
+          SUBJECT="$(cd compiler && stack path --local-install-root)/bin/llmll"
+          LLMLL_BIN="$SUBJECT" python3 -m pytest scripts/tests/test_aoc_b5_parity.py -v -rs \
+            | tee "$RUNNER_TEMP/aoc-b5-parity.log"
+          if grep -q SKIPPED "$RUNNER_TEMP/aoc-b5-parity.log"; then
+            echo "an AoC B5 parity cell skipped; LLMLL_BIN and stack must be set here"; exit 1
+          fi
+          grep -q ' 24 passed' "$RUNNER_TEMP/aoc-b5-parity.log" \
+            || { echo "AoC B5 parity: expected 24 passed cells"; exit 1; }
+
+      # AoC B5 (container length facts): the verifier cells of
+      # scripts/tests/test_aoc_b5.py. Each SAFE cell has a REFUTED or
+      # not-verified twin, and each bug twin fails `llmll test`. Needs
+      # fixpoint on PATH. Same skip and count guards.
+      - name: Run AoC B5 cells (pytest, needs the solver)
+        run: |
+          set -euo pipefail
+          SUBJECT="$(cd compiler && stack path --local-install-root)/bin/llmll"
+          LLMLL_BIN="$SUBJECT" python3 -m pytest scripts/tests/test_aoc_b5.py -v -rs \
+            | tee "$RUNNER_TEMP/aoc-b5.log"
+          if grep -q SKIPPED "$RUNNER_TEMP/aoc-b5.log"; then
+            echo "an AoC B5 cell skipped; LLMLL_BIN must be set here"; exit 1
+          fi
+          grep -q ' 139 passed' "$RUNNER_TEMP/aoc-b5.log" \
+            || { echo "AoC B5: expected 139 passed cells"; exit 1; }
+
       # AoC 2026 batch 4: POST-SELF-EQ-1 (PS), PBT-XMOD-CTOR-1 (PX),
       # ARM-CALL-FREEVAR-1 (AC). Needs fixpoint and stack on PATH. Same skip
       # and count guards as batch 3.
@@ -1071,8 +1108,9 @@ jobs:
       # EXAMPLES-BYTES-1's cells: the verified byte modules of the three
       # examples (y4m ybuf, netpbm-swarm binfmt, netpbm binfmt) verify with no
       # abstraction:app:bytes-* fallback, and their wrong bodies get their
-      # stated verdicts: refuted, except the two length-only errors in a
-      # returned slice (y4m M3, M4B), pinned as fallbacks (ABSTRACTION-RESULT-LEN-1).
+      # stated verdicts: refuted, except the length-only error in a returned
+      # slice with a product bound (y4m M3), pinned as a fallback; M4B is
+      # refuted since AoC B5 (ABSTRACTION-RESULT-LEN-1).
       # 8 y4m, 5 netpbm-swarm and 5 netpbm cells, and one cell that verifies
       # netpbm-swarm's blur under a 60 s limit (EXAMPLES-VERIFY-REGRESS-1);
       # no skip allowed.

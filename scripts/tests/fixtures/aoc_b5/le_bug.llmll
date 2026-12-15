@@ -1,0 +1,2 @@
+(def le [x: int] -> int (post (= result 1)) (list-length (list-empty)))
+(check "le" (for-all [z: int] (= (list-length (list-empty)) 1)))

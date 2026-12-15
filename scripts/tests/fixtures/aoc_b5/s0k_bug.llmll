@@ -1,0 +1,2 @@
+(def-shell s0k [s: string] -> string (pre (= (string-length s) 4)) (post (= (string-length result) 1000)) (string-slice s 0 1000))
+(check "s" (for-all [z: int] (= (string-length (string-slice "abcd" 0 1000)) 1000)))

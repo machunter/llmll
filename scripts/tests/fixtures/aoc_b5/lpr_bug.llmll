@@ -1,0 +1,2 @@
+(def-shell lpr [x: int xs: list[int]] -> list[int] (post (= (list-length result) (list-length xs))) (list-prepend x xs))
+(check "lpr" (for-all [z: int] (= (list-length (lpr 0 [1])) 1)))

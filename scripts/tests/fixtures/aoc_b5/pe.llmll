@@ -1,0 +1,1 @@
+(def-shell pe [xs: list[int]] -> int (post (= result (min 1 (list-length xs)))) (match (list-tail xs) ((Success t) 1) ((Error e) (list-length xs))))

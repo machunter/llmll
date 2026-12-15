@@ -1,0 +1,1 @@
+(def-shell fc [a: string b: string] -> string (pre (>= (string-length a) 1)) (post (= (string-char-at result 0) (string-char-at a 0))) (string-concat a b))

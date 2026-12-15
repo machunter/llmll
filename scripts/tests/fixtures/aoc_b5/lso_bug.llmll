@@ -1,0 +1,2 @@
+(def lso [xs: list[int]] -> int (post (= result (+ (list-length xs) 1))) (list-length (list-sort xs)))
+(check "lso" (for-all [z: int] (= (list-length (list-sort [2 1])) 3)))

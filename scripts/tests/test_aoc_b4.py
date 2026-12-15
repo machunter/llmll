@@ -584,12 +584,10 @@ def test_mapif_i27_t1(tmp_path):
     assert {"pick", "mk", "mk2", "walk"} <= _line_names(out, "body-faithful"), out
     data = json.loads((tmp_path / (name + ".verified.json")).read_text())
     assert data.get("walk", {}).get("post", {}).get("termination_verified") is True, data
-    m = re.search(r"W-BODY-FALLBACK: 'build' .*?\(body-outside-fragment\).*?Refused by: ([^\n]*?)\.\s*$",
-                  out, re.M)
-    assert m, out
-    labels = [x.strip() for x in m.group(1).split(",")]
-    assert "app:map-put" in labels, (labels, out)
-    assert "if" not in labels, (labels, out)
+    # AoC B5 (MAP-PUT-LET-1): a pure map term as a call argument; build is body-faithful now.
+    assert "W-BODY-FALLBACK: 'build'" not in out, out
+    assert "build" in _line_names(out, "body-faithful"), out
+    assert data.get("build", {}).get("post", {}).get("termination_verified") is True, data
 
 
 def test_mapif_i27_walk_bug_refuted(tmp_path):
@@ -782,4 +780,4 @@ def test_guard_cr_bug_pbt(tmp_path):
 def test_s7_1_sidecar_stamp_18(tmp_path):
     _safe(tmp_path, B4 / "ifarg_min.llmll", faithful=["g"])
     data = json.loads((tmp_path / "ifarg_min.llmll.verified.json").read_text())
-    assert data["checker_soundness_version"] == "18", data
+    assert data["checker_soundness_version"] == "19", data

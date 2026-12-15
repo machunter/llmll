@@ -1,0 +1,1 @@
+(def-shell f [a: string b: string] -> string (post (= result (string-concat a b))) (string-concat a b))

@@ -1,0 +1,7 @@
+(type Color (| Red) (| Green) (| Blue))
+(def mk [n: int] (post (= 1 1)) (if (> n 0) Red Blue))
+(def-shell bed [n: int] -> int (post (>= result 1)) (match (mk n) ((Red) 1) ((Green) 2)))
+(import wasi.io (capability stdout :deterministic false))
+(def-main :mode console
+  :init (pair 0 (wasi.io.stdout (int-to-string (bed 0))))
+  :step (fn [s: int line: string _r: Response] (pair s (wasi.io.stdout ""))))

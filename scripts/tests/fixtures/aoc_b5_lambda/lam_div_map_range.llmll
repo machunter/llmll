@@ -1,0 +1,1 @@
+(def-shell lm [n: int d: int] -> list[int] (post (= (list-length result) (max 0 n))) (list-map (range 0 n) (fn [y: int] (/ y d))))

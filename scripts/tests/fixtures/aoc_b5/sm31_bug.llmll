@@ -1,0 +1,3 @@
+;; sm31_bug.llmll (the unclamped e - a)
+(def-shell sm31 [s: string] -> string (pre (= (string-length s) 4)) (post (= (string-length result) 4)) (string-slice s -3 1))
+(check "s" (for-all [z: int] (= (string-length (string-slice "abcd" -3 1)) 4)))

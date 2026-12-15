@@ -1,0 +1,1 @@
+(def-shell lm [xs: list[int]] -> int (post (= result (list-length xs))) (list-length (list-map xs (fn [y: int] (let [[(pair a 0) (pair y y)]] a)))))

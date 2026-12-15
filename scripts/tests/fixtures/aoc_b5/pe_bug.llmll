@@ -1,0 +1,2 @@
+(def-shell pe [xs: list[int]] -> int (post (= result (list-length xs))) (match (list-tail xs) ((Success t) 1) ((Error e) (list-length xs))))
+(check "pe" (for-all [z: int] (= (pe [1 2]) 2)))

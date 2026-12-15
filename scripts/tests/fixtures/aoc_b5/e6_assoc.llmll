@@ -1,0 +1,1 @@
+(def-shell fa [a: string b: string c: string] -> string (post (= result (string-concat (string-concat a b) c))) (string-concat a (string-concat b c)))

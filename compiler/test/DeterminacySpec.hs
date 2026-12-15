@@ -153,7 +153,11 @@ determinacySpec = describe "IMAGE-LIB-1: the determinacy VC (Part D, exact posts
   it "D-H5 one constraint per body-faithful int or bool function; none for a fallback" $ do
     (f, owners) <- detOf src
     Set.fromList (Map.elems owners) `shouldBe`
-      Set.fromList ["hflip-x", "hflip-range", "or-post", "row-of", "is-pos", "pn"]
+      -- AoC B5 (operator amendment 10): string-post's clause `string-concat` now
+      -- translates (llmllStrCat), so its body is emit-faithful and gets a
+      -- constraint here; the verify run then marks it an abstraction fallback
+      -- and never reports it post_exact (pytest test_determinacy_1 D5, D6).
+      Set.fromList ["hflip-x", "hflip-range", "or-post", "row-of", "is-pos", "pn", "string-post"]
     length (fqConstraints f) `shouldBe` Map.size owners
     -- the bool return binds both result binders at bool
     case detFor "is-pos" (f, owners) of

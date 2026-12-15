@@ -1,0 +1,3 @@
+(def rd [m: map[int, int] k: int] -> int (pre (map-has m k)) (post (>= result 0)) (max 0 (map-get m k)))
+(def-shell e0b [k: int] -> int (post (>= result 0)) (rd (map-empty) k))
+(check "e" (for-all [z: int] (>= (e0b 0) 0)))

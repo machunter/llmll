@@ -1,0 +1,2 @@
+(def-shell nb [xs: list[int] i: int] -> int (pre (>= i 0)) (post (= result 0)) (match (list-nth xs i) ((Success v) 1) ((Error e) 0)))
+(check "nb" (for-all [z: int] (= (nb [7] 0) 0)))

@@ -1,0 +1,2 @@
+(def-shell bm2 [n: int i: int m: map[int, int]] -> int (pre (and (<= 0 i) (<= i n))) (post (>= result 1)) (decreases (- n i)) (if (>= i n) 0 (let [[m2 (map-put m i i)]] (+ 1 (bm2 n (+ i 1) m2)))))
+(check "bm2" (for-all [z: int] (>= (bm2 0 0 (map-empty)) 1)))

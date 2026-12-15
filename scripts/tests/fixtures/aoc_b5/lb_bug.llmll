@@ -1,0 +1,2 @@
+(def lb [x: int] -> int (post (= result 1)) (list-length []))
+(check "lb" (for-all [z: int] (= (list-length []) 1)))

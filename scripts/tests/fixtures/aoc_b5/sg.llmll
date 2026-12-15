@@ -1,0 +1,3 @@
+;; sg.llmll (edge case 3)
+(def-shell sg [a: string b: string] -> string (post (> (string-length result) (string-length a))) (string-concat a b))
+(check "sg" (for-all [z: int] (> (string-length (string-concat "a" "")) 1)))

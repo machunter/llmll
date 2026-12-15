@@ -1,0 +1,4 @@
+(def-shell count [xs: list[int]] -> int
+  (post (>= result 0))
+  (decreases (list-length xs))
+  (match (list-tail xs) ((Success t) (+ 1 (count t))) ((Error e) 0)))

@@ -1,0 +1,1 @@
+(def-shell g [a: string b: string] -> int (post (= result (string-length (string-concat a b)))) (+ (string-length a) (string-length b)))

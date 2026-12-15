@@ -468,25 +468,51 @@
         "args": [
           {
             "kind": "op",
-            "op": ">=",
+            "op": "and",
             "args": [
               {
-                "kind": "var",
-                "name": "idx"
+                "kind": "op",
+                "op": ">=",
+                "args": [
+                  {
+                    "kind": "var",
+                    "name": "idx"
+                  },
+                  {
+                    "kind": "lit-int",
+                    "value": 0
+                  }
+                ]
               },
               {
-                "kind": "lit-int",
-                "value": 0
+                "kind": "op",
+                "op": "<",
+                "args": [
+                  {
+                    "kind": "var",
+                    "name": "idx"
+                  },
+                  {
+                    "kind": "lit-int",
+                    "value": 9
+                  }
+                ]
               }
             ]
           },
           {
             "kind": "op",
-            "op": "<",
+            "op": "=",
             "args": [
               {
-                "kind": "var",
-                "name": "idx"
+                "kind": "app",
+                "fn": "list-length",
+                "args": [
+                  {
+                    "kind": "var",
+                    "name": "board"
+                  }
+                ]
               },
               {
                 "kind": "lit-int",

@@ -1,0 +1,2 @@
+(def-shell sca [s: string i: int] -> string (pre (and (>= i 0) (< i (string-length s)))) (post (= (string-length result) 0)) (string-char-at s i))
+(check "c" (for-all [z: int] (= (string-length (string-char-at "ab" 1)) 0)))

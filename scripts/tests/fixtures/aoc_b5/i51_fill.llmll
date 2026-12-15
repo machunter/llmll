@@ -1,0 +1,4 @@
+;; AoC 2026 Day 12 shape (I51): a map built by a recursive fill through a
+;; contracted put, with a builtin map-put at the base arm (plan M8, D12).
+(def-shell put1 [m: map[int,int] k: int d: int] -> map[int,int] (post (map-has result k)) (map-put m k d))
+(def-shell fill [m: map[int,int] i: int n: int] -> map[int,int] (pre (<= i n)) (post (or (map-has result 0) (not (map-has result 0)))) (decreases (- n i)) (if (>= i n) (map-put m -1 0) (fill (put1 m i i) (+ i 1) n)))

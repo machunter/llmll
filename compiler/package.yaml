@@ -1,5 +1,5 @@
 name:                llmll
-version:             0.48.0
+version:             0.49.0
 synopsis:            LLMLL compiler - AI-to-AI programming language
 description:         Compiler for the Large Language Model Logical Language
 license:             GPL-3
@@ -106,6 +106,8 @@ library:
     - LLMLL.AbstractionVerdict
     # CALL-RESULT-MARK-1: the clause-1 cone of influence (pure)
     - LLMLL.AbstractionCone
+    # AoC B5: the container length lemma table (pure, FQ builders only)
+    - LLMLL.ContainerLength
     # MUL-VAR-1: the normal form of a product and its fixed fact set (pure)
     - LLMLL.ProductNF
     - LLMLL.ProductFacts

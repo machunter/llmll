@@ -1,0 +1,5 @@
+(import wasi.io (capability stdout :deterministic false))
+(def-shell lmx [xs: list[int]] -> int (post (= result (list-length xs))) (list-length (list-map xs (fn [y: int] (match y (0 1))))))
+(def-main :mode console
+  :init (pair 0 (wasi.io.stdout (int-to-string (lmx [0 1]))))
+  :step (fn [s: int line: string _r: Response] (pair s (wasi.io.stdout ""))))

@@ -1,0 +1,2 @@
+(def lp [xs: list[int]] -> int (post (= result (list-length xs))) (list-length (list-prepend 1 xs)))
+(check "lp" (for-all [z: int] (= (list-length (list-prepend 1 [2])) 1)))

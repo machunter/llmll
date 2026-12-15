@@ -1,0 +1,1 @@
+(def-shell t3 [xs: list[int]] -> int (post (<= result (list-length xs))) (list-length (list-filter xs (fn [y: int] (match y (0 true))))))

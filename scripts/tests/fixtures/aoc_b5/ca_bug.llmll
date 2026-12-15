@@ -1,0 +1,2 @@
+(def-shell cb [s: string i: int] -> string (pre (>= i 0)) (post (= (string-length result) 1)) (string-char-at s i))
+(check "c" (for-all [z: int] (= (string-length (string-char-at "ab" 5)) 1)))

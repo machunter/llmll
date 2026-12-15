@@ -1,0 +1,2 @@
+(def la [xs: list[int]] -> int (post (= result (+ (list-length xs) 2))) (list-length (list-append xs 1)))
+(check "la" (for-all [z: int] (= (list-length (list-append [2] 1)) 3)))

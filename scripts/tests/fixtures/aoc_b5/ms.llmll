@@ -1,0 +1,3 @@
+(def kind [b: int] -> int (post (>= result 0)) (max b 0))
+(def sz [m: map[int, int]] -> int (post (>= result 0)) 0)
+(def-shell ms [m: map[int, int] k: int b: int] -> int (post (>= result 0)) (sz (map-put m k (kind b))))

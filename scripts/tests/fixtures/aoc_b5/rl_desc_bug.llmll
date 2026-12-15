@@ -1,0 +1,1 @@
+(def-shell cnt2 [xs: list[int]] -> int (post (>= result 0)) (decreases (list-length xs)) (match (list-tail xs) ((Success t) (+ 1 (cnt2 (list-prepend 0 t)))) ((Error e) 0)))

@@ -1,0 +1,1 @@
+(def-shell sl0 [s: string] -> int (post (>= result 0)) (decreases (string-length s)) (if (string-empty? s) 0 (+ 1 (sl0 (string-slice s 0 (string-length s))))))

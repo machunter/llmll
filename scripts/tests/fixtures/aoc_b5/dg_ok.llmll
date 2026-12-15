@@ -1,0 +1,1 @@
+(def-shell digits [n: int] -> int (pre (and (>= n 0) (< n 10))) (post (>= result 1)) (string-length (int-to-string n)))

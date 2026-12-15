@@ -1,0 +1,3 @@
+(def g4 [m: map[int,int] i: int] -> int (pre (and (>= i 0) (map-has m 0))) (post (and (>= result 0) (<= result 1))) (if (= (map-get m 0) 0) 0 1))
+(def-shell mko [m: map[int,int] n: int] -> bytes (pre (and (>= n 0) (map-has m 0))) (post (= (bytes-length result) n)) (bytes-tabulate n g4 m))
+(def-shell mkp [m: map[int,int] n: int] -> bytes (pre (>= n 0)) (post (= (bytes-length result) n)) (bytes-tabulate n g4 (map-put m 0 1)))

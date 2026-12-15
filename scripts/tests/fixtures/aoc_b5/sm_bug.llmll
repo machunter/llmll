@@ -1,0 +1,2 @@
+(def-shell sm [xs: list[int]] -> int (post (>= result 1)) (decreases (list-length xs)) (match (list-tail xs) ((Success r) (+ 1 (sm r))) ((Error e) 0)))
+(check "sm" (for-all [z: int] (>= (sm []) 1)))

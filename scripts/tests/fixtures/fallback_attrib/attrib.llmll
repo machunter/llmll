@@ -7,7 +7,7 @@
 ;; `if` is lifted to a let); it stays as the regression witness.
 (def-shell div-pos [x: int] -> int (post (>= result 0)) (if (>= x 0) (/ x 0) 0))
 (def-shell div-let [x: int] -> int (post (>= result 0)) (if (>= x 0) (let [[y (/ x 0)]] y) 0))
-(def-shell first-len [s: string] -> int (post (>= result 0)) (if (= s "a") (string-length (string-slice s 0 1)) 0))
+(def-shell first-len [s: string] -> int (post (>= result 0)) (if (= s "a") (list-length (string-split s ",")) 0))
 (def-shell quot [x: int y: int] -> int (post (>= result 0)) (if (> x 0) (+ (/ x 0) 1) 0))
 (def-shell if-arg [x: int] -> int (post (>= result 0)) (+ (if (> x 0) 1 2) 3))
 ;; The contract causes, which used to raise no warning.
