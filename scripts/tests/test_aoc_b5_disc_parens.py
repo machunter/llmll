@@ -8,6 +8,12 @@ scripts/tests/fixtures/aoc_b5/disc_arms.llmll)."""
 import json, os, shutil, subprocess
 from pathlib import Path
 
+import pytest
+
+pytestmark = pytest.mark.skipif(
+    not os.environ.get("LLMLL_BIN") or shutil.which("fixpoint") is None,
+    reason="needs LLMLL_BIN and the solver")
+
 FIX = Path(__file__).parent / "fixtures" / "aoc_b5" / "disc_arms.llmll"
 ARMS = ("list-head", "list-nth", "list-tail")
 

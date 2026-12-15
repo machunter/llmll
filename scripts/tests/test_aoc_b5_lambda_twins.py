@@ -14,12 +14,17 @@ Copy the fixtures to scripts/tests/fixtures/aoc_b5_lambda_twins/.
 """
 import os
 import re
+import shutil
 import subprocess
 from pathlib import Path
 
 import pytest
 
 LLMLL = os.environ.get("LLMLL_BIN", "llmll")
+
+pytestmark = pytest.mark.skipif(
+    not os.environ.get("LLMLL_BIN") or shutil.which("fixpoint") is None,
+    reason="needs LLMLL_BIN and the solver")
 FIX = Path(__file__).parent / "fixtures" / "aoc_b5_lambda_twins"
 CASES = ["fnval_string_from_code_map", "fnval_unwrap_map",
          "lam_hole_map", "lam_hole_filter"]
