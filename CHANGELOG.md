@@ -4,6 +4,177 @@
 
 <a id="Latest"></a>
 
+## v0.49.0: list and string builtins carry length lemmas; `string-concat` in contracts; a returned builtin result keeps its length; incomplete matches fall back; `checker_soundness_version` 19 (2026-12-14)
+
+**`checker_soundness_version` 18 → 19: every sidecar written by v0.48.0 or earlier is rechecked
+once. The cone rule and the match lowering changed, and a new axiom set is assumed: functions
+that fell back on v0.48.0 are now verified or refuted, and a function whose verdict rested on an
+incomplete `match` now falls back. `trust_report_version` 1.13.0 → 1.14.0 (a new conjunct kind,
+`bound`). `verify_json_version` (1.4.0), `proof_artifact_version` (0.4.0),
+`codegen_semantics_version` (`int-unbounded-1`), `pbtGeneratorTag` (gen5) and the JSON-AST schema
+are unchanged. No surface, CLI or builtin change.**
+
+### Soundness fix: an incomplete constructor `match` was verified (`ENUM-MATCH-EXHAUST-1`)
+
+- **A false proof present in v0.48.0 and earlier.** The verifier lowered a constructor `match`
+  to an `if` chain (nullary constructors) or a tag chain (payload constructors) whose last arm was
+  the bare else, on the assumption that the type checker had proved the match exhaustive. It
+  does not when the scrutinee's type is unknown: a call to a `def` with no return annotation, or a
+  `let`-bound value of one. So
+  `(def-shell bed [n: int] -> int (post (>= result 1)) (match (mk n) ((Red) 1) ((Green) 2)))`
+  with `mk` returning `Blue` was `✅ SAFE` and passed `--strict-verified-core`, and `(bed 0)`
+  stopped with `non-exhaustive match`; the payload-sum form behaved the same. The lowering now
+  keeps the `match` unless its arms name every constructor or hold a catch-all, so such a
+  function falls back with `Refused by: match`. Found by the step 9 full adversary pass (F2);
+  `024540ed`. Witnesses: `test_enum_match_exhaust_1.py` (4 cells), hspec EME-1 to EME-3 and
+  B5-ADV9-F4. No verdict in the census, the examples or the tracked fixtures moved.
+
+### Container length lemmas (AoC batch B5)
+
+Before this release a list or string builtin in a body sent the whole function to fallback
+(`Refused by: app:list-reverse`, `app:string-concat`, `app:list-empty` for `[]`), so a length
+post over a built list or string stayed `asserted` and a recursion over `list-tail` or
+`string-slice` never discharged its `decreases`. Every agent of the Advent of Code report
+rewrote such walks as index maps. Each lemma is defined once (`LLMLL.ContainerLength`) and is
+checked exhaustively in a small scope, for truth and strength, against the `llmll test` evaluator,
+the runtime definitions and a built program (the cached string-index path included) before any
+verifier reads it. `54f0353f`, `53ce4d78`, `fe094a53`, `b3ebd5ba`, `a2ae4fd9`, `d54124c7`,
+`dc165c6f`, `afe4f7ae`, `024540ed`.
+
+- **The list builtins carry length lemmas** (`LIST-LEN-AXIOM-1`). `list-empty` and `[]`,
+  `list-prepend`, `list-append`, `list-reverse`, `list-sort`, `list-sort-by`, `list-map` and
+  `range` give a fresh result with an exact length (`listLen(r) = listLen(xs)`,
+  `listLen(xs) + 1`, `max(0, b − a)`, …); `list-filter` gives the bound
+  `0 ≤ listLen(r) ≤ listLen(xs)`. The result carries no content fact.
+- **A `match` on `list-tail`, `list-head` or `list-nth` carries arm-guarded length lemmas**
+  (`LIST-TAIL-MATCH-1`). With the list argument a variable and the call the direct scrutinee, the
+  `Success` arm of `list-tail` assumes `listLen(xs) ≥ 1 ∧ listLen(t) = listLen(xs) − 1` and the
+  `Error` arm `listLen(xs) = 0`, each under its own tag; `list-head` and `list-nth` likewise. A
+  recursion `(match (list-tail xs) ((Success t) … (f t) …) ((Error e) …))` discharges
+  `(decreases (list-length xs))`, and a wrong length claim is refuted. A refutation that reads the
+  payload's content falls back with `abstraction:app:<builtin>`.
+- **The string builtins carry length lemmas** (`STRING-RESULT-FRAG-1`). In a body,
+  `string-concat` (`strLen(a) + strLen(b)`), `string-slice` (`max(0, clamp(e) − clamp(a))`),
+  `string-char-at` (1 in range, else 0), `string-lower` and `string-upper` (`strLen(s)`) are
+  exact; `string-trim` (`0 ≤ len ≤ strLen(s)`) and `int-to-string` (`len ≥ 1`) are bounds. A
+  recursion on `(string-slice s 1 (string-length s))` under `(string-empty? s)` now discharges
+  `(decreases (string-length s))`, which closes `DECREASES-IF-GUARD-1` (guard half v0.48.0,
+  descent half here). The no-post half of `STRING-RESULT-FRAG-1` is `NOPOST-BODY-VC-1` (batch B3).
+- **A bound never refutes.** Only the exact lemmas join `exactLengthBuiltins`. An UNSAFE answer
+  that rests on `list-filter`, `string-trim` or `int-to-string` falls back with
+  `abstraction:app:<name>`, exit 0, so a correct `digits` function is not refuted at
+  `strLen(r) = 2`. A post that follows from the bound verifies.
+- **Binary `string-concat` is usable in a `pre` or `post`** (edge case 6). Each body call keeps
+  its fresh result and length lemma and gains the reflection `r = llmllStrCat(a, b)`, onto a
+  symbol liquid-fixpoint leaves uninterpreted; a clause `(string-concat a b)` translates to the
+  same term, with the lemma `strLen(llmllStrCat(a, b)) = strLen(a) + strLen(b)` as the new
+  ground-fact family `string-concat-length`. So `(post (= result (string-concat a b)))` verifies.
+  `llmllStrCat` is an abstraction seed: a refutation that rests on concatenated content (swapped
+  arguments, a unit, associativity) falls back with `abstraction:app:string-concat`, and a
+  length-only refutation stays refuted. `string-concat-many` and every other builtin still refuse
+  in a clause.
+- **A string literal's length is exact; its content is not.** `strLen(strlit_k)` is a length of
+  its own, outside the abstraction cone when the literal's injected length fact is present, so a
+  wrong length post over `(string-concat acc "#")` is refuted, while a refutation that needs a
+  literal's content falls back. Freezing the literal itself is unsound: its content is free in the
+  solver's model ([`docs/design/b5-strlit-cone-consult.md`](docs/design/b5-strlit-cone-consult.md)).
+- **A returned builtin result keeps its exact length** (`ABSTRACTION-RESULT-LEN-1`, for variable
+  results). The body's `result = e` equation is a definition fact of the cone, and an alias
+  `y = x` of an exact-length result (the result equation or a counted `let` binder) carries
+  `L_y = L_x`. A wrong length post over a returned `list-*`, `range`, `string-*`,
+  `string-from-code`, `bytes-make` or `bytes-slice` result is refuted instead of falling back:
+  the `lumaNbad` witness and the Y4M mutant M4B (`examples/y4m/tools/mutants.py`, cell M4B of
+  `test_examples_bytes_1.py`) are refuted
+  ([`docs/design/b5-result-alias-consult.md`](docs/design/b5-result-alias-consult.md)).
+  Residue: an `ite` result, a length lemma that `MUL-VAR-1` rewrote (Y4M mutant M3 stays a
+  fallback) and a `let` copy of a container (`ABSTRACTION-RESULT-LEN-1 residue (1)`).
+- **Map arguments are verified when built in place** (`TABULATE-MAP-ARG-1`, `MAP-PUT-LET-1`). A
+  map argument of a user call or of a `bytes-tabulate` generator may be a variable or a pure map
+  term (a `map-put`/`map-empty` chain with call-free keys and values): `(f (map-put m k v) …)`,
+  `(f (map-empty))` and `(bytes-tabulate n g m)` pass it as its component pair, and the callee's
+  `pre`, `post` and the generator's T2 (a `pre` that reads `map-get` included) are checked at the
+  call; `call-pre unchecked: mk2 -> g2` is no longer printed. `(let [[m2 (f …)]] …)` with `f` a
+  contracted map-returning function is one step of a map-return chain: `f`'s `pre` is proved there
+  and its `post` assumed. A key or value computed by a user call still falls back, and the value
+  classes stay `int`, `bool` and `string`. On v0.48.0 both halves of the `LLMLL.md` §5.3.3 map
+  sentence held for narrow shapes only; the two shapes that never held now discharge.
+- **`verify --trust-report` names each length lemma per function** and tells a bound from an
+  exact lemma. JSON `builtin_axioms` conjuncts are tagged `lemma`, `bound` (new) or `reflection`
+  (`llmllStrCat`); a bound row's text line ends `[codegen-determined; stamp:
+  codegen_semantics_version; bound]`, and a row whose conjuncts are disjunctions (the arm lemmas)
+  keeps each in its own parentheses. The arm rows print the match guard and the payload under
+  their emitted names (`_bv__match_success_N`). `trust_report_version` 1.14.0.
+
+### A function argument of a list builtin must be total
+
+The list arms do not translate a function argument (`list-map`, `list-filter`, `list-sort-by`),
+so nothing inside it is checked. While B5 was built, three twins of one defect each gave a clean
+proof of a function whose built program then stopped: a partial builtin inside the lambda lost its
+call-pre (`LAMBDA-BODY-OBLIG-1`), a hole inside it compiled to a run-time error
+(`LAMBDA-HOLE-1`), and a `match` inside it lacked an arm (`LAMBDA-MATCH-1`, and
+`LAMBDA-ENUM-1` for an enum `match` on a value of unknown type). All four were found and fixed
+before release; none shipped. The arm now keeps its lemma only when every construct of the
+argument is total: a literal, a variable that does not name a partial builtin, an application of
+a non-partial head over total arguments (a user callee keeps its disclosed `call-pre unchecked`
+edge), an `if`, a pair or a lambda over total parts, a `let` with irrefutable patterns, and a
+`match` whose arms syntactically cover every value (a catch-all, `Success` and `Error` with
+irrefutable payloads, or both bool literals). Anything else falls back with
+`Refused by: app:<list-builtin>, lambda`, as on v0.48.0.
+
+### Example fixed
+
+- **`examples/tictactoe_json_verifier`: `set-cell`'s `pre` gains `(= (list-length board) 9)`.**
+  Its post claims nine cells, and nothing bounded `board`; the new alias rule refuted it at
+  `board = []`, and the counterexample replayed on the built program. The file now proves 2 of 2
+  (it was 0 of 2, both assumed).
+
+### Notes
+
+- **Census and examples:** 299 files, ratio 0.927 → 0.931, strict-pass 117 unchanged. Three
+  example signatures changed against v0.48.0, none to a new refutation: `hangman` `make-state`
+  and totp `pad-otp` become body-faithful (`pad-otp` falls back as
+  `abstraction:app:int-to-string`; its post is false for a negative `d`, `TOTP-PAD-OTP-PRE-1`),
+  and `tictactoe` above. Of the 104 tracked fixtures that call a B5 builtin, 11 changed, with no
+  lost faithful function and no new solver error; the one new refutation,
+  `pbt_callee_pre_1/findings.llmll` `mk`, is a correct T2 refutation. The 24 AoC core solutions keep their verdicts.
+- **Existing tests moved** (a fallback witness that B5 makes faithful got a body that still falls
+  back, or a pin moved): hspec BSL-9, P1, BT-S-1, LS-14, LX-C1, CDP-BODYFAITHFUL-1, FAT-3, FAT-5b,
+  SB-5, SPC-8, BC-35, CLAUSE-WELLDEF-1 V12 E20, BT-FB-1, BT-E-4, FALLBACK-CENSUS-1, DL-5 and D-H5;
+  pytest `test_fallback_attrib_1.py`, `test_fallback_census.py`, `test_clause_welldef_1.py`,
+  `test_aoc_b4.py` (`test_mapif_i27_t1`) and `test_examples_bytes_1.py` (M3, M4B), and the
+  fixtures `bytes_tabulate_1/gen.llmll`, `refuted.llmll`, `determinacy_1/adv_effective.llmll`
+  and `aoc_b4/len_nonvar.llmll`; the stamp and `trust_report_version` pins.
+- **Witnesses:** `scripts/tests/test_aoc_b5.py` (a pinned CI step, 139 cells) and
+  `scripts/tests/test_aoc_b5_parity.py` (a pinned CI step, 24 cells); hspec groups B5-PARITY,
+  B5-ALIAS, B5-RESULT, B5-STR, B5-CAT, B5-STRLIT and B5-MAP. Adversary cells, not pinned:
+  `test_aoc_b5_lambda_obligation.py`, `_lambda_twins.py`, `_lambda_match.py`, `_lambda_enum.py`,
+  `_lambda_allowlist.py`, `_disc_parens.py` and `test_enum_match_exhaust_1.py`.
+- **Still open, found by this batch** (`B5-ADV-RESIDUE-1`, all fail safe): a `string-concat` in a
+  non-bool arm of a clause `match` now reaches the bool-only clause `match` encoding and stops the
+  solver for the whole file (exit 1; v0.48.0 fell back, exit 0), as an int or string clause
+  `match` arm already did; a `map[int,bool]` argument on the new map-argument paths stops the
+  solver, as a map variable argument already did; a function parameter named like a list or
+  string builtin turns a true refutation into `abstraction:app:<name>`; the adversary cells above
+  run in no CI step. `unwrap-or` has no lemma (`UNWRAP-OR-LEN-1`); a `let`-bound `Result`
+  scrutinee gets no arm lemma (`RESULT-LET-SCRUT-LEN-1`); a `Result` match with literal payloads
+  gets no catch-all in the built program (`RESULT-LIT-ARM-EXHAUST-1`, MEASURE). A refutable `let`
+  pattern can hang `verify` (`VERIFY-DESTR-LET-HANG-1`, pre-existing). `LIST-SLICE-1`'s builtins
+  do not exist yet, so their lemma rows wait for them.
+- **Tests:** hspec 3751 → 3838, 0 failures; pytest 2036 → 2267 passed, 10 skipped, 1 xfailed.
+  Measured by the build loop's final full gate on `024540ed` (loop run `aoc-b5`, step 9).
+
+### Roadmap
+
+- Closed `LIST-LEN-AXIOM-1`, `LIST-TAIL-MATCH-1`, `STRING-RESULT-FRAG-1`, `DECREASES-IF-GUARD-1`,
+  `TABULATE-MAP-ARG-1`, `MAP-PUT-LET-1` and `ABSTRACTION-RESULT-LEN-1`; filed and closed
+  `ENUM-MATCH-EXHAUST-1`, `LAMBDA-BODY-OBLIG-1`, `LAMBDA-HOLE-1`, `LAMBDA-MATCH-1` and
+  `LAMBDA-ENUM-1`.
+- Filed `ABSTRACTION-RESULT-LEN-1 residue (1)`, `UNWRAP-OR-LEN-1`, `RESULT-LET-SCRUT-LEN-1`,
+  `BUILTIN-REFINED-SIG-1`, `SMT-STR-SORT-1`, `B5-ADV-RESIDUE-1`, `RESULT-LIT-ARM-EXHAUST-1`,
+  `TOTP-PAD-OTP-PRE-1` and `MUTANTS-FRESH-TREE-1`; evidence on `CONE-DEF-DIRECTION-1` (the
+  single-application condition), `VERIFY-DESTR-LET-HANG-1`, `STRING-TRIM-SPEC-1` and
+  `LIST-SLICE-1`.
+
 ## v0.48.0: an `if` is verified as a term in arguments, `let`s, contracts and map or bytes returns; string and list length guards are exact; `checker_soundness_version` 18 (2026-12-12)
 
 **`checker_soundness_version` 17 → 18: every sidecar written by v0.47.1 or earlier is rechecked

@@ -168,20 +168,6 @@
 
 **DECIDE:** Whether `llmll test` gains a compiled mode that builds each property with the program and runs it under GHC, so that Tier 1 calls evaluate with codegen semantics by construction, or keeps `skip`. Either way, §4.4.5 and §7 state what a property over a Tier 1 call earns. The trade is build time per `test` run against no evidence for FFI-reaching properties.
 
-### LIST-LEN-AXIOM-1
-
-**LIST-LEN-AXIOM-1** (no length-preservation axiom for list builtins, so a contract over a sorted, reversed or mapped list stays `asserted`) `[CT][SPEC]`
-
-**Group:** G1 (P1) — The verdict: soundness and disclosure · **Marker:** DECIDE · **Filed:** 2026-10-21
-
-#### Status
-
-**OPEN.** Filed 2026-10-21 from the v0.30.10 real-program probe of 2026-10-21 (three CLI tools written from the docs: a CSV reporter, a log analyser and a duplicate-file finder). Deferred by [`design/collect-order-1-proposal.md`](../design/collect-order-1-proposal.md) Rev 0: `listLen(result) = listLen(xs)` for `list-sort`, `list-sort-by` and `list-reverse` would be a new sealed-builtin assumed post, and `LLMLL.md` §13.12 says that set is closed. No probe wrote such a contract. **Noted 2026-10-31** by the Netpbm codec builds ([`examples/netpbm/FRICTION.md`](../../examples/netpbm/FRICTION.md), [`examples/netpbm-swarm/FRICTION.md`](../../examples/netpbm-swarm/FRICTION.md)): a second consumer. No producer (`list-prepend`, `list-map`, `list-reverse`, a fold) has a length fact, and `[]` in a `def` body is refused (`app:list-empty`), so whole-image facts stay `tested` (the swarm's shell verifies 11 of 50).
-
-#### Next action
-
-**DECIDE:** Whether to open the TRUST-AXIOM set once, for `list-map`, the sort builtins, `list-reverse`, `list-append` and `list-prepend` together, as one disclosed change to the trusted base under `codegen_semantics_version`, or to keep the set closed.
-
 ### PBT-CODEGEN-REFINE-1
 
 **PBT-CODEGEN-REFINE-1** (compiled `check` blocks ignore refinement types) `[CT]`
@@ -195,26 +181,6 @@
 #### Next action
 
 **PLAN:** Emit the refinement as a generator filter (§5.2 rejection sampling), sharing `PBT-GEN-NEG-1`'s generator semantics so the two runners sample the same space.
-
-### DECREASES-IF-GUARD-1
-
-**DECREASES-IF-GUARD-1** (a recursion guarded by an `if` on a list or string length falls back, so its length measure never discharges) `[CT]`
-
-**Group:** G1 (P1) — The verdict: soundness and disclosure · **Marker:** PLAN · **Filed:** 2026-10-21
-
-#### Status
-
-**OPEN.** Filed 2026-10-21 from the `DECREASES-LEN-1` fix, following the v0.30.10 real-program probe of 2026-10-21 (three CLI tools written from the docs: a CSV reporter, a log analyser and a duplicate-file finder). With that fix, a body such as `(if (string-empty? s) 0 (+ 1 (slen (string-slice s 1 (string-length s)))))` still falls back (`Refused by: if`), so most real length recursions now report `W-DECREASES-UNDISCHARGED` instead of discharging. The refusal is reported at the `if` (`FALLBACK-ATTRIB-1`); the refused term is inside it.
-
-**Measured 2026-11-15** by [`design/byte-io-proposal.md`](../design/byte-io-proposal.md) Amendment Rev 2a, item 1 (F5), the guard half of this row: `(if (= i (bytes-length buf)) …)` fell back with `Refused by: if`, and the let-bound form verified. BYTE-IO step 3 added the `bytes-length` arm to `classifyGuardM`, which is exact. The same arm is sound for `string-length` and `list-length`, but 26 such guards in 13 tracked files would change verdict, so this row first classifies the other refusing subterms.
-
-**Evidence 2026-12-02** (external Advent of Code 2026 report on v0.43.1, reproduced on `562c5c7b`): (G2) Two more independent consumers: `(if (>= i (string-length s)) acc (cc s (+ i 1) acc))` is `Refused by: if`, and with a `string-code-at` read in the body the blame becomes `app:string-code-at` (`FALLBACK-ATTRIB-2`). It also refuses in a non-recursive `def`, which passes `check`. Workaround: pass `n` with `(pre (= n (string-length s)))`.
-
-**Guard half shipped 2026-12-12 in v0.48.0** (`66d4ad1f`, stamp 18 in `bb69cffd`, AoC batch B4, loop run `aoc-b4`, step 6; [`design/if-term-proposal.md`](../design/if-term-proposal.md) Rev 1). `classifyGuardM` has three new arms: `string-length` and `string-empty?` on a variable at `FQStr` (`strLen(s)`, `strLen(s) = 0`) and `list-length` on a variable at `FQList` (`listLen(xs)`). The sorts reach the guard classifier only, for a parameter that is the bare argument of such a guard and that no binder rebinds (`lengthGuardSorts`); the body sort environment is unchanged (`STR-PARAM-SORTENV-1`). `g2.llmll` (`cc`, `cr`, `cn`, `g2d`) is body-faithful and SAFE, `cc` discharges its `decreases`, and the bug twins are refuted. The step showed that `cr`'s v0.47.1 label `app:string-code-at` came from the label walker: the guard was the refusing term, and `string-code-at` on a string parameter already translates (`FALLBACK-ATTRIB-2`). The M25 scan counts 114 such guards in 26 tracked files; the census population moved 0 per-file signatures, and the probe `scripts/tests/fixtures/aoc2026/frontend/f8_twice.llmll`, read by no test, went from fallback to two correct refutations. Witnesses: `test_aoc_b4.py` (`test_guard_*`), hspec G-1..G-7, G-2b, G-4b.
-
-#### Next action
-
-**PLAN:** The descent half (a length fact for the `string-slice` or `list-tail` argument of the recursive call) ships with AoC batch B5 ([`design/container-length-proposal.md`](../design/container-length-proposal.md)); close the row when it does. `LIST-TAIL-MATCH-1` is the list half.
 
 ### STR-PARAM-SORTENV-1
 
@@ -230,21 +196,33 @@
 
 **MEASURE:** Re-measure what seeding `string` and `list` parameters into the body sort environment would admit, now that a `string-code-at` read translates without it, before any PLAN.
 
-### LIST-TAIL-MATCH-1
+### UNWRAP-OR-LEN-1
 
-**LIST-TAIL-MATCH-1** (a descent over `list-tail` cannot discharge: match elimination carries no length fact) `[CT][SPEC]`
+**UNWRAP-OR-LEN-1** (a `list-tail`, `list-head` or `list-nth` under `unwrap-or` gets no length lemma, so `(unwrap-or (list-tail xs) xs)` falls back) `[CT][SPEC]`
 
-**Group:** G1 (P1) — The verdict: soundness and disclosure · **Marker:** DECIDE · **Filed:** 2026-10-21
+**Group:** G1 (P1) — The verdict: soundness and disclosure · **Marker:** DECIDE · **Filed:** 2026-12-14
 
 #### Status
 
-**OPEN.** Filed 2026-10-21 from the `DECREASES-LEN-1` fix, following the v0.30.10 real-program probe of 2026-10-21 (three CLI tools written from the docs: a CSV reporter, a log analyser and a duplicate-file finder). A recursion `(match (list-tail xs) ((Success t) … (f t) …) ((Error e) …))` needs `listLen t = listLen xs - 1` in the `Success` arm to prove strict descent, and `list-tail`'s `Result` is not reflected into `Σ_auto`, so the body falls back (`Refused by: match`).
-
-**Evidence 2026-12-02** (external Advent of Code 2026 report on v0.43.1, reproduced on `562c5c7b`): (B5) `list-head`, `list-tail` and `list-nth` (with `unwrap-or`) all fall back, so `(decreases (list-length xs))` never discharges; all three agents converged on folding the list into an index map and walking it with `(decreases (- n i))`. Construction in recursion is `MAP-PUT-LET-1`.
+**OPEN.** Filed 2026-12-14 from AoC batch B5 (loop run `aoc-b5`; user decision 3 of the plan, 2026-12-12: out of B5 scope). After v0.49.0 a `match` on `(list-tail xs)`, `(list-head xs)` or `(list-nth xs i)` carries arm-guarded length lemmas (`LIST-TAIL-MATCH-1`), but `unwrap-or` has no row in the lemma table (`LLMLL.ContainerLength`), so `(unwrap-or (list-tail xs) xs)` still falls back with `app:unwrap-or` in its label. Witnesses `scripts/tests/fixtures/aoc2026/frontend/b5_access.llmll` (`h`, `n`, `t`) and `b5_rec.llmll` (`cnt`) keep that fallback. An agent that wants the length writes the `match`.
 
 #### Next action
 
-**DECIDE** (language-team): whether match elimination on `list-tail` (and `list-head`) carries the length fact, as a sealed-builtin assumed post under TRUST-AXIOM (see `LIST-LEN-AXIOM-1`) or by reflection, or whether list recursion stays partial.
+**DECIDE:** Whether `unwrap-or` over a `Result` builtin carries the two arm lemmas as an `ite` on the tag, or the row stays out of the fragment and `LLMLL.md` §13.12 says so.
+
+### RESULT-LET-SCRUT-LEN-1
+
+**RESULT-LET-SCRUT-LEN-1** (a `match` on a `let`-bound `list-tail`, `list-head` or `list-nth` result gets no arm lemma, so `(let [[r (list-tail xs)]] (match r …))` falls back) `[CT]`
+
+**Group:** G1 (P1) — The verdict: soundness and disclosure · **Marker:** PLAN · **Filed:** 2026-12-14
+
+#### Status
+
+**OPEN.** Filed 2026-12-14 from AoC batch B5 (loop run `aoc-b5`, plan Rev 4, accepted by the operator in feedback 4). The arm lemmas of v0.49.0 (D7a) are attached to the `match` guard inside the call's post, and the `ELet` site has no guard, so the let-bound scrutinee stays a fallback: measured on v0.48.0 and the branch, `Refused by: app:+, app:list-tail`. Pinned by `rl_let` in `scripts/tests/test_aoc_b5.py`. Workaround: match on the call directly.
+
+#### Next action
+
+**PLAN:** Carry the arm lemma pair from the `let` site to a later `match` on the binder, guarded by that match's tag, with a refuted twin per builtin; the cone rule of D7a must read the guarded conjunct there too.
 
 ### PBT-VACUITY-1
 
@@ -584,23 +562,25 @@
 
 **Evidence 2026-12-02** (external Advent of Code 2026 report on v0.43.1, reproduced on `562c5c7b`): (F1) The control-dependence direction has its own row: `ABSTRACTION-CTRL-DEP-1`.
 
+**Evidence 2026-12-14** (professor consult [`../design/b5-strlit-cone-consult.md`](../design/b5-strlit-cone-consult.md), F3, during AoC batch B5 step 6). Reading a definition `r = f(t1, t2)` of a fresh `r` in one direction only is a definitional extension only while `f` has a single application in the constraint. With two applications `r1 = f(a, b)` and `r2 = f(c, d)`, congruence gives `(a = c ∧ b = d) ⇒ r1 = r2`, so a model that forces `r1 ≠ r2` constrains the arguments, which may lie outside D: the reverse flow this row describes (Ackermann reduction; Bryant, German and Velev, TOCL 2001). A one-direction rule therefore needs the condition "exactly one application of the seed function in the scanned predicates of the constraint". B5 did not need it: a string literal's length became an exact length symbol instead (option (a′)), and the alias rule that closed `ABSTRACTION-RESULT-LEN-1` covers a returned result, not this row's `let`-bound index, which is a `Map_select` definition and not an alias ([`../design/b5-result-alias-consult.md`](../design/b5-result-alias-consult.md), F7).
+
 #### Next action
 
 **DECIDE:** language-team. Decide whether a definition `r = t` of a fresh binder links only in the direction `t → r`, so that `k` stays outside D; the realization rule of Rev 2b item 5 covers the byte-range fact on a D array. Witness pair G1 / G1-P. Until it ships, index a slice with a parameter or use the §13.12 callee pattern.
 
-### ABSTRACTION-RESULT-LEN-1
+### ABSTRACTION-RESULT-LEN-1 residue (1)
 
-**ABSTRACTION-RESULT-LEN-1** (a wrong length post on a returned slice falls back with exit 0, because the post goal is over the result binder, which equals the slice) `[CT]`
+**ABSTRACTION-RESULT-LEN-1 residue (1)** (a wrong length post on a returned container still falls back when the result is an `ite`, when `MUL-VAR-1` rewrote the length lemma, or through a `let` copy) `[CT]`
 
-**Group:** G1 (P1) — The verdict: soundness and disclosure · **Marker:** DECIDE · **Filed:** 2026-11-18
+**Group:** G1 (P1) — The verdict: soundness and disclosure · **Marker:** DECIDE · **Filed:** 2026-12-14
 
 #### Status
 
-**OPEN.** Filed 2026-11-18 from the `EXAMPLES-BYTES-1` plan, finding F-2; present on v0.41.0. Witness `lumaNbad`: `(def luma-plane [fr: bytes n: int] -> bytes (pre (and (>= n 1) (>= (bytes-length fr) n))) (post (= (bytes-length result) n)) (bytes-slice fr 1 n))` exits 0, `abstraction-unsafe`, `Refused by: abstraction:app:bytes-slice`; the correct body `(bytes-slice fr 0 n)` verifies. The length equation `bytesLen(r) = n − 1` names no symbol in D, so `ABSTRACTION-LEN-EXACT-1` puts `bytesLen(r)` outside D. But the post goal is over the result binder, which equals the seed `r`, and that link puts the goal in D, so the mark stays. Precision, not soundness: the post is assumed and the function is a fallback, never `verified`. It affects every def that returns a slice: in [`examples/y4m/ybuf.llmll`](../../examples/y4m/ybuf.llmll) the `luma-plane` mutant (one row short) and the `crop-row` mutant B (shifted right, one column short) fall back. Pinned by cells M3 and M4B of `scripts/tests/test_examples_bytes_1.py`; a fix flips both to `refuted`, and `examples/y4m/tools/mutants.py` reports them as UNEXPECTED until its expectation changes.
+**OPEN.** Filed 2026-12-14 as the residue of `ABSTRACTION-RESULT-LEN-1`, which AoC batch B5 closed for variable results (v0.49.0; [`design/b5-result-alias-consult.md`](../design/b5-result-alias-consult.md), F5, open question 1). Three shapes still fall back, exit 0, with `abstraction:app:<builtin>`: (1) a result that is an `ite` term (B4, `IF-ARG-1`) is not a variable, so it gets no alias; (2) a slice whose bound is a product, such as `(* w (- h 1))` in the Y4M `luma-plane` mutant M3, gets its length lemma rewritten by `MUL-VAR-1`, so there is no exact length definition to carry (cell M3 of `scripts/tests/test_examples_bytes_1.py`, operator amendment 4); (3) a `let` copy of a container is outside the fragment (B5-ALIAS N3 is tested on hand-built constraints). Each is a completeness gap, not a soundness gap.
 
 #### Next action
 
-**DECIDE:** language-team, with `CONE-DEF-DIRECTION-1`: the same direction question, at the return position. Decide whether the link between the result binder and the returned seed runs only from the seed to the result, so a post over `bytesLen(result)` reads the exact length of the seed and stays outside D. Witness pair `lumaNbad` / the same def with `(bytes-slice fr 0 n)`.
+**DECIDE:** language-team: whether an `ite` result gets a per-arm alias (each arm's constraint already holds its own `result = r`), and whether a lemma rewritten by `MUL-VAR-1` keeps an exact length symbol.
 
 ### CLAUSE-SHADOW-BUILTIN-1
 
@@ -775,24 +755,6 @@
 #### Next action
 
 **DECIDE:** language-team. A `lemma` form, or a weakness-check exemption for that shape, and the CDP scope for proved recursive shells. Rendering the contract in LLMLL syntax needs no decision.
-
-### MAP-PUT-LET-1
-
-**MAP-PUT-LET-1** (a let-bound `map-put` passed to a map-taking callee falls back, although `LLMLL.md` §5.3.3 admits that pipeline) `[CT][SPEC]`
-
-**Group:** G1 (P1) — The verdict: soundness and disclosure · **Marker:** MEASURE · **Filed:** 2026-12-02
-
-#### Status
-
-**OPEN.** Filed 2026-12-02 from an external Advent of Code 2026 report on v0.43.1 (items B5, and a finding of the reproduction), reproduced on a stack build of `562c5c7b` with liquid-fixpoint 0.9.6.3.7. `Refused by: app:map-put` on a let-bound put whose result is passed to a callee with a map parameter; §5.3.3 states that let-bound put/get pipelines and cross-call map assume-guarantee discharge. In a self-recursive shell `map-put` and `list-prepend` also make the body fall back, and a `decreases` over the pure-int measure `(- n i)` is lost with it; there the blame reads `app:+, app:map-put`.
-
-**Evidence 2026-12-06** (Day 5 of the Advent of Code 2026 report, llmll 0.44.2; I22 and I28; measured on `62cc7400` in the AoC batch 4 plan and reproduced on the batch-4 tip `51e5bec1` with liquid-fixpoint 0.9.6.3.7). (I22) `(let [[x (kind b)]] (map-put m k x))` under `(post (map-has result k))`, with `kind` a user function, falls back, `Refused by: app:map-put`, while `(let [[x (+ b 1)]] (map-put m k x))` is body-faithful. A `map-put` of a sum value on `map[int, Button]` falls back as well (`guard:map-clause` with a `map-has` post). (I28) `(map-empty)` or `(map-put m i 1)` as a call argument falls back, `Refused by: app:map-empty` and `app:map-put` (read cause: `translateCallArg`), while `(map-put (map-empty) k x)` as a body verifies. Agents kept sum values as `int` codes in `map[int,int]` and passed empty maps in from the harness.
-
-**Evidence 2026-12-09** (Days 6-7 of the Advent of Code 2026 report, items I31, I32, I33, I41; reproduced on v0.46.1). A `map-put` key with a literal multiple, `(* 4 a)` or `(* 8 v)`, let-bound or not, gives `Refused by: app:map-put`, and `(map-has m (* 2 a))` gives `app:map-has`: `mapKeyTerm`/`scalarIntTerm` admit only a literal, a variable, `+` and `-`. A key or value from a user call in the same body, direct or let-bound, also falls back (`isPureMapTerm` requires call-free terms). A nested writer as a `let` right side, `(let [[pm1 (map-put (map-put pm c0 1) c1 1)]] …)` or the same chain through user writers, gives `Refused by: let`; the same nested term passed directly as an argument verifies, and reuse of the map is not the trigger.
-
-#### Next action
-
-**MEASURE:** Run the §5.3.3 map examples on main; find which shape the spec sentence covers and whether the cross-call case ever discharged.
 
 ### REFUTE-ONLY-TEXT-1
 
@@ -1130,6 +1092,8 @@
 
 **Evidence 2026-12-11** (AoC batch B4 adversary passes, steps 4 and 5; pre-existing). Two more witnesses hang on v0.47.1 and on the B4 branch, with `llmll` at 100% CPU and no solver process, while `llmll check` returns at once: the int-only `(def-shell pl3 [o: int] -> int (post (= result o)) (let [((pair b n) (pair o 1))] b))` (stopped at 40 s on both), and a pair pattern that shadows a map parameter in front of a map-returning tail `if`, `(let [[(pair g x) (pair h 1)]] (if c g (put1 g k d)))` (stopped after more than 2 minutes). `(let [[(pair a x) (pair h 1)]] a)` returns on v0.47.1.
 
+**Evidence 2026-12-14** (AoC batch B5, the step 9 full adversary pass, F5, and its recheck; pre-existing on v0.48.0). A refutable `let` pattern in a direct body hangs `verify` the same way, with no solver process, and `--time-limit` does not apply: `(def-shell g [r: Result[int, string]] -> int (post (= result 5)) (let [[(Success v) r]] 5))` printed nothing for more than 3 minutes on the B5 branch, and `(let [[(pair a 0) (pair y y)]] a)` ran for at least 60 s (one run 6 minutes). It fails closed. The B5 hand-offs asked for a row of its own; it is recorded here because the construct (a destructuring `let` pattern) and the symptom are the same.
+
 #### Next action
 
 **MEASURE:** Find the loop (emitter or checker) with a profile or a stack sample, then fix it or refuse the shape at check.
@@ -1162,9 +1126,51 @@
 
 **PLAN:** Pin `test_adv7_b4.py` in a CI step, refuse an int `match` arm in a clause `if`, keep the `Str` sort for a `let` bound to a string variable, name the construct in a `mixed-map-tail` fallback, and sort two variable arms of a clause `if` from their declared types.
 
+### BUILTIN-REFINED-SIG-1
+
+**BUILTIN-REFINED-SIG-1** (each builtin's length fact is written twice, in the body translation and in the clause injector, and only a test keeps the two equal) `[CT][SPEC]`
+
+**Group:** G1 (P1) — The verdict: soundness and disclosure · **Marker:** DECIDE · **Filed:** 2026-12-14
+
+#### Status
+
+**OPEN.** Filed 2026-12-14 by user decision of 2026-12-12 (AoC batch B5). B5 put the container length lemmas in one module (`LLMLL.ContainerLength`), which the body arms, the clause injector and the parity check all call. The other builtin facts (the bytes, map and `string-code-at` rows of `LLMLL.md` §13.12) are still read at two sites, and the hspec cell BSL-9 checks that they agree. This row would make that agreement structural. It is not a dependent-type change: the trust channel (run-time axioms, parity cells) and the refutation and fallback rules stay as they are.
+
+#### Next action
+
+**DECIDE:** language-team: a record for one table of builtin refined signatures (length and refinement facts, in the style of Liquid Haskell measures) that `bodyToPredM` and `exprToPredWD`/`injectRangeFactsLabeled` both read, so that BSL-9 body/clause parity holds by construction.
+
+### SMT-STR-SORT-1
+
+**SMT-STR-SORT-1** (no record says why a SAFE answer stays sound now that `Str` is the SMT `String` sort, and no check keeps interpreted string operations out of emitted constraints) `[CT]`
+
+**Group:** G1 (P1) — The verdict: soundness and disclosure · **Marker:** PLAN · **Filed:** 2026-12-14
+
+#### Status
+
+**OPEN, low.** Filed 2026-12-14 from the professor consult [`design/b5-strlit-cone-consult.md`](../design/b5-strlit-cone-consult.md) (F4, F5), during AoC batch B5 step 6. On liquid-fixpoint 0.9.6.3.7 the preamble declares `(define-sort Str () String)` and `strLen` as `str.len`, so `Str` is the SMT-LIB string theory, whose alphabet is `0 … 0x2FFFF`; LLMLL strings may hold any code point and lone surrogates. A SAFE answer stays sound because string content reaches the solver only through equality, `str.len` and opaque functions (`strCode`, `llmllStrCat`): an injective renaming of the characters of one run maps it into the alphabet. The argument fails if an emitted constraint ever uses an interpreted content operation. B5 step 6 checked by hand that `llmllStrCat` stays an opaque declared function; the preamble's own `concatString` uses `str.++` in every program, so a check must exclude it.
+
+#### Next action
+
+**PLAN:** Write the argument into `LLMLL.md` §5.3.3, and add a check (a test over the emitted `.fq` and the declarations LLMLL writes, not the liquid-fixpoint preamble) that no emitted constraint uses `str.at`, `str.to_code`, `str.++` or another interpreted content operation.
+
+### B5-ADV-RESIDUE-1
+
+**B5-ADV-RESIDUE-1** (residue of AoC batch B5 that fails safe: adversary cells in no CI step, two solver errors, a lost refutation for a parameter named like a builtin, internal names in disclosure rows, and lambdas that fall back) `[CT]`
+
+**Group:** G1 (P1) — The verdict: soundness and disclosure · **Marker:** PLAN · **Filed:** 2026-12-14
+
+#### Status
+
+**OPEN, low.** Filed 2026-12-14 from the soundness-adversary passes on AoC batch B5 (loop run `aoc-b5`) and its doc pass; every item gives a fallback, a solver error or no verdict, never a wrong one. (1) `test_aoc_b5_lambda_obligation.py`, `test_aoc_b5_lambda_twins.py`, `test_aoc_b5_lambda_match.py`, `test_aoc_b5_lambda_enum.py`, `test_aoc_b5_lambda_allowlist.py`, `test_aoc_b5_disc_parens.py` and `test_enum_match_exhaust_1.py` are in no `version-gate.yml` step. (2) New in B5 (step 6, F1): a `string-concat` in a non-bool arm of a clause `match`, `(post (= result (match s ((A x) (string-concat x b)) (_ b))))`, used to fall back (`app:string-concat`, exit 0) and now reaches the bool-only clause `match` encoding `((not g) || a) && (g || b)`, so liquid-fixpoint stops on the whole file (`should have bool sort, but has Str`, SOLVER ERROR, exit 1); reproduced on the branch build 2026-12-14. The root is pre-existing (F2): `(match s ((A x) (string-length x)) (_ 0))` in a clause stops the solver on v0.48.0 too. (3) New spelling of a pre-existing crash (step 7, F1): a callee or generator clause that reads `(map-get m k)` of a `map[int,bool]` as a bool gets an Int-sorted `Map_select` (`Sort mismatch`) on the three new map-argument paths (a pure map term argument, a `bytes-tabulate` map argument, a call step of a map-return chain); on v0.48.0 a map variable argument already crashed. (4) Step 5, A1: a function-typed parameter named like a list or string builtin (`string-lower`, `string-upper`, `int-to-string`, `list-reverse`) marks its opaque result as an abstracted builtin result, so a true refutation (REFUTED on v0.48.0) becomes `abstraction:app:<name>`, exit 0. (5) Step 8, F2: the `list-tail`, `list-head` and `list-nth` disclosure rows print the guard and payload as `_bv__match_success_N` and `_bv_t_N`. (6) `Syntax.hs` `classifyNArmAdtArms` still says exhaustiveness is guaranteed upstream; the check now sits in its caller (`ENUM-MATCH-EXHAUST-1`). (7) Completeness: a lambda argument of a list builtin that is not total falls back whole (`LAMBDA-BODY-OBLIG-1`); its call-pres could be translated or reported as `call-pre unchecked` instead.
+
+#### Next action
+
+**PLAN:** Pin the B5 adversary files in a CI step, refuse (or encode) a non-bool clause `match` arm, sort a `map[int,bool]` argument's value reads as bool on the new map-argument paths, key the builtin classification on the callee binding rather than its name, print arm-lemma rows with source names, and translate or mark a lambda's call-pres instead of falling back.
+
 ## G2 (P1) — Crash-freedom of built programs
 
-**Two open rows since 2026-11-16**, when `DELEGATE-RUN-1` was filed from the PL-claims documentation audit. Before that, one open row since 2026-11-03, when `PRE-FAIL-EXIT-1` was filed from the FFI buffer record. Before that, no open rows since 2026-10-31, when `XMOD-POST-RT-1` closed (see [Closed `[CT]` rows](../compiler-team-roadmap.md#closed-ct-rows-moved-out-of-active-items-2026-08-09)). Earlier that day there was one, when `XMOD-POST-RT-1` was filed from the Netpbm codec builds. Before that there were none from 2026-10-24, when `INT-INDEX-WRAP-1` and `EXIT-STATUS-DOC-1` closed (see [Closed `[CT]` rows](../compiler-team-roadmap.md#closed-ct-rows-moved-out-of-active-items-2026-08-09)), and none from 2026-10-13, when `RESULT-CTOR-RRW` closed by design, until `INT-INDEX-WRAP-1` was filed on 2026-10-22. A new row enters when `check` passes and a built program crashes, hangs, or runs with a state it did not declare.
+**Three open rows since 2026-12-14**, when `RESULT-LIT-ARM-EXHAUST-1` was filed from AoC batch B5 (step 9). Before that, two open rows since 2026-11-16, when `DELEGATE-RUN-1` was filed from the PL-claims documentation audit. Before that, one open row since 2026-11-03, when `PRE-FAIL-EXIT-1` was filed from the FFI buffer record. Before that, no open rows since 2026-10-31, when `XMOD-POST-RT-1` closed (see [Closed `[CT]` rows](../compiler-team-roadmap.md#closed-ct-rows-moved-out-of-active-items-2026-08-09)). Earlier that day there was one, when `XMOD-POST-RT-1` was filed from the Netpbm codec builds. Before that there were none from 2026-10-24, when `INT-INDEX-WRAP-1` and `EXIT-STATUS-DOC-1` closed (see [Closed `[CT]` rows](../compiler-team-roadmap.md#closed-ct-rows-moved-out-of-active-items-2026-08-09)), and none from 2026-10-13, when `RESULT-CTOR-RRW` closed by design, until `INT-INDEX-WRAP-1` was filed on 2026-10-22. A new row enters when `check` passes and a built program crashes, hangs, or runs with a state it did not declare.
 
 ### PRE-FAIL-EXIT-1
 
@@ -1193,6 +1199,20 @@
 #### Next action
 
 **DECIDE:** Choose between a run-time dispatcher (a transport, a timeout, a type check of the reply) and narrowing §11.2 to compile-time delegation through checkout/patch, with `?delegate-async` refused at `build`. The documentation pass of 2026-11-16 states the current behaviour and cites this row.
+
+### RESULT-LIT-ARM-EXHAUST-1
+
+**RESULT-LIT-ARM-EXHAUST-1** (a `Result` match with `Success` and `Error` arms whose payloads are literals gets no catch-all in the built program, which can stop with a pattern-match failure) `[CT]`
+
+**Group:** G2 (P1) — Crash-freedom of built programs · **Marker:** MEASURE · **Filed:** 2026-12-14
+
+#### Status
+
+**OPEN.** Filed 2026-12-14 from AoC batch B5, step 9, attempt 3 (implementer report, outside the step's scope). `CodegenHs.isResultExhaustive` treats `Success` and `Error` arms as exhaustive by constructor name alone, so `((Success 0) …) ((Error e) …)` is emitted with no catch-all, and GHC raises a pattern-match failure when the payload is not 0. The verifier does not trust this shape: since v0.49.0 a lambda's `match` counts as covering only with irrefutable payloads (`LAMBDA-MATCH-1`). Not reproduced by this doc pass.
+
+#### Next action
+
+**MEASURE:** Reproduce on v0.49.0 (does `check` accept the shape, and does the built program stop), then make `isResultExhaustive` require irrefutable payloads or emit the catch-all.
 
 ## G3 (P2) — One verdict across `check`, `build` and diagnostics
 
@@ -1758,22 +1778,6 @@
 
 **Evidence 2026-12-12** (Advent of Code 2026 report, Day 12, item I51; measured on v0.47.1 and on the v0.48.0 build). The recursive form: `(def-shell fill [m: map[int,int] i: int n: int] -> map[int,int] (pre (<= i n)) (post (>= n i)) (decreases (- n i)) (if (>= i n) m (fill (put1 m i i) (+ i 1) n)))` (`2026/day12/scratch-a/p2.llmll`, `put1` a one-line `map-put` writer) falls back on v0.47.1 with `Refused by: if` and on v0.48.0 with cause `mixed-map-tail`, `Refused by: unclassified` (the label is `B4-ADV-RESIDUE-1` item 3): the self-call is a callee whose contract names no map operation, beside a parameter leaf. Give `fill` the post `(or (map-has result 0) (not (map-has result 0)))` and the same body is body-faithful with its `decreases` (SAFE); with the post `(map-has result 0)` it is refuted, as it should be. The report's own workaround, a user writer call as the base arm, `(if (>= i n) (put1 m -1 0) (fill (put1 m i i) (+ i 1) n))`, is body-faithful on v0.47.1 and v0.48.0. A base arm `(keepm m 0)` with `keepm` returning `m` also works; `keepm` falls back on v0.47.1 (`Refused by: var`) and verifies on v0.48.0.
 
-### STRING-RESULT-FRAG-1
-
-**STRING-RESULT-FRAG-1** (a shell whose body builds a string falls back, so a recursive string generator cannot pass `--strict-verified-core`) `[CT][SPEC]`
-
-**Group:** G3 (P2) — One verdict across `check`, `build` and diagnostics · **Marker:** DECIDE · **Filed:** 2026-12-03
-
-#### Status
-
-**OPEN.** Filed 2026-12-03 from the Day 3 section of an external Advent of Code 2026 report on v0.43.1, reproduced on `main` `c019d1b4` (v0.44.0 plus `PBT-CALLEE-PRE-1`) with liquid-fixpoint 0.9.6.3.7; witnesses in `scripts/tests/fixtures/aoc2026/verifier/`. (I7, I8.) `i7_string_build.llmll`: a recursive shell built on `string-concat` with `(post (>= (string-length result) 0))` is `Refused by: app:string-concat`; without a post it is `no-post`, which the strict gate rejects, although a non-recursive no-post shell with the same body passes. `i8_int_to_string.llmll`: `(int-to-string n)` with a length post is `Refused by: app:int-to-string`. Agents moved recursive test-data generators into lambdas inside `check` blocks.
-
-**Evidence 2026-12-04** (Day 4 section of an external Advent of Code 2026 report (llmll 0.44.0), reproduced on `main` `2ff427e1` with liquid-fixpoint 0.9.6.3.7; I14, I16): a harness-facing `string -> string` shell with a post that calls `int-to-string` falls back (`Refused by: app:int-to-string`), so `part1`/`part2` stay post-less; `string-concat` and `bytes-to-string` in helper shells fall back too. Agents built test data in `bytes` with `bytes-tabulate` and a proved generator instead.
-
-#### Next action
-
-**DECIDE:** Whether `string-concat` and `int-to-string` get a length-only reflection (as `bytes-tabulate` has), or the strict gate exempts generators reached only from `check` blocks.
-
 ### SPEC-PRE-RUNTIME-1
 
 **SPEC-PRE-RUNTIME-1** (four pres printed by `llmll spec` differ from the run-time check) `[CT][SPEC]`
@@ -2244,6 +2248,8 @@
 
 **Evidence 2026-12-02** (external Advent of Code 2026 report on v0.43.1, reproduced on `562c5c7b`): (B9) Another consumer for `list-take`.
 
+**Evidence 2026-12-14** (AoC batch B5, v0.49.0). [`../design/container-length-proposal.md`](../design/container-length-proposal.md) lists exact length lemmas for `list-take`, `list-drop` and `list-split-at`, but B5 added no builtin, so the lemma table (`LLMLL.ContainerLength`) has no row for them. When this row ships the builtins, each needs its lemma row and the parity cells of the B5 admission rule.
+
 #### Next action
 
 **PLAN:** Decided 2026-11-02 by the user: add `list-take`, `list-drop` and `list-split-at`, with Haskell `take`/`drop` semantics for an out-of-range `n` (a negative `n` takes nothing and drops nothing; an `n` past the end takes all and drops all), and length facts `listLen(take n xs) = max(0, min(n, listLen xs))` and `listLen(drop n xs) = max(0, listLen xs - max(0, n))`; `list-split-at` returns the pair of both. The length facts go through the same path as `LIST-LEN-AXIOM-1`. Out of scope: `zip`, enumerate and take-while (no consumer needs them as builtins yet), and O(1) indexing, which belongs to `BYTES-UNSIZED-1` for byte data. Acceptance: the three builtins in `LLMLL.md` §13 and the builtin table, a contract over each length fact verifies, PBT parity, and the Y4M `drop-bytes` helper replaced by `list-drop` with its post still proved.
@@ -2301,6 +2307,8 @@
 
 **OPEN.** Filed 2026-12-08 from the professor review of the AoC batch designs ([`../design/aoc-designs-review.md`](../design/aoc-designs-review.md)). `LLMLL.md` §13 says `string-trim` strips "`Space`, `\t`, `\n`, `\r`". Both runtimes define `string_trim = reverse . dropWhile isSpace . reverse . dropWhile isSpace` (`compiler/src/LLMLL/RuntimePure.hs:173`, `compiler/src/LLMLL/CodegenHs.hs:991`), and Haskell's `isSpace` is also true of `\v`, `\f` and Unicode spaces such as U+00A0. The two runtimes agree with each other, so `llmll test` and the built program match; the spec is what differs. The B5 length lemma for `string-trim` (a bound, `<=`) holds under either reading.
 
+**Evidence 2026-12-14** (AoC batch B5; drift D3 of [`../design/container-length-proposal.md`](../design/container-length-proposal.md), professor finding H10.3). The B5 doc-pass notes asked for a row `STRING-TRIM-SPACE-1` for this drift; it is this row. v0.49.0 gives `string-trim` the bound `0 ≤ strLen(r) ≤ strLen(s)`, which holds under either reading, and a bound never refutes, so the drift moves no verdict.
+
 #### Next action
 
 **DECIDE:** Whether the spec widens to Haskell `isSpace` (what both runtimes do) or the runtimes narrow to the four listed characters. Widening the spec is the smaller change and moves no program.
@@ -2317,20 +2325,6 @@
 #### Next action
 
 **DECIDE:** language-team. Which names ship, under the group rule (a second consumer, or a workaround that moves trust or correctness).
-
-### TABULATE-MAP-ARG-1
-
-**TABULATE-MAP-ARG-1** (`bytes-tabulate` with a map extra argument falls back, and the generator's `pre` goes unchecked) `[CT][SPEC]`
-
-**Group:** G7 (P3) — WASI and builtin surface · **Marker:** DECIDE · **Filed:** 2026-12-03
-
-#### Status
-
-**OPEN.** Filed 2026-12-03 from the Day 3 section of an external Advent of Code 2026 report on v0.43.1, reproduced on `main` `c019d1b4` (v0.44.0 plus `PBT-CALLEE-PRE-1`) with liquid-fixpoint 0.9.6.3.7; witnesses in `scripts/tests/fixtures/aoc2026/verifier/`. (I10.) `i10_tabulate_map.llmll`: `(bytes-tabulate n g2 m)` with `m: map[int,int]` is `body-outside-fragment`, `Refused by: app:bytes-tabulate`, and `verify` prints `call-pre unchecked: mk2 -> g2`; with an `int` extra argument (`mk1`, `mk3`) it is body-faithful. `LLMLL.md` §13.12 gives the signature as `int, generator, T1 … Tk → bytes`. The report measured 59 s against about 20 s on a dense 200x200 grid for the map-lookup fallback.
-
-#### Next action
-
-**DECIDE:** Whether map extra arguments are admitted (the generator's `pre` is then a call-site obligation as for `int`), or §13.12 narrows `T1 … Tk`.
 
 ### MUL-DISTRIB-1
 
@@ -2749,6 +2743,34 @@
 #### Next action
 
 **PLAN:** Remove each test's build directory when the test passes (a shared fixture, or `tmp_path_retention_policy = "failed"` in the pytest configuration), and decide whether `/tmp/llmll-run-*` is a cache to keep or a directory to delete after the run. Pin it: a full run's peak temporary use, measured before and after.
+
+### TOTP-PAD-OTP-PRE-1
+
+**TOTP-PAD-OTP-PRE-1** (the TOTP example's `pad-otp` has a post that is false for a negative width) `[CT]`
+
+**Group:** G8 (P4) — Instruments over the repository · **Marker:** PLAN · **Filed:** 2026-12-14
+
+#### Status
+
+**OPEN, low.** Filed 2026-12-14 from AoC batch B5, step 5. With the string length lemmas, `pad-otp` in `examples/totp_rfc6238/totp_filled.ast.json` became body-faithful, and its verdict is `abstraction fallback (abstraction:app:int-to-string)`, exit 0. The post is false for a negative `d`: `otp = 5`, `d = -1` returns `""`. The fallback is correct, because `int-to-string`'s lemma is a bound and a bound never refutes; with a `pre` that excludes `d < 1` the function can verify.
+
+#### Next action
+
+**PLAN:** Add `(>= d 1)` to `pad-otp`'s `pre` in `examples/totp_rfc6238/totp_filled.ast.json` (and `totp.ast.json` if it carries the contract), then re-check the example's expected results.
+
+### MUTANTS-FRESH-TREE-1
+
+**MUTANTS-FRESH-TREE-1** (`examples/y4m/tools/mutants.py` fails in a fresh tree, and a strict-core error reads as an UNEXPECTED verdict) `[CT]`
+
+**Group:** G8 (P4) — Instruments over the repository · **Marker:** PLAN · **Filed:** 2026-12-14
+
+#### Status
+
+**OPEN, low.** Filed 2026-12-14 from AoC batch B5, step 3 (Y4M mutants M3 and M4B; `ABSTRACTION-RESULT-LEN-1`). The script copies `.verified.json` sidecars that a fresh checkout does not have, so it fails before it runs a mutant, and a `--strict-verified-core` error in a mutant is printed as an UNEXPECTED verdict. B5 changed its M4B expectation to refuted; the pytest cells in `scripts/tests/test_examples_bytes_1.py` are the gated check.
+
+#### Next action
+
+**PLAN:** Make the script verify the imports first (or skip a missing `.verified.json`), and report a strict-core refusal as its own outcome, not as an UNEXPECTED verdict.
 
 ## Trigger-gated Parking Lot
 

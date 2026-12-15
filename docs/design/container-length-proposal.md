@@ -195,3 +195,15 @@ Source: [`aoc-designs-review.md`](aoc-designs-review.md), professor, 2026-12-08.
 | B5-4 per-function lemma disclosure | Accepted | "Per-function disclosure" |
 
 No finding was rejected.
+
+## Appendix — Professor review log (implementation consults, AoC batch B5)
+
+Three scoped consults were run while the plan was implemented (loop run `aoc-b5`). Each was adopted by an operator amendment or a user decision. The rule set shipped in v0.49.0.
+
+| Consult | Question | Disposition | Where it landed |
+|---|---|---|---|
+| [`b5-concat-contract-consult.md`](b5-concat-contract-consult.md) (2026-12-12) | Edge case 6: `string-concat` in a clause | Adopted with five conditions: a `reflection` part `r = llmllStrCat(a, b)` on each body call; the clause term `llmllStrCat(x, y)` through `wd1`/`wdSeq`; `llmllStrCat` a clause-1 seed (F1); the swapped twin falls back, a length-only twin is refuted (F2); the symbol stays uninterpreted on liquid-fixpoint 0.9.6.3.7 (F3, measured). F4 (no clause lemma) withdrawn by user decision 5: the clause term gets the lemma through `injectRangeFactsLabeled` (ground-fact family `string-concat-length`). Context item 6 corrected 2026-12-14 (see the strlit consult, F4). | Plan step 6, `d54124c7`; `LLMLL.md` §5.3.5, §13.12 |
+| [`b5-result-alias-consult.md`](b5-result-alias-consult.md) (2026-12-13) | A wrong length post over a returned builtin result fell back | Adopted as operator amendment 3: (i) the plain `result = e` equation is a cone definition fact (F3, F4); (ii) an alias `y = x` from the result equation or a counted `let` binder carries `L_y = L_x` under the F5 conditions. `bytes-widen` needs no rule (F6). Closes `ABSTRACTION-RESULT-LEN-1` for variable results (F7); the `ite` result is the residue (open question 1, filed as `ABSTRACTION-RESULT-LEN-1 residue (1)`). | Plan step 3, `fe094a53`; hspec B5-ALIAS |
+| [`b5-strlit-cone-consult.md`](b5-strlit-cone-consult.md) (2026-12-13) | The concat reflection pulled a string literal into D, so `rep_bug` fell back | Option (a′) adopted as operator amendment 8: `strLen(strlit_k)` is a length symbol outside D when its injected length fact is present; freezing the literal is unsound (F1, F2). The one-direction reading (b) is deferred to `CONE-DEF-DIRECTION-1` with a single-application condition (F3). F4 corrects the concat consult; F5 is filed as `SMT-STR-SORT-1`. | Plan step 6, `d54124c7`; hspec B5-STRLIT |
+
+The three consults stay in `docs/design/` beside this proposal. No finding was rejected; F4 of the concat consult was withdrawn by the user, not by the consult.
