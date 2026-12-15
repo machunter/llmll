@@ -505,8 +505,19 @@ reservedCallerObligationsKey = "caller_obligations"
 -- exact. fallback or no-verdict -> refuted: the same rules on wrong programs.
 -- contract-outside-fragment -> verified and assumed at the call site: a
 -- clause `if` in a callee post. Every one is rechecked.
+--
+-- "19" (AoC B5: LIST-LEN-AXIOM-1, LIST-TAIL-MATCH-1, STRING-RESULT-FRAG-1,
+-- TABULATE-MAP-ARG-1, MAP-PUT-LET-1, edge case 6): a "18" sidecar was computed
+-- without the container length lemmas. fallback -> verified: a length post
+-- over a list or string builtin result (exact lemmas only; list-filter,
+-- string-trim and int-to-string stay bounds), a length fact in one arm of a
+-- list-head, list-tail or list-nth match, a string-concat result in a clause
+-- (llmllStrCat reflection and its length lemma), a map argument to
+-- bytes-tabulate or a user call, and a contracted call let-bound in a map
+-- chain. fallback -> refuted: the same rules on wrong programs. Every one is
+-- rechecked.
 checkerSoundnessVersion :: Text
-checkerSoundnessVersion = "18"
+checkerSoundnessVersion = "19"
 
 -- | SAFE-ARG: reserved top-level sidecar key carrying 'checkerSoundnessVersion'.
 reservedCheckerSoundnessKey :: Text

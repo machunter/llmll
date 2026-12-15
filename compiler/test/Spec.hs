@@ -35,7 +35,7 @@ import LLMLL.ObligationAssembly
 import LLMLL.ObligationMining (mineObligations, formatObligations, formatObligationsJson, ObligationSuggestion(..), SuggestionStrength(..), isQfLia, isSigmaAuto, clauseStrength, generateCandidates, CandidateExpr(..))
 import LLMLL.DiagnosticFQ (ConstraintOrigin(..), FQVerifyResult(..), parseFQResult, parseFQResultJSON, parseFQOutcome, fqPathFor, runDirFor, resolveTempRoot, fqResultToReport, fqResultToReportWD, WdReportCtx(..), WdFailKind(..), emptyWdReportCtx, isWdClause, runFQSolver, resourceStopText, resourceStopValue, parseFQNumCstr, decideSolved, solveFQText)
 import LLMLL.SolverGuard (SolverLimits(..), defaultSolverLimits, setSolverLimits, renderLimits, parseLimits, StopKind(..), ResourceStop(..), runSolverGuarded, sumGroupRssKb, QualSyntax(..), decideQualSyntax)
-import LLMLL.FixpointEmit (bodyToPredFrom, BodyVC(..), LetBinding(..), SortEnv, flattenBodyVC, countPathsBounded, EmitResult(..), FallbackCause(..), renderFallbackCause, emitFixpoint, emitFixpointWith, emitFixpointWithCache, EmitOptions(..), defaultEmitOptions, exprToPred, strlitConst, strlitLen, ContractEnv, buildContractEnv, applySubst, isConstructorDependent, collectCallPreObligations, buildAliasMap, isIntLike, bodyHasOverflowArith, augmentContractPost, desugarCtorValues, buildCtorTagMap, pathBranchSides, collectBranchBinders, bodyToPredFromR, cacheAwareContractEnv, renderCallSite, BuiltinAxiom(..), payloadRefinement, payloadArms, admissibleDatatype, sortableComponent, resultReturnUnsafe, typeToSortA, typeToSort, typeSorts, fieldSort, buildCtorSums, sealedAxiomBuiltins, buildSortEnv, contractSigGuardsBlock, contractArrGuardsBlock, contractMentionsArrOp, exprMentionsArrOp, hasHole, refusedConstructs, buildKeyEnv, injectRangeFactsLabeled, envMeasureTerms, pairParamSorts, bodyRefusalLabels, aNormalizeBody, evalClosedFQ, exprToPredWD, WDObl(..), PartialOp(..), partialPre, bytesSetSpec, mapRetChain, MapRetTree(..), MapRetStep(..), selfEqReft, arrayTheorySyms, abstractedBuiltins, exactSealedBuiltins, flattenBodyVCTagged, collectLenDefs)
+import LLMLL.FixpointEmit (bodyToPredFrom, BodyVC(..), LetBinding(..), SortEnv, flattenBodyVC, countPathsBounded, EmitResult(..), FallbackCause(..), renderFallbackCause, emitFixpoint, emitFixpointWith, emitFixpointWithCache, EmitOptions(..), defaultEmitOptions, exprToPred, strlitConst, strlitLen, ContractEnv, buildContractEnv, applySubst, isConstructorDependent, collectCallPreObligations, buildAliasMap, isIntLike, bodyHasOverflowArith, augmentContractPost, desugarCtorValues, desugarCtorValuesA, fnArgMayStop, buildCtorTagMap, pathBranchSides, collectBranchBinders, bodyToPredFromR, cacheAwareContractEnv, renderCallSite, BuiltinAxiom(..), payloadRefinement, payloadArms, admissibleDatatype, sortableComponent, resultReturnUnsafe, typeToSortA, typeToSort, typeSorts, fieldSort, buildCtorSums, sealedAxiomBuiltins, buildSortEnv, contractSigGuardsBlock, contractArrGuardsBlock, contractMentionsArrOp, exprMentionsArrOp, hasHole, refusedConstructs, buildKeyEnv, injectRangeFactsLabeled, envMeasureTerms, pairParamSorts, bodyRefusalLabels, aNormalizeBody, evalClosedFQ, exprToPredWD, WDObl(..), PartialOp(..), partialPre, bytesSetSpec, mapRetChain, MapRetTree(..), MapRetStep(..), selfEqReft, arrayTheorySyms, abstractedBuiltins, exactSealedBuiltins, flattenBodyVCTagged, collectLenDefs)
 import LLMLL.FixpointIR (FQPred(..), FQBinOp(..), FQSort(..), FQDataDecl(..), emitPred, emitDisclosure, emitFQFile, FQFile(..), FQQualifier(..), emptyFQFile, qualifiersToBraces, FQConstant(..), fqCtorSym, emitSort, FQConstraint(..), FQReft(..), FQBind(..), fqNameCollisions, fqFreeSymbols, fqCtorSymCollisions, CtorSymSource(..), CtorSymRole(..))
 import LLMLL.Feasibility (feasibilityOf, FeasVerdict(..), renderWitness, fqPredToSMT, minimizeWitness, buildQuery, Query(..), scriptOf, scriptOfOpt)
 import LLMLL.RefineReuse (ReuseSuggestion(..), reuseRetrieval, signatureCompatible, canonicalContractKey, buildSubsumptionFQ)
@@ -2369,7 +2369,10 @@ main = hspec $ do
         dlListBad  = "(def-shell g [n: int xs: list[int]] -> int (pre (>= n 0)) (post (>= result 0)) (decreases (list-length xs)) (if (= n 0) 0 (+ 1 (g (- n 1) xs))))"
         dlStrBad   = "(def-shell g [n: int s: string] -> int (pre (>= n 0)) (post (>= result 0)) (decreases (string-length s)) (if (= n 0) 0 (+ 1 (g (- n 1) s))))"
         dlListGood = "(def-shell g [n: int xs: list[int]] -> int (pre (>= n 0)) (post (>= result 0)) (decreases (+ n (list-length xs))) (if (= n 0) 0 (+ 1 (g (- n 1) xs))))"
-        dlMatch    = "(def-shell count [xs: list[int]] -> int (pre true) (post (>= result 0)) (decreases (list-length xs)) (match (list-tail xs) ((Success t) (+ 1 (count t))) ((Error e) 0)))"
+        -- AoC B5 (operator amendment 10): `(list-tail xs)` as a match scrutinee is
+        -- in the fragment since LIST-TAIL-MATCH-1, so the fallback now comes from
+        -- `string-split`, which B5 does not touch.
+        dlMatch    = "(def-shell count [xs: list[int]] -> int (pre true) (post (>= result 0)) (decreases (list-length xs)) (match (list-tail xs) ((Success t) (+ (list-length (string-split \"a\" \",\")) (count t))) ((Error e) 0)))"
 
     it "DL-1: a list-length measure that does not decrease stays body-faithful, emits 'descent', and the solver refutes it" $ do
       er <- dlEmit dlListBad
@@ -13493,6 +13496,44 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
         erBodyFaithfulFns er `shouldSatisfy` elem "nextlight"
         erBodyFallback er    `shouldSatisfy` not . elem "nextlight"
 
+      -- ENUM-MATCH-EXHAUST-1 / LAMBDA-ENUM-1 (AoC B5 step 9, operator
+      -- amendment 11): the chain's last arm is the bare else, so a match whose
+      -- arms miss a constructor (reachable when the scrutinee's type is unknown
+      -- to the checker) is not lowered, and the function falls back.
+      it "EME-1: an enum match missing a constructor is not lowered (variable and call scrutinee)" $ do
+        let incomplete s = EMatch s [ (PConstructor "Red" [], ELit (LitInt 1))
+                                    , (PConstructor "Green" [], ELit (LitInt 2)) ]
+        desugarCtorValuesA colorAliases Set.empty (incomplete (EVar "c")) `shouldBe` incomplete (EVar "c")
+        desugarCtorValuesA colorAliases Set.empty (incomplete (EApp "mk" [EVar "n"]))
+          `shouldBe` incomplete (EApp "mk" [EVar "n"])
+        desugarCtorValues colorTags Set.empty (incomplete (EVar "c")) `shouldBe` incomplete (EVar "c")
+
+      it "EME-2: a body match on an unannotated callee missing a constructor falls back (nullary and payload)" $ do
+        enumEr <- emitSrc
+          ( "(type Color (| Red) (| Green) (| Blue))\n"
+          <> "(def mk [n: int] (post (= 1 1)) (if (> n 0) Red Blue))\n"
+          <> "(def-shell bed [n: int] -> int (post (>= result 1)) (match (mk n) ((Red) 1) ((Green) 2)))" )
+        erBodyFaithfulFns enumEr `shouldSatisfy` notElem "bed"
+        payEr <- emitSrc
+          ( "(type Sh (| Circle int) (| Sq int) (| Tri int))\n"
+          <> "(def mk [n: int] (post (= 1 1)) (if (> n 0) (Circle n) (Tri n)))\n"
+          <> "(def-shell pm [n: int] -> int (post (= result 1)) (match (mk n) ((Circle r) 1) ((Sq s) 1)))" )
+        erBodyFaithfulFns payEr `shouldSatisfy` notElem "pm"
+
+      it "EME-3: the same match naming every constructor stays body-faithful" $ do
+        er <- emitSrc
+          ( "(type Color (| Red) (| Green) (| Blue))\n"
+          <> "(def mk [n: int] (post (= 1 1)) (if (> n 0) Red Blue))\n"
+          <> "(def-shell bed [n: int] -> int (post (>= result 1)) (match (mk n) ((Red) 1) ((Green) 2) ((Blue) 3)))" )
+        erBodyFaithfulFns er `shouldSatisfy` elem "bed"
+
+      -- Adopted from the step-9 attempt-3 full adversary (F4, mutant M15): a
+      -- Success arm without the Error arm does not cover a Result.
+      it "B5-ADV9-F4: fnArgMayStop counts a Success arm without its Error arm as able to stop" $
+        fnArgMayStop (ELambda [("r", TResult TInt TString)]
+                        (EMatch (EVar "r") [(PConstructor "Success" [PVar "v"], EVar "v")]))
+          `shouldBe` True
+
       -- SCRUT-CALL-ENUM-1 (AoC B2b step 7, D9): a match written on an
       -- enum-returning call is lowered to the let-bound form, so the arm
       -- guards test the call value; an enum call result carries its tag range.
@@ -23516,9 +23557,9 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
       -- DIV-POST-WD-EVIDENCE-1 to "11", DESCENT-SCC-1 step 2b to "12",
       -- SCRUT-SHADOW-TAG-1 / PAYLOAD-REFINE-GUARD-1 to "13", BV-NAME-RESERVE-1
       -- to "14", AoC B2a to "15", AoC B2b to "16", AoC B2c to "17", AoC B4 to
-      -- "18" (pinned by T-V24); FS-13 pins "3" as discarded.
-      it "RF-P4 checker_soundness_version is \"18\" (AoC B4): a sidecar stamped \"1\" or \"2\" is discarded" $ do
-        checkerSoundnessVersion `shouldBe` "18"
+      -- "18", AoC B5 to "19" (pinned by T-V24); FS-13 pins "3" as discarded.
+      it "RF-P4 checker_soundness_version is \"19\" (AoC B5): a sidecar stamped \"1\" or \"2\" is discarded" $ do
+        checkerSoundnessVersion `shouldBe` "19"
         sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "2")]) `shouldBe` True
         sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "1")]) `shouldBe` True
 
@@ -29216,7 +29257,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
     -- step 5 past "9", DIV-POST-WD-EVIDENCE-1 past "10", DESCENT-SCC-1 step 2b
     -- past "11", SCRUT-SHADOW-TAG-1 / PAYLOAD-REFINE-GUARD-1 past "12",
     -- BV-NAME-RESERVE-1 past "13", AoC B2a past "14", AoC B2b past "15", AoC B2c
-    -- past "16", AoC B4 past "17" (T-V24 pins "18").
+    -- past "16", AoC B4 past "17", AoC B5 past "18" (T-V24 pins "19").
     it "AGP-9 a sidecar stamped \"5\" or \"7\" is discarded" $ do
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "5")]) `shouldBe` True
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "7")]) `shouldBe` True
@@ -29775,7 +29816,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
 
     it "A4 the writer emits the epoch member" $ do
       let js = BLC.unpack (encode liveComposedVersions)
-      js `shouldSatisfy` isInfixOf "\"checker_soundness_version\":\"18\""
+      js `shouldSatisfy` isInfixOf "\"checker_soundness_version\":\"19\""
 
     it "A5 proof_artifact_version is 0.4.0 (BYTES-TABULATE-1)" $
       proofArtifactVersion `shouldBe` "0.4.0"
@@ -31744,8 +31785,8 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "10")]) `shouldBe` True
     it "T-V23 a sidecar stamped \"11\" (v0.44.0) is discarded (DESCENT-SCC-1 step 2b)" $
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "11")]) `shouldBe` True
-    it "T-V24 checker_soundness_version is \"18\" (AoC B4): a sidecar stamped \"12\", \"13\", \"14\", \"15\", \"16\" or \"17\" is discarded" $ do
-      checkerSoundnessVersion `shouldBe` "18"
+    it "T-V24 checker_soundness_version is \"19\" (AoC B5): a sidecar stamped \"12\", \"13\", \"14\", \"15\", \"16\" or \"17\" is discarded" $ do
+      checkerSoundnessVersion `shouldBe` "19"
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "12")]) `shouldBe` True
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "13")]) `shouldBe` True
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "14")]) `shouldBe` True
@@ -31761,9 +31802,10 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
     it "T-V27 a sidecar stamped \"17\" (v0.47.1) is revalidated, as is one stamped \"16\"" $ do
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "17")]) `shouldBe` True
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "16")]) `shouldBe` True
-    it "T-V28 a sidecar stamped \"18\" is not revalidated; one stamped \"17\" is (AoC B4)" $ do
-      sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "18")]) `shouldBe` False
+    it "T-V28 a sidecar stamped \"18\" or \"17\" is revalidated (AoC B5)" $ do
+      sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "18")]) `shouldBe` True
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "17")]) `shouldBe` True
+    it "T-V29 a sidecar stamped \"19\" is not revalidated (AoC B5)" $ sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "19")]) `shouldBe` False
 
   -- -----------------------------------------------------------------------
   -- BYTE-IO step 3, S6 (BYTES-READ-1): the sixth Response arm, RBytes. It sits

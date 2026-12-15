@@ -56,6 +56,9 @@ Plan: /Volumes/MindExt/llmll-worktrees/loop-runs/aoc-b5/plan.md, section
   clause-side concat lemma is the ground-fact family `string-concat-length`.
   The text line of a row with a bound part reads `; bound` inside its
   brackets, before the ASSUMED note. `trust_report_version` is 1.14.0.
+- Stamp (step 9): a sidecar this batch writes carries
+  `checker_soundness_version` "19", so a "18" sidecar (v0.48.0, computed
+  without the length lemmas) is rechecked, never reused.
 
 Every cell copies its program into `tmp_path` and runs there, so no
 `.verified.json` is written in the repo. Each SAFE cell has a REFUTED or
@@ -936,3 +939,9 @@ def test_d_text(tmp_path):
     assert len(lines) == 1, out
     assert "; bound]" in lines[0], lines[0]
     assert lines[0].endswith("(ASSUMED, not proved: it rides codegen_semantics_version)"), lines[0]
+
+
+def test_d_stamp(tmp_path):
+    _safe(tmp_path, B5 / "rl_count.llmll", faithful=["count"])
+    data = json.loads((tmp_path / "rl_count.llmll.verified.json").read_text())
+    assert data.get("checker_soundness_version") == "19", data

@@ -780,4 +780,4 @@ def test_guard_cr_bug_pbt(tmp_path):
 def test_s7_1_sidecar_stamp_18(tmp_path):
     _safe(tmp_path, B4 / "ifarg_min.llmll", faithful=["g"])
     data = json.loads((tmp_path / "ifarg_min.llmll.verified.json").read_text())
-    assert data["checker_soundness_version"] == "18", data
+    assert data["checker_soundness_version"] == "19", data

@@ -1,0 +1,1 @@
+(def-shell lmx [xs: list[int]] -> int (post (= result (list-length xs))) (list-length (list-map xs (fn [y: int] (match y (0 1))))))

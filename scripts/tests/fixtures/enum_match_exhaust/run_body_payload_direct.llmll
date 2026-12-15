@@ -1,0 +1,7 @@
+(import wasi.io (capability stdout :deterministic false))
+(type Sh (| Circle int) (| Sq int) (| Tri int))
+(def mk [n: int] (post (= 1 1)) (if (> n 0) (Circle n) (Tri n)))
+(def-shell pm [n: int] -> int (post (= result 1)) (match (mk n) ((Circle r) 1) ((Sq s) 1)))
+(def-main :mode console
+  :init (pair 0 (wasi.io.stdout (int-to-string (pm 0))))
+  :step (fn [s: int line: string _r: Response] (pair s (wasi.io.stdout ""))))

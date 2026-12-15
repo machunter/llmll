@@ -1,0 +1,1 @@
+(def-shell t6 [xs: list[int]] -> int (post (= result (list-length xs))) (list-length (list-map xs (fn [y: int] (let [[z (+ y 1)]] (match z (1 2)))))))

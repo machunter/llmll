@@ -1,0 +1,1 @@
+(def-shell t2 [xs: list[string]] -> int (post (= result (list-length xs))) (list-length (list-map xs (fn [s: string] (match s ("a" 1))))))

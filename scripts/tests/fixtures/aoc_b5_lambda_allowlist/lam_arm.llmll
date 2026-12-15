@@ -1,0 +1,1 @@
+(def-shell lm [xs: list[int] d: int] -> int (post (= result (list-length xs))) (list-length (list-map xs (fn [y: int] (match (+ y 1) (_ (/ y d)))))))

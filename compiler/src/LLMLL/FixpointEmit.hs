@@ -176,7 +176,11 @@ module LLMLL.FixpointEmit
   , exprMentionsArrOp
     -- * COMP-3b-general Phase 1 (exported for testing)
   , desugarCtorValues
+  , desugarCtorValuesA
   , buildCtorTagMap
+  , buildCtorSiblings
+    -- * LAMBDA-MATCH-1 (AoC B5 step 9 adversary F4): the function-argument allow-list (exported for testing)
+  , fnArgMayStop
     -- * UPPER-BINDER-VERIFY-1 (D8): constructor references (exported for testing)
   , markCtorRefs
   , markBodyCtorRefs
@@ -911,7 +915,7 @@ buildContractEnvWith am stmts = Map.fromList $ mapMaybe go stmts
     -- caller-assumable guarantee, consumed via assume-guarantee), the dual of
     -- the param-refinement pre fold. Unconditional/syntactic; verdict-gating is
     -- the downstream trust closure (refutedClosure / asserted-floor meet).
-    ctorTags = buildCtorTagMap am
+    ctorDs = desugarCtorValuesA am  -- ENUM-MATCH-EXHAUST-1: real enum constructor sets
     -- COMP-3c / COMP-3b-general (cenv-desugar fix): desugar nullary-enum
     -- constructors in the STORED contract, not just at the definition site
     -- (emitFnConstraints, ~:415-419). The ContractEnv is consumed by CALLERS via
@@ -920,7 +924,7 @@ buildContractEnvWith am stmts = Map.fromList $ mapMaybe go stmts
     -- "Constraint with free vars" crash. The per-function bound-set (params)
     -- preserves shadowing, exactly as the definition-site desugar does.
     dsContract params c =
-      let ds = desugarCtorValues ctorTags (Set.fromList (map fst params))
+      let ds = ctorDs (Set.fromList (map fst params))
       in c { contractPre = ds <$> contractPre c, contractPost = ds <$> contractPost c }
     aug params mRet c = dsContract params (augmentContractPost am mRet (augmentContractPre am params c))
     -- R1 (bool-ret-synth): the ContractEnv third slot is the return type that CallVC's
@@ -1459,10 +1463,9 @@ emitFixpointWithCache opts0 srcFile cache retTypes stmts = do
                              , Just (n, params, _, c, _) <- [normalizeDefStmt s], n == d ]
             $ \(di, params, contract) -> do
         let fact      = psFact ps
-            ctorTags  = buildCtorTagMap aliases
             -- UPPER-BINDER-VERIFY-1 (D8): marked with the def's parameters.
             dsE       = markCtorRefs ctorSet (Set.fromList (map fst params))
-                          . desugarCtorValues ctorTags (Set.fromList (map fst params))
+                          . desugarCtorValuesA aliases (Set.fromList (map fst params))
             scalarPs  = [ (n, t) | (n, t) <- params, isScalarLike aliases t ]
             preUsable e = not (any (\(n, t) -> not (isScalarLike aliases t) && exprMentionsVar n e) params)
             mPre = case contractPre (augmentContractPre aliases params contract) of
@@ -2202,8 +2205,7 @@ emitFnConstraints opts srcFile freshCid freshBid addBind addConst0 addQuals
   -- the contract (and, below, the body) before translation, so an idiomatic enum
   -- function reduces to the int-tag QF-LIA form the verifier already discharges.
   let contractAug = augmentContractPost aliases mRet (augmentContractPre aliases params contract0)
-      ctorTags    = buildCtorTagMap aliases
-      dsExpr      = desugarCtorValues ctorTags (Set.fromList (map fst params))
+      dsExpr      = desugarCtorValuesA aliases (Set.fromList (map fst params))
       -- MATCH-WIDEN STRETCH (v0.14.12): a scrutinee-constructor clause `(= sig Continue)`
       -- over a two-arm PAYLOAD-bearing sum param rewrites to `(= sig$tag k)` (k = the
       -- constructor's declaration-order tag), discharging against the seeded free int
@@ -5155,8 +5157,44 @@ buildCtorSums am localSums =
 -- The bound-set makes a @let@/param sharing a constructor's name win (it stays a
 -- variable). Payload-bearing constructors and payload-projecting posts are left
 -- alone (→ 'asserted'), keeping the QF-LIA boundary intact (no datatype theory).
+--
+-- ENUM-MATCH-EXHAUST-1 / LAMBDA-ENUM-1 (AoC B5 step 9, operator amendment 11):
+-- a match is lowered by (b) or (c) only when its arms COVER the enum: a
+-- catch-all arm, or every constructor of each arm constructor's enum named
+-- by an arm. The chain's last arm is the bare else, which assumes coverage;
+-- 'TypeCheck.checkExhaustive' does not establish it when the scrutinee's type
+-- is unknown (a call to a @def@ with no return annotation, or a let-bound
+-- value of one), and codegen then emits a run-time @non-exhaustive match@.
+-- An incomplete match stays a match ('buildOpaqueSumBranchN' refuses it too),
+-- so the function falls back.
+--
+-- This form has only the tag table, so it takes every tagged constructor as
+-- the enum (sound: a match judged covering names every constructor of its
+-- real enum). The emitter calls 'desugarCtorValuesA', which reads the real
+-- constructor sets from the AliasMap.
 desugarCtorValues :: Map Name Int -> Set.Set Name -> Expr -> Expr
-desugarCtorValues tags bound0 e0 = evalState (go bound0 e0) (0 :: Int)
+desugarCtorValues tags = desugarCtorValuesCov (Map.map (const (Map.keysSet tags)) tags) tags
+
+-- | 'desugarCtorValues' with each enum's own constructor set
+-- ('buildCtorSiblings'), as the emitter uses it.
+desugarCtorValuesA :: AliasMap -> Set.Set Name -> Expr -> Expr
+desugarCtorValuesA am = desugarCtorValuesCov (buildCtorSiblings am) (buildCtorTagMap am)
+
+-- | ENUM-MATCH-EXHAUST-1: constructor → every constructor of its all-nullary
+-- enum. The domain is 'buildCtorTagMap''s (a constructor of two enums is left
+-- out, so a match naming it is never lowered).
+buildCtorSiblings :: AliasMap -> Map Name (Set.Set Name)
+buildCtorSiblings am =
+  let perEnum = [ (c, Set.fromList (map fst ctors))
+                | t <- Map.elems am
+                , TSumType ctors <- [t]
+                , all (\(_, mp) -> case mp of Nothing -> True; Just _ -> False) ctors
+                , (c, _) <- ctors ]
+      grouped = Map.fromListWith (++) [ (c, [s]) | (c, s) <- perEnum ]
+  in Map.fromList [ (c, s) | (c, [s]) <- Map.toList grouped ]
+
+desugarCtorValuesCov :: Map Name (Set.Set Name) -> Map Name Int -> Set.Set Name -> Expr -> Expr
+desugarCtorValuesCov sibs tags bound0 e0 = evalState (go bound0 e0) (0 :: Int)
   where
     tagLit c = ELit (LitInt (toInteger (tags Map.! c)))
 
@@ -5188,11 +5226,11 @@ desugarCtorValues tags bound0 e0 = evalState (go bound0 e0) (0 :: Int)
         ELet binds' <$> go bound' body
       EDo steps   -> EDo <$> mapM (\(DoStep mn se dsc) -> (\se' -> DoStep mn se' dsc) <$> go bound se) steps
       EMatch scr arms
-        | EVar _ <- scr, not (null arms), all (rewritableArm . fst) arms
+        | EVar _ <- scr, not (null arms), all (rewritableArm . fst) arms, coversEnum arms
           -> do scr' <- go bound scr
                 buildChain scr' bound arms
         -- (c) SCRUT-CALL-ENUM-1: a non-variable scrutinee of a nullary enum.
-        | not (null arms), all (callArm . fst) arms, any (isCtorArm . fst) arms
+        | not (null arms), all (callArm . fst) arms, any (isCtorArm . fst) arms, coversEnum arms
           -> do scr' <- go bound scr
                 n <- get
                 put (n + 1)
@@ -5215,9 +5253,19 @@ desugarCtorValues tags bound0 e0 = evalState (go bound0 e0) (0 :: Int)
     isCtorArm (PConstructor _ []) = True
     isCtorArm _                   = False
 
-    -- Right-nested EIf. The LAST arm is the bare else (exhaustiveness — enforced
-    -- by the type checker — guarantees it covers the remaining constructor); a
-    -- PVar/PWildcard arm is a catch-all and becomes the else, ignoring later arms.
+    -- ENUM-MATCH-EXHAUST-1: a catch-all arm, or every arm constructor's enum
+    -- named in full by the arms. A constructor with no sibling entry never covers.
+    coversEnum arms =
+      let ps      = map fst arms
+          named   = Set.fromList [ c | PConstructor c [] <- ps ]
+          isCatch p = case p of { PVar _ -> True; PWildcard -> True; _ -> False }
+      in any isCatch ps
+         || all (\c -> maybe False (`Set.isSubsetOf` named) (Map.lookup c sibs)) (Set.toList named)
+
+    -- Right-nested EIf. The LAST arm is the bare else; 'coversEnum' holds, so
+    -- it covers the remaining constructor (the type checker's exhaustiveness
+    -- check does not run on a scrutinee of unknown type); a PVar/PWildcard arm
+    -- is a catch-all and becomes the else, ignoring later arms.
     buildChain scr' bound [(p, b)]        = catchAll scr' bound p b
     buildChain scr' bound ((p, b) : rest) = case p of
       PConstructor c [] -> EIf (EOp "=" [scr', tagLit c]) <$> go bound b <*> buildChain scr' bound rest
@@ -5392,33 +5440,64 @@ bodyHasOverflowArith = go
     go (EPair l r)      = go l || go r
     go (EAwait e)       = go e
 
--- | LAMBDA-BODY-OBLIG-1 (AoC B5 step 3, operator amendment 5): True when a
--- function argument of a list arm applies or names a partial builtin
--- ('LLMLL.Contracts.clauseGuardedOps', the one list of builtins with a
--- runtime pre). The list arm never translates a function argument, so such a
--- builtin's call-pre would be dropped; the arm falls back instead. A hole
--- in the argument also counts (LAMBDA-HOLE-1). Any
--- occurrence counts, as a call head or as a variable (a builtin passed as a
--- value), so a local binder that shadows one of these names also falls back.
-mentionsPartialBuiltin :: Expr -> Bool
-mentionsPartialBuiltin = go
+-- | LAMBDA-BODY-OBLIG-1 (AoC B5 step 3, operator amendment 5), LAMBDA-HOLE-1
+-- (amendment 6), LAMBDA-MATCH-1 (amendment 10): True when a function argument
+-- of a list arm may stop at run time. The list arm never translates a function
+-- argument, so nothing in it is checked; the arm falls back instead.
+--
+-- An ALLOW-LIST of total constructs (amendment 10), not a deny-list: the
+-- deny-list missed a partial builtin's call-pre (amendment 5), a hole
+-- (amendment 6) and a non-exhaustive literal match (amendment 10), one twin at
+-- a time. A construct is total when it is
+--
+--   * a literal, or a variable that does not name a partial builtin
+--     ('LLMLL.Contracts.clauseGuardedOps', the one list of builtins with a
+--     runtime pre; a builtin passed as a value counts, and so does a local
+--     binder that shadows one of these names);
+--   * an application or operator whose head is not such a builtin, over total
+--     arguments (a user callee keeps its disclosed call-pre edge,
+--     FN-PARAM-UF-1);
+--   * an @if@, a pair or a lambda over total parts;
+--   * a @let@ whose patterns are irrefutable (a name, @_@, a pair of them)
+--     and whose right sides and body are total;
+--   * a @match@ over a total scrutinee with total arm bodies whose arms cover
+--     every value syntactically: a catch-all arm (a name or @_@), Success and
+--     Error arms with irrefutable payloads, or both bool literals.
+--
+-- Anything else stops the argument from being total: a hole (it compiles to a
+-- run-time error), a @do@ or @await@, a literal or nested pattern with no
+-- catch-all, a user sum match with no catch-all (its coverage rests on the
+-- scrutinee's type, which this syntactic walk does not see), and any construct
+-- added later.
+fnArgMayStop :: Expr -> Bool
+fnArgMayStop = not . total
   where
     partial n = n `elem` clauseGuardedOps
-    go (EVar v)        = partial v
-    go (EApp f as)     = partial f || any go as
-    go (EOp f as)      = partial f || any go as
-    go (EIf c t e)     = go c || go t || go e
-    go (ELet bs b)     = go b || any (\(_, _, r) -> go r) bs
-    go (EMatch s as)   = go s || any (go . snd) as
-    go (ELambda _ b)   = go b
-    go (EDo steps)     = any (\(DoStep _ e _) -> go e) steps
-    go (EPair a b)     = go a || go b
-    go (EAwait e)      = go e
-    go (ELit _)        = False
-    -- LAMBDA-HOLE-1 (operator amendment 6): a hole of any kind compiles to a
-    -- run-time error and is not translatable, so a function argument that
-    -- holds one falls back like the same hole anywhere else in a body.
-    go (EHole _)       = True
+    total (ELit _)      = True
+    total (EVar v)      = not (partial v)
+    total (EApp f as)   = not (partial f) && all total as
+    total (EOp f as)    = not (partial f) && all total as
+    total (EIf c t e)   = total c && total t && total e
+    total (EPair a b)   = total a && total b
+    total (ELambda _ b) = total b
+    total (ELet bs b)   = all (\(p, _, r) -> irrefutable p && total r) bs && total b
+    total (EMatch s as) = total s && covers (map fst as) && all (total . snd) as
+    total _             = False
+    irrefutable (PVar _)                    = True
+    irrefutable PWildcard                   = True
+    irrefutable (PConstructor "pair" [a, b]) = irrefutable a && irrefutable b
+    irrefutable _                           = False
+    catchAll (PVar _)  = True
+    catchAll PWildcard = True
+    catchAll _         = False
+    ctorArm c (PConstructor c' [p]) = c == c' && irrefutable p
+    ctorArm _ _                     = False
+    covers ps =
+         any catchAll ps
+      || (all (\p -> ctorArm "Success" p || ctorArm "Error" p) ps
+          && any (ctorArm "Success") ps && any (ctorArm "Error") ps)
+      || (all (`elem` [PLiteral (LitBool True), PLiteral (LitBool False)]) ps
+          && PLiteral (LitBool True) `elem` ps && PLiteral (LitBool False) `elem` ps)
 
 -- | CLAUSE-WELLDEF-1 (clause-welldef-proposal.md Rev 3 §4.1): one application
 -- of a partial builtin, over its reflected arguments.
@@ -7646,8 +7725,8 @@ bodyToPredM env se cenv sccSet (EApp "string-from-code" [cE])
 -- no obligation, so a function value keeps its call-pre edge
 -- (FN-PARAM-UF-1). A user callee inside a lambda keeps that edge too, but a
 -- partial builtin there has no edge and no obligation, so a function
--- argument that names one ('mentionsPartialBuiltin', LAMBDA-BODY-OBLIG-1)
--- is 'Nothing'. Anything else is 'Nothing': the caller falls back.
+-- argument that names one (LAMBDA-BODY-OBLIG-1), or that holds anything
+-- else that may stop ('fnArgMayStop', LAMBDA-MATCH-1), is 'Nothing'. Anything else is 'Nothing': the caller falls back.
 bodyToPredM env se cenv sccSet (EApp f aEs)
   | f `Set.member` listContainerCallNames
   , Map.notMember f env
@@ -7657,10 +7736,10 @@ bodyToPredM env se cenv sccSet (EApp f aEs)
       let argTerm (LAList, EVar v) = return (Just [FQVar (fromMaybe v (Map.lookup v env))])
           argTerm (LAList, _)      = return Nothing
           argTerm (LAFn, a@(EVar _))
-            | mentionsPartialBuiltin a = return Nothing
+            | fnArgMayStop a = return Nothing
             | otherwise                = return (Just [])
           argTerm (LAFn, a@ELambda{})
-            | mentionsPartialBuiltin a = return Nothing
+            | fnArgMayStop a = return Nothing
             | otherwise                = return (Just [])
           argTerm (LAFn, _)        = return Nothing
           argTerm (LAInt, a)       = do
@@ -8240,7 +8319,8 @@ bodyToPredM env se cenv sccSet (EMatch (EVar r) arms)
 -- BranchVC chain (first-match ¬prior), n=2 being byte-identical to the prior
 -- binary encoding. A payload arm requires its `<r>$<Ctor>` sort key (admissible
 -- payload); an arm whose key is absent (non-admissible/recursive) → whole match
--- falls back. Exhaustiveness is upstream (TypeCheck.checkExhaustive).
+-- falls back. With no wildcard, the arms must name every constructor
+-- (ENUM-MATCH-EXHAUST-1, checked in buildOpaqueSumBranchN).
 -- SCRUT-SHADOW-TAG-1: not for a shadowed parameter (see the Result clause
 -- above); that scrutinee takes MATCH-SCRUT-BIND below.
 bodyToPredM env se cenv sccSet (EMatch (EVar r) arms)
@@ -8691,9 +8771,9 @@ buildOpaqueSumBranch env se cenv sccSet scrutVar tag1 (mp1, b1) (mp2, b2) = do
 -- and every arm's payload skolem binder ride the OUTERMOST branch's binder field
 -- (declared by 'collectBranchBinders'); inner branches carry none. At n=2 with no
 -- wildcard this is byte-identical to 'buildOpaqueSumBranch' (one BranchVC, the
--- tag binder + both payload binders, then=arm1, else=arm2). Exhaustiveness is
--- guaranteed upstream (TypeCheck.checkExhaustive), so the terminal else soundly
--- covers the remaining constructor(s). Any arm body outside the fragment (Nothing)
+-- tag binder + both payload binders, then=arm1, else=arm2). With no wildcard,
+-- the arms must name every constructor (checked below, ENUM-MATCH-EXHAUST-1),
+-- so the terminal else soundly covers the remaining constructor. Any arm body outside the fragment (Nothing)
 -- → whole match falls back. Stays QF-LIA (no datatype testers).
 -- | ARM-BINDER-SHADOW (AoC B2b step 7, adversary F1, site (b)): a final
 -- 'PVar' catch-all arm binder scopes over its arm body and denotes the
@@ -8745,6 +8825,16 @@ buildOpaqueSumBranchN
   -> [(Int, Maybe (Name, FQSort, Maybe (Name, Expr)), Expr)] -- ^ constructor arms: (tag, optional payload, body)
   -> Maybe Expr                                              -- ^ optional wildcard-tail body (terminal else)
   -> ReaderT BodyCtx (State Int) (Maybe BodyVC)
+-- ENUM-MATCH-EXHAUST-1 (AoC B5 step 9, operator amendment 11): with no
+-- wildcard tail, the last arm is the terminal else, which is sound only when
+-- the arms name every constructor of the sum. 'TypeCheck.checkExhaustive' does
+-- not establish that when the scrutinee's type is unknown (a call to a @def@
+-- with no return annotation, or a let-bound value of one), and codegen then
+-- emits a run-time @non-exhaustive match@. Such a match is not translated; the
+-- function falls back.
+buildOpaqueSumBranchN _ _ _ _ _ tags arms Nothing
+  | not (Set.fromList (Map.elems tags) `Set.isSubsetOf` Set.fromList [ t | (t, _, _) <- arms ])
+  = return Nothing
 buildOpaqueSumBranchN env se cenv sccSet scrutVar tags arms mWild = do
   let nCtors  = Map.size tags
       tagVar  = scrutVar <> "$tag"
