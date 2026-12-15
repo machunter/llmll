@@ -896,6 +896,42 @@ jobs:
           grep -q ' 139 passed' "$RUNNER_TEMP/aoc-b5.log" \
             || { echo "AoC B5: expected 139 passed cells"; exit 1; }
 
+      # B5-ADV-RESIDUE-1 item 1: the B5 adversary cells; `llmll run` in
+      # three files needs stack. Needs fixpoint and stack on PATH. Same skip
+      # and count guards.
+      - name: Run AoC B5 adversary cells (pytest, needs the solver and the toolchain)
+        run: |
+          set -euo pipefail
+          SUBJECT="$(cd compiler && stack path --local-install-root)/bin/llmll"
+          LLMLL_BIN="$SUBJECT" python3 -m pytest \
+            scripts/tests/test_aoc_b5_lambda_obligation.py \
+            scripts/tests/test_aoc_b5_lambda_twins.py \
+            scripts/tests/test_aoc_b5_lambda_match.py \
+            scripts/tests/test_aoc_b5_lambda_enum.py \
+            scripts/tests/test_aoc_b5_lambda_allowlist.py \
+            scripts/tests/test_aoc_b5_disc_parens.py \
+            scripts/tests/test_enum_match_exhaust_1.py -v -rs \
+            | tee "$RUNNER_TEMP/aoc-b5-adv.log"
+          if grep -q SKIPPED "$RUNNER_TEMP/aoc-b5-adv.log"; then
+            echo "an AoC B5 adversary cell skipped; LLMLL_BIN and stack must be set here"; exit 1
+          fi
+          grep -q ' 68 passed' "$RUNNER_TEMP/aoc-b5-adv.log" \
+            || { echo "AoC B5 adversary: expected 68 passed cells"; exit 1; }
+
+      # B4-ADV-RESIDUE-1 item 1: the B4 adversary step-7 cells. Needs
+      # fixpoint on PATH. Same skip and count guards.
+      - name: Run AoC B4 adversary step-7 cells (pytest, needs the solver)
+        run: |
+          set -euo pipefail
+          SUBJECT="$(cd compiler && stack path --local-install-root)/bin/llmll"
+          LLMLL_BIN="$SUBJECT" python3 -m pytest scripts/tests/test_adv7_b4.py -v -rs \
+            | tee "$RUNNER_TEMP/adv7-b4.log"
+          if grep -q SKIPPED "$RUNNER_TEMP/adv7-b4.log"; then
+            echo "an AoC B4 adversary cell skipped; LLMLL_BIN must be set here"; exit 1
+          fi
+          grep -q ' 2 passed' "$RUNNER_TEMP/adv7-b4.log" \
+            || { echo "AoC B4 adversary: expected 2 passed cells"; exit 1; }
+
       # AoC 2026 batch 4: POST-SELF-EQ-1 (PS), PBT-XMOD-CTOR-1 (PX),
       # ARM-CALL-FREEVAR-1 (AC). Needs fixpoint and stack on PATH. Same skip
       # and count guards as batch 3.
