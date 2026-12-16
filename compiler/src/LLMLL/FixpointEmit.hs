@@ -5886,9 +5886,20 @@ exprToPredWD _ (EApp "is-ok" [EVar x]) =
 -- under an empty context and its obligations take the arm's selector
 -- substitution, as its term does; the outer C is prepended unsubstituted, so a
 -- payload name never captures an outer variable.
+--
+-- Every arm must be bool (D4 of AoC S1, B5-ADV-RESIDUE-1 item 2): the
+-- encoding above is a conjunction of implications, so it is only a
+-- predicate when each arm term is one. An int, string or other value arm
+-- would put a non-bool term in an `||` and the solver rejects the whole
+-- file. Each arm's term is read before the selector substitution by
+-- 'clauseMatchArmSort'; the match translates only when every arm is decided
+-- bool or an undecided variable and at least one arm is decided (the
+-- 'clauseIfSort' rule). Otherwise it refuses: the clause falls back per
+-- function with `match`.
 exprToPredWD c (EMatch (EVar x) arms@(_:_))
   | any payloadPat (map fst arms)
-  = (\(ps, os) -> (FQAnd ps, os)) <$> go [] arms
+  = do (ps, os, ds) <- go [] arms
+       if or ds then Just (FQAnd ps, os) else Nothing
   where
     payloadPat (PConstructor _ (_:_)) = True
     payloadPat _                      = False
@@ -5897,7 +5908,7 @@ exprToPredWD c (EMatch (EVar x) arms@(_:_))
     ctorSym k         = fqCtorSym k
     armObl sub armCtx (WDObl ctx g op) =
       WDObl (c ++ armCtx ++ map (applySubst sub) ctx) (applySubst sub g) op
-    go _ [] = Just ([], [])
+    go _ [] = Just ([], [], [])
     go prior ((pat, body) : rest) = case pat of
       PConstructor k ps | all isBinderPat ps -> do
         let sym  = ctorSym k
@@ -5906,17 +5917,21 @@ exprToPredWD c (EMatch (EVar x) arms@(_:_))
             test = FQBinPred FQEq (FQVar x) (FQApp sym sels)
             sub  = Map.fromList [ (v, s) | (PVar v, s) <- zip ps sels ]
         (p0, o) <- exprToPredWD [] body
+        d <- clauseMatchArmSort p0
         let p = applySubst sub p0
-        (ts, os) <- go (prior ++ [test]) rest
+        (ts, os, ds) <- go (prior ++ [test]) rest
         pure ( FQOr (FQNot test : prior ++ [p]) : ts
-             , map (armObl sub (test : map FQNot prior)) o ++ os )
+             , map (armObl sub (test : map FQNot prior)) o ++ os
+             , d : ds )
       PWildcard -> do
         (p, o) <- exprToPredWD [] body
-        Just ([FQOr (prior ++ [p])], map (armObl Map.empty (map FQNot prior)) o)
+        d <- clauseMatchArmSort p
+        Just ([FQOr (prior ++ [p])], map (armObl Map.empty (map FQNot prior)) o, [d])
       PVar v -> do
         let sub = Map.singleton v (FQVar x)
         (p0, o) <- exprToPredWD [] body
-        Just ([FQOr (prior ++ [applySubst sub p0])], map (armObl sub (map FQNot prior)) o)
+        d <- clauseMatchArmSort p0
+        Just ([FQOr (prior ++ [applySubst sub p0])], map (armObl sub (map FQNot prior)) o, [d])
       _ -> Nothing
     isBinderPat (PVar _)  = True
     isBinderPat PWildcard = True
@@ -5975,6 +5990,21 @@ clauseIfSort a b = case (armSort a, armSort b) of
       FQOr _                     -> Just (Just ClauseIfBool)
       FQVar _                    -> Just Nothing
       _                          -> Nothing
+
+-- | B5-ADV-RESIDUE-1 item 2 (AoC S1, plan D4): the sort of one clause
+-- `match` arm term, read before the selector substitution. @Just True@:
+-- decided bool (a truth constant, a comparison, a negation, a conjunction or
+-- a disjunction: the 'isBoolHead' set). @Just False@: undecided (a bare
+-- variable, which the type checker gives the arms' common type). @Nothing@:
+-- refuses. 'FQLit', 'FQBinArith' and 'FQIte' are int; an 'FQApp' is a
+-- measure (`strLen`), a string operation (`strConcat`), a constructor or an
+-- uninterpreted value, none of them bool in this encoding, so it refuses
+-- too. `is-ok` and `map-has` translate to 'FQBinPred', so they stay decided.
+clauseMatchArmSort :: FQPred -> Maybe Bool
+clauseMatchArmSort p = case p of
+  FQVar _ -> Just False
+  _ | isBoolHead p -> Just True
+    | otherwise    -> Nothing
 
 -- | CLAUSE-WELLDEF-1: walk a list of operands under one context (a total
 -- application: the union of the operands' obligations).

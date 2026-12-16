@@ -28,6 +28,11 @@ its killer (the plan lists them per step).
   parameter named like a builtin is classified as the same call through `f`
   (plan D6 a), and a clause that applies such a parameter refuses as
   `(f b)` does, `app:<name>` (D6 b).
+- B5-ADV-RESIDUE-1 item 2 (step 5): a clause `match` whose arms are not
+  bool (an int, string or value arm, or only variable arms) is refused
+  (`Refused by: match`, `contract-post-outside-fragment` / `-pre-`), so the
+  owning function falls back instead of the whole file giving SOLVER ERROR
+  (plan D4). Bool arms translate as before.
 
 Every cell writes its program into `tmp_path` and runs there, so no
 `.verified.json` is written in the repo.
@@ -542,3 +547,117 @@ def test_bn_nested_like_f(tmp_path, pname):
 @pytest.mark.parametrize("pname", ["k_c2", "k_c2_f"])
 def test_bn_congruent_like_f(tmp_path, pname):
     _assert_refuted(tmp_path, pname + ".llmll", KF[pname][0], "g")
+
+
+# --- B5-ADV-RESIDUE-1 item 2 programs (plan step 5, D4) -----------------------
+# A clause `match` whose arms are not bool (string, int or two variables) used
+# to reach the solver as a non-bool term in an `||`, which rejected the whole
+# file (SOLVER ERROR, exit 1). Now the clause refuses (`Refused by: match`) and
+# only the owning function falls back.
+
+SH = "(type Sh (| A string) (| B int))\n"
+CM = {
+    "cm_str": (SH + "(def-shell fm [s: Sh b: string] -> string "
+               "(post (= result (match s ((A x) (string-concat x b)) (_ b)))) "
+               "(match s ((A x) (string-concat x b)) (_ b)))\n"),
+    "cm_int": (SH + "(def-shell fm [s: Sh b: string] -> int "
+               "(post (= result (match s ((A x) (string-length x)) (_ 0)))) "
+               "(match s ((A x) (string-length x)) (_ 0)))\n"),
+    "cm_var": (SH + "(def-shell fm [s: Sh b: string] -> string "
+               "(post (= result (match s ((A x) x) (_ b)))) "
+               "(match s ((A x) x) (_ b)))\n"),
+}
+CM_PRE = (SH + "(def-shell fm [s: Sh] -> int "
+          "(pre (> (match s ((A x) (string-length x)) (_ 1)) 0)) (post (>= result 0)) 0)\n")
+CM_PER_FN = CM["cm_str"] + "(def-shell keep [x: int] -> int (post (= result x)) x)\n"
+CM_CALLEE = (SH + "(def-shell fm [s: Sh] -> int "
+             "(post (= result (match s ((A x) (string-length x)) (_ 0)))) "
+             "(match s ((A x) (string-length x)) (_ 0)))\n"
+             "(def-shell cl [s: Sh] -> int (post (>= result 0)) (fm s))\n")
+CM_CALLEE_PRE = CM_PRE + "\n(def-shell cl [s: Sh] -> int (post (>= result 0)) (fm s))\n"
+CM_BOOL = (SH + "(def-shell fm [s: Sh] -> bool "
+           "(post (= result (match s ((A x) (> (string-length x) 0)) (_ false)))) "
+           "(match s ((A x) (> (string-length x) 0)) (_ false)))\n")
+CM_BOOL_BAD = CM_BOOL[:CM_BOOL.rindex("(_ false)")] + "(_ true)))\n"
+CM_B4 = ("(type Opt (| Some int) (| None))\n"
+         "(def-shell mm [o: Opt y: int g: bool] -> int "
+         "(post (>= (if g (match o ((Some v) v) ((None) 0)) y) 0)) 0)\n")
+
+
+def _cm_fallback(tmp, name, src, fn, cause):
+    name = _w(tmp, name, src)
+    rc, out = _vt(tmp, name)
+    assert rc == 0, out
+    assert "SOLVER ERROR" not in out, out
+    assert "Refused by: match" in out, out
+    rc, d = _vj(tmp, name, "--trust-report")
+    assert rc == 0, d
+    assert fn in d["body_fallback"], d
+    assert _entries(d)[fn]["body_fallback"] == {"cause": cause, "constructs": ["match"]}, d
+    return d
+
+
+@pytest.mark.parametrize("pname", sorted(CM))
+def test_cm_fallback(tmp_path, pname):
+    # Base: SOLVER ERROR, exit 1.
+    _cm_fallback(tmp_path, pname + ".llmll", CM[pname], "fm",
+                 "contract-post-outside-fragment")
+
+
+def test_cm_pre_fallback(tmp_path):
+    _cm_fallback(tmp_path, "cm_pre.llmll", CM_PRE, "fm", "contract-pre-outside-fragment")
+
+
+def test_cm_per_function(tmp_path):
+    # The refusal is per function: `keep` in the same file is still proved.
+    d = _cm_fallback(tmp_path, "cm_per_fn.llmll", CM_PER_FN, "fm",
+                     "contract-post-outside-fragment")
+    assert "keep" in d["body_faithful"], d
+
+
+def test_cm_callee_post(tmp_path):
+    # Twin path: the callee's post is read at `cl`'s call site.
+    name = _w(tmp_path, "cm_callee.llmll", CM_CALLEE)
+    rc, out = _vt(tmp_path, name)
+    assert rc == 0, out
+    assert "SOLVER ERROR" not in out, out
+    _, d = _vj(tmp_path, name)
+    assert "fm" in d["body_fallback"], d
+    assert d.get("all_proved") is not True, d
+
+
+def test_cm_callee_pre(tmp_path):
+    # Twin path: the callee's pre at a call site. An untranslatable callee pre
+    # makes the caller fall back, so the call is unchecked. Base: SOLVER ERROR.
+    name = _w(tmp_path, "cm_callee_pre.llmll", CM_CALLEE_PRE)
+    rc, out = _vt(tmp_path, name)
+    assert rc == 0, out
+    assert "SOLVER ERROR" not in out, out
+    _, d = _vj(tmp_path, name)
+    assert "fm" in d["body_fallback"] and "cl" in d["body_fallback"], d
+    assert {"caller": "cl", "callee": "fm"} in d["call_pre_unchecked"], d
+
+
+def test_cm_bool_safe(tmp_path):
+    # Control: bool arms still translate.
+    rc, out = _vt(tmp_path, _w(tmp_path, "cm_bool.llmll", CM_BOOL))
+    assert rc == 0, out
+    assert _refuted_line(out).startswith("✅"), out
+
+
+def test_cm_bool_refuted(tmp_path):
+    # Twin of the control: a wrong bool arm is refuted, so the clause is read.
+    rc, out = _vt(tmp_path, _w(tmp_path, "cm_bool_bad.llmll", CM_BOOL_BAD))
+    assert rc == 1, out
+    assert _refuted_line(out).endswith("REFUTED (liquid-fixpoint): fm"), out
+
+
+def test_cm_b4_if_int_match(tmp_path):
+    # B4-ADV-RESIDUE-1 item 2's witness: an int match under an `if` in a post.
+    # Base: SOLVER ERROR, exit 1.
+    name = _w(tmp_path, "cm_b4.llmll", CM_B4)
+    rc, out = _vt(tmp_path, name)
+    assert rc == 0, out
+    assert "SOLVER ERROR" not in out, out
+    _, d = _vj(tmp_path, name)
+    assert "mm" in d["body_fallback"], d
