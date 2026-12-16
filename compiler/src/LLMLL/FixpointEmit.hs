@@ -10863,10 +10863,18 @@ markCtorRefs ctors bound = markCtorRefsIn True ctors bound bound
 -- | 'markCtorRefs' for a function body: the parameters are variables, but a
 -- parameter applied as a head keeps its name, because a function-typed
 -- parameter is a callee there ('fnParamCallees', FN-PARAM-UF-1). Local
--- binders applied as heads are renamed as in a clause, under the uppercase-only
--- head rule (the @tagAll@ argument is False: a body keeps its lowercase heads).
+-- binders applied as heads are renamed as in a clause.
+--
+-- aoc-sound1 step 8 (F1, B5-ADV-RESIDUE-1 item 4, local-binder twin): EVERY
+-- application head bound by a @let@, @match@ payload, lambda or @do@ binder is
+-- renamed, lowercase too (@tagAll@ True). A local @string-length@ of function
+-- type is a call through a variable, not the builtin of that spelling (nor a
+-- global function of that spelling), so its reflection is never assumed and
+-- the ABSTRACTION name tests never read it as the builtin. Parameters are not
+-- in @heads@ (the last argument is empty), so a function-typed parameter keeps
+-- its name and stays an uninterpreted callee ('fnParamCallees', step 4).
 markBodyCtorRefs :: Set.Set Name -> Set.Set Name -> Expr -> Expr
-markBodyCtorRefs ctors params = markCtorRefsIn False ctors params Set.empty
+markBodyCtorRefs ctors params = markCtorRefsIn True ctors params Set.empty
 
 -- | UPPER-BINDER-VERIFY-1: the prefix of an uppercase application head that
 -- names a binder in scope. `%` cannot appear in a user name.
@@ -10874,7 +10882,8 @@ boundHeadTag :: Text
 boundHeadTag = "bound-head%"
 
 -- | The walk behind 'markCtorRefs' and 'markBodyCtorRefs'. @tagAll@: rename
--- every bound application head (clauses), not only an uppercase one (bodies).
+-- every bound application head, not only an uppercase one. Both callers pass
+-- True since aoc-sound1 step 8 (F1); False keeps the uppercase-only rule.
 markCtorRefsIn :: Bool -> Set.Set Name -> Set.Set Name -> Set.Set Name -> Expr -> Expr
 markCtorRefsIn tagAll ctors = go
   where

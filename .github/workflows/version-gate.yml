@@ -963,6 +963,23 @@ jobs:
           grep -q ' 63 passed' "$RUNNER_TEMP/aoc-sound1.log" \
             || { echo "AoC S1: expected 63 passed cells"; exit 1; }
 
+      # AoC S1 step-7 adversary cells (aoc-sound1 step 8, operator amendment 2):
+      # F1, a let or match binder named like a builtin is not the builtin, and
+      # the refined-pre killers. The replay cells use `llmll run` (needs stack).
+      # Needs fixpoint and stack on PATH. Same skip and count guards.
+      - name: Run AoC S1 adversary step-7 cells (pytest, needs the solver and the toolchain)
+        run: |
+          set -euo pipefail
+          SUBJECT="$(cd compiler && stack path --local-install-root)/bin/llmll"
+          LLMLL_BIN="$SUBJECT" python3 -m pytest scripts/tests/test_adv7s1_local_builtin_name.py \
+            scripts/tests/test_adv7s1_refined_killers.py -v -rs \
+            | tee "$RUNNER_TEMP/aoc-sound1-adv7.log"
+          if grep -qE 'SKIPPED|XFAIL|XPASS' "$RUNNER_TEMP/aoc-sound1-adv7.log"; then
+            echo "an AoC S1 adversary cell skipped or xfailed; LLMLL_BIN and stack must be set here"; exit 1
+          fi
+          grep -q ' 21 passed' "$RUNNER_TEMP/aoc-sound1-adv7.log" \
+            || { echo "AoC S1 adversary: expected 21 passed cells"; exit 1; }
+
       # AoC 2026 batch 4: POST-SELF-EQ-1 (PS), PBT-XMOD-CTOR-1 (PX),
       # ARM-CALL-FREEVAR-1 (AC). Needs fixpoint and stack on PATH. Same skip
       # and count guards as batch 3.

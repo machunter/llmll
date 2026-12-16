@@ -143,6 +143,7 @@ import LLMLL.FixpointEmit (isPureIfArm, joinPureIf)      -- AoC B4 R2 (PATH-CAP-
 import LLMLL.FixpointEmit (measureArgVars)                -- AoC B4 DECREASES-IF-GUARD-1
 import LLMLL.FixpointEmit (markTailArrLeaves)              -- AoC B4 MAP-IF-1 (D9 (a))
 import LLMLL.FixpointEmit (markCtorRefs)                   -- UPPER-BINDER-VERIFY-1
+import LLMLL.FixpointEmit (markBodyCtorRefs)               -- aoc-sound1 step 8 adversary (ADV8S1-MB-1)
 import LLMLL.FixpointEmit (foldClosedFQ)                   -- DECREASES-LIT-COMPONENT-1
 import LLMLL.TypeAdmissibility (isCtorRef)                 -- UPPER-BINDER-VERIFY-1
 import LLMLL.FixpointEmit (bodyToPredFromRS)
@@ -13672,6 +13673,27 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
           `shouldBe` EApp "bound-head%F" [EVar "x"]
         markCtorRefs oc Set.empty (EApp "Ap" [EVar "Oc"])
           `shouldBe` EApp "Ap" [EApp "Oc" []]
+
+      -- aoc-sound1 step 8 adversary (F8-M5/M6/M7): the body walk renames every
+      -- locally bound head (let rhs, lambda, do), never a parameter or a free builtin.
+      it "ADV8S1-MB-1: markBodyCtorRefs renames every locally bound head, never a parameter or a free builtin" $ do
+        let m = markBodyCtorRefs Set.empty (Set.fromList ["g"])
+        -- lambda parameter spelled like a builtin (M6)
+        m (ELambda [("string-length", TInt)] (EApp "string-length" [EVar "s"]))
+          `shouldBe` ELambda [("string-length", TInt)] (EApp "bound-head%string-length" [EVar "s"])
+        -- do binder spelled like a builtin (M7)
+        m (EDo [DoStep (Just "mod") (EVar "x") False, DoStep Nothing (EApp "mod" [EVar "x"]) False])
+          `shouldBe` EDo [DoStep (Just "mod") (EVar "x") False, DoStep Nothing (EApp "bound-head%mod" [EVar "x"]) False]
+        -- let binder applied in a LATER binding's right-hand side (M5)
+        m (ELet [(PVar "mod", Nothing, EVar "h"), (PVar "r", Nothing, EApp "mod" [EVar "x"])] (EVar "r"))
+          `shouldBe` ELet [(PVar "mod", Nothing, EVar "h"), (PVar "r", Nothing, EApp "bound-head%mod" [EVar "x"])] (EVar "r")
+        -- a binding's own right-hand side does not see itself (sequential let)
+        m (ELet [(PVar "mod", Nothing, EApp "mod" [EVar "x", EVar "y"])] (EVar "mod"))
+          `shouldBe` ELet [(PVar "mod", Nothing, EApp "mod" [EVar "x", EVar "y"])] (EVar "mod")
+        -- a parameter applied as a head keeps its name (fnParamCallees, step 4)
+        m (EApp "g" [EVar "x"]) `shouldBe` EApp "g" [EVar "x"]
+        -- a free builtin head is untouched
+        m (EApp "string-length" [EVar "s"]) `shouldBe` EApp "string-length" [EVar "s"]
 
     -- Adopted from the step-2 quick adversary (F1, review 3 rule B1): outside
     -- the exact hspec count.

@@ -11,10 +11,10 @@ function-typed PARAMETERS (`fnParamCallees`); the let/match twins stay open.
 A let-bound lambda is masked by the lambda refusal; a function obtained from
 a call (`(mks 0)`, `(f 0)`) or a constructor payload is not.
 
-The verify cells are xfail(strict) until the row is fixed: each fails today
-(the program is ✅) and must pass once a local binder named like a builtin is
-not read as the builtin. The replay cells pass today and after the fix: they
-show the counterexample (the post is violated at run time).
+The verify cells failed on v0.49.0 (the program was ✅) and pass since aoc-sound1
+step 8 (amendment 2: a local binder named like a builtin is not read as the
+builtin). The replay cells pass before and after the fix: they show the
+counterexample (the post is violated at run time).
 """
 import json
 import os
@@ -78,7 +78,6 @@ def _bin():
     return os.environ["LLMLL_BIN"]
 
 
-@pytest.mark.xfail(strict=True, reason="F1 pre-existing: a let/match binder named like a builtin is read as the builtin (file a roadmap row)")
 @pytest.mark.parametrize("case", sorted(CASES))
 def test_adv7s1_local_builtin_name_not_verified(tmp_path, case):
     fn, _ = CASES[case]
@@ -102,6 +101,27 @@ def test_adv7s1_local_builtin_name_control_f(tmp_path):
     assert d.get("all_proved") is not True, d
     assert "a" in d["body_fallback"], d
 
+
+
+def test_adv7s1_local_global_name_control(tmp_path):
+    # aoc-sound1 step 8 twin (amendment 2): a let or match binder spelled like a
+    # user-defined global function `g` (whose post is >= 0) is the local, not `g`.
+    # A control: v0.49.0 already falls back here (measured), and the fix keeps it.
+    base = MK + "(def-shell g [s: string] -> int (post (>= result 0)) 0)\n"
+    fns = [
+        "(def-shell a [s: string] -> int (post (>= result 0)) "
+        "(let [[g (mks 0)]] (g s)))\n",
+        "(def-shell a [bx: Box s: string] -> int (post (>= result 0)) "
+        "(match bx ((Fn g) (g s)) ((Nope) 0)))\n",
+    ]
+    for fn in fns:
+        (tmp_path / "p.llmll").write_text(base + fn)
+        r = subprocess.run([_bin(), "--json", "verify", "p.llmll"], cwd=tmp_path,
+                           capture_output=True, text=True, timeout=TIMEOUT_S)
+        d = json.loads(r.stdout)
+        assert d.get("all_proved") is not True, (fn, d)
+        assert "a" in d["body_fallback"], (fn, d)
+        assert "g" in d.get("body_faithful", []), (fn, d)
 
 @pytest.mark.parametrize("case", sorted(CASES))
 def test_adv7s1_local_builtin_name_replay(tmp_path, case):
