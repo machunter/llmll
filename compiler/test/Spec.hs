@@ -23557,9 +23557,9 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
       -- DIV-POST-WD-EVIDENCE-1 to "11", DESCENT-SCC-1 step 2b to "12",
       -- SCRUT-SHADOW-TAG-1 / PAYLOAD-REFINE-GUARD-1 to "13", BV-NAME-RESERVE-1
       -- to "14", AoC B2a to "15", AoC B2b to "16", AoC B2c to "17", AoC B4 to
-      -- "18", AoC B5 to "19" (pinned by T-V24); FS-13 pins "3" as discarded.
-      it "RF-P4 checker_soundness_version is \"19\" (AoC B5): a sidecar stamped \"1\" or \"2\" is discarded" $ do
-        checkerSoundnessVersion `shouldBe` "19"
+      -- "18", AoC B5 to "19", AoC S1 to "20" (pinned by T-V24); FS-13 pins "3" as discarded.
+      it "RF-P4 checker_soundness_version is \"20\" (AoC S1): a sidecar stamped \"1\" or \"2\" is discarded" $ do
+        checkerSoundnessVersion `shouldBe` "20"
         sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "2")]) `shouldBe` True
         sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "1")]) `shouldBe` True
 
@@ -29257,7 +29257,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
     -- step 5 past "9", DIV-POST-WD-EVIDENCE-1 past "10", DESCENT-SCC-1 step 2b
     -- past "11", SCRUT-SHADOW-TAG-1 / PAYLOAD-REFINE-GUARD-1 past "12",
     -- BV-NAME-RESERVE-1 past "13", AoC B2a past "14", AoC B2b past "15", AoC B2c
-    -- past "16", AoC B4 past "17", AoC B5 past "18" (T-V24 pins "19").
+    -- past "16", AoC B4 past "17", AoC B5 past "18", AoC S1 past "19" (T-V24 pins "20").
     it "AGP-9 a sidecar stamped \"5\" or \"7\" is discarded" $ do
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "5")]) `shouldBe` True
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "7")]) `shouldBe` True
@@ -29816,7 +29816,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
 
     it "A4 the writer emits the epoch member" $ do
       let js = BLC.unpack (encode liveComposedVersions)
-      js `shouldSatisfy` isInfixOf "\"checker_soundness_version\":\"19\""
+      js `shouldSatisfy` isInfixOf "\"checker_soundness_version\":\"20\""
 
     it "A5 proof_artifact_version is 0.4.0 (BYTES-TABULATE-1)" $
       proofArtifactVersion `shouldBe` "0.4.0"
@@ -31785,8 +31785,8 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "10")]) `shouldBe` True
     it "T-V23 a sidecar stamped \"11\" (v0.44.0) is discarded (DESCENT-SCC-1 step 2b)" $
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "11")]) `shouldBe` True
-    it "T-V24 checker_soundness_version is \"19\" (AoC B5): a sidecar stamped \"12\", \"13\", \"14\", \"15\", \"16\" or \"17\" is discarded" $ do
-      checkerSoundnessVersion `shouldBe` "19"
+    it "T-V24 checker_soundness_version is \"20\" (AoC S1): a sidecar stamped \"12\", \"13\", \"14\", \"15\", \"16\" or \"17\" is discarded" $ do
+      checkerSoundnessVersion `shouldBe` "20"
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "12")]) `shouldBe` True
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "13")]) `shouldBe` True
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "14")]) `shouldBe` True
@@ -31805,7 +31805,8 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
     it "T-V28 a sidecar stamped \"18\" or \"17\" is revalidated (AoC B5)" $ do
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "18")]) `shouldBe` True
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "17")]) `shouldBe` True
-    it "T-V29 a sidecar stamped \"19\" is not revalidated (AoC B5)" $ sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "19")]) `shouldBe` False
+    it "T-V29 a sidecar stamped \"19\" is revalidated (AoC S1)" $ sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "19")]) `shouldBe` True
+    it "T-V30 a sidecar stamped \"20\" is not revalidated (AoC S1)" $ sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "20")]) `shouldBe` False
 
   -- -----------------------------------------------------------------------
   -- BYTE-IO step 3, S6 (BYTES-READ-1): the sixth Response arm, RBytes. It sits

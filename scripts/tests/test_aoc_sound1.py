@@ -786,3 +786,15 @@ def test_mb_postbool(tmp_path):
     _, d = _vj(tmp_path, name)
     assert "cf" in d["body_faithful"], d
     assert "g" in d["body_fallback"], d
+
+
+# --- checker_soundness_version 20 (plan step 7) -------------------------------
+
+def test_s1_stamp(tmp_path):
+    # A verified file's sidecar carries the AoC S1 stamp "20", so a v0.49.0
+    # sidecar (stamp "19") is revalidated.
+    rc, d = _vj(tmp_path, _w(tmp_path, "direct_ok.llmll", DIRECT_OK))
+    assert rc == 0, d
+    assert d["all_proved"] is True, d
+    side = json.loads((tmp_path / "direct_ok.llmll.verified.json").read_text())
+    assert side.get("checker_soundness_version") == "20", side
