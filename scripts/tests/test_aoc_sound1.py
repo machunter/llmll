@@ -23,6 +23,11 @@ its killer (the plan lists them per step).
   `(is-ok result)` and each arm payload its source name (the `_bv_` prefix
   and only the last `_<digits>` counter are stripped: `t_1` stays `t_1`).
   Rendering only; the `.fq` is unchanged (plan D7).
+- B5-ADV-RESIDUE-1 item 4 (step 4): the verdict's builtin classification
+  is keyed on the binding, not the name. A call through a function-typed
+  parameter named like a builtin is classified as the same call through `f`
+  (plan D6 a), and a clause that applies such a parameter refuses as
+  `(f b)` does, `app:<name>` (D6 b).
 
 Every cell writes its program into `tmp_path` and runs there, so no
 `.verified.json` is written in the repo.
@@ -352,3 +357,188 @@ def test_disc_source_name_t1(tmp_path):
     assert "(listLen t_1)" in tail[0], tail
     assert "(is-ok result)" in tail[0], tail
     assert "_bv_" not in tail[0], tail
+
+
+# --- B5-ADV-RESIDUE-1 item 4: classification keyed on the binding (step 4) --
+#
+# A call through a function-typed parameter named like a builtin is a call
+# through a variable, classified as the same call through `f` (plan D6 a);
+# a clause that applies such a parameter refuses as `(f b)` does (D6 b).
+
+BN = {
+    "string-upper": (
+        "(def-shell g [string-upper: (fn [string] -> string) s: string] -> string "
+        "(post (= (string-length result) (string-length s))) (string-upper s))\n"),
+    "string-lower": (
+        "(def-shell g [string-lower: (fn [string] -> string) s: string] -> int "
+        "(post (= result (string-length s))) (string-length (string-lower s)))\n"),
+    "int-to-string": (
+        "(def-shell g [int-to-string: (fn [int] -> string) n: int] -> int "
+        "(post (>= result 1)) (string-length (int-to-string n)))\n"),
+    "list-reverse": (
+        "(def-shell g [list-reverse: (fn [list[int]] -> list[int]) xs: list[int]] -> int "
+        "(post (= result (list-length xs))) (list-length (list-reverse xs)))\n"),
+}
+PARAM_F = BN["list-reverse"].replace("[list-reverse:", "[f:").replace(
+    "(list-reverse xs)", "(f xs)")
+REAL = {
+    "real_lower": ("(def-shell g [s: string] -> int (post (= result (string-length s))) "
+                   "(string-length (string-lower s)))\n"),
+    "real_bl": ("(def-shell g [b: bytes] -> int (post (= result (bytes-length b))) "
+                "(bytes-length b))\n"),
+}
+# operator amendment 1 (S2): the must-fail twins of the real-builtin cells
+REAL_BAD = {
+    "real_lower_bad": ("(def-shell g [s: string] -> int "
+                       "(post (= result (+ (string-length s) 1))) "
+                       "(string-length (string-lower s)))\n"),
+    "real_bl_bad": ("(def-shell g [b: bytes] -> int (post (= result (+ (bytes-length b) 1))) "
+                    "(bytes-length b))\n"),
+}
+PARAM_BL = ("(def-shell g [bytes-length: (fn [bytes] -> int) b: bytes] -> int "
+            "(post (= result (bytes-length b))) (bytes-length b))\n"
+            "(def-shell g2 [bytes-length: (fn [bytes] -> int) b: bytes] -> int "
+            "(post (>= result 0)) (bytes-length b))\n")
+CBL = ("(def-shell h [bytes-length: (fn [bytes] -> int) b: bytes] -> int "
+       "(post (= result (bytes-length b))) (bytes-length b))\n"
+       "(def-shell five [b: bytes] -> int 5)\n"
+       "(def-shell c [b: bytes] -> int (post (= result (bytes-length b))) (h five b))\n")
+LET_LAM = ("(def-shell g [s: string] -> int (post (= result (string-length s))) "
+           "(let [[string-lower (fn [x: string] (string-concat x \"!\"))]] "
+           "(string-length (string-lower s))))\n")
+LET_LAM_TRUE = LET_LAM.replace("(post (= result (string-length s)))",
+                               "(post (= result (+ (string-length s) 1)))")
+K_B = ("(def-shell g [string-upper: (fn [string] -> string) s: string] -> int "
+       "(post (= result (string-length s))) "
+       "(let [[u (string-lower s)]] (string-length (string-upper s))))\n")
+K_C = ("(def-shell g [list-reverse: (fn [list[int]] -> list[int]) xs: list[int]] -> int "
+       "(post (= result (list-length xs))) (list-length (list-reverse (list-reverse xs))))\n")
+K_C2 = ("(def-shell g [string-upper: (fn [string] -> string) s: string] -> int "
+        "(post (= result (string-length s))) "
+        "(+ (string-length (string-upper s)) (- (string-length (string-upper s)) "
+        "(string-length (string-upper s)))))\n")
+KF = {
+    "k_c": (K_C, "list-reverse"),
+    "k_c_f": (K_C.replace("list-reverse", "f"), "f"),
+    "k_c2": (K_C2, "string-upper"),
+    "k_c2_f": (K_C2.replace("string-upper", "f"), "f"),
+}
+
+
+def _refuted_line(out):
+    hl = _headline(out)
+    assert hl, out
+    return hl[-1]
+
+
+def _assert_refuted(tmp, name, src, fns):
+    rc, out = _vt(tmp, _w(tmp, name, src))
+    assert rc == 1, out
+    assert _refuted_line(out).endswith("REFUTED (liquid-fixpoint): " + fns), out
+    assert "abstraction:app:" not in out, out
+    assert "SOLVER ERROR" not in out, out
+    return out
+
+
+@pytest.mark.parametrize("pname", sorted(BN))
+def test_bn_param_refuted(tmp_path, pname):
+    # A parameter named like a builtin is any function (pass
+    # `(fn [x] (string-concat x "!"))` / `(fn [l] (list-prepend 0 l))`): the
+    # refutation is true. Base: an abstraction fallback naming the builtin.
+    _assert_refuted(tmp_path, "p.llmll", BN[pname], "g")
+
+
+def test_bn_param_normal_name_control(tmp_path):
+    _assert_refuted(tmp_path, "pf.llmll", PARAM_F, "g")
+
+
+@pytest.mark.parametrize("pname", sorted(REAL))
+def test_bn_real_builtin_safe(tmp_path, pname):
+    rc, out = _vt(tmp_path, _w(tmp_path, pname + ".llmll", REAL[pname]))
+    assert rc == 0, out
+    assert _refuted_line(out).startswith("✅"), out
+
+
+@pytest.mark.parametrize("pname", sorted(REAL_BAD))
+def test_bn_real_builtin_bad(tmp_path, pname):
+    rc, out = _vt(tmp_path, _w(tmp_path, pname + ".llmll", REAL_BAD[pname]))
+    hl = _refuted_line(out)
+    assert not hl.startswith("✅"), out
+    assert rc == 1, out
+    assert hl.endswith("REFUTED (liquid-fixpoint): g"), out
+
+
+def test_bn_clause_param_bl(tmp_path):
+    # D6 b: `g`'s post applies the parameter `bytes-length`; it refuses as
+    # `(f b)` does. Base: `g` refuted (false: the post holds for any function).
+    name = _w(tmp_path, "param_bl.llmll", PARAM_BL)
+    rc, out = _vt(tmp_path, name)
+    assert rc == 1, out
+    assert _refuted_line(out).endswith("REFUTED (liquid-fixpoint): g2"), out
+    assert "Refused by: app:bytes-length" in out, out
+    _, d = _vj(tmp_path, name, "--trust-report")
+    assert "g" in d["body_fallback"], d
+    assert _entries(d)["g"]["body_fallback"] == {
+        "cause": "contract-post-outside-fragment",
+        "constructs": ["app:bytes-length"]}, d
+
+
+def test_bn_clause_callee_twin(tmp_path):
+    # The callee clause at a call site: `h`'s post names its parameter. `c`
+    # returns 5 on `(bytes-make 2 0)`, so `c` must not be proved.
+    name = _w(tmp_path, "cbl.llmll", CBL)
+    rc, out = _vt(tmp_path, name)
+    hl = _refuted_line(out)
+    assert not hl.startswith("✅"), out
+    refuted = hl.split("REFUTED (liquid-fixpoint): ", 1)[1].split(", ") \
+        if "REFUTED (liquid-fixpoint): " in hl else []
+    assert "h" not in refuted, out
+    _, d = _vj(tmp_path, name)
+    assert "h" in d["body_fallback"], d
+    assert d.get("all_proved") is not True, d
+    assert "c" in refuted or "c" in d["body_fallback"], (out, d)
+
+
+# Cell 10 and its twin are unchanged-from-base controls (operator amendment
+# 1, S2): the lambda in the body refuses it first (`Refused by: app:string-lower,
+# lambda`), which masks M-BN4, so the twin rule is waived for these two by name.
+def test_bn_let_lambda_fallback(tmp_path):
+    rc, out = _vt(tmp_path, _w(tmp_path, "let_lam.llmll", LET_LAM))
+    assert rc == 0, out
+    assert not _refuted_line(out).startswith("✅"), out
+    _, d = _vj(tmp_path, "let_lam.llmll")
+    assert "g" in d["body_fallback"], d
+
+
+def test_bn_let_lambda_true_post(tmp_path):
+    rc, out = _vt(tmp_path, _w(tmp_path, "let_lam_t.llmll", LET_LAM_TRUE))
+    assert "REFUTED" not in out, out
+    assert rc == 0, out
+
+
+def test_bn_no_axiom_row(tmp_path):
+    _, d = _vj(tmp_path, _w(tmp_path, "param_bl.llmll", PARAM_BL), "--trust-report")
+    for e in d["trust_report"]["entries"]:
+        for a in e.get("builtin_axioms") or []:
+            assert a.get("builtin") != "bytes-length", (e["name"], a)
+
+
+def test_bn_real_seed_not_hit(tmp_path):
+    # A real `string-lower` result outside the cone is not hit through the
+    # parameter's binder. Base: `abstraction:app:string-lower`.
+    _assert_refuted(tmp_path, "k_b.llmll", K_B, "g")
+
+
+@pytest.mark.parametrize("pname", ["k_c", "k_c_f"])
+def test_bn_nested_like_f(tmp_path, pname):
+    src, callee = KF[pname]
+    rc, out = _vt(tmp_path, _w(tmp_path, pname + ".llmll", src))
+    assert rc == 0, out
+    assert f"abstraction fallback: g (abstraction:app:{callee})" in out, out
+    _, d = _vj(tmp_path, pname + ".llmll")
+    assert "g" in d["body_fallback"], d
+
+
+@pytest.mark.parametrize("pname", ["k_c2", "k_c2_f"])
+def test_bn_congruent_like_f(tmp_path, pname):
+    _assert_refuted(tmp_path, pname + ".llmll", KF[pname][0], "g")

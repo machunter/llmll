@@ -1877,22 +1877,27 @@ emitFixpointWithCache opts0 srcFile cache retTypes stmts = do
                 | bid <- conEnv c
                 , Just nm <- [Map.lookup bid bindNames]
                 , Just b <- [Map.lookup nm bmap]
-                , cbAbstractable b || Set.member (cbCallee b) abstractedBuiltins
-                , let (cal, root) = (cbCallee b, cbRoot b) ]
-                ++ [ (o, Set.empty) | o <- seedOwnersOf c ]
+                , cbAbstractable b || builtinBinder b
+                , let (cal, root) = ((cbCallee b, builtinBinder b), cbRoot b) ]
+                ++ [ ((o, True), Set.empty) | o <- seedOwnersOf c ]
               -- the seed binders: every clause-1 result in this environment
+              -- (B5-ADV-RESIDUE-1 item 4: keyed on the binding, 'builtinBinder',
+              -- so a parameter named like a builtin is no seed)
               seeds = Set.fromList
                 [ nm
                 | bid <- conEnv c
                 , Just nm <- [Map.lookup bid bindNames]
                 , Just b <- [Map.lookup nm bmap]
-                , Set.member (cbCallee b) abstractedBuiltins ]
+                , builtinBinder b ]
               coneHit = coneHits bindById (Map.lookup (conId c) coneRecs) seeds c
-              qualifies cal roots
-                | Set.member cal abstractedBuiltins = coneHit
-                | otherwise                         = Set.size roots >= 2
-        , (callee, _) : _ <- [ [ x | x@(cal, roots) <- Map.toAscList perCallee
-                                   , qualifies cal roots ] ] ]
+              -- keyed by (callee, is a real builtin): a call through a
+              -- parameter named like a builtin takes the two-call rule, as
+              -- the same call through @f@ does
+              qualifies (_, isB) roots
+                | isB       = coneHit
+                | otherwise = Set.size roots >= 2
+        , (callee, _) : _ <- [ [ (cal, roots) | ((cal, isB), roots) <- Map.toAscList perCallee
+                                              , qualifies (cal, isB) roots ] ] ]
       -- CALLEE-POST-UNASSUMED-1 (post-conj-split professor review P1, P8). A
       -- constraint is marked when its environment holds the result of a call
       -- whose callee post exists and was not assumed at that call
@@ -3532,11 +3537,13 @@ emitFnConstraints opts srcFile freshCid freshBid addBind addConst0 addQuals
                     addBuiltinAxioms name (collectBuiltinAxioms name bvc)
                     -- ABSTRACTION-VERDICT-1: the same tree, for the same
                     -- reason: the binder map cannot disagree with the .fq.
-                    addCallBinders name (collectCallBinders bvc)
+                    -- B5-ADV-RESIDUE-1 item 4: the owner's function-typed
+                    -- parameters, so a call through one is not read as a builtin.
+                    let rpFnParams = Map.keysSet (fnParamCallees aliases params)
+                    addCallBinders name (collectCallBindersIn rpFnParams bvc)
 
                     -- AoC B2c (plan D6): the D3 maps, built once per function
                     -- (rpCalls/rpLets/rpRoot above), and the R1 exclusion.
-                    let rpFnParams = Map.keysSet (fnParamCallees aliases params)
                     forM_ (collectCallSites bvc) $ \(callee, callArgs) ->
                       case Map.lookup callee cenv of
                         Nothing -> return ()
@@ -9405,6 +9412,9 @@ data CallBinder = CallBinder
     -- ^ ABSTRACTION-VERDICT-1: not a sealed builtin and no congruence key
   , cbUnassumed    :: Bool
     -- ^ CALLEE-POST-UNASSUMED-1: the node's 'cvPostUnassumed'
+  , cbLocalFn      :: Bool
+    -- ^ B5-ADV-RESIDUE-1 item 4: the callee is a function-typed parameter of
+    -- the owner (FN-PARAM-UF-1), so its name says nothing about a builtin
   } deriving (Show, Eq)
 
 -- | Every call-result binder of the emitted tree, keyed by binder. A
@@ -9427,14 +9437,26 @@ data CallBinder = CallBinder
 --
 -- Reads the emitted tree, as 'collectBuiltinAxioms' does, so it inherits every
 -- activation gate of 'bodyToPredM'.
+--
+-- B5-ADV-RESIDUE-1 item 4: a call through one of the owner's function-typed
+-- parameters (@locals@, the keys of 'fnParamCallees') is not a builtin call,
+-- whatever the parameter is spelled: a parameter named @list-reverse@ holds
+-- any function. Such a binder is abstractable exactly as the same call
+-- through @f@ is, and 'cbLocalFn' keeps the name tests of the ABSTRACTION
+-- verdict ('builtinBinder') from reading it as the builtin.
 collectCallBinders :: BodyVC -> [(Name, CallBinder)]
-collectCallBinders (SimpleVC _ _)     = []
-collectCallBinders (BranchVC _ _ t e) = collectCallBinders t ++ collectCallBinders e
-collectCallBinders (CallVC c _ _ _ _ parts rv rs cont ck pu _) =
+collectCallBinders = collectCallBindersIn Set.empty
+
+collectCallBindersIn :: Set.Set Name -> BodyVC -> [(Name, CallBinder)]
+collectCallBindersIn _ (SimpleVC _ _)     = []
+collectCallBindersIn locals (BranchVC _ _ t e) =
+  collectCallBindersIn locals t ++ collectCallBindersIn locals e
+collectCallBindersIn locals (CallVC c _ _ _ _ parts rv rs cont ck pu _) =
   [ (b, cb) | b <- rv : [ rv <> sfx | isMapArrRetSort rs, sfx <- ["$has", "$val"] ] ]
     ++ payloadSeeds
-    ++ collectCallBinders cont
+    ++ collectCallBindersIn locals cont
   where
+    isLocal = Set.member c locals
     -- AoC B5, LIST-TAIL-MATCH-1 (plan D7 "Seeds"): the payload binders of a
     -- Result builtin's match belong to the call, so each is a clause-1 seed
     -- ('abstractedBuiltins'): a refutation that reads a payload's content
@@ -9447,9 +9469,17 @@ collectCallBinders (CallVC c _ _ _ _ parts rv rs cont ck pu _) =
     cb = CallBinder
       { cbCallee       = c
       , cbRoot         = rv
-      , cbAbstractable = not (Set.member c sealedAxiomBuiltins) && isNothing ck && not exactBit
+      , cbAbstractable = isNothing ck
+                         && (isLocal || (not (Set.member c sealedAxiomBuiltins) && not exactBit))
       , cbUnassumed    = pu
+      , cbLocalFn      = isLocal
       }
+
+-- | B5-ADV-RESIDUE-1 item 4: the binder is the result of a real
+-- 'abstractedBuiltins' call, not of a call through a function-typed parameter
+-- that happens to carry the builtin's name ('cbLocalFn').
+builtinBinder :: CallBinder -> Bool
+builtinBinder b = not (cbLocalFn b) && Set.member (cbCallee b) abstractedBuiltins
 
 -- | ABSTRACTION-LEN-EXACT-1 (byte-io-proposal Rev 2b item 7): each call of
 -- an 'exactLengthBuiltins' arm in the emitted tree, as its result variable and
@@ -10756,23 +10786,33 @@ exprBinders e = case e of
 -- that is bound in scope is a function value, not a constructor; it is
 -- renamed with 'boundHeadTag', so the constructor clause no longer reads it
 -- and the clause refuses as a call through a variable does.
+--
+-- B5-ADV-RESIDUE-1 item 4 (clause twin, plan D6 b): in a clause EVERY bound
+-- application head is renamed, lowercase too. A parameter
+-- @bytes-length: (fn [bytes] -> int)@ applied in a post is a call through a
+-- variable, not the builtin of that name, so the clause refuses
+-- (@app:bytes-length@, 'constructLabel') as @(f b)@ does, instead of being
+-- translated as the builtin's reflection.
 markCtorRefs :: Set.Set Name -> Set.Set Name -> Expr -> Expr
-markCtorRefs ctors bound = markCtorRefsIn ctors bound bound
+markCtorRefs ctors bound = markCtorRefsIn True ctors bound bound
 
 -- | 'markCtorRefs' for a function body: the parameters are variables, but a
 -- parameter applied as a head keeps its name, because a function-typed
 -- parameter is a callee there ('fnParamCallees', FN-PARAM-UF-1). Local
--- binders applied as heads are renamed as in a clause.
+-- binders applied as heads are renamed as in a clause, under the uppercase-only
+-- head rule (the @tagAll@ argument is False: a body keeps its lowercase heads).
 markBodyCtorRefs :: Set.Set Name -> Set.Set Name -> Expr -> Expr
-markBodyCtorRefs ctors params = markCtorRefsIn ctors params Set.empty
+markBodyCtorRefs ctors params = markCtorRefsIn False ctors params Set.empty
 
 -- | UPPER-BINDER-VERIFY-1: the prefix of an uppercase application head that
 -- names a binder in scope. `%` cannot appear in a user name.
 boundHeadTag :: Text
 boundHeadTag = "bound-head%"
 
-markCtorRefsIn :: Set.Set Name -> Set.Set Name -> Set.Set Name -> Expr -> Expr
-markCtorRefsIn ctors = go
+-- | The walk behind 'markCtorRefs' and 'markBodyCtorRefs'. @tagAll@: rename
+-- every bound application head (clauses), not only an uppercase one (bodies).
+markCtorRefsIn :: Bool -> Set.Set Name -> Set.Set Name -> Set.Set Name -> Expr -> Expr
+markCtorRefsIn tagAll ctors = go
   where
     go bound heads e = case e of
       EVar v | isCtorRef ctors bound v -> EApp v []
@@ -10802,8 +10842,8 @@ markCtorRefsIn ctors = go
         in EDo (reverse rsteps)
       _              -> e
     headOf heads f
-      | isUpperCtorHead f, f `Set.member` heads = boundHeadTag <> f
-      | otherwise                               = f
+      | f `Set.member` heads, tagAll || isUpperCtorHead f = boundHeadTag <> f
+      | otherwise                                         = f
     patNameSet (PVar x)            = Set.singleton x
     patNameSet (PConstructor _ ps) = Set.unions (map patNameSet ps)
     patNameSet _                   = Set.empty
