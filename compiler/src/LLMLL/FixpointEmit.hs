@@ -204,7 +204,7 @@ import Control.Monad (forM_, forM, when, unless)
 import Control.Monad.State.Strict (State, evalState, get, put, MonadState)
 import Control.Monad.Reader (ReaderT, runReaderT, ask, local, lift)
 import Control.Applicative ((<|>))
-import Data.Char (isUpper, ord)
+import Data.Char (isDigit, isUpper, ord)
 import Data.Bits ((.&.))
 import Numeric (showHex)
 import Data.Graph (stronglyConnComp, SCC(..))
@@ -9283,13 +9283,54 @@ collectBuiltinAxioms defName = nubBy ((==) `on` baBuiltin) . go
     go (BranchVC _ _ t e) = go t ++ go e
     go (CallVC c _ _ _ mPost pParts rVar _ cont _ _ _)
       | Set.member c sealedAxiomBuiltins
-      , Just post <- mPost = row c rVar post pParts : go cont
+      , Just post <- mPost = row c (subst c rVar cont (post : map snd pParts)) post pParts : go cont
       | otherwise          = go cont
+    -- AoC sound1, B5-ADV-RESIDUE-1 item 5 (plan D7): the list-head, list-nth
+    -- and list-tail rows read the Result-elimination's own binders, the match
+    -- guard and the arm payloads. Their emitted names are freshName's
+    -- (@_bv__match_success_2@, @_bv_t_1_0@), so the row prints the guard as
+    -- @(is-ok result)@ and each payload by its source name. The strip rule
+    -- drops the @_bv_@ prefix and ONLY the last @_<digits>@ (the counter): a
+    -- source name @t_1@ is emitted @_bv_t_1_0@ and prints @t_1@. Text only;
+    -- the .fq and the solver never see this map.
+    --
+    -- DISC-NAME-CAPTURE-1 (step 3 adversary F1): stripping the counter undoes
+    -- the alpha-renaming that kept the payload apart from every other name in
+    -- the row. A payload whose source name (as printed, i.e. sanitized)
+    -- equals another free name of the rendered post or of a part (the list
+    -- argument, a parameter), @result@ (the call's Result here), or the other
+    -- payload's printed name keeps its emitted @_bv_@ name, which is fresh and
+    -- so distinct by construction. Otherwise @(Success xs)@ over
+    -- @(list-tail xs)@ would print @(listLen xs) = ((listLen xs) - 1)@.
+    subst c rVar cont preds =
+      Map.fromList ((rVar, FQVar "result") : armNames c rVar cont preds)
+    armNames c rVar (BranchVC _ ((gName, _, _) : (sB, _, _) : (eB, _, _) : _) _ _) preds
+      | Set.member c resultArmBuiltins =
+          let mapped = Set.fromList [rVar, gName, sB, eB]
+              others = Set.fromList
+                         [ printed v | p <- preds, v <- predVars p
+                                          , not (Set.member v mapped) ]
+              taken0 = Set.insert "result" others
+              pick (taken, acc) b =
+                let src = sourceName b
+                    out = if Set.member (printed src) taken then b else src
+                in (Set.insert (printed out) taken, (b, FQVar out) : acc)
+              (_, payloads) = foldl pick (taken0, []) [sB, eB]
+          in (gName, FQApp "is-ok" [FQVar "result"]) : reverse payloads
+    armNames _ _ _ _ = []
+    printed v = emitDisclosure (FQVar v)
+    sourceName b = case T.stripPrefix "_bv_" b of
+      Nothing   -> b
+      Just rest ->
+        let (stem, sfx) = T.breakOnEnd "_" rest
+        in if not (T.null sfx) && T.all isDigit sfx && T.length stem > 1
+             then T.dropEnd 1 stem
+             else rest
     -- Render the call's result binder as @result@. The emitted name is the
     -- alpha-renaming counter's (@_bv_call_bytes_zero_0@), which is an artifact
     -- of emission order and tells a reader nothing. 'AssumedFact' rows already
     -- render a clean binder, so the two disclosures read alike.
-    row c rVar post pParts = BuiltinAxiom
+    row c sub post pParts = BuiltinAxiom
       { baDef       = defName
       , baBuiltin   = c
       , baPredicate = render post
@@ -9307,7 +9348,12 @@ collectBuiltinAxioms defName = nubBy ((==) `on` baBuiltin) . go
       -- renders the WHOLE post and is never rebuilt by joining the conjunct
       -- texts: a post can hold a fact that no part carries ('addCongruence'
       -- conjoins the Ackermann fact into it), and the disclosure must not drop it.
-      where render = emitDisclosure . applySubst (Map.singleton rVar (FQVar "result"))
+      -- The .fq printer sanitizes a symbol (@is-ok@ prints @is_ok@), so the
+      -- guard's source spelling is restored on the rendered text. Only the
+      -- guard mapping above writes @(is_ok result)@: the lemma parts never name
+      -- the call's result binder (it is at int and carries no fact), and their
+      -- other terms are the list and index arguments, never a Bool test.
+      where render = T.replace "(is_ok result)" "(is-ok result)" . emitDisclosure . applySubst sub
 
 -- | CALL-CONGRUENCE-1 (docs/design/ffi-determinism-proposal.md Part 3): add
 -- the Ackermann fact @(args_i = args_j) => (r_i = r_j)@ (professor P18) for

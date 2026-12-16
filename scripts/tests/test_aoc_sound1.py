@@ -18,6 +18,11 @@ its killer (the plan lists them per step).
   text as the explicit twin. `bytes[n]`, pair components and list elements
   are not implicit pres (plan D1). A caller with a body VC already proves the
   refined type at the call site (D3).
+- B5-ADV-RESIDUE-1 item 5 (step 3): a `list-head` / `list-nth` /
+  `list-tail` disclosure row prints source names. The match guard reads
+  `(is-ok result)` and each arm payload its source name (the `_bv_` prefix
+  and only the last `_<digits>` counter are stripped: `t_1` stays `t_1`).
+  Rendering only; the `.fq` is unchanged (plan D7).
 
 Every cell writes its program into `tmp_path` and runs there, so no
 `.verified.json` is written in the repo.
@@ -26,6 +31,7 @@ import json
 import os
 import shutil
 import subprocess
+from pathlib import Path
 
 import pytest
 
@@ -289,3 +295,60 @@ def test_rp_bytes_size_control(tmp_path):
     es = _entries(d)
     assert es["k"]["carries_caller_obligations"] is False, es["k"]
     assert es["c"]["carries_caller_obligations"] is False, es["c"]
+
+
+# --- B5-ADV-RESIDUE-1 item 5: disclosure rows print source names (step 3) ----
+
+DISC_ARMS = Path(__file__).parent / "fixtures" / "aoc_b5" / "disc_arms.llmll"
+RESULT_ARMS = ("list-head", "list-nth", "list-tail")
+T1 = ("(def-shell tl1 [xs: list[int]] -> int (post (>= result 0)) "
+      "(match (list-tail xs) ((Success t_1) (list-length t_1)) ((Error e) 0)))\n")
+
+
+def _arm_lines(out):
+    return [ln.strip() for ln in out.splitlines()
+            if any(ln.strip().startswith("≈ assumes " + b + " ") for b in RESULT_ARMS)]
+
+
+def test_disc_source_names_json(tmp_path):
+    shutil.copy(DISC_ARMS, tmp_path / DISC_ARMS.name)
+    rc, d = _vj(tmp_path, DISC_ARMS.name, "--trust-report")
+    assert rc == 0, d
+    rows = {}
+    for e in d["trust_report"]["entries"]:
+        for a in e.get("builtin_axioms", []):
+            if a["builtin"] in RESULT_ARMS:
+                rows[a["builtin"]] = a
+    assert set(rows) == set(RESULT_ARMS), rows
+    for b, a in rows.items():
+        assert "_bv_" not in a["predicate"], a
+        for c in a["conjuncts"]:
+            assert "_bv_" not in c["predicate"], a
+    assert "(listLen t)" in rows["list-tail"]["predicate"], rows["list-tail"]
+    assert "(is-ok result)" in rows["list-tail"]["predicate"], rows["list-tail"]
+
+
+def test_disc_source_names_text(tmp_path):
+    shutil.copy(DISC_ARMS, tmp_path / DISC_ARMS.name)
+    rc, out = _vt(tmp_path, DISC_ARMS.name, "--trust-report")
+    assert rc == 0, out
+    lines = _arm_lines(out)
+    assert len(lines) == 3, out
+    for ln in lines:
+        assert "_bv_" not in ln, ln
+    head = [ln for ln in lines if ln.startswith("≈ assumes list-head ")]
+    assert head == [
+        "≈ assumes list-head ((not (is-ok result)) || (listLen xs) >= 1) && "
+        "((is-ok result) || (listLen xs) = 0) [codegen-determined; stamp: "
+        "codegen_semantics_version] (ASSUMED, not proved: it rides "
+        "codegen_semantics_version)"], lines
+
+
+def test_disc_source_name_t1(tmp_path):
+    rc, out = _vt(tmp_path, _w(tmp_path, "t1.llmll", T1), "--trust-report")
+    assert rc == 0, out
+    tail = [ln for ln in _arm_lines(out) if ln.startswith("≈ assumes list-tail ")]
+    assert len(tail) == 1, out
+    assert "(listLen t_1)" in tail[0], tail
+    assert "(is-ok result)" in tail[0], tail
+    assert "_bv_" not in tail[0], tail

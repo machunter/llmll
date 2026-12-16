@@ -33474,3 +33474,15 @@ aocSound1Spec = describe "AOC-SOUND1" $ do
     Map.lookup "h" (collectDeclaredRequires Map.empty trExp) `shouldBe` Just "(> n 0)"
     Map.lookup "h" (collectDeclaredRequires Map.empty mixed) `shouldBe` Just "(and (> m 0) (> n 0))"
     Map.lookup "g" (collectDeclaredRequires Map.empty adt) `shouldBe` Just "(match b ((B n) (> n 0)) (_ true))"
+
+  -- B5-ADV-RESIDUE-1 item 5 (plan step 3, D7): a Result-arm builtin row reads
+  -- the match guard as (is-ok result) and each payload by its source name.
+  it "S1-DISC-1 a list-tail row renders the guard as (is-ok result) and the payload as t" $ do
+    src <- TIO.readFile "../scripts/tests/fixtures/aoc_b5/disc_arms.llmll"
+    er <- emitFixpointWithCache defaultEmitOptions { emitBodyVCs = True } "disc_arms.llmll"
+            Map.empty Map.empty (parsedOk (T.unpack src))
+    let rows = [ a | (f, as) <- erBuiltinAxioms er, f == "tl", a <- as, baBuiltin a == "list-tail" ]
+    [row] <- pure rows
+    baPredicate row `shouldSatisfy` T.isInfixOf "(is-ok result)"
+    baPredicate row `shouldSatisfy` T.isInfixOf "(listLen t)"
+    baPredicate row `shouldNotSatisfy` T.isInfixOf "_bv_"
