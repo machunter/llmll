@@ -882,6 +882,20 @@
 
 **MEASURE:** Profile the `.fq` of `at-resize`, of `at-crop` with the L9 mutant, and of `at-paeth` with the body `4`: which constraints, and which product or division facts, drive the peak, and whether the cost grows with the number of functions in one file or the size of one post. Done when L9 passes at the default limit, `solver-limits.txt` lists no module and `paeth-at` verifies at the default, or this row records why the cost is inherent.
 
+### TABULATE-GEN-COST-1
+
+**TABULATE-GEN-COST-1** (a `bytes-tabulate` over a generator with a large `post` gives no verdict in 900 s, though the generator alone verifies at raised limits) `[CT]`
+
+**Group:** G1 (P1) — The verdict: soundness and disclosure · **Marker:** MEASURE · **Filed:** 2026-12-15
+
+#### Status
+
+**OPEN.** Filed 2026-12-15 from llmll-raster PNG-FILTER-1 step 5 (llmll 0.48.0, z3 4.15.4), split out of [IMAGE-SOLVER-MEM-1](#image-solver-mem-1) item (4), which records the memory side. `pngfilt.filter` builds its output with a `bytes-tabulate` over the Paeth generator `paeth-at`. Measured while planning, `filter` gave no verdict in 900 s at 417 to 545 MB: a time cost, not a memory one. `paeth-at` alone verifies exact at raised limits (791 s, 6.27 GB at `--solver-mem-mb 16384`). The four other PNG generators, whose posts are smaller, verify inside tabulates in 15 s or less. Fail-safe: a stopped run proves nothing. Evidence: `loop-runs/png-filter-1` plan table and step-5 report (outside the repository); `fills/hole-log.jsonl` in llmll-raster.
+
+#### Next action
+
+**MEASURE:** Profile the `.fq` of `pngfilt.filter` with `paeth-at` verified: whether the tabulate site re-expands the generator's `post` per index instead of citing it once, and how the time grows with the post's size. Done when `filter` over `paeth-at` gets a verdict within its module's limits, or this row records why the cost is inherent.
+
 ### B1-PIN-GAPS-1
 
 **B1-PIN-GAPS-1** (two behaviours the AoC batch B1 changed have no test: `patch --require-proof` refusing a false `letrec`, and three masked mutants of `importBodyVCFns`) `[CT]`
