@@ -932,6 +932,37 @@ jobs:
           grep -q ' 2 passed' "$RUNNER_TEMP/adv7-b4.log" \
             || { echo "AoC B4 adversary: expected 2 passed cells"; exit 1; }
 
+      # REFINED-PARAM-UNCHECKED-1: the AoC B2b step-9 adversary cells (a
+      # refined parameter or payload reached with no check). Needs fixpoint on
+      # PATH. Same skip and count guards.
+      - name: Run REFINED-PARAM-UNCHECKED-1 adversary cells (pytest, needs the solver)
+        run: |
+          set -euo pipefail
+          SUBJECT="$(cd compiler && stack path --local-install-root)/bin/llmll"
+          LLMLL_BIN="$SUBJECT" python3 -m pytest \
+            scripts/tests/test_aoc_b2b_adv_s9r7_refined_param_fnvalue.py -v -rs \
+            | tee "$RUNNER_TEMP/refined-param-adv.log"
+          if grep -q SKIPPED "$RUNNER_TEMP/refined-param-adv.log"; then
+            echo "a REFINED-PARAM-UNCHECKED-1 adversary cell skipped; LLMLL_BIN must be set here"; exit 1
+          fi
+          grep -q ' 6 passed' "$RUNNER_TEMP/refined-param-adv.log" \
+            || { echo "REFINED-PARAM-UNCHECKED-1 adversary: expected 6 passed cells"; exit 1; }
+
+      # AoC soundness batch S1 (aoc-sound1): REFINED-PARAM-UNCHECKED-1 and the
+      # B5-ADV-RESIDUE-1 items. `llmll run` in one cell needs stack. Needs
+      # fixpoint and stack on PATH. Same skip and count guards.
+      - name: Run AoC S1 cells (pytest, needs the solver and the toolchain)
+        run: |
+          set -euo pipefail
+          SUBJECT="$(cd compiler && stack path --local-install-root)/bin/llmll"
+          LLMLL_BIN="$SUBJECT" python3 -m pytest scripts/tests/test_aoc_sound1.py -v -rs \
+            | tee "$RUNNER_TEMP/aoc-sound1.log"
+          if grep -q SKIPPED "$RUNNER_TEMP/aoc-sound1.log"; then
+            echo "an AoC S1 cell skipped; LLMLL_BIN and stack must be set here"; exit 1
+          fi
+          grep -q ' 16 passed' "$RUNNER_TEMP/aoc-sound1.log" \
+            || { echo "AoC S1: expected 16 passed cells"; exit 1; }
+
       # AoC 2026 batch 4: POST-SELF-EQ-1 (PS), PBT-XMOD-CTOR-1 (PX),
       # ARM-CALL-FREEVAR-1 (AC). Needs fixpoint and stack on PATH. Same skip
       # and count guards as batch 3.

@@ -133,7 +133,7 @@ import qualified LLMLL.ProgramGraph as PG
 -- FN-SHADOW-1
 import qualified LLMLL.CallGraph as FSCG
 import LLMLL.HoleAnalysis (extractCallsScoped, valueRefsScoped, buildCallGraph)
-import LLMLL.TrustReport (uncheckedCallPres)
+import LLMLL.TrustReport (uncheckedCallPres, collectDeclaredRequires)  -- AoC S1: S1-RP-3, S1-RP-5
 import qualified LLMLL.TrustReport as BTTR (TrustDependency(..))  -- BYTES-TABULATE-1 step 2
 import LLMLL.FixpointEmit (scopedContractEnv, localBinderNames, sigmaAutoPred)
 import LLMLL.FixpointEmit (addCongruence, congruenceFact, conjoinAll)
@@ -32008,6 +32008,8 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
   b5MapSpec
   -- AoC B5 step 8: per-function lemma disclosure, exact or bound
   b5DiscSpec
+  -- AoC S1 (REFINED-PARAM-UNCHECKED-1): refined parameter and payload types are implicit pres
+  aocSound1Spec
 
 -- | GENERIC-COMPARE-PAIR-1 (GP-2..GP-4): a value of the test-only evaluator
 -- over the compare unfolding.
@@ -33406,3 +33408,69 @@ b5MapSpec = describe "B5-MAP" $ do
       FQNot a           -> predVars' a
       FQApp _ as        -> concatMap predVars' as
       _                 -> []
+
+-- | AoC S1, step 2 (REFINED-PARAM-UNCHECKED-1): a refined parameter type or a
+-- refined payload type is the callee's implicit pre. 'collectDeclaredRequires'
+-- carries it (alone, or conjoined after an explicit pre), so 'uncheckedCallPres'
+-- lists an edge to such a callee exactly as it lists one to an explicit pre.
+-- A pair component or a list element refinement is not an implicit pre (plan D1).
+aocSound1Spec :: Spec
+aocSound1Spec = describe "AOC-SOUND1" $ do
+  let parsedOk src = case parseStatements GrammarCoreInversion "<t>" (T.pack src) of
+        Left e   -> error (show e)
+        Right ss -> ss
+      pos = "(type Pos (where [n: int] (> n 0)))"
+      fv = parsedOk $ unlines
+        [ pos
+        , "(def-shell h [n: Pos] -> int (post (> result 0)) n)"
+        , "(def-shell apph [f: (fn [int] -> int)] -> int (post true) (f 0))"
+        , "(def-shell top [x: int] -> int (post true) (apph h))" ]
+      fvPlain = parsedOk $ unlines
+        [ "(def-shell h [n: int] -> int (post (> result -1)) 1)"
+        , "(def-shell apph [f: (fn [int] -> int)] -> int (post true) (f 0))"
+        , "(def-shell top [x: int] -> int (post true) (apph h))" ]
+      adt = parsedOk $ unlines
+        [ pos
+        , "(type Box (| B Pos) (| E))"
+        , "(def-shell g [b: Box] -> int (post (> result 0)) (match b ((B v) v) ((E) 1)))"
+        , "(def-shell c [x: int] -> int (g (B 0)))" ]
+      pairc = parsedOk $ unlines
+        [ pos
+        , "(def-shell h [p: (Pos, int)] -> int (post true) (first p))"
+        , "(def-shell app [f: (fn [(int, int)] -> int)] -> int (post true) (f (pair 0 1)))"
+        , "(def-shell top [x: int] -> int (post true) (app h))" ]
+      listc = parsedOk $ unlines
+        [ pos
+        , "(def-shell h [xs: list[Pos]] -> int (post true) (list-length xs))"
+        , "(def-shell app [f: (fn [list[int]] -> int)] -> int (post true) (f (list-prepend 0 (list-empty))))"
+        , "(def-shell top [x: int] -> int (post true) (app h))" ]
+      trRef = parsedOk $ unlines
+        [ pos
+        , "(def-shell h [n: Pos] -> int (post (> result 0)) n)"
+        , "(def-shell c [x: int] -> int (h x))" ]
+      trExp = parsedOk $ unlines
+        [ "(def-shell h [n: int] -> int (pre (> n 0)) (post (> result 0)) n)"
+        , "(def-shell c [x: int] -> int (h x))" ]
+      mixed = parsedOk $ unlines
+        [ pos
+        , "(def-shell h [m: int n: Pos] -> int (pre (> m 0)) (post (> result 0)) n)"
+        , "(def-shell c [x: int] -> int (h x x))" ]
+
+  it "S1-RP-1 uncheckedCallPres lists a refined parameter passed as a value" $
+    uncheckedCallPres Map.empty fv ["h", "apph", "top"] `shouldBe` [("top", "h")]
+
+  it "S1-RP-2 uncheckedCallPres lists a refined payload callee from an uncontracted caller" $
+    uncheckedCallPres Map.empty adt ["g"] `shouldBe` [("c", "g")]
+
+  it "S1-RP-3 a pair component or list element refinement is not an implicit pre" $ do
+    Map.member "h" (collectDeclaredRequires Map.empty pairc) `shouldBe` False
+    Map.member "h" (collectDeclaredRequires Map.empty listc) `shouldBe` False
+
+  it "S1-RP-4 an unrefined twin carries no implicit pre" $
+    uncheckedCallPres Map.empty fvPlain ["h", "apph", "top"] `shouldBe` []
+
+  it "S1-RP-5 the refined and the explicit twin render the same requires" $ do
+    Map.lookup "h" (collectDeclaredRequires Map.empty trRef) `shouldBe` Just "(> n 0)"
+    Map.lookup "h" (collectDeclaredRequires Map.empty trExp) `shouldBe` Just "(> n 0)"
+    Map.lookup "h" (collectDeclaredRequires Map.empty mixed) `shouldBe` Just "(and (> m 0) (> n 0))"
+    Map.lookup "g" (collectDeclaredRequires Map.empty adt) `shouldBe` Just "(match b ((B n) (> n 0)) (_ true))"
