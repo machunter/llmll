@@ -53,6 +53,7 @@ module LLMLL.FixpointEmit
   , BuiltinAxiom(..)              -- TRUST-AXIOM: one sealed-builtin axiom a function's evidence rests on
   , sealedAxiomBuiltins           -- TRUST-AXIOM: the builtins whose assumed post is an axiom
   , abstractedBuiltins            -- ABSTRACTION-VERDICT-1 clause 1: partially reflected builtins
+  , boolMapClauseUnsafe           -- B5-ADV-RESIDUE-1 item 3 (aoc-sound1 D5): the bool leg of mapClauseBlocked
   , exactSealedBuiltins           -- CALL-RESULT-MARK-1 (C6): the sealed builtins with an exact reflection
   , bytesCallNames                -- BYTES-UNSIZED-1: the step-3 byte operations the ANF pass hoists
   , containerCallNames            -- AoC B5 (D5): the container builtins the ANF pass hoists
@@ -4112,12 +4113,12 @@ mapClauseBlocked am params mRet mPost mPre =
   -- result$val binder, mapRetChain, and the callee-return marker sites all
   -- thread the Str value sort (strMapArraySort marker).
   || badPutValue mPost || badPutValue mPre
-  || boolMapUnsafe mPost || boolMapUnsafe mPre
+  || boolMapClauseUnsafe am params mRet mPost
+  || boolMapClauseUnsafe am params mRet mPre
   where
     paramsAndRet = params ++ [ ("result", t) | Just t <- [mRet] ]
     intParamSet  = Set.fromList [ n | (n, t) <- params, isIntLike am t ]
     strParamSet  = Set.fromList [ n | (n, t) <- params, isStrLike am t ]
-    boolMapVars  = Set.fromList [ n | (n, t) <- paramsAndRet, boolValuedMapTy am t ]
     badPutValue Nothing   = False
     badPutValue (Just e0) = go e0
       where
@@ -4150,6 +4151,19 @@ mapClauseBlocked am params mRet mPost mPre =
           | op `elem` ["+", "-"] = okVal l && okVal r
         okVal (EOp op as)        = okVal (EApp op as)
         okVal _                  = False
+
+-- | LEVER-A2.2 bool leg of 'mapClauseBlocked', factored out for the call-site
+-- refusal (B5-ADV-RESIDUE-1 item 3, aoc-sound1 D5). True when the clause reads
+-- a bool-valued map (a parameter or the result of type map[_, bool]) in a
+-- position where its int Map_select would be ill-sorted. 'mapClauseBlocked'
+-- calls it for pre and post (unchanged behaviour); the user-call arm, the
+-- bytes-tabulate arm and 'mapRetChainC' call it on a CALLEE's clause with the
+-- callee's own parameters, so the caller falls back instead of a solver error.
+boolMapClauseUnsafe :: AliasMap -> [(Name, Type)] -> Maybe Type -> Maybe Expr -> Bool
+boolMapClauseUnsafe am params mRet = boolMapUnsafe
+  where
+    paramsAndRet = params ++ [ ("result", t) | Just t <- [mRet] ]
+    boolMapVars  = Set.fromList [ n | (n, t) <- paramsAndRet, boolValuedMapTy am t ]
     -- LEVER-A2.2: a bool-valued map-get reflects to an int Map_select. That int
     -- term is well-sorted ONLY when it meets another INT-reflecting term across
     -- =/ /= — a bridged bool literal (→ FQLit 0/1) or another bool-map-get (→
@@ -4476,6 +4490,12 @@ mapRetChainC cenv proved blocked esRet se0 = go se0
           guardM (f `Set.notMember` blocked && syntEncodableMapTy rt
                   && length ps == length argEs
                   && Map.notMember (v <> "$has") se && Map.notMember (v <> "$val") se)
+          -- B5-ADV-RESIDUE-1 item 3 (aoc-sound1 D5): a callee pre or post that
+          -- reads a map[_, bool] value as a bool would translate to an
+          -- ill-sorted int Map_select (a solver error); refuse the step so the
+          -- body falls back.
+          guardM (not (boolMapClauseUnsafe Map.empty ps (Just rt) (contractPre ct))
+                  && not (boolMapClauseUnsafe Map.empty ps (Just rt) (contractPost ct)))
           argSubs <- mapM (callArg se) (zip ps argEs)
           let subst    = Map.fromList (concat argSubs)
               ms       = syntMapRetSort rt
@@ -7281,6 +7301,13 @@ bodyToPredM env se cenv _sccSet (EApp fname args)
         -- unproven obligation, never a free variable in the .fq.
         let mPreResult = case contractPre contract of
               Nothing  -> Just Nothing
+              -- B5-ADV-RESIDUE-1 item 3 (aoc-sound1 D5): a callee pre that
+              -- reads a map[_, bool] value as a bool translates to an
+              -- ill-sorted int Map_select (a solver error) → fallback. An
+              -- alias-typed map parameter is refused before this arm
+              -- (guard:map-clause), so the empty AliasMap suffices. The post
+              -- is not tested here: an unsafe post is not assumed (M15).
+              Just pre | boolMapClauseUnsafe Map.empty params mRetType (Just pre) -> Nothing
               Just pre -> case exprToPred pre of
                             Nothing -> Nothing       -- untranslatable pre → fallback
                             Just p  ->
@@ -7897,7 +7924,7 @@ bodyToPredM env se cenv sccSet (EApp "bytes-make" [nE, vE])
 bodyToPredM env se cenv sccSet (EApp "bytes-tabulate" (nE : EVar g : aEs))
   | Map.notMember "bytes-tabulate" env
   , Map.notMember g env
-  , Just (gParams, gContract, _) <- Map.lookup g cenv
+  , Just (gParams, gContract, gRet) <- Map.lookup g cenv
   , Just gPostE <- contractPost gContract
   , length gParams == length aEs + 1
   , all (tabulateParamOk . snd) gParams = do
@@ -7939,13 +7966,20 @@ bodyToPredM env se cenv sccSet (EApp "bytes-tabulate" (nE : EVar g : aEs))
                                                    , q `Set.notMember` mapPos ])
               postSubst = Map.insert "result" (FQVar val) subst
               noData p  = not (predHasDataTerm p) && covered p
+              -- B5-ADV-RESIDUE-1 item 3 (aoc-sound1 D5): a pre or post of g
+              -- that reads a map[_, bool] value as a bool would translate to
+              -- an ill-sorted int Map_select (a solver error): refuse the call.
+              gBoolMapUnsafe = boolMapClauseUnsafe Map.empty gParams gRet (contractPre gContract)
+                            || boolMapClauseUnsafe Map.empty gParams gRet (Just gPostE)
               -- Nothing: refuse the call. Just Nothing: g has no pre.
-              mPreG = case contractPre gContract of
+              mPreG | gBoolMapUnsafe = Nothing
+                    | otherwise = case contractPre gContract of
                         Nothing -> Just Nothing
                         Just pe -> case exprToPred pe of
                                      Just p | noData p -> Just (Just (applySubst subst p))
                                      _                 -> Nothing
-              mPostG = case assumedPostWD (g `Set.member` provedCallees) gPostE of
+              mPostG | gBoolMapUnsafe = Nothing
+                     | otherwise = case assumedPostWD (g `Set.member` provedCallees) gPostE of
                          Just p | noData p -> Just (applySubst postSubst p)
                          _                 -> Nothing
           case (mPreG, mPostG) of

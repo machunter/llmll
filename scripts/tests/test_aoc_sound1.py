@@ -33,6 +33,11 @@ its killer (the plan lists them per step).
   (`Refused by: match`, `contract-post-outside-fragment` / `-pre-`), so the
   owning function falls back instead of the whole file giving SOLVER ERROR
   (plan D4). Bool arms translate as before.
+- B5-ADV-RESIDUE-1 item 3 (step 6): a call whose callee clause reads a
+  `map[int,bool]` value as a bool (outside get-vs-literal / get-vs-get) is
+  refused at the call site, so the caller falls back instead of the whole
+  file giving SOLVER ERROR (plan D5): the user-call arm (callee pre), the
+  `bytes-tabulate` arm and the map-returning `let` chain (pre or post).
 
 Every cell writes its program into `tmp_path` and runs there, so no
 `.verified.json` is written in the repo.
@@ -661,3 +666,123 @@ def test_cm_b4_if_int_match(tmp_path):
     assert "SOLVER ERROR" not in out, out
     _, d = _vj(tmp_path, name)
     assert "mm" in d["body_fallback"], d
+
+
+# --- B5-ADV-RESIDUE-1 item 3 (plan step 6, D5) -------------------------------
+# A callee clause that reads a map[int,bool] value as a bool (bare, under a
+# connective, not a =/ /= against a literal or another get) would reflect to
+# an ill-sorted int Map_select at the call site. The call is refused, so the
+# caller falls back, at the three map-argument sites: the user-call arm (the
+# callee's pre), the bytes-tabulate arm (the generator's pre or post) and the
+# map-returning let chain (MRCall, the callee's pre or post). Base: SOLVER
+# ERROR, exit 1 (M15). The admitted shapes (get-vs-literal, int maps) keep
+# their verdicts, and a bool-map post of a user callee is just not assumed.
+MB_B1 = ('(def g [m: map[int, bool] k: int] -> int (pre (and (map-has m k) (map-get m k))) (post (>= result 0)) 0)\n'
+   '(def-shell cf [m: map[int, bool] k: int] -> int (post (>= result 0)) (g (map-put m k false) k))\n')
+MB_B3 = ('(def g [m: map[int, bool] k: int] -> int (pre (and (map-has m k) (map-get m k))) (post (>= result 0)) 0)\n'
+   '(def-shell cf [m: map[int, bool] k: int] -> int (post (>= result 0)) (g (map-put m k true) k))\n')
+MB_B4 = ('(def g [m: map[int, bool] k: int] -> int (pre (and (map-has m k) (map-get m k))) (post (>= result 0)) 0)\n'
+   '(def-shell cf [m: map[int, bool] k: int] -> int (post (>= result 0)) (g m k))\n')
+MB_B5 = ('(def g [m: map[int, bool] k: int] -> int (pre (and (map-has m k) (map-get m k))) (post (>= result 0)) 0)\n'
+   '(def-shell cf [m: map[int, bool] k: int] -> int (post (>= result 0)) (let [[m2 (map-put m k true)]] (g m2 k)))\n')
+MB_BT = ('(def g [m: map[int,bool] i: int] -> int (pre (and (>= i 0) (and (map-has m 0) (map-get m 0)))) (post (and (>= result 0) (<= result 1))) 0)\n'
+   '(def-shell mb [n: int] -> bytes (pre (>= n 0)) (post (= (bytes-length result) n)) (bytes-tabulate n g (map-put (map-empty) 0 false)))\n')
+MB_TAB_POST = ('(def g [m: map[int,bool] i: int] -> int (pre (and (>= i 0) (map-has m 0))) (post (and (and (>= result 0) (<= result 1)) (or (map-get m 0) true))) 0)\n'
+   '(def-shell mb [n: int] -> bytes (pre (>= n 0)) (post (= (bytes-length result) n)) (bytes-tabulate n g (map-put (map-empty) 0 false)))\n')
+MB_BC = ('(def wb [m: map[int,bool] k: int] -> map[int,bool] (pre (and (map-has m k) (map-get m k))) (post (map-has result k)) (map-put m k true))\n'
+   '(def-shell cb [m: map[int,bool] k: int] -> map[int,bool] (post (map-has result k)) (let [[m2 (wb (map-put m k false) k)]] m2))\n')
+MB_CHAIN_POST = ('(def wb [m: map[int,bool] k: int] -> map[int,bool] (post (and (map-has result k) (map-get result k))) (map-put m k true))\n'
+   '(def-shell cb [m: map[int,bool] k: int] -> map[int,bool] (post (map-has result k)) (let [[m2 (wb (map-put m k false) k)]] m2))\n')
+MB_EQLIT_OK = ('(def g [m: map[int, bool] k: int] -> int (pre (and (map-has m k) (= (map-get m k) true))) (post (>= result 0)) 0)\n'
+   '(def-shell cf [m: map[int, bool] k: int] -> int (post (>= result 0)) (g (map-put m k true) k))\n')
+MB_EQLIT_BAD = ('(def g [m: map[int, bool] k: int] -> int (pre (and (map-has m k) (= (map-get m k) true))) (post (>= result 0)) 0)\n'
+   '(def-shell cf [m: map[int, bool] k: int] -> int (post (>= result 0)) (g (map-put m k false) k))\n')
+MB_INT_OK = ('(def g [m: map[int, int] k: int] -> int (pre (and (map-has m k) (> (map-get m k) 0))) (post (>= result 0)) 0)\n'
+   '(def-shell cf [m: map[int, int] k: int] -> int (post (>= result 0)) (g (map-put m k 1) k))\n')
+MB_INT_BAD = ('(def g [m: map[int, int] k: int] -> int (pre (and (map-has m k) (> (map-get m k) 0))) (post (>= result 0)) 0)\n'
+   '(def-shell cf [m: map[int, int] k: int] -> int (post (>= result 0)) (g (map-put m k 0) k))\n')
+MB_POSTBOOL = ('(def-shell g [m: map[int, bool] k: int] -> bool (pre (map-has m k)) (post (= result (map-get m k))) (map-get m k))\n'
+   '(def-shell cf [m: map[int, bool] k: int] -> bool (pre (map-has m k)) (post true) (g m k))\n')
+MB_ALIAS = ('(type BM map[int, bool])\n'
+   '(def g [m: BM k: int] -> int (pre (and (map-has m k) (map-get m k))) (post (>= result 0)) 0)\n'
+   '(def-shell cf [m: BM k: int] -> int (post (>= result 0)) (g (map-put m k false) k))\n')
+
+MB_REFUSED = {
+    'b1': (MB_B1, 'cf'),
+    'b3': (MB_B3, 'cf'),
+    'b4': (MB_B4, 'cf'),
+    'b5': (MB_B5, 'cf'),
+    'bt': (MB_BT, 'mb'),
+    'tab_post': (MB_TAB_POST, 'mb'),
+    'bc': (MB_BC, 'cb'),
+    'chain_post': (MB_CHAIN_POST, 'cb'),
+}
+
+
+def _mb_fallback(tmp, name, src, caller):
+    name = _w(tmp, name, src)
+    rc, out = _vt(tmp, name)
+    assert rc == 0, out
+    assert "SOLVER ERROR" not in out, out
+    hl = _headline(out)
+    assert hl and "SAFE (liquid-fixpoint), partial" in hl[-1], out
+    _, d = _vj(tmp, name)
+    assert caller in d["body_fallback"], d
+    return d
+
+
+@pytest.mark.parametrize("pname", ["b1", "b3", "b4", "b5", "bt", "tab_post", "bc", "chain_post"])
+def test_mb_refused(tmp_path, pname):
+    # b1/b3/b4/b5: user-call arm (callee pre); bt/tab_post: bytes-tabulate
+    # arm (generator pre / post); bc/chain_post: MRCall (callee pre / post).
+    src, caller = MB_REFUSED[pname]
+    _mb_fallback(tmp_path, pname + ".llmll", src, caller)
+
+
+def test_mb_alias_fallback(tmp_path):
+    # Operator amendment 1, S3: an alias-typed map[int, bool] parameter is
+    # refused before the call-site test (guard:map-clause, app:map-put), so
+    # the empty AliasMap in D5 suffices. Unchanged from base (a control).
+    _mb_fallback(tmp_path, "mb_alias.llmll", MB_ALIAS, "cf")
+
+
+def test_mb_eqlit_ok(tmp_path):
+    # Admitted shape (get-vs-literal): still read at the call site and proved.
+    name = _w(tmp_path, "mb_eqlit_ok.llmll", MB_EQLIT_OK)
+    rc, out = _vt(tmp_path, name)
+    assert rc == 0, out
+    assert _refuted_line(out).startswith("✅"), out
+    _, d = _vj(tmp_path, name)
+    assert "cf" in d["body_faithful"], d
+
+
+def test_mb_eqlit_bad(tmp_path):
+    # Twin of eqlit_ok: the wrong literal is refuted, so the pre is read.
+    rc, out = _vt(tmp_path, _w(tmp_path, "mb_eqlit_bad.llmll", MB_EQLIT_BAD))
+    assert rc == 1, out
+    assert _refuted_line(out).endswith("REFUTED (liquid-fixpoint): cf"), out
+
+
+def test_mb_int_ok(tmp_path):
+    # Control: an int-valued map read in a callee pre is untouched.
+    rc, out = _vt(tmp_path, _w(tmp_path, "mb_int_ok.llmll", MB_INT_OK))
+    assert rc == 0, out
+    assert _refuted_line(out).startswith("✅"), out
+
+
+def test_mb_int_bad(tmp_path):
+    rc, out = _vt(tmp_path, _w(tmp_path, "mb_int_bad.llmll", MB_INT_BAD))
+    assert rc == 1, out
+    assert _refuted_line(out).endswith("REFUTED (liquid-fixpoint): cf"), out
+
+
+def test_mb_postbool(tmp_path):
+    # A user callee's unsafe POST is not assumed (its pre is safe), so the
+    # caller is not refused: cf stays body-faithful (kills M-MB5).
+    name = _w(tmp_path, "mb_postbool.llmll", MB_POSTBOOL)
+    rc, out = _vt(tmp_path, name)
+    assert rc == 0, out
+    assert "SOLVER ERROR" not in out, out
+    _, d = _vj(tmp_path, name)
+    assert "cf" in d["body_faithful"], d
+    assert "g" in d["body_fallback"], d
