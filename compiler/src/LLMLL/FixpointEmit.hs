@@ -7162,9 +7162,9 @@ bodyToPredM env se cenv _sccSet (EApp fname args)
   -- BOUND-HEAD-COLLIDE: a head 'markCtorRefsIn' renamed is a local binder,
   -- never a global callee (defence in depth; the JSON front end refuses '%').
   , not (boundHeadTag `T.isPrefixOf` fname)
-  , lookupArithOp fname == Nothing   -- not a builtin operator
-  , lookupPredOp fname == Nothing    -- not a builtin operator
-  , fname `notElem` ["not", "and", "or", "*", "/", "mod", "rem", "^", "**"]
+  -- not a builtin operator ('calleeArmSkips'; 'markBodyCtorRefs' renames a
+  -- parameter head of this spelling, aoc-sound1 step 10)
+  , not (calleeArmSkips fname)
   = do
     -- Translate arguments. F-NIW-2: a bare-variable argument translates to its
     -- FQVar regardless of sort — the type checker guarantees its uses in the
@@ -8097,7 +8097,25 @@ bodyToPredM env se _ _ (EApp "bytes-from-string" [sE])
                              r byteArraySort (SimpleVC [] (FQVar r)) Nothing False []
 
 -- Normalize EOp to EApp
-bodyToPredM env se cenv sccSet (EOp name args) = bodyToPredM env se cenv sccSet (EApp name args)
+-- aoc-sound1 step 10 (ADV9S1-JSON-OP-MOD): an operator node is the builtin
+-- whatever binders are in scope, because codegen emits the builtin for it. A
+-- name the function binds (a parameter @mod@ in the contract environment, a
+-- let binder in @env@) would make the binder tests of the arms above refuse
+-- the folded 'EApp', so the node is translated with that name out of both
+-- maps. That is exact only when no operand mentions the name (an operand
+-- application of the binder must stay a call through it), so a node whose
+-- operands do falls back.
+bodyToPredM env se cenv sccSet (EOp name args)
+  | Map.member name env || Map.member name cenv =
+      if any (mentionsName name) args
+        then return Nothing
+        else bodyToPredM (Map.delete name env) se (Map.delete name cenv) sccSet (EApp name args)
+  | otherwise = bodyToPredM env se cenv sccSet (EApp name args)
+  where
+    mentionsName n e = case e of
+      EVar v    -> v == n
+      EApp f as -> f == n || any (mentionsName n) as
+      _         -> any (mentionsName n) (subExprs e)
 
 -- EIf: branch into guard + then-VC + else-VC
 bodyToPredM env se cenv sccSet (EIf guard thenE elseE) = do
@@ -10881,8 +10899,38 @@ markCtorRefs ctors bound = markCtorRefsIn True ctors bound bound
 -- the ABSTRACTION name tests never read it as the builtin. Parameters are not
 -- in @heads@ (the last argument is empty), so a function-typed parameter keeps
 -- its name and stays an uninterpreted callee ('fnParamCallees', step 4).
+--
+-- aoc-sound1 step 10 (ADV9S1-JSON-BOOLOP): the one exception is a parameter
+-- spelled like a builtin operator ('calleeArmSkips': @not@, @and@, @or@,
+-- @mod@, @rem@, ...). The callee arm of 'bodyToPredM' skips such a head, and
+-- every later arm reads it by spelling, so an APPLICATION of it (an 'EApp',
+-- which the JSON-AST front end builds for @{"kind":"app","fn":"not"}@ and
+-- codegen emits as a call of the parameter) is renamed here like a local
+-- binder head: it is then no builtin and no callee, and the function falls
+-- back, in the body and in a guard ('classifyGuardM') alike. An operator node
+-- ('EOp') keeps its name: codegen emits the builtin for it, whatever binders
+-- are in scope (for a name 'codegenBuiltinOp' lists; any other operator
+-- node is renamed and falls back, ADV10S1-JSON-OP-UNARY).
 markBodyCtorRefs :: Set.Set Name -> Set.Set Name -> Expr -> Expr
-markBodyCtorRefs ctors params = markCtorRefsIn True ctors params Set.empty
+markBodyCtorRefs ctors params =
+  markCtorRefsIn True ctors params (Set.filter calleeArmSkips params)
+
+-- | aoc-sound1 step 10: the heads the callee arm of 'bodyToPredM' never takes,
+-- because a later arm reads them by spelling as a builtin operator. The same
+-- test as that arm's guard.
+calleeArmSkips :: Name -> Bool
+calleeArmSkips n =
+  isJust (lookupArithOp n) || isJust (lookupPredOp n)
+    || n `elem` ["not", "and", "or", "*", "/", "mod", "rem", "^", "**"]
+
+-- | aoc-sound1 step 10 (ADV10S1-JSON-OP-UNARY): the operator-node names that
+-- 'CodegenHs.emitOp' emits as the builtin of that name: the S-expression
+-- parser's operators ('Parser.isOperator', which become Haskell infix
+-- operators or have their own 'emitOp' case) plus @mod@ and @%@.
+codegenBuiltinOp :: Name -> Bool
+codegenBuiltinOp n = n `elem`
+  [ "+", "-", "*", "/", "=", "!=", "<", ">", "<=", ">="
+  , "and", "or", "not", "=>", "<=>", "mod", "%" ]
 
 -- | UPPER-BINDER-VERIFY-1: the prefix of an uppercase application head that
 -- names a binder in scope. `%` cannot appear in a user name.
@@ -10898,7 +10946,16 @@ markCtorRefsIn tagAll ctors = go
     go bound heads e = case e of
       EVar v | isCtorRef ctors bound v -> EApp v []
       EApp f as      -> EApp (headOf heads f) (map (go bound heads) as)
-      EOp f as       -> EOp f (map (go bound heads) as)
+      -- aoc-sound1 step 10 (ADV10S1-JSON-OP-UNARY): an operator node is the
+      -- builtin only for a name codegen lowers as that builtin
+      -- ('codegenBuiltinOp'). Any other name (the JSON front end admits
+      -- @{"kind":"op","op":"abs"}@) is emitted by 'CodegenHs.emitOp' as its
+      -- arguments joined by the name, i.e. a one-argument node is the
+      -- argument itself; it is renamed like a bound head, so it is no
+      -- builtin and no callee, and the function falls back.
+      EOp f as
+        | codegenBuiltinOp f -> EOp f (map (go bound heads) as)
+        | otherwise          -> EApp (boundHeadTag <> f) (map (go bound heads) as)
       EPair a b      -> EPair (go bound heads a) (go bound heads b)
       EAwait a       -> EAwait (go bound heads a)
       EIf c t f      -> EIf (go bound heads c) (go bound heads t) (go bound heads f)

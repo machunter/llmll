@@ -23791,6 +23791,17 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
           cvPreObligation vc `shouldBe` Just (FQBinPred FQGe (FQVar "y") (FQLit 1))
         other -> expectationFailure (show other)
       snd (bodyToPredFrom 0 intSe Map.empty Set.empty (op "/" (v "x") (i 0))) `shouldBe` Nothing
+    -- aoc-sound1 step-9 adversary (ADV9S1-M1): the constant-divisor arm of
+    -- 'bodyToPredM' refuses a head the function binds with a let ('env'), as
+    -- the DIV-VAR-1 arm does. Unreachable end to end today (markBodyCtorRefs
+    -- renames every let-bound head first), so this pins the backup check.
+    it "ADV9S1-M1: a let-bound name spelled mod is not the builtin in the constant-divisor arm" $ do
+      snd (bodyToPredFrom 0 intSe Map.empty Set.empty
+             (ELet [(PVar "mod", Nothing, ELit (LitInt 3))] (EApp "mod" [v "x", i 5])))
+        `shouldBe` Nothing
+      snd (bodyToPredFrom 0 intSe Map.empty Set.empty
+             (ELet [(PVar "k", Nothing, ELit (LitInt 3))] (EApp "mod" [v "x", i 5])))
+        `shouldSatisfy` isJust
     it "SCA-15: classifyGuardM classifies a parity guard (= (mod x 2) 0)" $
       evalState (classifyGuardM noRename intSe (EApp "=" [EApp "mod" [v "x", i 2], i 0])) 0
         `shouldBe` Just (FQBinPred FQEq (FQBinArith FQMod (FQVar "x") (FQLit 2)) (FQLit 0))
