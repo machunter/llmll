@@ -7486,8 +7486,16 @@ bodyToPredM env se cenv sccSet (EApp op [l, r])
 -- SIGMA-CONST-ARITH-1: an admitted constant-linear `*`, `/` or `mod`, through
 -- the same rule as 'exprToPred' and 'classifyGuardM' ('constArithTerm'). The
 -- non-constant operand must translate to a simple term, as for `+` and `-`.
+--
+-- aoc-sound1 step 9 (F8-PARAM-MOD, the body twin of SHADOW-MOD-1): a name the
+-- function binds is not the builtin here either, exactly as in the DIV-VAR-1
+-- arm below. A function-typed parameter @mod@ applied as @(mod x 5)@ runs the
+-- parameter; v0.49.0 read it as the builtin @x mod 5@ (a false ✅). It now
+-- reaches the non-linear refusal below and the function falls back.
 bodyToPredM env se cenv sccSet (EApp op args)
-  | Just m <- constArithTerm simpleOperand op args = fmap (SimpleVC []) <$> m
+  | Map.notMember op env
+  , Map.notMember op cenv
+  , Just m <- constArithTerm simpleOperand op args = fmap (SimpleVC []) <$> m
   where
     simpleOperand e = do
       vc <- bodyToPredM env se cenv sccSet e
