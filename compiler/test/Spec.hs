@@ -78,7 +78,7 @@ import System.Environment (setEnv, unsetEnv, lookupEnv, getEnvironment)
 import System.Process (callProcess, readProcessWithExitCode, readCreateProcessWithExitCode, createProcess, waitForProcess, proc, StdStream(..))
 import qualified System.Process as SP
 import Data.List (isSuffixOf, isInfixOf, isPrefixOf, sort, find, nub, intercalate, (\\), permutations)
-import Data.Char (isAlphaNum, isLower)
+import Data.Char (isAlphaNum, isLower, isUpper)
 import LLMLL.RegexPattern (validatePattern, rxMeaningfulEscapes, RegexProblem(..))
 import qualified Text.Regex.TDFA as RX
 import qualified Data.Set as Set
@@ -23802,6 +23802,22 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
       snd (bodyToPredFrom 0 intSe Map.empty Set.empty
              (ELet [(PVar "k", Nothing, ELit (LitInt 3))] (EApp "mod" [v "x", i 5])))
         `shouldSatisfy` isJust
+    -- aoc-sound1 step-10 adversary adv10b (ADV10B-M4, LOW): the EApp-head
+    -- conjunct of 'mentionsName' in the EOp fold ('f == n'). Unreachable end
+    -- to end today (markBodyCtorRefs renames every let/lambda/match/do head
+    -- and every parameter head 'calleeArmSkips' names before bodyToPredM), so
+    -- this pins the backup check: an operand APPLYING the binder keeps the
+    -- node out of the builtin reading. Under the mutant (drop 'f == n ||') the
+    -- first expectation gets Just.
+    it "ADV10B-M4: an EOp mod whose operand applies a let binder mod falls back" $ do
+      snd (bodyToPredFrom 0 intSe Map.empty Set.empty
+             (ELet [(PVar "mod", Nothing, ELit (LitInt 3))]
+                   (EOp "mod" [EApp "mod" [v "x", i 5], i 7])))
+        `shouldBe` Nothing
+      snd (bodyToPredFrom 0 intSe Map.empty Set.empty
+             (ELet [(PVar "k", Nothing, ELit (LitInt 3))]
+                   (EOp "mod" [EApp "mod" [v "x", i 5], i 7])))
+        `shouldSatisfy` isJust
     it "SCA-15: classifyGuardM classifies a parity guard (= (mod x 2) 0)" $
       evalState (classifyGuardM noRename intSe (EApp "=" [EApp "mod" [v "x", i 2], i 0])) 0
         `shouldBe` Just (FQBinPred FQEq (FQBinArith FQMod (FQVar "x") (FQLit 2)) (FQLit 0))
@@ -27141,6 +27157,83 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
           , "(def-shell g [string-concat: string] -> string string-concat)" ]
           "(string-concat (g \"x\") (int-to-string (f 1 2)))")
           "x3"
+
+    -- aoc-sound1 step 11 (ADV10B-FIRST-PARAM). The sweep runs over the whole
+    -- builtin table, so a new spelling-lowered name that no rename covers
+    -- fails here.
+    describe "a binder spelled like a builtin is called (ADV10B-FIRST-PARAM)" $ do
+      let swept = [ n | n <- nub (Map.keys builtinEnv ++ clauseGuardedOps
+                                  ++ ["map-empty", "bytes-zero", "runtime-error"])
+                      , T.any isAlphaNum n, not ("." `T.isInfixOf` n)
+                      , not (isUpper (T.head n)) ]
+          ints k = [ ELit (LitInt j) | j <- [1 .. k] ]
+          fnTy k = TFn (replicate (fromIntegral k) TInt) TInt
+          noC    = Contract Nothing Nothing Nothing Nothing Nothing [] []
+          shell ps c b = SDefShell "a" ps (Just TInt) c b [] []
+          -- the emitted call of a binder: its final name, then its arguments
+          callOf ss n k = "(" <> Map.findWithDefault (T.replace "-" "_" n) n (buildRenameMap ss)
+                          <> (if k == 0 then " ())" else " ((1 :: Integer)")
+          missed mk = [ (n, k) | n <- swept, k <- [0 .. 3 :: Integer]
+                      , let ss = [mk n k]
+                      , not (callOf ss n k `T.isInfixOf` cgHsSource (generateHaskell "rn" ss)) ]
+      it "the sweep holds the names that were emitted as the builtin" $
+        ["first", "second", "pair", "sha1", "runtime-error", "mod", "unwrap", "bytes-get"]
+          `shouldSatisfy` all (`elem` swept)
+      it "a parameter, at every arity" $
+        missed (\n k -> shell [(n, fnTy k)] noC (EApp n (ints k))) `shouldBe` []
+      it "a let binder" $
+        missed (\n k -> shell [("g", fnTy k)] noC
+                         (ELet [(PVar n, Nothing, EVar "g")] (EApp n (ints k)))) `shouldBe` []
+      it "a match payload binder" $
+        missed (\n k -> shell [("g", TResult (fnTy k) TInt)] noC
+                         (EMatch (EVar "g") [ (PConstructor "Success" [PVar n], EApp n (ints k))
+                                            , (PConstructor "Error" [PVar "e"], EVar "e") ]))
+          `shouldBe` []
+      it "a lambda binder" $
+        missed (\n k -> shell [] noC
+                         (ELet [(PVar "h", Nothing, ELambda [(n, fnTy k)] (EApp n (ints k)))]
+                               (ELit (LitInt 0)))) `shouldBe` []
+      let clause f n k = instrumentStatement ContractsFull (ContractStatus Nothing Nothing [])
+                           (shell [(n, fnTy k)] (f (EOp "=" [EApp n (ints k), ELit (LitInt 1)]))
+                                  (ELit (LitInt 0)))
+      it "a parameter called in a pre" $
+        missed (clause (\e -> noC { contractPre = Just e })) `shouldBe` []
+      it "a parameter called in a post" $
+        missed (clause (\e -> noC { contractPost = Just e })) `shouldBe` []
+      it "a let, match or lambda binder in a clause is not guarded" $ do
+        let callM = EApp "mod" [ELit (LitInt 7), ELit (LitInt 5)]
+            tagged e = "clause%mod" `T.isInfixOf` T.pack (show e)
+        guardClause "C" (ELet [(PVar "mod", Nothing, EVar "g")] callM) `shouldNotSatisfy` tagged
+        guardClause "C" (EMatch (EVar "r") [(PConstructor "Success" [PVar "mod"], callM)])
+          `shouldNotSatisfy` tagged
+        guardClause "C" (ELambda [("mod", fnTy 2)] callM) `shouldNotSatisfy` tagged
+        guardClause "C" (EDo [DoStep (Just "mod") (EVar "g") False, DoStep Nothing callM False])
+          `shouldNotSatisfy` tagged
+        -- the binding's own right side, and a sibling arm, see the builtin
+        guardClause "C" (ELet [(PVar "mod", Nothing, callM)] (EVar "mod")) `shouldSatisfy` tagged
+        guardClause "C" (EMatch (EVar "r") [ (PConstructor "Success" [PVar "mod"], EVar "c")
+                                           , (PConstructor "Error" [PVar "e"], callM) ])
+          `shouldSatisfy` tagged
+        -- an operator node is the builtin whatever binders are in scope
+        guardClause "C" (ELambda [("mod", fnTy 2)] (EOp "mod" [EVar "x", EVar "y"]))
+          `shouldSatisfy` tagged
+      it "a failed check raises the error, not the parameter runtime-error" $ do
+        let hs = cgHsSource (generateHaskell "rn"
+                   [ clause (\e -> noC { contractPost = Just e }) "runtime-error" 1 ])
+        hs `shouldSatisfy` T.isInfixOf "(error \"Postcondition violated in a\")"
+      it "control: first and second with no binder are still fst and snd" $ do
+        let hs = libOf (T.unpack (T.unlines
+                   [ "(def-shell f [p: (int, int)] -> int (first p))"
+                   , "(def-shell s [p: (int, int)] -> int (second p))"
+                   , "(def-shell g [first: int] -> int first)" ]))
+        hs `shouldSatisfy` T.isInfixOf "f p =\n  (fst p)\n"
+        hs `shouldSatisfy` T.isInfixOf "s p =\n  (snd p)\n"
+        hs `shouldSatisfy` T.isInfixOf "g first_u1 =\n  first_u1\n"
+      it "control: an interface method named first does not take the builtin's calls" $ do
+        let hs = libOf (T.unpack (T.unlines
+                   [ "(def-interface I [first (fn [int] -> int)])"
+                   , "(def-shell f [p: (int, int)] -> int (first p))" ]))
+        hs `shouldSatisfy` T.isInfixOf "f p =\n  (fst p)\n"
 
     describe "checker" $ do
       it "a user constructor named True is rejected with reserved-constructor-name" $

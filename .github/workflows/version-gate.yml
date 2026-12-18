@@ -1003,6 +1003,30 @@ jobs:
           grep -q ' 17 passed' "$RUNNER_TEMP/aoc-sound1-adv9.log" \
             || { echo "AoC S1 step-9 adversary: expected 17 passed cells"; exit 1; }
 
+      # AoC S1 step-10 adversary cells (aoc-sound1 step 11, operator amendment
+      # 6): codegen calls a parameter or local binder spelled `first`,
+      # `second`, `pair`, `sha1` or `runtime-error`, and a clause calls a
+      # parameter spelled like a guarded builtin (ADV10B-FIRST-PARAM); a
+      # binder nested in an operator node's operand (ADV10B-MENTION-NESTED);
+      # a JSON function named by an operator symbol is refused
+      # (ADV10B-JSON-FN-OPSYM); a JSON `op` node naming a builtin codegen does
+      # not lower (ADV10S1-JSON-OP-UNARY) and an operator node beside a binder
+      # of its name (ADV10S1-MENTION). The replay cells use `llmll run` (needs
+      # stack). Needs fixpoint and stack on PATH. Same skip and count guards.
+      - name: Run AoC S1 adversary step-10 cells (pytest, needs the solver and the toolchain)
+        run: |
+          set -euo pipefail
+          SUBJECT="$(cd compiler && stack path --local-install-root)/bin/llmll"
+          LLMLL_BIN="$SUBJECT" python3 -m pytest scripts/tests/test_adv10b_findings.py \
+            scripts/tests/test_adv10s1_json_op_unary_builtin.py \
+            scripts/tests/test_adv10s1_eop_binder_operand.py -v -rs \
+            | tee "$RUNNER_TEMP/aoc-sound1-adv10.log"
+          if grep -qE 'SKIPPED|XFAIL|XPASS' "$RUNNER_TEMP/aoc-sound1-adv10.log"; then
+            echo "an AoC S1 step-10 adversary cell skipped or xfailed; LLMLL_BIN and stack must be set here"; exit 1
+          fi
+          grep -q ' 64 passed' "$RUNNER_TEMP/aoc-sound1-adv10.log" \
+            || { echo "AoC S1 step-10 adversary: expected 64 passed cells"; exit 1; }
+
       # AoC 2026 batch 4: POST-SELF-EQ-1 (PS), PBT-XMOD-CTOR-1 (PX),
       # ARM-CALL-FREEVAR-1 (AC). Needs fixpoint and stack on PATH. Same skip
       # and count guards as batch 3.

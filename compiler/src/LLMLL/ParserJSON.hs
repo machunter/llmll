@@ -914,7 +914,10 @@ binderNameAs what n
   -- letter, digit or @_@), which the S-expression identifier grammar
   -- ('LLMLL.Parser.pIdent') never reads. The verifier read a call through it
   -- as the operator, and the generated Haskell defines an operator instead.
-  | what /= "function", operatorSymbolName n = fail $ "invalid-name: " ++ T.unpack what
+  -- Step 11 (ADV10B-JSON-FN-OPSYM): a top-level function name too. `check`
+  -- refuses the ones that are builtins (@builtin-redefinition@), but not
+  -- @==@, @/=@, @^@, @**@ or a Unicode alias, which the verifier also reads.
+  | operatorSymbolName n = fail $ "invalid-name: " ++ T.unpack what
       ++ " name '" ++ T.unpack n ++ "' is an operator symbol, which the .llmll"
       ++ " front end refuses as a binder too"
   | otherwise = pure n
