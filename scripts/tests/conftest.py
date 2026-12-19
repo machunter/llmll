@@ -148,3 +148,23 @@ def run_script(script: str, cwd: Path, env_overrides=None):
 @pytest.fixture
 def run_script_fn():
     return run_script
+
+
+@pytest.fixture
+def assert_binder_refused():
+    """aoc-sound1 step 12 (ADV11): a function-typed or applied binder spelled
+    like a builtin is the check error `builtin-redefinition`, so `check`,
+    `verify` and `build` all refuse the program and none of them goes further.
+    Call it with the program's directory, its file and the binder names."""
+    def check(cwd, fname, *binders):
+        for args in (["--json", "check"], ["--json", "verify"], ["build"]):
+            r = subprocess.run([os.environ["LLMLL_BIN"], *args, fname], cwd=str(cwd),
+                               capture_output=True, text=True, timeout=600)
+            out = r.stdout + r.stderr
+            assert r.returncode == 1, (args, out)
+            for b in binders:
+                assert f"binder '{b}'" in out and "has the name of a builtin" in out, (args, b, out)
+            if args[0] == "--json":
+                assert '"kind":"builtin-redefinition"' in out, (args, out)
+                assert '"all_proved":true' not in out, (args, out)
+    return check

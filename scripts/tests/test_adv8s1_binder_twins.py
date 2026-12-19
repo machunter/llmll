@@ -24,6 +24,11 @@ builtin is read as the builtin).
   the parameter is never called; a post false at run time is not ✅ and a post
   true at run time stays ✅ (verifier and run agree). `*`, `/`, `^` and `**`
   are refused by the parser as parameter names (control cells).
+
+Step 12 (operator amendment 7) refuses the class at check: a function-typed or
+applied binder may not take a builtin's name (`builtin-redefinition`). Every
+program below with such a binder is now refused and its cell asserts that; the
+real-`mod` controls and the parser refusals are unchanged.
 """
 import json
 import os
@@ -74,19 +79,16 @@ def _verify(tmp_path, src):
     return json.loads(r.stdout)
 
 
-def _not_proved(d):
-    assert d.get("all_proved") is not True, d
-    assert "a" not in (d.get("body_faithful") or []) or "a" in (d.get("refuted") or []), d
-
-
 @pytest.mark.parametrize("case", sorted(LETSEQ))
-def test_adv8s1_letseq_binder_not_verified(tmp_path, case):
-    _not_proved(_verify(tmp_path, MK + LETSEQ[case]))
+def test_adv8s1_letseq_binder_not_verified(tmp_path, case, assert_binder_refused):
+    (tmp_path / "p.llmll").write_text(MK + LETSEQ[case])
+    assert_binder_refused(tmp_path, "p.llmll", case.replace("_", "-"))
 
 
 @pytest.mark.parametrize("case", sorted(MODB))
-def test_adv8s1_mod_binder_not_verified(tmp_path, case):
-    _not_proved(_verify(tmp_path, MK + MODB[case]))
+def test_adv8s1_mod_binder_not_verified(tmp_path, case, assert_binder_refused):
+    (tmp_path / "p.llmll").write_text(MK + MODB[case])
+    assert_binder_refused(tmp_path, "p.llmll", "mod")
 
 
 MAIN = ("(def-shell ini [] -> (int, Command) (pair {call} (wasi.io.stdout \"x\")))\n"
@@ -99,31 +101,23 @@ PARAM_MOD = ("(def-shell a [mod: (fn [int int] -> int) x: int] -> int (post (>= 
              "(mod x 5))\n")
 
 
-def test_adv8s1_param_mod_replay(tmp_path):
-    # the counterexample: the parameter returns -1, the post is violated at run time
+def test_adv8s1_param_mod_replay(tmp_path, assert_binder_refused):
+    # the counterexample of v0.49.0 (the parameter returns -1) no longer builds
     src = ("(import wasi.io (capability stdout))\n" + PARAM_MOD
            + MAIN.replace("{call}", "(a (fn [p: int q: int] -1) 3)"))
     (tmp_path / "m.llmll").write_text(src)
-    r = subprocess.run([os.environ["LLMLL_BIN"], "run", "m.llmll"], cwd=tmp_path, input="\n",
-                       capture_output=True, text=True, timeout=TIMEOUT_S)
-    assert "Postcondition violated in a" in r.stdout + r.stderr, r.stdout + r.stderr
+    assert_binder_refused(tmp_path, "m.llmll", "mod")
 
 
-def test_adv8s1_param_mod_not_verified(tmp_path):
-    _not_proved(_verify(tmp_path, PARAM_MOD))
+def test_adv8s1_param_mod_not_verified(tmp_path, assert_binder_refused):
+    (tmp_path / "p.llmll").write_text(PARAM_MOD)
+    assert_binder_refused(tmp_path, "p.llmll", "mod")
 
 
 # ---- aoc-sound1 step 9 (F8-PARAM-MOD twins) ----
 
 PARAM_REM = ("(def-shell a [rem: (fn [int int] -> int) x: int] -> int (post (>= result 0)) "
              "(rem x 5))\n")
-
-
-def _run(tmp_path, src):
-    (tmp_path / "m.llmll").write_text(src)
-    r = subprocess.run([os.environ["LLMLL_BIN"], "run", "m.llmll"], cwd=tmp_path, input="\n",
-                       capture_output=True, text=True, timeout=TIMEOUT_S)
-    return r.stdout + r.stderr
 
 
 PARAM_MOD_SHAPES = {
@@ -134,21 +128,22 @@ PARAM_MOD_SHAPES = {
 
 
 @pytest.mark.parametrize("case", sorted(PARAM_MOD_SHAPES))
-def test_adv8s1_param_mod_shapes_not_verified(tmp_path, case):
+def test_adv8s1_param_mod_shapes_not_verified(tmp_path, case, assert_binder_refused):
     # v0.49.0 verified all three (false ✅): the run calls the parameter
-    _not_proved(_verify(tmp_path, "(def-shell a [mod: (fn [int int] -> int) x: int] -> int "
-                        "(post (>= result 0)) %s)\n" % PARAM_MOD_SHAPES[case]))
+    (tmp_path / "p.llmll").write_text("(def-shell a [mod: (fn [int int] -> int) x: int] -> int "
+                                      "(post (>= result 0)) %s)\n" % PARAM_MOD_SHAPES[case])
+    assert_binder_refused(tmp_path, "p.llmll", "mod")
 
 
-def test_adv8s1_param_rem_not_verified(tmp_path):
-    _not_proved(_verify(tmp_path, PARAM_REM))
+def test_adv8s1_param_rem_not_verified(tmp_path, assert_binder_refused):
+    (tmp_path / "p.llmll").write_text(PARAM_REM)
+    assert_binder_refused(tmp_path, "p.llmll", "rem")
 
 
-def test_adv8s1_param_rem_replay(tmp_path):
-    # the counterexample: the parameter returns -1, the post is violated at run time
-    out = _run(tmp_path, "(import wasi.io (capability stdout))\n" + PARAM_REM
-               + MAIN.replace("{call}", "(a (fn [p: int q: int] -1) 3)"))
-    assert "Postcondition violated in a" in out, out
+def test_adv8s1_param_rem_replay(tmp_path, assert_binder_refused):
+    (tmp_path / "m.llmll").write_text("(import wasi.io (capability stdout))\n" + PARAM_REM
+                                      + MAIN.replace("{call}", "(a (fn [p: int q: int] -1) 3)"))
+    assert_binder_refused(tmp_path, "m.llmll", "rem")
 
 
 def _not_verified(d):
@@ -162,9 +157,8 @@ def _not_verified(d):
     assert "a" not in (d.get("body_faithful") or []) or refuted, d
 
 
-# not / and / or as parameter names: the operator runs (the parameter is
-# ignored), so the verdict must follow the operator. FALSE: a post that is
-# false at run time; TRUE: its twin, true at run time.
+# not / and / or as names of function-typed parameters. FALSE: a post that is
+# false at run time; TRUE: its twin, true at run time. Refused since step 12.
 BOOLOP = {
     "not": ("[not: (fn [bool] -> bool)]", "(not true)", "(fn [p: bool] true)"),
     "and": ("[and: (fn [bool bool] -> bool)]", "(and true false)", "(fn [p: bool q: bool] true)"),
@@ -178,24 +172,24 @@ def _boolop(case, post):
 
 
 @pytest.mark.parametrize("case", sorted(BOOLOP))
-def test_adv8s1_param_boolop_false_post_not_verified(tmp_path, case):
-    _not_verified(_verify(tmp_path, _boolop(case, "true")))
+def test_adv8s1_param_boolop_false_post_not_verified(tmp_path, case, assert_binder_refused):
+    (tmp_path / "p.llmll").write_text(_boolop(case, "true"))
+    assert_binder_refused(tmp_path, "p.llmll", case)
 
 
 @pytest.mark.parametrize("case", sorted(BOOLOP))
-def test_adv8s1_param_boolop_true_post_verified(tmp_path, case):
-    # control: a mutant that made not/and/or parameters callees would leave
-    # the result unconstrained and fail this true-at-run-time post.
-    d = _verify(tmp_path, _boolop(case, "false"))
-    assert d.get("all_proved") is True and "a" in (d.get("body_faithful") or []), d
+def test_adv8s1_param_boolop_true_post_verified(tmp_path, case, assert_binder_refused):
+    # the post is true at run time; the parameter is function-typed, so the
+    # program is refused all the same
+    (tmp_path / "p.llmll").write_text(_boolop(case, "false"))
+    assert_binder_refused(tmp_path, "p.llmll", case)
 
 
-def test_adv8s1_param_not_runs_operator(tmp_path):
-    # the fact the not/and/or cells rest on: with a parameter `not` that
-    # returns true, (not true) still evaluates to false at run time.
+def test_adv8s1_param_not_runs_operator(tmp_path, assert_binder_refused):
     src = ("(import wasi.io (capability stdout))\n" + _boolop("not", "true")
            + MAIN.replace("{call}", "(if (a %s) 1 0)" % BOOLOP["not"][2]))
-    assert "Postcondition violated in a" in _run(tmp_path, src)
+    (tmp_path / "m.llmll").write_text(src)
+    assert_binder_refused(tmp_path, "m.llmll", "not")
 
 
 @pytest.mark.parametrize("op", ["*", "/", "^", "**"])

@@ -190,6 +190,7 @@ module LLMLL.FixpointEmit
   , resolveQualCtors
     -- * INT-1 (v0.10.8): overflow taint scan
   , bodyHasOverflowArith
+  , calleeArmSkips   -- aoc-sound1 step 12 (ADV11): pinned against TypeCheck.spelledNames in Spec.hs
   ) where
 
 import Data.Text (Text)

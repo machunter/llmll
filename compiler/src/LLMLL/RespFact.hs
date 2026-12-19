@@ -275,8 +275,9 @@ data FactRequest = FactRequest
   } deriving (Show, Eq)
 
 -- | The conjuncts of a clause, split over nested @and@ in either of the two
--- shapes the parser produces: @EOp "and"@ for a written @(and …)@ and
--- @EApp "and"@ for a multi-clause fold ('LLMLL.Parser.foldClauses').
+-- shapes it can have: @EOp "and"@ for a written @(and …)@ and for a
+-- multi-clause fold ('LLMLL.Parser.foldClauses'), and @EApp "and"@ for a
+-- JSON-AST @app@ node.
 conjuncts :: Expr -> [Expr]
 conjuncts (EOp  "and" as) = concatMap conjuncts as
 conjuncts (EApp "and" as) = concatMap conjuncts as
@@ -396,12 +397,15 @@ resolveExpr ctx env e = case e of
     | otherwise -> CBad (envDef env) ("'" <> x <> "' is neither a constructor of this module, a builtin command, nor a parameter")
   EApp f []
     | Map.notMember f (envVars env), f `Set.member` scCtors ctx -> CCtor f
-  EApp "seq-commands" [_, b] -> resolveExpr ctx env b
+  -- ADV11: a head an own binder holds is a call of that binder, whatever its
+  -- spelling (the fall-through below refuses it).
+  EApp "seq-commands" [_, b] | unbound "seq-commands" -> resolveExpr ctx env b
   EApp f as
-    | isCommandBuiltin f -> CCmd f as env
+    | isCommandBuiltin f, unbound f -> CCmd f as env
   ELit (LitInt n) -> CLit n
   _ -> CBad (envDef env) ("the form " <> renderExprS e)
   where
+    unbound f = Map.notMember f (envVars env)
     fromBinding _ (Just (BOwn d i p t))  = CParam d i p t
     fromBinding _ (Just (BSubst e' env')) = resolveExpr ctx env' e'
     fromBinding x Nothing = CBad (envDef env) ("'" <> x <> "' is rebound by a let, a pattern or a fn to a value the rule does not propagate")
@@ -429,7 +433,8 @@ sitesExpr ctx env stack e = case e of
   ELet binds body ->
     sitesExpr ctx (foldl' bindLet env binds) stack body
   EApp f as
-    | Just (fi, fps, fbody) <- Map.lookup f (scPairDefs ctx) ->
+    | Map.notMember f (envVars env)   -- ADV11: not a binder of that name
+    , Just (fi, fps, fbody) <- Map.lookup f (scPairDefs ctx) ->
         if f `elem` stack
           then bottom ("the call " <> renderExprS e <> " closes a cycle among pair-returning defs ("
                        <> T.intercalate " -> " (reverse (f : stack)) <> "); the issuing rule needs that graph acyclic")
@@ -542,13 +547,18 @@ tagBindings elems =
 data ParamKind = KState | KTag | KResponse
   deriving (Show, Eq, Ord)
 
--- | The first call site that refused a parameter.
-data Refusal = Refusal
-  { rfCaller :: Name   -- ^ the def whose body holds the call (@:step@, @:init@, … for def-main slots)
-  , rfCall   :: Text   -- ^ the call, rendered
-  , rfArg    :: Text   -- ^ the refused argument, rendered
-  , rfWhy    :: Text   -- ^ which row of the grammar it failed
-  } deriving (Show, Eq)
+-- | The first use that refused a parameter: a call site, or a reference to the
+-- def as a value.
+--
+-- Positional on purpose, like 'SitesResult': a selector would be partial.
+data Refusal
+  = Refusal Name Text Text Text
+      -- ^ the def whose body holds the call (@:step@, @:init@, … for def-main
+      --   slots); the call, rendered; the refused argument, rendered; which row
+      --   of the grammar it failed
+  | RefusalValue Name
+      -- ^ the def (or def-main slot) whose body holds the reference
+  deriving (Show, Eq)
 
 paramKind :: AliasMap -> Set Name -> Type -> Maybe ParamKind
 paramKind am tagTys ty
@@ -564,6 +574,7 @@ data Scope = Scope
   , spLive      :: Map Name ParamKind   -- ^ delivered names in scope, by kind
   , spShadow    :: Set Name             -- ^ names rebound inside this body
   , spArmTags   :: Set Name             -- ^ (t5): constructors admitted by an enclosing arm
+  , spBinders   :: Set Name             -- ^ every parameter and local binder in scope, of any type (ADV11)
   }
 
 -- | The greatest fixpoint of §5.3. Every tracked parameter (a parameter whose
@@ -571,6 +582,12 @@ data Scope = Scope
 -- call site that passes an expression outside the grammar removes it; repeat
 -- until nothing changes. The @:step@ function's state and response are the
 -- harness's sources (§5.4); an in-module call of it is checked like any other.
+--
+-- A reference to a def that is NOT the head of a call (a let alias, an argument,
+-- a pair or constructor component, a returned function) refuses every tracked
+-- parameter of that def. The eventual call goes through a binder, so no call
+-- site shows what it passes. Reading only the calls let such an alias pass an
+-- undelivered response to a requesting def (aoc-sound1 amendment 8).
 --
 -- Returns, for every tracked @(def, index)@, either @Nothing@ (delivered) or
 -- the first refusal.
@@ -604,21 +621,22 @@ deliveredParams am tagTys stmts = go (Map.map (const Nothing) tracked)
       [ case defMainStep m of
           ELambda ps body ->
             [ (":step", [ (p, paramKind am tagTys t) | (p, t) <- ps ], [body]) ]
-          _ -> []
+          EVar _ -> []   -- the harness's own use: its arguments are the sources
+          e      -> [ (":step", [], [e]) ]
         ++ [ (":init", [], [ini]) | Just ini <- [defMainInit m] ]
         ++ [ (":done?", [], [d]) | Just d <- [defMainDone m] ]
         ++ [ (":on-done", [], [d]) | Just d <- [defMainOnDone m] ]
         ++ [ (":status", [], [d]) | Just d <- [defMainStatus m] ]
       | m@SDefMain{} <- stmts ]
       ++ [ ("<top-level>", [], [e]) | SExpr e <- stmts ]
-      ++ [ ("<check>", [], [propBody p]) | SCheck p <- stmts ]
+      ++ [ ("<check>", [ (v, Nothing) | (v, _) <- propBindings p ], [propBody p]) | SCheck p <- stmts ]
 
     walkSlot st (caller, ks, bodies) =
       let live = Map.fromList
             [ (p, k)
             | (i, (p, Just k)) <- zip [0 ..] ks
             , caller == ":step" || Map.lookup (caller, i) st == Just Nothing ]
-          sc = Scope caller live Set.empty Set.empty
+          sc = Scope caller live Set.empty Set.empty (Set.fromList (map fst ks))
       in concatMap (walk st sc) bodies
 
     walk st sc e = case e of
@@ -645,15 +663,23 @@ deliveredParams am tagTys stmts = go (Map.map (const Nothing) tracked)
         let step (sc', acc) (DoStep mn se _) = (maybe sc' (\n -> shadowAll sc' [n]) mn, acc ++ walk st sc' se)
         in snd (foldl' step (sc, []) steps)
       ELit _  -> []
-      EVar _  -> []
+      -- A def used as a value. The harness also names defs this way, in :done?,
+      -- :on-done and :status. Refusing those is harmless: they receive no
+      -- Response, so no requesting def can be fed from them.
+      EVar f
+        | Set.notMember f (spBinders sc), Just ks <- Map.lookup f defKinds ->
+            [ ((f, i), RefusalValue (spDef sc)) | (i, (_, Just _)) <- zip [0 ..] ks ]
+        | otherwise -> []
       EHole _ -> []
 
     shadowAll sc vs = sc { spLive   = foldr Map.delete (spLive sc) vs
-                         , spShadow = foldr Set.insert (spShadow sc) vs }
+                         , spShadow = foldr Set.insert (spShadow sc) vs
+                         , spBinders = foldr Set.insert (spBinders sc) vs }
 
     -- (t4): a let-bound name whose right side is (t2) or (t3)
     bindLet sc (PVar x) rhs
-      | isProjectedTag sc rhs = sc { spLive = Map.insert x KTag (spLive sc), spShadow = Set.delete x (spShadow sc) }
+      | isProjectedTag sc rhs = sc { spLive = Map.insert x KTag (spLive sc), spShadow = Set.delete x (spShadow sc)
+                                     , spBinders = Set.insert x (spBinders sc) }
     bindLet sc p _ = shadowAll sc (patVars p)
 
     -- (t5): inside ((T) …) of a match whose scrutinee is (t1) to (t4)
@@ -670,10 +696,11 @@ deliveredParams am tagTys stmts = go (Map.map (const Nothing) tracked)
     isDeliveredState sc (EVar v) = Map.lookup v (spLive sc) == Just KState
     isDeliveredState _ _         = False
 
-    -- (t2), (t3)
+    -- (t2), (t3). ADV11-RESPFACT-SECOND: the head must not be a binder in
+    -- scope. The run calls the binder, which may deliver any tag.
     isProjectedTag sc e = case e of
-      EApp "second" [EVar v] -> isDeliveredState sc (EVar v)
-      EApp f [EVar v] | f `Set.member` projDefs -> isDeliveredState sc (EVar v)
+      EApp f [EVar v] | f == "second" || f `Set.member` projDefs
+                      , Set.notMember f (spBinders sc) -> isDeliveredState sc (EVar v)
       _ -> False
 
     -- (t1) to (t5)
@@ -693,6 +720,7 @@ deliveredParams am tagTys stmts = go (Map.map (const Nothing) tracked)
         | otherwise -> "'" <> v <> "' is not a parameter of '" <> spDef sc <> "'"
       EApp c [] | c `Set.member` ctors ->
         "the literal tag '" <> c <> "' is written outside a ((" <> c <> ") …) arm of a match on a delivered tag"
+      EApp f _ | f `Set.member` spBinders sc -> "a call of the binder '" <> f <> "' is not delivered"
       EApp "second" _ -> "a projection of a value that is not the delivered state"
       EApp "first" _  -> "a projection other than second of the state is not a delivered tag"
       EApp f _
@@ -864,13 +892,19 @@ analyzeRespFacts am0 stmts
     delivered = deliveredParams am tagTys stmts
     paramIndex r p = lookup p (zip (map fst (frParams r)) [0 ..])
     deliveryErrs = nub
-      [ "RESP-FACT-1: in '" <> rfCaller ref <> "', the call " <> rfCall ref <> " passes " <> rfArg ref
-        <> " for the parameter '" <> p <> "' of '" <> frDef r <> "', which is not delivered: " <> rfWhy ref
+      [ "RESP-FACT-1: in '" <> refusedAt ref p (frDef r)
         <> ". A requesting def must receive its tag and its Response from :step through bare variables (§5.3)"
       | r <- reqs
       , p <- frTagParam r : frResponseParams r
       , Just i <- [paramIndex r p]
       , Just (Just ref) <- [Map.lookup (frDef r, i) delivered] ]
+
+    refusedAt (RefusalValue caller) p d =
+      caller <> "', '" <> d <> "' is used as a value, so its parameter '" <> p
+      <> "' is not delivered: only a direct call shows what is passed"
+    refusedAt (Refusal caller call arg reason) p d =
+      caller <> "', the call " <> call <> " passes " <> arg
+      <> " for the parameter '" <> p <> "' of '" <> d <> "', which is not delivered: " <> reason
 
     -- Export condition (§5.2)
     exportErrs = exportCondition stmts reqs

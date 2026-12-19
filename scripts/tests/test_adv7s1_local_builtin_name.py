@@ -15,6 +15,11 @@ The verify cells failed on v0.49.0 (the program was ✅) and pass since aoc-soun
 step 8 (amendment 2: a local binder named like a builtin is not read as the
 builtin). The replay cells pass before and after the fix: they show the
 counterexample (the post is violated at run time).
+
+Step 12 (operator amendment 7) refuses the class at check: a function-typed or
+applied binder may not take a builtin's name (`builtin-redefinition`). Every
+case below is now refused, so both cells of each case assert the refusal; the
+two controls, whose binders have other names, keep their verdicts.
 """
 import json
 import os
@@ -78,16 +83,17 @@ def _bin():
     return os.environ["LLMLL_BIN"]
 
 
+# the binder each case holds under a builtin's name
+BINDER = {c: c.split("_", 1)[1].replace("_", "-") for c in CASES}
+BINDER.update(match_binder="string-length", let_from_param_call="string-length",
+              let_post_eq="string-length")
+
+
 @pytest.mark.parametrize("case", sorted(CASES))
-def test_adv7s1_local_builtin_name_not_verified(tmp_path, case):
+def test_adv7s1_local_builtin_name_not_verified(tmp_path, case, assert_binder_refused):
     fn, _ = CASES[case]
     (tmp_path / "p.llmll").write_text(MK + fn)
-    r = subprocess.run([_bin(), "--json", "verify", "p.llmll"], cwd=tmp_path,
-                       capture_output=True, text=True, timeout=TIMEOUT_S)
-    d = json.loads(r.stdout)
-    # never a proof of `a`: refuted (true: the counterexample replays) or fallback
-    assert d.get("all_proved") is not True, d
-    assert "a" not in d.get("body_faithful", []) or "a" in (d.get("refuted") or []), d
+    assert_binder_refused(tmp_path, "p.llmll", BINDER[case])
 
 
 def test_adv7s1_local_builtin_name_control_f(tmp_path):
@@ -124,11 +130,9 @@ def test_adv7s1_local_global_name_control(tmp_path):
         assert "g" in d.get("body_faithful", []), (fn, d)
 
 @pytest.mark.parametrize("case", sorted(CASES))
-def test_adv7s1_local_builtin_name_replay(tmp_path, case):
+def test_adv7s1_local_builtin_name_replay(tmp_path, case, assert_binder_refused):
     fn, call = CASES[case]
     src = ("(import wasi.io (capability stdout))\n" + MK + fn
            + MAIN.replace("{call}", call))
     (tmp_path / "m.llmll").write_text(src)
-    r = subprocess.run([_bin(), "run", "m.llmll"], cwd=tmp_path, input="\n",
-                       capture_output=True, text=True, timeout=TIMEOUT_S)
-    assert "Postcondition violated in a" in r.stdout + r.stderr, r.stdout + r.stderr
+    assert_binder_refused(tmp_path, "m.llmll", BINDER[case])

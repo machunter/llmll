@@ -7,11 +7,10 @@ What a pass here means:
   (pick-hi) and an `abs` guard (cap). Before the change each fell back with
   "Refused by: if", so its post was assumed and not proved.
 * minmax/guard_bad.llmll puts the wrong branch in each body and is refuted at
-  all three, exit 1. Its fourth function calls a parameter named `min`, which
-  is not the builtin, so no fact of the builtin `min` applies. Its post holds for every
-  pure `min`. Since CALL-CONGRUENCE-1 the two equal calls are known to agree,
-  so `gs` is proved (body-faithful, no failure, no fallback). Before that it
-  fell back as `abstraction:app:min` (ABSTRACTION-VERDICT-1).
+  all three, exit 1. Its fourth function, `gs`, called a function-typed
+  parameter named `min`. aoc-sound1 step 12 refuses such a parameter at check,
+  which would hide the three refutations, so `gs` is now inline in the test,
+  which asserts its refusal (it was proved before).
 """
 
 import os
@@ -61,14 +60,18 @@ def test_minmax_guard_proves(tmp_path):
     assert "SAFE (liquid-fixpoint)" in out and "partial" not in out, out
 
 
+GS = ("(def-shell gs [min: (fn [int int] -> int) a: int b: int] -> int\n"
+      "  (post (<= result a))\n"
+      "  (if (<= (min a b) a) (min a b) a))\n")
+
+
 @needs_fixpoint
-def test_minmax_guard_refutes(tmp_path):
+def test_minmax_guard_refutes(tmp_path, assert_binder_refused):
     p = _verify(tmp_path, "guard_bad.llmll")
     out = p.stdout + p.stderr
     assert p.returncode == 1, out
     assert "liquid-fixpoint: {" not in out, out
     for fn in ["clamp", "pick-hi", "cap"]:
         assert f"body verification of '{fn}' failed" in out, out
-    assert "body verification of 'gs' failed" not in out, out
-    assert "gs" in _line(out, "body-faithful:"), out
-    assert "W-BODY-FALLBACK: 'gs'" not in out, out
+    (tmp_path / "gs.llmll").write_text(GS)
+    assert_binder_refused(tmp_path, "gs.llmll", "min")

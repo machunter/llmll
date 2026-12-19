@@ -73,6 +73,7 @@ module LLMLL.CodegenHs
   , isReservedHsName
   , buildRenameMap
   , renameStatements
+  , spellingLoweredNames   -- aoc-sound1 step 12 (ADV11): pinned against TypeCheck.spelledNames in Spec.hs
   ) where
 
 import Data.Text (Text)

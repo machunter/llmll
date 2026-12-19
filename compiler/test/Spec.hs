@@ -155,6 +155,9 @@ import LLMLL.ProductRecheck (recheckVerdict)               -- BYTES-TABULATE-1 s
 import LLMLL.DiagnosticFQ (tabulateObligationText)         -- BYTES-TABULATE-1 step 3
 import LLMLL.DiagnosticFQ (nonSafeHeadline)                -- VERIFY-NOVERDICT-HEADLINE-1
 import LLMLL.FixpointEmit (PreObl(..))                     -- BYTES-TABULATE-1 step 3
+import LLMLL.TypeCheck (spelledNames)                      -- aoc-sound1 step 12 (ADV11)
+import LLMLL.CodegenHs (spellingLoweredNames)
+import LLMLL.FixpointEmit (calleeArmSkips)
 import LLMLL.Contracts (clauseGuardedOps)
 import qualified LLMLL.Contracts as PCP  -- PBT-CALLEE-PRE-1
 import qualified Data.Bits as Bits
@@ -2117,11 +2120,11 @@ main = hspec $ do
         let c = contractSC (parseSC twoPreSrc)
         map pcSource (contractPreClauses c) `shouldBe` [Just "RFC 1350 s5", Just "RFC 1350 s4"]
         case contractPre c of
-          Just (EApp "and" [_, _]) -> pure ()
+          Just (EOp "and" [_, _]) -> pure ()
           other -> expectationFailure ("expected and-folded scalar, got: " ++ show other)
         -- invariant: scalar = left and-fold of the clause exprs
         contractPre c `shouldBe`
-          Just (foldl1 (\a b -> EApp "and" [a, b]) (map pcExpr (contractPreClauses c)))
+          Just (foldl1 (\a b -> EOp "and" [a, b]) (map pcExpr (contractPreClauses c)))
 
       it "SC1-2: three pre clauses with an unsourced middle keep positional sources" $ do
         let c = contractSC (parseSC "(def-shell g [m: int] -> int (pre (>= m 0) :source \"A\") (pre (<= m 9)) (pre (>= m 1) :source \"C\") m)")
@@ -2132,7 +2135,7 @@ main = hspec $ do
         let c = contractSC (parseSC "(def-shell h [x: int] -> int (post (>= result 0) :source \"A\") (post (<= result x) :source \"B\") x)")
         map pcSource (contractPostClauses c) `shouldBe` [Just "A", Just "B"]
         case contractPost c of
-          Just (EApp "and" [_, _]) -> pure ()
+          Just (EOp "and" [_, _]) -> pure ()
           other -> expectationFailure ("expected and-folded post, got: " ++ show other)
 
       it "SC1-4: a single sourced clause keeps the legacy scalar shape (empty clause list)" $ do
@@ -2148,7 +2151,7 @@ main = hspec $ do
             let c = contractSC stmts
             map pcSource (contractPreClauses c) `shouldBe` [Just "RFC 1350 s5", Nothing]
             contractPre c `shouldBe`
-              Just (foldl1 (\a b -> EApp "and" [a, b]) (map pcExpr (contractPreClauses c)))
+              Just (foldl1 (\a b -> EOp "and" [a, b]) (map pcExpr (contractPreClauses c)))
 
       it "SC2-2: scalar pre and pre_clauses on the same side is a named parse error" $ do
         let doc = BLC.pack "{\"schemaVersion\":\"0.9.0\",\"statements\":[{\"kind\":\"def-shell\",\"name\":\"f\",\"params\":[{\"name\":\"m\"}],\"pre\":{\"kind\":\"var\",\"name\":\"m\"},\"pre_clauses\":[{\"expr\":{\"kind\":\"var\",\"name\":\"m\"}}],\"body\":{\"kind\":\"var\",\"name\":\"m\"}}]}"
@@ -27234,6 +27237,84 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
                    [ "(def-interface I [first (fn [int] -> int)])"
                    , "(def-shell f [p: (int, int)] -> int (first p))" ]))
         hs `shouldSatisfy` T.isInfixOf "f p =\n  (fst p)\n"
+
+    -- aoc-sound1 step 12 (operator amendment 7): a function-typed or applied
+    -- binder may not take a name the compiler reads by spelling. The sweep runs
+    -- over the whole name set and every binder kind, on ASTs, so it covers both
+    -- front ends and the forms only one of them can write.
+    describe "a binder spelled like a builtin is refused (ADV11)" $ do
+      let fnT    = TFn [TInt] TInt
+          one    = ELit (LitInt 1)
+          true_  = ELit (LitBool True)
+          noC    = Contract Nothing Nothing Nothing Nothing Nothing [] []
+          shell ps b = SDefShell "a" ps (Just TInt) noC b [] []
+          call n = EApp n [one]
+          -- (kind, the statements for a binder n of type t whose scope is `use`
+          -- (an int) or `prd` (a bool))
+          kinds :: [(String, Name -> Type -> Expr -> Expr -> [Statement])]
+          kinds =
+            [ ("param",     \n t use _ -> [shell [(n, t)] use])
+            , ("def param", \n t use _ -> [SDef "a" [(n, t)] (Just TInt) noC use])
+            , ("pre",       \n t _ prd -> [SDefShell "a" [(n, t)] (Just TInt) noC { contractPre = Just prd } one [] []])
+            , ("post",      \n t _ prd -> [SDefShell "a" [(n, t)] (Just TInt) noC { contractPost = Just prd } one [] []])
+            , ("decreases", \n t use _ -> [SDefShell "a" [(n, t)] (Just TInt) noC one [use] []])
+            , ("let",       \n t use _ -> [shell [("g", t)] (ELet [(PVar n, Nothing, EVar "g")] use)])
+            , ("later let binding", \n t use _ ->
+                [shell [("g", t)] (ELet [(PVar n, Nothing, EVar "g"), (PVar "r", Nothing, use)] (EVar "r"))])
+            , ("let pair",  \n t use _ ->
+                [shell [("g", t)] (ELet [(PConstructor "pair" [PVar n, PVar "q"], Nothing, EPair (EVar "g") one)] use)])
+            , ("match payload", \n t use _ ->
+                [shell [("g", TResult t TInt)]
+                  (EMatch (EVar "g") [ (PConstructor "Success" [PVar n], use), (PConstructor "Error" [PVar "e"], one) ])])
+            , ("lambda",    \n t use _ -> [shell [] (ELet [(PVar "h", Nothing, ELambda [(n, t)] use)] one)])
+            , ("where",     \n t _ prd -> [STypeDef "T" (TDependent n t prd)])
+            , ("inline where", \n t _ prd -> [shell [("x", TDependent n t prd)] one])
+            , ("for-all",   \n t _ prd -> [SCheck (Property "c" [(n, t)] prd [])])
+            , ("law",       \n t _ prd -> [SDefInterface "I" [("m", fnT)] [Property "c" [(n, t)] prd []]])
+            , ("proof-required", \n t _ prd ->
+                [shell [(n, t)] (ELet [(PVar "z", Nothing, EHole (HProofRequired "r" (Just prd)))] one)]) ]
+          names  = [ n | n <- Set.toList spelledNames ]
+          msgs ss = errsOfKind "builtin-redefinition" (tcStmts ss)
+          prdOf n = EOp "=" [call n, one]
+      it "the name set holds every builtin and every name an emitter or reader lists by spelling" $ do
+        filter (`Set.notMember` spelledNames) (Map.keys builtinEnv ++ Set.toList spellingLoweredNames ++ clauseGuardedOps)
+          `shouldBe` []
+        filter (\n -> calleeArmSkips n && Set.notMember n spelledNames)
+          ["+", "-", "*", "/", "mod", "rem", "^", "**", "not", "and", "or", "=", "==", "!=", "/=", "<", ">", "<=", ">="
+          , "\x2260", "\x2264", "\x2265"] `shouldBe` []
+      forM_ kinds $ \(k, mk) -> do
+        it (k ++ ": refused when function-typed") $
+          [ n | n <- names, length (msgs (mk n fnT one true_)) /= 1 ] `shouldBe` []
+        it (k ++ ": refused when applied, whatever its type") $
+          [ n | n <- names, length (msgs (mk n TInt (call n) (prdOf n))) /= 1 ] `shouldBe` []
+        it (k ++ ": a value binder that nothing applies is legal, and so is any other name") $ do
+          [ n | n <- names, not (null (msgs (mk n TInt one true_))) ] `shouldBe` []
+          msgs (mk "zzp" fnT (call "zzp") (prdOf "zzp")) `shouldBe` []
+      it "a letrec parameter and its measure" $ do
+        let lr t use = [SLetrec "a" [("mod", t)] (Just TInt) noC use one]
+            legacy ss = errsOfKind "builtin-redefinition" (typeCheck GrammarLegacy emptyEnv ss)
+        length (legacy (lr fnT one)) `shouldBe` 1
+        length (legacy (lr TInt (call "mod"))) `shouldBe` 1
+        legacy (lr TInt one) `shouldBe` []
+      it "a do binder, function-typed and applied" $ do
+        let st n t use = [shell [("g", TPair t (TCustom "Command"))]
+                           (EDo [DoStep (Just n) (EVar "g") True, DoStep Nothing (EPair use (EVar "c")) False])]
+        length (msgs (st "mod" fnT one)) `shouldBe` 1
+        length (msgs (st "mod" TInt (call "mod"))) `shouldBe` 1
+        msgs (st "mod" TInt one) `shouldBe` []
+      it "an alias, a refinement and an alias of a refinement of a function type are function types" $ do
+        let al = [ STypeDef "F" fnT, STypeDef "G" (TDependent "f" (TCustom "F") true_), STypeDef "H" (TCustom "G") ]
+        [ length (msgs (al ++ [shell [("abs", TCustom t)] one])) | t <- ["F", "G", "H"] ] `shouldBe` [1, 1, 1]
+      it "an operator node and a builtin call outside the binder's scope do not apply it" $ do
+        msgs [shell [("mod", TInt)] (EOp "mod" [EVar "mod", one])] `shouldBe` []
+        msgs [shell [] (ELet [(PVar "abs", Nothing, EApp "abs" [one])] (EVar "abs"))] `shouldBe` []
+        msgs [shell [("g", TResult TInt TInt)]
+               (EMatch (EVar "g") [ (PConstructor "Success" [PVar "abs"], EVar "abs")
+                                  , (PConstructor "Error" [PVar "e"], EApp "abs" [EVar "e"]) ])] `shouldBe` []
+      it "the message names the binder and its definition" $
+        msgs [shell [("abs", fnT)] (call "abs")]
+          `shouldBe` [ "binder 'abs' in 'a' has the name of a builtin. A binder that is a function, or that is"
+                       <> " applied, may not take a builtin's name; rename it (for example 'abs-fn')." ]
 
     describe "checker" $ do
       it "a user constructor named True is rejected with reserved-constructor-name" $

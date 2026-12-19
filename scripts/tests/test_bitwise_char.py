@@ -226,13 +226,13 @@ def test_d4_character_builtin_in_a_clause_falls_back_with_no_obligation(tmp_path
     assert "ill_defined" not in doc
 
 
-def test_parameter_named_bit_and_is_the_parameter(tmp_path):
+def test_parameter_named_bit_and_is_the_parameter(tmp_path, assert_binder_refused):
     """The post holds of the builtin and not of an arbitrary parameter. Reading the
-    call as the builtin would prove it; the built program calls the parameter."""
-    p, doc = _verify_src(tmp_path, "(def-shell f [bit-and: (fn [int int] -> int) x: int] -> int "
-                                   "(pre (>= x 0)) (post (= result (mod x 16))) (bit-and x 15))\n")
-    assert p.returncode == 1, p.stdout + p.stderr
-    assert _refuted_body(doc, "f"), doc["diagnostics"]
+    call as the builtin would prove it. The parameter is refused at check since
+    aoc-sound1 step 12 (refuted before)."""
+    (tmp_path / "s.llmll").write_text("(def-shell f [bit-and: (fn [int int] -> int) x: int] -> int "
+                                      "(pre (>= x 0)) (post (= result (mod x 16))) (bit-and x 15))\n")
+    assert_binder_refused(tmp_path, "s.llmll", "bit-and")
 
 
 def test_top_level_redefinition_is_refused(tmp_path):

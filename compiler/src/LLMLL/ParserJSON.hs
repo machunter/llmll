@@ -378,7 +378,7 @@ resolveClauseSide side mScalar mSrc (Just vs) = do
     []                 -> fail $ "contract-clause-shape: '" ++ side
                               ++ "_clauses' must contain at least one clause"
     [ProvClause e s]   -> pure (Just e, s, [])
-    _                  -> pure ( Just (foldl1 (\a b -> EApp "and" [a, b]) (map pcExpr cls))
+    _                  -> pure ( Just (foldl1 (\a b -> EOp "and" [a, b]) (map pcExpr cls))
                                , Nothing
                                , cls )
 

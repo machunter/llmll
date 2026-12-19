@@ -14,6 +14,11 @@ otherwise).
   the contract env only, keep the let binder in the renaming env) turns the
   JSON `op mod` beside a let binder `mod` from ✅ to fallback. The adopted
   OP-MOD cell only has a PARAMETER `mod`.
+
+Step 12 (operator amendment 7) refuses the class at check: a function-typed or
+applied binder may not take a builtin's name (`builtin-redefinition`). The
+let binder `mod` of that cell is function-typed, so it is now refused. The
+MENTION binders are bool values that no application names, and stay legal.
 """
 import json
 import os
@@ -82,13 +87,13 @@ def test_adv10s1_eop_operand_binder_replay(tmp_path, name):
     assert "Postcondition violated in a" in r.stdout + r.stderr, r.stdout + r.stderr
 
 
-def test_adv10s1_json_op_mod_beside_let_verified(tmp_path):
+def test_adv10s1_json_op_mod_beside_let_verified(tmp_path, assert_binder_refused):
     # ADV9S1-JSON-OP-MOD, let-binder twin: a JSON operator node `mod` beside a
-    # function-typed let binder `mod` is the builtin (codegen renames the
-    # binder and emits ``x `mod` 5``): ✅, and the run satisfies the post.
+    # function-typed let binder `mod`. ✅ before step 12; the binder is refused
+    # now, in both front ends (the JSON form is renamed from `zzp`).
     lib = ("(def-shell mkm [u: int] -> (fn [int int] -> int) (fn [x: int y: int] -1))\n"
            "(def-shell a [x: int] -> int (post (>= result 0)) "
-           "(let [[mod (mkm 0)]] (* x 5)))\n")
+           "(let [[zzp (mkm 0)]] (* x 5)))\n")
     for fname, src in (("s.llmll", lib),
                        ("r.llmll", "(import wasi.io (capability stdout))\n" + lib
                         + MAIN.replace("{call}", "(a -7)"))):
@@ -99,10 +104,9 @@ def test_adv10s1_json_op_mod_beside_let_verified(tmp_path):
         stem = fname[:-6]
         t = (tmp_path / "generated" / stem / (stem + ".ast.json")).read_text()
         assert t.count('"op": "*"') == 1, t
-        (tmp_path / (stem + ".json")).write_text(t.replace('"op": "*"', '"op": "mod"'))
-    d = _verify(tmp_path, "s.json")
-    assert d.get("all_proved") is True and "a" in (d.get("body_faithful") or []), d
-    r = subprocess.run([os.environ["LLMLL_BIN"], "run", "r.json"], cwd=tmp_path, input="\n",
-                       capture_output=True, text=True, timeout=TIMEOUT_S)
-    out = r.stdout + r.stderr
-    assert r.returncode == 0 and "Postcondition violated" not in out, out
+        assert '"zzp"' in t
+        (tmp_path / (stem + ".json")).write_text(
+            t.replace('"op": "*"', '"op": "mod"').replace('"zzp"', '"mod"'))
+        (tmp_path / fname).write_text(src.replace("zzp", "mod"))
+        assert_binder_refused(tmp_path, stem + ".json", "mod")
+        assert_binder_refused(tmp_path, fname, "mod")

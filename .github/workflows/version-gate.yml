@@ -1027,6 +1027,27 @@ jobs:
           grep -q ' 64 passed' "$RUNNER_TEMP/aoc-sound1-adv10.log" \
             || { echo "AoC S1 step-10 adversary: expected 64 passed cells"; exit 1; }
 
+      # AoC S1 step-11 adversary cells (aoc-sound1 step 12, operator amendment
+      # 7): a function-typed or applied binder may not take a builtin's name
+      # (`builtin-redefinition`), in every binder kind and both front ends;
+      # value binders stay legal; a binder that shadows a user definition is
+      # not read as it by RESP-FACT-1, and a requesting def used as a value is
+      # refused (amendment 8); several clauses fold into the operator `and`. The
+      # run cells use `llmll run` (needs stack). Needs fixpoint and stack on
+      # PATH. Same skip and count guards.
+      - name: Run AoC S1 adversary step-11 cells (pytest, needs the solver and the toolchain)
+        run: |
+          set -euo pipefail
+          SUBJECT="$(cd compiler && stack path --local-install-root)/bin/llmll"
+          LLMLL_BIN="$SUBJECT" python3 -m pytest scripts/tests/test_adv11_spelled_readers.py \
+            scripts/tests/test_adv11_clause_scope_sites.py -v -rs \
+            | tee "$RUNNER_TEMP/aoc-sound1-adv11.log"
+          if grep -qE 'SKIPPED|XFAIL|XPASS' "$RUNNER_TEMP/aoc-sound1-adv11.log"; then
+            echo "an AoC S1 step-11 adversary cell skipped or xfailed; LLMLL_BIN and stack must be set here"; exit 1
+          fi
+          grep -q ' 97 passed' "$RUNNER_TEMP/aoc-sound1-adv11.log" \
+            || { echo "AoC S1 step-11 adversary: expected 97 passed cells"; exit 1; }
+
       # AoC 2026 batch 4: POST-SELF-EQ-1 (PS), PBT-XMOD-CTOR-1 (PX),
       # ARM-CALL-FREEVAR-1 (AC). Needs fixpoint and stack on PATH. Same skip
       # and count guards as batch 3.

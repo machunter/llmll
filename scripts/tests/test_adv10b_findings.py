@@ -28,6 +28,12 @@ adopted ones replay the other spellings that were emitted as the builtin
 (`pair`, `sha1`, `runtime-error`, the local binders, and the operations
 'Contracts.guardClause' guards in a clause), with a control for the real
 builtins. The per-name sweep is in Spec.hs ("ADV10B-FIRST-PARAM").
+
+Step 12 (operator amendment 7) refuses the class at check: a function-typed or
+applied binder may not take a builtin's name (`builtin-redefinition`). The
+FIRST-PARAM programs and the other spellings are now refused, so their cells
+assert the refusal; codegen's renames stay as defence in depth, pinned by the
+Spec.hs sweep. The MENTION-NESTED binders are bool values and stay legal.
 """
 import json
 import os
@@ -98,19 +104,15 @@ FIRST_SRC = ("(def-shell a [{n}: (fn [(int, int)] -> int)] -> int "
 
 
 @pytest.mark.parametrize("name,val", [("first", 1), ("second", 2)])
-def test_adv10b_first_param_refutation_replays(tmp_path, name, val):
-    # A refutation must replay: if verify refutes 'a', the build must be able
-    # to violate the post. Fails on v0.49.0 and on step 10 (codegen emits
-    # fst/snd and the run satisfies the post for every function value).
+def test_adv10b_first_param_refutation_replays(tmp_path, name, val, assert_binder_refused):
+    # v0.49.0 refuted 'a' and its run satisfied the post (a false refutation).
+    # The program is refused since step 12.
     src = FIRST_SRC.format(n=name, v=val)
     (tmp_path / "p.llmll").write_text(src)
-    d = _verify(tmp_path, "p.llmll")
-    if d.get("solver_verdict") != "refuted":
-        return
+    assert_binder_refused(tmp_path, "p.llmll", name)
     (tmp_path / "m.llmll").write_text(
         IMPORT + src + MAIN.replace("{call}", "(a (fn [q: (int, int)] 9))"))
-    _, out = _run(tmp_path, "m.llmll")
-    assert "Postcondition violated in a" in out, ("false refutation", d, out)
+    assert_binder_refused(tmp_path, "m.llmll", name)
 
 
 def test_adv10b_json_function_named_opsym_not_verified(tmp_path):
@@ -193,10 +195,9 @@ SPELLED_SRC = "(def-shell a [zzp: {ty}] -> int (post (= result 1)) {call})\n"
 
 @pytest.mark.parametrize("front", ["json", "sexpr"])
 @pytest.mark.parametrize("name", sorted(SPELLED))
-def test_adv10b_spelled_param_is_called(tmp_path, name, front):
-    """The verifier refutes (some function value breaks the post) and the run
-    agrees: it calls the parameter, so the value 9 breaks the post and the
-    value 1 does not. `pair` is a reserved word in the S-expression form."""
+def test_adv10b_spelled_param_is_called(tmp_path, name, front, assert_binder_refused):
+    """Refused since step 12, in both front ends. `pair` is a reserved word in
+    the S-expression form."""
     if front == "sexpr" and name == "pair":
         (tmp_path / "p.llmll").write_text("(def-shell a [pair: (fn [int int] -> int)] -> int 1)\n")
         r = subprocess.run([os.environ["LLMLL_BIN"], "check", "p.llmll"], cwd=tmp_path,
@@ -211,13 +212,9 @@ def test_adv10b_spelled_param_is_called(tmp_path, name, front):
         (tmp_path / "m.llmll").write_text(src.replace("zzp", name))
         return "m.llmll"
     src = SPELLED_SRC.format(ty=ty, call=call)
-    d = _verify(tmp_path, put(src))
-    assert d.get("solver_verdict") == "refuted", d
-    _, out = _run(tmp_path, put(IMPORT + src + MAIN.replace("{call}", "(a %s)" % lam)))
-    assert "Postcondition violated in a" in out, out
-    rc, out = _run(tmp_path, put(IMPORT + src
-                                 + MAIN.replace("{call}", "(a %s)" % lam.replace("9)", "1)"))))
-    assert rc == 0 and out.strip() == "x", (rc, out)
+    assert_binder_refused(tmp_path, put(src), name)
+    assert_binder_refused(
+        tmp_path, put(IMPORT + src + MAIN.replace("{call}", "(a %s)" % lam)), name)
 
 
 # The same head held by a local binder: a let, a match payload, a lambda parameter.
@@ -235,21 +232,20 @@ LOCAL = {
 
 @pytest.mark.parametrize("name,val", [("first", 1), ("second", 2)])
 @pytest.mark.parametrize("kind", sorted(LOCAL))
-def test_adv10b_spelled_local_is_called(tmp_path, kind, name, val):
-    # `val` is the builtin's answer, so only a call of the binder breaks the post
+def test_adv10b_spelled_local_is_called(tmp_path, kind, name, val, assert_binder_refused):
+    # `val` is the builtin's answer, so only a call of the binder broke the post
     src = LOCAL[kind].format(n=name, v=val)
     (tmp_path / "p.llmll").write_text(src)
-    assert _verify(tmp_path, "p.llmll").get("all_proved") is not True
+    assert_binder_refused(tmp_path, "p.llmll", name)
     (tmp_path / "m.llmll").write_text(
         IMPORT + src + MAIN.replace("{call}", "(a (fn [q: (int, int)] 9))"))
-    _, out = _run(tmp_path, "m.llmll")
-    assert "Postcondition violated in a" in out, out
+    assert_binder_refused(tmp_path, "m.llmll", name)
 
 
 # A clause that calls a parameter spelled like a guarded builtin
 # ('Contracts.clauseGuardedOps'). Before step 11 the run-time check called the
 # builtin's guarded helper, so the first group stopped a run whose clause
-# holds and the others did not build.
+# holds and the others did not build. Refused at check since step 12.
 CLAUSE_OPS = {
     "mod": ("[int int]", "7 5"), "unwrap": ("[int]", "7"),
     "bit-and": ("[int int]", "1 2"), "bit-or": ("[int int]", "1 2"),
@@ -276,18 +272,12 @@ def _clause_calls(value):
 
 
 @pytest.mark.parametrize("where", ["pre", "post"])
-def test_adv10b_clause_calls_the_parameter(tmp_path, where):
+def test_adv10b_clause_calls_the_parameter(tmp_path, where, assert_binder_refused):
     src = _clause_fns(where)
     (tmp_path / "p.llmll").write_text(src)
-    assert _verify(tmp_path, "p.llmll").get("all_proved") is not True
+    assert_binder_refused(tmp_path, "p.llmll", *CLAUSE_OPS)
     (tmp_path / "m.llmll").write_text(IMPORT + src + MAIN.replace("{call}", _clause_calls(900)))
-    rc, out = _run(tmp_path, "m.llmll")
-    assert rc == 0 and out.strip() == "x", (rc, out)
-    # must-fail twin: a value that breaks the clause
-    (tmp_path / "m.llmll").write_text(IMPORT + src + MAIN.replace("{call}", _clause_calls(3)))
-    _, out = _run(tmp_path, "m.llmll")
-    word = "Precondition" if where == "pre" else "Postcondition"
-    assert word + " violated in c" in out, out
+    assert_binder_refused(tmp_path, "m.llmll", *CLAUSE_OPS)
 
 
 def test_adv10b_real_builtins_unchanged(tmp_path):

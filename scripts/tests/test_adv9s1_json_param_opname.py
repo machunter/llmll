@@ -17,6 +17,11 @@ ADV9S1-JSON-OPSYM (LOW, pre-existing): the JSON front end admits a parameter
 named `*`, `+`, `-` or `>=`, which the S-expression parser refuses (the step-9
 control cells). Such a program verifies ✅ through the builtin reading and
 its generated Haskell does not build (`a * x = ...` defines an operator).
+
+Step 12 (operator amendment 7) refuses the class at check: a function-typed or
+applied binder may not take a builtin's name (`builtin-redefinition`). Every
+program with a function-typed parameter `not`, `and`, `or` or `mod` is now
+refused, in both front ends; the operator-symbol cells are unchanged.
 """
 import json
 import os
@@ -66,48 +71,30 @@ def _json_program(tmp_path, name, sexpr):
     return "prog.json"
 
 
-def _verify(tmp_path, f):
-    r = subprocess.run([os.environ["LLMLL_BIN"], "--json", "verify", f], cwd=tmp_path,
-                       capture_output=True, text=True, timeout=TIMEOUT_S)
-    return json.loads(r.stdout)
-
-
-def _not_verified(d):
-    assert d.get("all_proved") is not True, d
-    refuted = d.get("solver_verdict") == "refuted" and any(
-        x.get("kind") == "lh-unsafe" and "'a'" in (x.get("message") or "")
-        for x in d.get("diagnostics") or [])
-    assert "a" not in (d.get("body_faithful") or []) or refuted, d
-
-
 @pytest.mark.parametrize("shape", sorted(SHAPES))
 @pytest.mark.parametrize("name", sorted(BOOLOP))
-def test_adv9s1_json_param_boolop_not_verified(tmp_path, name, shape):
+def test_adv9s1_json_param_boolop_not_verified(tmp_path, name, shape, assert_binder_refused):
     ty, call, _ = BOOLOP[name]
     f = _json_program(tmp_path, name, SHAPES[shape].format(ty=ty, call=call))
-    _not_verified(_verify(tmp_path, f))
+    assert_binder_refused(tmp_path, f, name)
 
 
 @pytest.mark.parametrize("name", sorted(BOOLOP))
-def test_adv9s1_json_param_boolop_replay(tmp_path, name):
-    # the fact the cells above rest on: the JSON `app` node calls the parameter
+def test_adv9s1_json_param_boolop_replay(tmp_path, name, assert_binder_refused):
     ty, call, lam = BOOLOP[name]
     src = (IMPORT + SHAPES["body"].format(ty=ty, call=call)
            + MAIN.replace("{call}", "(if (a %s) 1 0)" % lam))
-    f = _json_program(tmp_path, name, src)
-    r = subprocess.run([os.environ["LLMLL_BIN"], "run", f], cwd=tmp_path, input="\n",
-                       capture_output=True, text=True, timeout=TIMEOUT_S)
-    assert "Postcondition violated in a" in r.stdout + r.stderr, r.stdout + r.stderr
+    assert_binder_refused(tmp_path, _json_program(tmp_path, name, src), name)
 
 
 @pytest.mark.parametrize("name", sorted(BOOLOP))
-def test_adv9s1_sexpr_boolop_control_verified(tmp_path, name):
-    # control: the S-expression spelling is an operator on both sides and stays ✅
+def test_adv9s1_sexpr_boolop_control_verified(tmp_path, name, assert_binder_refused):
+    # the S-expression call is an operator node, but the parameter is
+    # function-typed, which is enough for the refusal
     ty, call, _ = BOOLOP[name]
     src = SHAPES["body"].format(ty=ty, call=call).replace("zzp", name)
     (tmp_path / "m.llmll").write_text(src)
-    d = _verify(tmp_path, "m.llmll")
-    assert d.get("all_proved") is True and "a" in (d.get("body_faithful") or []), d
+    assert_binder_refused(tmp_path, "m.llmll", name)
 
 
 @pytest.mark.parametrize("op", ["*", "+", "-", ">="])
@@ -128,27 +115,21 @@ def test_adv9s1_json_opsym_param_refused(tmp_path, op):
         r.stdout + r.stderr
 
 
-def test_adv9s1_json_op_mod_beside_param_verified(tmp_path):
+def test_adv9s1_json_op_mod_beside_param_verified(tmp_path, assert_binder_refused):
     # ADV9S1-JSON-OP-MOD (aoc-sound1 step 10): a JSON operator node `mod` is
-    # the builtin whatever binders are in scope (codegen emits ``x `mod` 5``),
-    # so a parameter named `mod` beside it does not change the verdict: ✅, as
-    # on v0.49.0. The program is written with a `*` operator node and renamed.
+    # the builtin whatever binders are in scope, but the parameter `mod` beside
+    # it is function-typed, so the program is refused (✅ before step 12).
+    # The program is written with a `*` operator node and renamed.
     src = ("(def-shell a [zzp: (fn [int int] -> int) x: int] -> int "
            "(post (>= result 0)) (* x 5))\n")
     f = _json_program(tmp_path, "mod", src)
     t = (tmp_path / f).read_text()
     assert t.count('"op": "*"') == 1, t
     (tmp_path / f).write_text(t.replace('"op": "*"', '"op": "mod"'))
-    d = _verify(tmp_path, f)
-    assert d.get("all_proved") is True and "a" in (d.get("body_faithful") or []), d
-    # and the built program evaluates the operator: the post holds on a run
-    # whose parameter value would violate it if it were called
+    assert_binder_refused(tmp_path, f, "mod")
     main_src = (IMPORT + src + MAIN.replace("{call}", "(a (fn [p: int q: int] -5) 7)"))
     f2 = _json_program(tmp_path, "mod", main_src)
     t2 = (tmp_path / f2).read_text()
     assert t2.count('"op": "*"') == 1, t2
     (tmp_path / f2).write_text(t2.replace('"op": "*"', '"op": "mod"'))
-    r = subprocess.run([os.environ["LLMLL_BIN"], "run", f2], cwd=tmp_path, input="\n",
-                       capture_output=True, text=True, timeout=TIMEOUT_S)
-    out = r.stdout + r.stderr
-    assert r.returncode == 0 and "Postcondition violated" not in out, out
+    assert_binder_refused(tmp_path, f2, "mod")
