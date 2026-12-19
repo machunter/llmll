@@ -144,6 +144,7 @@ import LLMLL.FixpointEmit (measureArgVars)                -- AoC B4 DECREASES-IF
 import LLMLL.FixpointEmit (markTailArrLeaves)              -- AoC B4 MAP-IF-1 (D9 (a))
 import LLMLL.FixpointEmit (markCtorRefs)                   -- UPPER-BINDER-VERIFY-1
 import LLMLL.FixpointEmit (markBodyCtorRefs)               -- aoc-sound1 step 8 adversary (ADV8S1-MB-1)
+import LLMLL.FixpointEmit (ClauseUse(..), compilerHeadTag, joinClausePieces, markIntBuiltins, openCompilerHeads)  -- aoc-sound1 step 13 (ADV12-IMPLICIT-CAPTURE)
 import LLMLL.FixpointEmit (foldClosedFQ)                   -- DECREASES-LIT-COMPONENT-1
 import LLMLL.TypeAdmissibility (isCtorRef)                 -- UPPER-BINDER-VERIFY-1
 import LLMLL.FixpointEmit (bodyToPredFromRS)
@@ -13697,6 +13698,72 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
         m (EApp "g" [EVar "x"]) `shouldBe` EApp "g" [EVar "x"]
         -- a free builtin head is untouched
         m (EApp "string-length" [EVar "s"]) `shouldBe` EApp "string-length" [EVar "s"]
+
+      -- aoc-sound1 step 13 (ADV12-IMPLICIT-CAPTURE): the one join of clause
+      -- pieces with different scopes. Each piece is (its own bound names, e).
+      it "ADV12-IMPLICIT-CAPTURE: a head the joined clause's scope would capture is tagged, and opens to the plain join" $ do
+        let var   = EVar "y"
+            ps    = Set.fromList
+            sealT f = compilerHeadTag <> f
+            own   = (ps ["and", "bytes-length"], EOp "and" [EVar "and", EVar "bytes-length"])  -- a written clause
+            len   = (Set.empty, EApp "bytes-length" [var])                                     -- a length clause
+            ref f = (ps ["p"], EApp f [var])                                                   -- a refinement of binder p
+            join' = joinClausePieces ForMarking (ps ["and", "bytes-length"])
+            plain = joinClausePieces ForReading (ps ["and", "bytes-length"]) [own, len, ref "string-length"]
+        -- the joining `and` and the length head are captured, string-length is not
+        join' [own, len, ref "string-length"]
+          `shouldBe` Just (EApp (sealT "and") [snd own, EApp (sealT "and") [EApp (sealT "bytes-length") [var], EApp "string-length" [var]]])
+        -- the scope walk leaves a tagged head alone, and opening gives the plain join
+        (openCompilerHeads . markCtorRefs Set.empty (ps ["and", "bytes-length"]) <$> join' [own, len, ref "string-length"])
+          `shouldBe` plain
+        -- no capture: the same tree for both uses, so the .fq and the key are unchanged
+        joinClausePieces ForMarking (ps ["x"]) [(ps ["x"], EVar "x"), len, ref "max"]
+          `shouldBe` joinClausePieces ForReading (ps ["x"]) [(ps ["x"], EVar "x"), len, ref "max"]
+        -- a head the piece's own binder holds is a call through that binder
+        joinClausePieces ForMarking (ps ["x"]) [ref "p"] `shouldBe` Just (EApp "bound-head%p" [var])
+        -- a binder inside ANOTHER piece captures too ('markIntBuiltins' tests the whole clause)
+        let m = (ps ["x"], EMatch (EVar "x") [(PConstructor "Success" [PVar "max"], EVar "max"), (PWildcard, EVar "x")])
+        joinClausePieces ForMarking (ps ["x"]) [m, ref "max"]
+          `shouldBe` Just (EApp "and" [snd m, EApp (sealT "max") [var]])
+        (markIntBuiltins Set.empty <$> joinClausePieces ForMarking (ps ["x"]) [m, ref "max"])
+          `shouldBe` Just (EApp "and" [snd m, EApp (intBuiltinTag <> "max") [var]])
+
+      -- aoc-sound1 step-13 adversary (ADV13-RENAME-HEADS, test gap). Place after
+      -- the "ADV12-IMPLICIT-CAPTURE" cell. One row per arm of 'renameHeads':
+      -- a captured head is tagged, and opened again, wherever it stands, and a
+      -- head its own binder holds is a call through that binder.
+      it "ADV13-RENAME-HEADS: the head walk reaches every position and every binder of a piece" $ do
+        let y      = EVar "y"
+            seal   = compilerHeadTag <> "max"
+            app f  = EApp f [y]
+            join1 e = joinClausePieces ForMarking (Set.fromList ["max", "x"]) [(Set.singleton "p", e)]
+            free =
+              [ ("argument",     \f -> EApp "g" [app f])
+              , ("operator",     \f -> EOp ">" [app f, y])
+              , ("pair left",    \f -> EPair (app f) y)
+              , ("pair right",   \f -> EPair y (app f))
+              , ("await",        \f -> EAwait (app f))
+              , ("if condition", \f -> EIf (app f) y y)
+              , ("if then",      \f -> EIf y (app f) y)
+              , ("if else",      \f -> EIf y y (app f))
+              , ("lambda body",  \f -> ELambda [("q", TInt)] (app f))
+              , ("let rhs",      \f -> ELet [(PVar "q", Nothing, app f)] y)
+              , ("let body",     \f -> ELet [(PVar "q", Nothing, y)] (app f))
+              , ("scrutinee",    \f -> EMatch (app f) [(PWildcard, y)])
+              , ("match arm",    \f -> EMatch y [(PConstructor "K" [PVar "q"], y), (PWildcard, app f)])
+              , ("do step",      \f -> EDo [DoStep Nothing (app f) False])
+              -- the binder `max` does not hold the head outside its scope
+              , ("own let rhs",  \f -> ELet [(PVar "max", Nothing, app f)] y)
+              , ("other arm",    \f -> EMatch y [(PConstructor "K" [PVar "max"], y), (PWildcard, app f)]) ]
+            bound =
+              [ ("lambda", \f -> ELambda [("max", TInt)] (app f))
+              , ("let",    \f -> ELet [(PVar "max", Nothing, y)] (app f))
+              , ("later let", \f -> ELet [(PVar "max", Nothing, y), (PVar "q", Nothing, app f)] y)
+              , ("match",  \f -> EMatch y [(PConstructor "K" [PVar "max"], app f)])
+              , ("do",     \f -> EDo [DoStep (Just "max") y False, DoStep Nothing (app f) False]) ]
+        [ s | (s, k) <- free, join1 (k "max") /= Just (k seal) ] `shouldBe` []
+        [ s | (s, k) <- free, openCompilerHeads (k seal) /= k "max" ] `shouldBe` []
+        [ s | (s, k) <- bound, join1 (k "max") /= Just (k "bound-head%max") ] `shouldBe` []
 
     -- Adopted from the step-2 quick adversary (F1, review 3 rule B1): outside
     -- the exact hspec count.
@@ -27315,6 +27382,54 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
         msgs [shell [("abs", fnT)] (call "abs")]
           `shouldBe` [ "binder 'abs' in 'a' has the name of a builtin. A binder that is a function, or that is"
                        <> " applied, may not take a builtin's name; rename it (for example 'abs-fn')." ]
+      -- aoc-sound1 step-12 adversary (ADV12-WALK, test gap). Place beside "the
+      -- message names the binder and its definition" (same `let` block). Each
+      -- position is one arm of 'checkBuiltinBinders' or one call of
+      -- 'checkInferredBinders' that no other cell reaches.
+      it "ADV12-WALK: the walk reaches every position of an expression, a type and a statement" $ do
+        let sh use = shell [("mod", TInt)] use
+            applied =
+              [ ("if condition",   [sh (EIf (prdOf "mod") one one)])
+              , ("if then",        [sh (EIf true_ (call "mod") one)])
+              , ("if else",        [sh (EIf true_ one (call "mod"))])
+              , ("match scrutinee", [sh (EMatch (call "mod") [(PWildcard, one)])])
+              , ("await",          [sh (EAwait (call "mod"))])
+              , ("pair left",      [sh (EPair (call "mod") one)])
+              , ("pair right",     [sh (EPair one (call "mod"))])
+              , ("def-logic",      [SDefLogic "a" [("mod", TInt)] (Just TInt) noC (call "mod")])
+              , ("def-invariant",  [SDefInvariant "a" [("mod", TInt)] (Just TBool) noC (prdOf "mod")])
+              , ("top-level expression", [SExpr (ELet [(PVar "mod", Nothing, one)] (call "mod"))])
+              ] ++
+              [ ("def-main " ++ s, [SDefMain ModeCli i st d o t])
+              | let app = ELet [(PVar "mod", Nothing, one)] (call "mod")
+              , (s, i, st, d, o, t) <-
+                  [ (":init",    Just app, one, Nothing, Nothing, Nothing)
+                  , (":step",    Nothing, app, Nothing, Nothing, Nothing)
+                  , (":done?",   Nothing, one, Just app, Nothing, Nothing)
+                  , (":on-done", Nothing, one, Nothing, Just app, Nothing)
+                  , (":status",  Nothing, one, Nothing, Nothing, Just app) ] ]
+            -- a refinement whose binder is function-typed, at every type position
+            dep = TDependent "mod" fnT true_
+            typed =
+              [ ("return type",     [SDefShell "a" [] (Just dep) noC one [] []])
+              , ("let annotation",  [shell [] (ELet [(PVar "q", Just dep, one)] one)])
+              , ("interface method", [SDefInterface "I" [("m", dep)] []])
+              , ("refinement base", [STypeDef "T" (TDependent "q" dep true_)]) ] ++
+              [ (s, [STypeDef "T" t])
+              | (s, t) <- [ ("list", TList dep), ("map key", TMap dep TInt), ("map value", TMap TInt dep)
+                          , ("result ok", TResult dep TInt), ("result err", TResult TInt dep)
+                          , ("pair left", TPair dep TInt), ("pair right", TPair TInt dep)
+                          , ("fn argument", TFn [dep] TInt), ("fn result", TFn [TInt] dep)
+                          , ("promise", TPromise dep), ("sum payload", TSumType [("A", Just dep), ("B", Nothing)]) ] ]
+            missed = [ s | (s, ss) <- applied ++ typed, length (msgs ss) /= 1 ]
+        missed `shouldBe` []
+        -- the inferred half: a match arm whose body is a hole, a later do step
+        length (msgs [shell [("g", TResult fnT TInt)]
+                 (EMatch (EVar "g") [ (PConstructor "Success" [PVar "mod"], EHole (HNamed "h"))
+                                    , (PConstructor "Error" [PVar "e"], one) ])]) `shouldBe` 1
+        length (msgs [shell [("g", TPair fnT (TCustom "Command"))]
+                 (EDo [ DoStep Nothing (EVar "g") True, DoStep (Just "mod") (EVar "g") True
+                      , DoStep Nothing (EVar "g") False ])]) `shouldBe` 1
 
     describe "checker" $ do
       it "a user constructor named True is rejected with reserved-constructor-name" $

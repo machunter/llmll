@@ -185,6 +185,11 @@ module LLMLL.FixpointEmit
     -- * UPPER-BINDER-VERIFY-1 (D8): constructor references (exported for testing)
   , markCtorRefs
   , markBodyCtorRefs
+    -- * aoc-sound1 step 13 (ADV12-IMPLICIT-CAPTURE): compiler-written clause heads (exported for testing)
+  , ClauseUse(..)
+  , compilerHeadTag
+  , joinClausePieces
+  , openCompilerHeads
     -- * XMOD-CTOR-POST-1 (D5): qualified constructor values (exported for testing)
   , qualCtorMap
   , resolveQualCtors
@@ -907,8 +912,15 @@ buildContractEnv stmts = buildContractEnvWith (buildAliasMap stmts) stmts
 -- unsoundness — one merged map makes tags coherent by construction, and
 -- buildCtorTagMap's "unambiguous only" guard fail-closes any residual clash).
 -- Body is the original buildContractEnv; only 'am' is now a parameter.
+--
+-- The clauses are joined for READING ('ForReading'): the checkout brief and the
+-- obligation report render them. The emitter's own env is 'ForMarking'
+-- ('buildKeyEnv').
 buildContractEnvWith :: AliasMap -> [Statement] -> ContractEnv
-buildContractEnvWith am stmts = Map.fromList $ mapMaybe go stmts
+buildContractEnvWith = buildContractEnvFor ForReading
+
+buildContractEnvFor :: ClauseUse -> AliasMap -> [Statement] -> ContractEnv
+buildContractEnvFor use am stmts = Map.fromList $ mapMaybe go stmts
   where
     -- NIW (v0.12, F-NIW-1): fold refinement-aliased param predicates into each
     -- contract's effective precondition, so call-pre obligations prove them at
@@ -928,7 +940,7 @@ buildContractEnvWith am stmts = Map.fromList $ mapMaybe go stmts
     dsContract params c =
       let ds = ctorDs (Set.fromList (map fst params))
       in c { contractPre = ds <$> contractPre c, contractPost = ds <$> contractPost c }
-    aug params mRet c = dsContract params (augmentContractPost am mRet (augmentContractPre am params c))
+    aug params mRet c = dsContract params (augmentContractFor use am params mRet c)
     -- R1 (bool-ret-synth): the ContractEnv third slot is the return type that CallVC's
     -- 'calleeRetSort' (~:2984) uses to sort a callee's opaque call-result binder. An
     -- annotation-less, post-less function with a syntactically boolean body (e.g. a
@@ -1011,9 +1023,12 @@ buildMeasureMap stmts = Map.fromList
 -- ('meRetTypes', populated by the loader's typecheck) before dual-keying, so both
 -- the bare and qualified entries carry it.
 seedImportedContracts :: AliasMap -> ModuleCache -> ContractEnv
-seedImportedContracts am cache =
+seedImportedContracts = seedImportedContractsFor ForReading
+
+seedImportedContractsFor :: ClauseUse -> AliasMap -> ModuleCache -> ContractEnv
+seedImportedContractsFor use am cache =
   Map.unions
-    [ let bare0     = buildContractEnvWith am (meStatements menv)
+    [ let bare0     = buildContractEnvFor use am (meStatements menv)
           bare      = Map.mapWithKey
                         (\n (ps, c, mr) -> (ps, c, effRet (meRetTypes menv) n mr))
                         bare0
@@ -1037,9 +1052,12 @@ cacheAwareAliasMap stmts cache =
 -- consumed_guarantees channel (XMOD-CG-BRIEF), so both consume the same
 -- contract set. Empty cache ⇒ buildContractEnvWith aliases stmts.
 cacheAwareContractEnv :: AliasMap -> [Statement] -> ModuleCache -> ContractEnv
-cacheAwareContractEnv aliases stmts cache =
-  Map.union (buildContractEnvWith aliases stmts)
-            (seedImportedContracts aliases cache)
+cacheAwareContractEnv = cacheAwareContractEnvFor ForReading
+
+cacheAwareContractEnvFor :: ClauseUse -> AliasMap -> [Statement] -> ModuleCache -> ContractEnv
+cacheAwareContractEnvFor use aliases stmts cache =
+  Map.union (buildContractEnvFor use aliases stmts)
+            (seedImportedContractsFor use aliases cache)
 
 -- ---------------------------------------------------------------------------
 -- Built-in qualifier safety net
@@ -1110,7 +1128,10 @@ data KeyEnv = KeyEnv
     -- ^ entry ∪ imported aliases, local wins ('cacheAwareAliasMap')
   , keCenv           :: ContractEnv
     -- ^ cache-aware contracts with the third slot from 'effRet', NOT yet marked
-    -- for MINMAX-FRAG-1 (the mark is translation, which the epoch covers)
+    -- for MINMAX-FRAG-1 (the mark is translation, which the epoch covers).
+    -- Its clauses are joined 'ForMarking' (aoc-sound1 step 13), so a program
+    -- with a binder spelled like a compiler-written head may hold a
+    -- 'compilerHeadTag' name here; every other program's clauses are as read.
   , keMeasureMap     :: Map Name ([Name], [Expr])
     -- ^ entry-module measures, as the emitter reads them
   , keCalleeMeasures :: Map Name ([Name], [Expr])
@@ -1124,7 +1145,7 @@ data KeyEnv = KeyEnv
 buildKeyEnv :: ModuleCache -> Map Name Type -> [Statement] -> KeyEnv
 buildKeyEnv cache retTypes stmts =
   let aliases = cacheAwareAliasMap stmts cache
-      cenv0   = cacheAwareContractEnv aliases stmts cache
+      cenv0   = cacheAwareContractEnvFor ForMarking aliases stmts cache
       respPlan = respFactPlanOrEmpty (analyzeRespFacts aliases stmts)
       importedMeasures = Map.unions
         [ let bare = buildMeasureMap (meStatements m)
@@ -1470,8 +1491,8 @@ emitFixpointWithCache opts0 srcFile cache retTypes stmts = do
                           . desugarCtorValuesA aliases (Set.fromList (map fst params))
             scalarPs  = [ (n, t) | (n, t) <- params, isScalarLike aliases t ]
             preUsable e = not (any (\(n, t) -> not (isScalarLike aliases t) && exprMentionsVar n e) params)
-            mPre = case contractPre (augmentContractPre aliases params contract) of
-                     Just pre | preUsable pre -> exprToPred (dsE pre)
+            mPre = case contractPre (augmentContractFor ForMarking aliases params Nothing contract) of
+                     Just pre | preUsable pre -> exprToPred (openCompilerHeads (dsE pre))
                      _                        -> Nothing
         case exprToPred (dsE (renameVar (rfBinder fact) p (rfPredicate fact))) of
           Nothing -> pure ()
@@ -2211,7 +2232,7 @@ emitFnConstraints opts srcFile freshCid freshBid addBind addConst0 addQuals
   -- COMP-3b-general (Phase 1): desugar nullary-constructor values to int tags in
   -- the contract (and, below, the body) before translation, so an idiomatic enum
   -- function reduces to the int-tag QF-LIA form the verifier already discharges.
-  let contractAug = augmentContractPost aliases mRet (augmentContractPre aliases params contract0)
+  let contractAug = augmentContractFor ForMarking aliases params mRet contract0
       dsExpr      = desugarCtorValuesA aliases (Set.fromList (map fst params))
       -- MATCH-WIDEN STRETCH (v0.14.12): a scrutinee-constructor clause `(= sig Continue)`
       -- over a two-arm PAYLOAD-bearing sum param rewrites to `(= sig$tag k)` (k = the
@@ -2240,13 +2261,15 @@ emitFnConstraints opts srcFile freshCid freshBid addBind addConst0 addQuals
       dsAll e     = markCtorRefs ctorSet paramSet (desugarScrutCtor scrutTagMap (dsExpr e))
       -- The body form ('markBodyCtorRefs'): what 'bodyToPredM' reads.
       markBody b  = markBodyCtorRefs ctorSet paramSet (dsExpr b)
-      contractQ   = contractAug { contractPre  = dsAll <$> contractPre contractAug
+      contractM   = contractAug { contractPre  = dsAll <$> contractPre contractAug
                                 , contractPost = dsAll <$> contractPost contractAug }
+      contractQ   = contractM { contractPre  = openCompilerHeads <$> contractPre contractM
+                              , contractPost = openCompilerHeads <$> contractPost contractM }
       -- MINMAX-FRAG-1 residue: mark `min`, `max` and `abs` in the contract with the
       -- name set the body uses, so a contract call is proved as a body call is.
       -- Qualifiers read 'contractQ', unmarked, so the qualifier set is unchanged.
       contract    = markContractIntBuiltins
-                      (Set.fromList (map fst params) `Set.union` Map.keysSet cenv) contractQ
+                      (Set.fromList (map fst params) `Set.union` Map.keysSet cenv) contractM
 
   -- Only handle integer-typed parameters (linear arithmetic fragment)
   let intParams = [ (n, t) | (n, t) <- params, isScalarLike aliases t ]
@@ -2688,7 +2711,7 @@ emitFnConstraints opts srcFile freshCid freshBid addBind addConst0 addQuals
                 -- parameter environment carries. The pre itself is not assumed;
                 -- its earlier conjuncts enter through the walk's context.
                 wdPreHyps = maybeToList
-                  (paramRefinementPre aliases params
+                  (paramRefinementPreFor ForMarking aliases params
                      >>= exprToPred . markIntBuiltins (Set.fromList (map fst params)
                                                         `Set.union` Map.keysSet cenv)
                                     . dsAll)
@@ -10404,8 +10427,13 @@ payloadRefinement :: AliasMap -> Type -> Maybe (Name, Expr)
 -- the variable its 'renameVar' turns into.
 payloadRefinement am t = case resolveAllRefinements am t of
   []             -> Nothing
-  ps@((x0, _):_) -> Just (x0, markCtorRefs (aliasCtorNames am) (Set.singleton x0)
-                                (foldr1 (\a b -> EApp "and" [a, b]) [ renameVar x x0 p | (x, p) <- ps ]))
+  -- aoc-sound1 step 13 (ADV12-IMPLICIT-CAPTURE): each alias's predicate is
+  -- marked in its OWN scope (its own binder) and only then renamed and joined,
+  -- so the join's @and@ is written after the marking and no binder holds it.
+  -- The result is final: no reader marks it again.
+  ps@((x0, _):_) -> Just (x0, foldr1 (\a b -> EApp "and" [a, b])
+                                [ renameVar x x0 (markCtorRefs (aliasCtorNames am) (Set.singleton x) p)
+                                | (x, p) <- ps ])
 
 -- | COMP-4 (b): the per-arm payload TYPES of a two-arm sum type, each tagged
 -- with the "$<arm>" key suffix the driver/refEnv key by. Result → $ok/$err; a
@@ -10458,7 +10486,7 @@ renameVar from to = go
 -- consumers that must not see it: 'payloadRefinement' (COMPONENT positions, a
 -- deliberate exclusion), "LLMLL.Feasibility" (a separate SMT lowering for the
 -- no-miracle gate), and 'collectCallArgCarrierVars' (measure-carrier binding).
--- The fourth, 'returnRefinementPost', now DOES carry a length, but it gets it
+-- The fourth, 'returnRefinementPieces', now DOES carry a length, but it gets it
 -- from its own 'bytesLenRetPost' at Stage 3, not from 'resolveAllRefinements':
 -- keeping the two halves separate is what let the stages land in order (Stage 3
 -- before Stage 2 refutes every @bytes-zero@ body) and keeps the other three
@@ -10473,6 +10501,86 @@ bytesLenParamPre am (n, t) = case bytesLenOf am t of
                          , ELit (LitInt (toInteger len)) ] ]
   Nothing  -> []
 
+-- | aoc-sound1 step 13 (ADV12-IMPLICIT-CAPTURE): who reads a joined clause.
+--
+-- 'ForReading': a renderer, a hash or a presence test. The heads are plain.
+-- 'ForMarking': the emitter, which marks the joined clause in the scope of the
+-- function's parameters ('markCtorRefs', 'markIntBuiltins').
+data ClauseUse = ForReading | ForMarking deriving (Eq, Show)
+
+-- | aoc-sound1 step 13: the prefix of an application head that is the global
+-- name whatever binder is in scope where the clause is marked. `%` cannot
+-- appear in a user name, so no binder holds a tagged head and the scope walks
+-- leave it alone. 'openCompilerHeads' (and 'markIntBuiltins', the last walk
+-- over a contract) takes the prefix off again before translation.
+compilerHeadTag :: Text
+compilerHeadTag = "compiler-head%"
+
+-- | aoc-sound1 step 13: the ONE way an implicit clause (a refined parameter or
+-- return, a @bytes[n]@ length) is joined with the written one and with the
+-- others. Each piece carries the names of its own scope: the written clause
+-- the function's parameters, a refinement its binder, a length clause nothing.
+--
+-- A piece's application heads mean what they mean in the piece's own scope.
+-- The joined clause is later marked in the scope of @params@ as a whole, and a
+-- legal value binder there may be spelled like a head the compiler wrote
+-- (@and@, @bytes-length@) or a refinement wrote about the global name
+-- (@string-length@). So, 'ForMarking', a head that is free in its piece and
+-- that the joined clause's scope (the parameters, or a binder inside another
+-- piece) would capture takes 'compilerHeadTag'; so does the joining @and@. A
+-- head bound by its own piece's scope is a call through that binder and takes
+-- 'boundHeadTag'. Where nothing is captured the result is the plain join, so
+-- the @.fq@ and the evidence key of every such program are unchanged.
+joinClausePieces :: ClauseUse -> Set.Set Name -> [(Set.Set Name, Expr)] -> Maybe Expr
+joinClausePieces use params pieces = case zipWith piece [0 :: Int ..] pieces of
+  [] -> Nothing
+  es -> Just (foldr1 (\a b -> EApp andHead [a, b]) es)
+  where
+    binders = [ exprBinders e | (_, e) <- pieces ]
+    andHead = if use == ForMarking && "and" `Set.member` params then compilerHeadTag <> "and" else "and"
+    piece i (own, e)
+      | use == ForReading = e
+      | otherwise         =
+          let captured = Set.unions (params : [ b | (j, b) <- zip [0 ..] binders, j /= i ])
+          in renameHeads (pieceHead captured) own e
+    pieceHead captured bound f
+      | f `Set.member` bound    = boundHeadTag <> f
+      | f `Set.member` captured = compilerHeadTag <> f
+      | otherwise               = f
+
+-- | aoc-sound1 step 13: take 'compilerHeadTag' off every head. Run after the
+-- clause was marked in scope and before it is translated.
+openCompilerHeads :: Expr -> Expr
+openCompilerHeads = renameHeads (\_ f -> fromMaybe f (T.stripPrefix compilerHeadTag f)) Set.empty
+
+-- | Rewrite every 'EApp' head with the names bound where it stands. An
+-- operator node is the builtin in every scope, so it is not visited.
+renameHeads :: (Set.Set Name -> Name -> Name) -> Set.Set Name -> Expr -> Expr
+renameHeads h = go
+  where
+    go bound e = case e of
+      EApp f as      -> EApp (h bound f) (map (go bound) as)
+      EOp o as       -> EOp o (map (go bound) as)
+      EPair a b      -> EPair (go bound a) (go bound b)
+      EAwait a       -> EAwait (go bound a)
+      EIf c t f      -> EIf (go bound c) (go bound t) (go bound f)
+      ELambda ps b   -> ELambda ps (go (Set.union (Set.fromList (map fst ps)) bound) b)
+      -- Sequential: a binding's right-hand side sees the binders before it.
+      ELet bs b      ->
+        let step (bd, acc) (p, mt, rhs) = (Set.union (patNames p) bd, (p, mt, go bd rhs) : acc)
+            (bd', rbs) = foldl' step (bound, []) bs
+        in ELet (reverse rbs) (go bd' b)
+      EMatch s arms  -> EMatch (go bound s) [ (p, go (Set.union (patNames p) bound) x) | (p, x) <- arms ]
+      EDo steps      ->
+        let step (bd, acc) st = ( maybe bd (`Set.insert` bd) (dsName st)
+                                , st { dsExpr = go bd (dsExpr st) } : acc )
+            (_, rsteps) = foldl' step (bound, []) steps
+        in EDo (reverse rsteps)
+      _              -> e
+    patNames (PVar x)            = Set.singleton x
+    patNames (PConstructor _ ps) = Set.unions (map patNames ps)
+    patNames _                   = Set.empty
+
 -- | F-NIW-1: the conjoined refinement predicate contributed by refinement-aliased
 -- params, each instantiated at the param name (p[param/x]). Nothing if no param
 -- is refinement-typed. This becomes part of the function's effective precondition,
@@ -10485,22 +10593,41 @@ bytesLenParamPre am (n, t) = case bytesLenOf am t of
 -- contract and @"bytes-length"@ is in 'bytesOpNames' — so the param binds at
 -- 'byteArraySort' and the predicate is well-sorted, with no change to
 -- 'typeToSort' or to the gate.
-paramRefinementPre :: AliasMap -> [(Name, Type)] -> Maybe Expr
-paramRefinementPre am params =
-  case [ renameVar x n p | (n, t) <- params, (x, p) <- resolveAllRefinements am t ]
-       ++ concatMap (bytesLenParamPre am) params of
-    []    -> Nothing
-    preds -> Just (foldr1 (\a b -> EApp "and" [a, b]) preds)
+paramRefinementPreFor :: ClauseUse -> AliasMap -> [(Name, Type)] -> Maybe Expr
+paramRefinementPreFor use am params =
+  joinClausePieces use (Set.fromList (map fst params)) (paramRefinementPieces am params)
 
--- | Fold param refinements into a contract's precondition.
+-- | The pieces of 'paramRefinementPreFor', each with its own scope: a
+-- refinement's is its binder (here already renamed to the parameter @n@; its
+-- heads are read in the scope of the binder @x@), a length clause's is empty.
+paramRefinementPieces :: AliasMap -> [(Name, Type)] -> [(Set.Set Name, Expr)]
+paramRefinementPieces am params =
+  [ (Set.singleton x, renameVar x n p) | (n, t) <- params, (x, p) <- resolveAllRefinements am t ]
+    ++ [ (Set.empty, e) | q <- params, e <- bytesLenParamPre am q ]
+
+-- | Fold param refinements into a contract's precondition (for reading).
 augmentContractPre :: AliasMap -> [(Name, Type)] -> Contract -> Contract
-augmentContractPre am params c =
-  case paramRefinementPre am params of
-    Nothing   -> c
-    Just rpre -> c { contractPre = Just (andPre (contractPre c) rpre) }
-  where
-    andPre Nothing  r = r
-    andPre (Just p) r = EApp "and" [p, r]
+augmentContractPre = augmentContractPreFor ForReading
+
+-- | The written clause is one more piece, in the scope of the parameters. It is
+-- joined LAST, to the already joined implicit pieces, so the shape stays
+-- @(and <written> <implicit>)@.
+augmentContractPreFor :: ClauseUse -> AliasMap -> [(Name, Type)] -> Contract -> Contract
+augmentContractPreFor use am params c =
+  c { contractPre = foldClause use (Set.fromList (map fst params)) (contractPre c)
+                               (paramRefinementPieces am params) }
+
+-- | aoc-sound1 step 13: a written clause and the implicit pieces beside it.
+-- The pre and the post folds share it.
+foldClause :: ClauseUse -> Set.Set Name -> Maybe Expr -> [(Set.Set Name, Expr)] -> Maybe Expr
+foldClause _   _      written []       = written
+foldClause use params written implicit =
+  joinClausePieces use params ([ (params, w) | Just w <- [written] ] ++ implicit)
+
+-- | Both folds over one contract, as the emitter and its contract env read it.
+augmentContractFor :: ClauseUse -> AliasMap -> [(Name, Type)] -> Maybe Type -> Contract -> Contract
+augmentContractFor use am params mRet =
+  augmentContractPostFor use (Set.fromList (map fst params)) am mRet . augmentContractPreFor use am params
 
 -- | FACT-AG-LEN (Stage 3): the length equality a @bytes[n]@ RETURN contributes
 -- to its function's effective POSTCONDITION, instantiated at @result@. The
@@ -10536,7 +10663,7 @@ bytesLenRetPost am t = case bytesLenOf am t of
 -- | DEF-RET Unit 2: the conjoined refinement predicate contributed by a
 -- refinement-aliased RETURN type, instantiated at @result@ (p[result/x]).
 -- Nothing if the return is unannotated or base-typed. The guarantee-side dual
--- of 'paramRefinementPre': folded into the function's effective POSTcondition,
+-- of 'paramRefinementPreFor': folded into the function's effective POSTcondition,
 -- so the existing post machinery discharges it both ways — proven in the body
 -- VC (introduction, §3.4.1) and assumed at call sites via assume-guarantee
 -- (elimination). Folds UNCONDITIONALLY (syntactic, pre-verdict, like a hand-
@@ -10545,24 +10672,22 @@ bytesLenRetPost am t = case bytesLenOf am t of
 --
 -- FACT-AG-LEN (Stage 3): @bytes[n]@ returns contribute their length equality
 -- here too ('bytesLenRetPost'), exactly as params contribute theirs to
--- 'paramRefinementPre'.
-returnRefinementPost :: AliasMap -> Maybe Type -> Maybe Expr
-returnRefinementPost am mRet = case mRet of
-  Nothing -> Nothing
-  Just t  -> case [ renameVar x "result" p | (x, p) <- resolveAllRefinements am t ]
-                  ++ bytesLenRetPost am t of
-               []    -> Nothing
-               preds -> Just (foldr1 (\a b -> EApp "and" [a, b]) preds)
+-- 'paramRefinementPreFor'.
+returnRefinementPieces :: AliasMap -> Maybe Type -> [(Set.Set Name, Expr)]
+returnRefinementPieces am mRet = case mRet of
+  Nothing -> []
+  Just t  -> [ (Set.singleton x, renameVar x "result" p) | (x, p) <- resolveAllRefinements am t ]
+               ++ [ (Set.empty, e) | e <- bytesLenRetPost am t ]
 
--- | Fold the return refinement into a contract's postcondition (DEF-RET Unit 2).
+-- | Fold the return refinement into a contract's postcondition (DEF-RET Unit 2;
+-- for reading).
 augmentContractPost :: AliasMap -> Maybe Type -> Contract -> Contract
-augmentContractPost am mRet c =
-  case returnRefinementPost am mRet of
-    Nothing    -> c
-    Just rpost -> c { contractPost = Just (andPost (contractPost c) rpost) }
-  where
-    andPost Nothing  r = r
-    andPost (Just p) r = EApp "and" [p, r]
+augmentContractPost = augmentContractPostFor ForReading Set.empty
+
+-- | @params@: the function's parameters, the scope the joined post is marked in.
+augmentContractPostFor :: ClauseUse -> Set.Set Name -> AliasMap -> Maybe Type -> Contract -> Contract
+augmentContractPostFor use params am mRet c =
+  c { contractPost = foldClause use params (contractPost c) (returnRefinementPieces am mRet) }
 
 -- | F-NIW-2: bare-variable arguments passed to a measure-refined callee param,
 -- anywhere in an expression. These caller vars need carrier binders so the
@@ -10767,6 +10892,10 @@ markIntBuiltins declared body = go body
     live f   = (f `elem` ["min", "max", "abs"] && f `Set.notMember` shadowed)
                || isReflectedCompare f
     go e = case e of
+      -- aoc-sound1 step 13: a compiler-written head is the global name, in
+      -- whatever scope the joined clause is read ('joinClausePieces').
+      EApp t as | Just f <- T.stripPrefix compilerHeadTag t
+                         -> EApp (if f `elem` ["min", "max", "abs"] then intBuiltinTag <> f else f) (map go as)
       EApp f as | live f -> EApp (intBuiltinTag <> f) (map go as)
       EOp  f as | live f -> EApp (intBuiltinTag <> f) (map go as)
       EApp f as          -> EApp f (map go as)
@@ -10786,6 +10915,8 @@ markContractIntBuiltins :: Set.Set Name -> Contract -> Contract
 markContractIntBuiltins declared c =
   c { contractPre  = clause <$> contractPre c
     , contractPost = clause <$> contractPost c }
+  -- aoc-sound1 step 13: 'markShadowedDiv' leaves a 'compilerHeadTag' head
+  -- alone; 'markIntBuiltins' takes the tag off.
   where clause = markIntBuiltins declared . markShadowedDiv declared
 
 -- | DIV-VAR-1: the prefix of a clause call that is not the builtin division,
