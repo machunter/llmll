@@ -124,7 +124,7 @@
     {
       "id": "NC-042",
       "section": "1.1",
-      "text": "A top-level declaration that reuses one re-binds a name in that scope and is rejected with `builtin-redefinition`; a parameter, `let`, `match` or lambda binder may shadow a builtin as a nested scope.",
+      "text": "A top-level declaration that reuses one re-binds a name in that scope and is rejected with `builtin-redefinition`; a parameter, `let`, `match` or lambda binder that holds a plain value may shadow a builtin as a nested scope.",
       "disposition": "fixture",
       "target": [
         "scripts/doc-claims/builtin-redefinition-rejected.llmll",
@@ -132,11 +132,13 @@
       ]
     },
     {
-      "id": "NC-044",
+      "id": "NC-048",
       "section": "1.1",
-      "text": "Inside a `pre` or `post` clause a shadowing parameter is not yet seen: the verifier and the run-time check both read the builtin there (`CLAUSE-SHADOW-BUILTIN-1`).",
-      "disposition": "row",
-      "target": "CLAUSE-SHADOW-BUILTIN-1"
+      "text": "A binder that is function-typed, or that is applied, may not take a builtin's name and is rejected with `builtin-redefinition` (§8.5).",
+      "disposition": "fixture",
+      "target": [
+        "scripts/doc-claims/builtin-fn-binder-rejected.llmll"
+      ]
     },
     {
       "id": "NC-043",

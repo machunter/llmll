@@ -1,0 +1,9 @@
+;; @doc: LLMLL.md §1 item 1 (Strict Immutability: a binder that is a function, or that is applied, may not take a builtin's name)
+;; @expect: check-error:binder 'mod' in 't' has the name of a builtin
+;; @norm: NC-048
+;; @claim: A function-typed parameter named `mod` is rejected with kind `builtin-redefinition`. On v0.49.0 `check` printed OK and `verify` read `(mod x 5)` as the builtin, so this file was a false proof. Measured on ccfc037c (aoc-sound1 step 12, ee25fcf7).
+(module builtin-fn-binder-rejected
+  (def-shell t [mod: (fn [int int] -> int) x: int] -> int
+    (pre (= x 7))
+    (post (= result 2))
+    (mod x 5)))

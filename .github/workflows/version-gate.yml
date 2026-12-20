@@ -975,13 +975,15 @@ jobs:
           SUBJECT="$(cd compiler && stack path --local-install-root)/bin/llmll"
           LLMLL_BIN="$SUBJECT" python3 -m pytest scripts/tests/test_adv7s1_local_builtin_name.py \
             scripts/tests/test_adv7s1_refined_killers.py \
-            scripts/tests/test_adv8s1_binder_twins.py -v -rs \
+            scripts/tests/test_adv8s1_binder_twins.py \
+            scripts/tests/test_aoc_sound1_cm_pvar.py \
+            scripts/tests/test_aoc_sound1_disc_capture.py -v -rs \
             | tee "$RUNNER_TEMP/aoc-sound1-adv7.log"
           if grep -qE 'SKIPPED|XFAIL|XPASS' "$RUNNER_TEMP/aoc-sound1-adv7.log"; then
             echo "an AoC S1 adversary cell skipped or xfailed; LLMLL_BIN and stack must be set here"; exit 1
           fi
-          grep -q ' 48 passed' "$RUNNER_TEMP/aoc-sound1-adv7.log" \
-            || { echo "AoC S1 adversary: expected 48 passed cells"; exit 1; }
+          grep -q ' 52 passed' "$RUNNER_TEMP/aoc-sound1-adv7.log" \
+            || { echo "AoC S1 adversary: expected 52 passed cells"; exit 1; }
 
       # AoC S1 step-9 adversary cells (aoc-sound1 step 10, operator amendment
       # 4): through the JSON-AST front end a call through a function-typed
@@ -1059,13 +1061,14 @@ jobs:
           set -euo pipefail
           SUBJECT="$(cd compiler && stack path --local-install-root)/bin/llmll"
           LLMLL_BIN="$SUBJECT" python3 -m pytest scripts/tests/test_adv12_implicit_clause_capture.py \
-            scripts/tests/test_adv12_respfact_scope.py scripts/tests/test_adv12_value_binder_sweep.py -v -rs \
+            scripts/tests/test_adv12_respfact_scope.py scripts/tests/test_adv12_value_binder_sweep.py \
+            scripts/tests/test_adv13_hygiene_gaps.py -v -rs \
             | tee "$RUNNER_TEMP/aoc-sound1-adv12.log"
           if grep -qE 'SKIPPED|XFAIL|XPASS' "$RUNNER_TEMP/aoc-sound1-adv12.log"; then
             echo "an AoC S1 step-12 adversary cell skipped or xfailed; LLMLL_BIN and stack must be set here"; exit 1
           fi
-          grep -q ' 376 passed' "$RUNNER_TEMP/aoc-sound1-adv12.log" \
-            || { echo "AoC S1 step-12 adversary: expected 376 passed cells"; exit 1; }
+          grep -q ' 388 passed' "$RUNNER_TEMP/aoc-sound1-adv12.log" \
+            || { echo "AoC S1 step-12 adversary: expected 388 passed cells"; exit 1; }
 
       # H4 (aoc-sound1 step 14, operator amendment 10): a qualified `lib.f` in
       # generated code and in `llmll test` is the import, also beside a local
@@ -1075,13 +1078,14 @@ jobs:
         run: |
           set -euo pipefail
           SUBJECT="$(cd compiler && stack path --local-install-root)/bin/llmll"
-          LLMLL_BIN="$SUBJECT" python3 -m pytest scripts/tests/test_h4_qualifier_capture.py -v -rs \
+          LLMLL_BIN="$SUBJECT" python3 -m pytest scripts/tests/test_h4_qualifier_capture.py \
+            scripts/tests/test_adv14_h4_scope_sites.py -v -rs \
             | tee "$RUNNER_TEMP/aoc-sound1-h4.log"
           if grep -qE 'SKIPPED|XFAIL|XPASS' "$RUNNER_TEMP/aoc-sound1-h4.log"; then
             echo "an H4 cell skipped or xfailed; LLMLL_BIN, fixpoint and stack must be present here"; exit 1
           fi
-          grep -q ' 56 passed' "$RUNNER_TEMP/aoc-sound1-h4.log" \
-            || { echo "H4 qualifier capture: expected 56 passed cells"; exit 1; }
+          grep -q ' 61 passed' "$RUNNER_TEMP/aoc-sound1-h4.log" \
+            || { echo "H4 qualifier capture: expected 61 passed cells"; exit 1; }
 
       # AoC 2026 batch 4: POST-SELF-EQ-1 (PS), PBT-XMOD-CTOR-1 (PX),
       # ARM-CALL-FREEVAR-1 (AC). Needs fixpoint and stack on PATH. Same skip

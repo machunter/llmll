@@ -4,6 +4,105 @@
 
 <a id="Latest"></a>
 
+## v0.50.0: false proofs through names and refined parameters closed; a binder that is a function may not take a builtin's name (breaking); `checker_soundness_version` 20 (2026-12-20)
+
+**Breaking: `check` refuses a parameter, `let`, `match`, lambda, `do`, `where` or `for-all` binder
+that has a builtin's name and is function-typed or applied (kind `builtin-redefinition`). A binder
+that holds a plain value (`ok`, `max`, `first: int`) may still shadow a builtin.
+`checker_soundness_version` 19 → 20: every sidecar written by v0.49.0 or earlier is rechecked once.
+`trust_report_version` (1.14.0), `verify_json_version` (1.4.0), `proof_artifact_version` (0.4.0),
+`codegen_semantics_version` (`int-unbounded-1`), `pbtGeneratorTag` (gen5) and the JSON-AST schema are
+unchanged. No CLI or builtin change.**
+
+### Soundness fixes: false proofs present in v0.49.0
+
+Each program below was `✅ SAFE`, or counted as proved, on v0.49.0, and its built program broke the
+contract or did not compute what was proved.
+
+- **A refined parameter is a precondition wherever its call is not checked**
+  (`REFINED-PARAM-UNCHECKED-1`). With `(type Pos (where [n: int] (> n 0)))`, a function taking
+  `[n: Pos]` was proved under `n > 0`, but a call through a function value, inside a lambda, from a
+  caller with no body VC, or from a `def-main` slot was not reported, so `(h 0)` stood under an
+  all-proved headline. A refined parameter type and a refined payload type now count as the callee's
+  `pre` there: the call is listed `call-pre unchecked`, the headline is `⚠️`, and
+  `--strict-verified-core` fails. The `caller_obligations` of the trust report, the sidecar and the
+  proof artifact carry the same text. `61a0fcad`.
+- **A local binder named like a builtin was read as the builtin.** A function-typed `match` or `let`
+  binder (`string-lower`, `string-length`, `list-length`, `bytes-get`), a function-typed parameter
+  `mod` applied to a constant divisor, and a parameter `map-put` or `map-empty` were verified as the
+  builtin while the built program called the binder. `9256877b`, `7180e235`, `ee25fcf7`.
+- **The JSON front end had two more forms.** A `{"kind":"app","fn":"not"}` (also `and`, `or`) through
+  a parameter of that name was verified as the operator (`ADV9S1-JSON-BOOLOP`). An `op` node naming a
+  builtin that is not an operator, such as `{"op":"abs"}`, was verified as that builtin while codegen
+  emitted the argument alone (`ADV10S1-JSON-OP-UNARY`); it now falls back. `ff58630a`.
+- **A `RESP-FACT-1` fact could reach a response it does not describe.** The delivery rule followed
+  some binders by spelling (one named like a projection `def`, like a pair-returning `def`, or
+  `seq-commands`), and did not follow a requesting function used as a value, so
+  `(let [[h ran-step]] … (h Ran x))` passed. Both are refused now. `ee25fcf7`.
+- **A qualified call was captured by a local binder of the same name.** Beside a parameter `f`,
+  `(lib.f x)` was verified as the import, and the built program and `llmll test` called the
+  parameter. A qualified name now always means the imported definition, beside a parameter, `let`,
+  `match`, lambda, `do` or `for-all` binder. An interface law that calls `lib.f` is now evaluated by
+  `llmll test`, where it was skipped. `ccfc037c`.
+
+### The builtin-name rule (breaking)
+
+The compiler reads a builtin by its spelling in many places, and the fixes above kept finding one
+more. The rule refuses the shape at `check`, in both front ends, so no later stage meets it:
+
+```
+error: binder 'mod' in 't' has the name of a builtin. A binder that is a function, or that is applied, may not take a builtin's name; rename it (for example 'mod-fn').
+```
+
+No example or tool in the repository is affected. The rule also covers `rem`, `cons`, `nil`,
+`runtime-error`, `Success` and `Error`, which the compiler reads by spelling. `ee25fcf7`.
+
+- **It closes `CLAUSE-SHADOW-BUILTIN-1`**: a clause that applies a name a parameter shadows is
+  refused, where the verifier and the run-time check read the builtin.
+- **It ends a false refutation** (`ADV10B-FIRST-PARAM`): codegen emitted `fst` for a call through a
+  parameter `first` (also `second`), so a correct refutation of the source did not match the run.
+  Codegen now calls the binder in every such arm. `3b673265`.
+- **A JSON-AST function or binder named by an operator symbol is refused** (`invalid-name`), as the
+  S-expression parser already did. `ff58630a`, `3b673265`.
+
+### Fixed: one clause no longer stops the whole file
+
+- **A clause `match` with a non-bool arm** gave a solver error for the file. The function that owns
+  the clause now falls back with `Refused by: match`. `90f3299b`.
+- **A call whose callee clause reads a `map[int,bool]` value as a bool** gave a solver error. The
+  caller now falls back, and the call is listed `call-pre unchecked`. `b1f7ceba`.
+- **A true refutation is no longer withdrawn** because a function-typed parameter has a builtin's
+  name (`abstraction:app:<name>`). `b6c07f7c`; such a parameter is now refused.
+- **A refinement that uses `min`, `max` or `abs` verifies beside a parameter of that name**; it fell
+  back before. `119969a7`.
+- **Trust-report rows for `list-head`, `list-tail` and `list-nth`** print `(is-ok result)` and the
+  payload's source name in place of `_bv__match_success_N` and `_bv_t_N`. A payload whose name is
+  already used in the row keeps its internal name. `e1ac6424`.
+
+### Notes
+
+- **Verdicts against v0.49.0:** census ratio 0.931 and strict-pass 117, both unchanged; the 24 AoC
+  core solutions keep their verdicts. 2 of 299 census files and 2 of 1033 fixture files changed, each by added
+  `call-pre unchecked` entries (`refined-payload-bad-forward`, `.llmll` and `.ast.json`;
+  `div_var_1_adversary2/r2.llmll` and `r3.llmll`). No function lost a proof.
+- **One safe loss:** a clause `match` whose arms are all bool variables now falls back.
+- **Existing tests moved:** tests that expected a verdict for a binder the new rule refuses now
+  expect the refusal (fixture `assert_binder_refused`), in `test_bitwise_char.py`,
+  `test_div_var_1.py` and `test_minmax_guard_1.py` (`guard_bad.llmll` lost its function `gs`); hspec
+  SC1-1, SC1-3 and SC2-1 expect `EOp "and"` for a joined clause; the stamp pins.
+- **CI:** the B5 and B4 adversary cells and every test file added by this batch are pinned.
+- **Tests:** hspec 3838 → 3915, 0 failures; pytest 2953 passed, 39 skipped. Measured by the build
+  loop's final full gate on `ccfc037c` (loop run `aoc-sound1`, step 14).
+
+### Roadmap
+
+- Closed `REFINED-PARAM-UNCHECKED-1`, `CLAUSE-SHADOW-BUILTIN-1` and `B5-ADV-RESIDUE-1` (items 1 to 6);
+  `B4-ADV-RESIDUE-1` items 1 and 2 are done.
+- Filed `B5-ADV-RESIDUE-1 residue (7)`, `NAME-RESOLVE-1` (the design that replaces reading by
+  spelling), `WEAKNESS-CAPTURE-1`, `FNPARAM-RESULT-MATCH-1`, `S1-ADV-RESIDUE-1`, `JSON-OP-LOWER-1`,
+  `LET-REBIND-TYPE-1`, `RUN-AST-JSON-NAME-1` and `PBT-QUAL-STALE-1`; evidence on `LET-PAT-HANG-1` and
+  `TEST-TYPECHECK-1`.
+
 ## v0.49.0: list and string builtins carry length lemmas; `string-concat` in contracts; a returned builtin result keeps its length; incomplete matches fall back; `checker_soundness_version` 19 (2026-12-14)
 
 **`checker_soundness_version` 18 → 19: every sidecar written by v0.48.0 or earlier is rechecked
