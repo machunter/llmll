@@ -1,0 +1,4 @@
+(module m
+(def-shell cell [n: int i: int] -> int (pre (and (>= i 0) (< i n))) (post (= result i)) i)
+(def-shell mid [b: bytes[32]] -> int (post true) (cell (bytes-length b) 31))
+(def-shell h [xs: list[bytes[16]]] -> list[int] (post true) (list-map (list-map xs (fn [x] (pair x 1))) (fn [p] (mid (first p))))))

@@ -2612,6 +2612,80 @@ main = hspec $ do
           sketchHoles skRes `shouldBe` []
 
   -- -----------------------------------------------------------------------
+  -- LAMBDA-BYTES-LEN-1 (docs/design/lambda-bytes-len-plan.md): an unannotated
+  -- lambda parameter at a builtin or non-generic call takes the expected
+  -- parameter type, so a bytes[16] element cannot reach a bytes[32] parameter
+  -- inside a lambda body (where no length obligation is earned).
+  -- -----------------------------------------------------------------------
+  describe "LAMBDA-BYTES-LEN-1: lambda parameters at builtin and non-generic calls" $ do
+    let lblPrefix =
+          [ "(def-shell cell [n: int i: int] -> int (pre (and (>= i 0) (< i n))) (post (= result i)) i)"
+          , "(def-shell mid [b: bytes[32]] -> int (post true) (cell (bytes-length b) 31))"
+          ]
+        lblTc srcLines = case parseStatements GrammarCoreInversion "<lbl>" (T.pack (unlines srcLines)) of
+          Left err    -> Left (show err)
+          Right stmts -> Right (typeCheck GrammarCoreInversion emptyEnv stmts)
+        lblMsgs report = map diagMessage (reportDiagnostics report)
+        midText = "type mismatch in 'mid': expected bytes[32], got bytes[16]"
+        refusedWithMid name body =
+          it name $ case lblTc (lblPrefix ++ [body]) of
+            Left e -> expectationFailure e
+            Right report -> do
+              reportSuccess report `shouldBe` False
+              lblMsgs report `shouldSatisfy` any (T.isInfixOf midText)
+        acceptedLbl name srcLines =
+          it name $ case lblTc srcLines of
+            Left e -> expectationFailure e
+            Right report -> do
+              lblMsgs report `shouldSatisfy` (\ms -> not (any (T.isInfixOf "mismatch") ms))
+              reportSuccess report `shouldBe` True
+
+    refusedWithMid "LBL-1 list-map: the lambda parameter takes the element type bytes[16] (b4_list)"
+      "(def-shell h [xs: list[bytes[16]]] -> list[int] (post true) (list-map xs (fn [x] (mid x))))"
+    refusedWithMid "LBL-2 through a let binding (p17_let)"
+      "(def-shell h [xs: list[bytes[16]]] -> list[int] (post true) (list-map xs (fn [x] (let [(y x)] (mid y)))))"
+    refusedWithMid "LBL-3 through an if (p18_if)"
+      "(def-shell h [xs: list[bytes[16]] z: bytes[16]] -> list[int] (post true) (list-map xs (fn [x] (mid (if (> 1 0) x z)))))"
+    refusedWithMid "LBL-4 through first of a pair element (p19_fst)"
+      "(def-shell h [ps: list[(bytes[16], int)]] -> list[int] (post true) (list-map ps (fn [p] (mid (first p)))))"
+    refusedWithMid "LBL-5 list-filter (p21_filter)"
+      "(def-shell h [xs: list[bytes[16]]] -> list[bytes[16]] (post true) (list-filter xs (fn [x] (> (mid x) 0))))"
+    refusedWithMid "LBL-6 through unwrap-or of list-head (p22_head)"
+      "(def-shell h [xs: list[bytes[16]]] -> list[int] (post true) (list-map xs (fn [x] (mid (unwrap-or (list-head (list-prepend x (list-empty))) x)))))"
+    refusedWithMid "LBL-7 through a second lambda over pairs the first made (p23_pairlam)"
+      "(def-shell h [xs: list[bytes[16]]] -> list[int] (post true) (list-map (list-map xs (fn [x] (pair x 1))) (fn [p] (mid (first p)))))"
+    refusedWithMid "LBL-8 list-fold: the element parameter is bytes[16] (p28_fold)"
+      "(def-shell h [xs: list[bytes[16]]] -> int (post true) (list-fold xs 0 (fn [acc x] (+ acc (mid x)))))"
+    refusedWithMid "LBL-9 list-sort-by (p29_sortby)"
+      "(def-shell h [xs: list[bytes[16]]] -> list[bytes[16]] (post true) (list-sort-by xs (fn [x] (mid x))))"
+    refusedWithMid "LBL-10 the annotated twin keeps its text (b15_annot)"
+      "(def-shell h [xs: list[bytes[16]]] -> list[int] (post true) (list-map xs (fn [x: bytes[16]] (mid x))))"
+    acceptedLbl "LBL-11 the bytes[32] control is accepted (b10_ctl)"
+      (lblPrefix ++ ["(def-shell h [xs: list[bytes[32]]] -> list[int] (post true) (list-map xs (fn [x] (mid x))))"])
+    acceptedLbl "LBL-12 a typed parameter now reads its length (p27_ok)"
+      ["(def-shell h [xs: list[bytes[16]]] -> list[int] (post true) (list-map xs (fn [x] (bytes-length x))))"]
+    it "LBL-13 a lambda returning its bytes[16] parameter cannot meet bytes[32] (b12_ret)" $
+      case lblTc [ "(def-shell mk [xs: list[bytes[16]] d: bytes[32]] -> bytes[32] (unwrap-or (list-head (list-map xs (fn [x] x))) d))" ] of
+        Left e -> expectationFailure e
+        Right report -> do
+          reportSuccess report `shouldBe` False
+          lblMsgs report `shouldSatisfy` any (T.isInfixOf "type mismatch in 'unwrap-or': expected bytes[16], got bytes[32]")
+    -- LBL-14: bytes-tabulate (inferArrayOp) is out of scope: a lambda
+    -- generator is refused before and after the fix, with the same text.
+    it "LBL-14 a lambda generator of bytes-tabulate keeps its refusal (p30_tab)" $
+      case lblTc [ "(def-shell t [] -> bytes (post true) (bytes-tabulate 4 (fn [i] (+ i 1))))" ] of
+        Left e -> expectationFailure e
+        Right report -> do
+          reportSuccess report `shouldBe` False
+          lblMsgs report `shouldSatisfy` any (T.isInfixOf "a lambda has no name and no post")
+    -- LBL-NR: the expected parameter type still has a free type variable
+    -- (the list is (list-empty)), so the lambda keeps synthesis and its
+    -- parameter stays untyped. Bound to that variable instead, the nested
+    -- list-prepend chain would fail the occurs check (a spurious error).
+    acceptedLbl "LBL-NR a lambda whose expected type has a free type variable is synthesized as before"
+      ["(def-shell h [] -> int (list-length (list-map (list-empty) (fn [x] (list-prepend x (list-prepend (list-prepend x x) x))))))"]
+
+  -- -----------------------------------------------------------------------
   -- SAFE-ARG / WILD-ASSUME: a bare inference wildcard may not satisfy a type
   -- that asserts an undischarged fact (docs/design/finding-arg-position-false-safe.md)
   -- -----------------------------------------------------------------------
@@ -28304,8 +28378,11 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
       kindsG (lib ++ [ "(def-shell amb [u: int] -> int"
                      , "  (let [(x 1)] (let [(y (pick x x))] (let [(x \"s\")] (let [(z (pick x x))] y)))))" ])
         `shouldBe` [Just "generic-site-ambiguous"]
-    it "G1-S3-12 regression pin: a lambda at a non-generic call keeps synthesis (its untyped parameter stays a wildcard)" $
-      errsG ["(def-shell nong [xs: list[int]] -> list[int] (list-map xs (fn [x] (string-length x))))"] `shouldBe` []
+    -- LAMBDA-BYTES-LEN-1 changed this pin: a lambda at a ready non-generic
+    -- call is checked against the expected type, so x is an int here.
+    it "G1-S3-12 regression pin (changed by LAMBDA-BYTES-LEN-1): a lambda at a non-generic call takes the expected parameter type, so its untyped parameter is int" $
+      errsG ["(def-shell nong [xs: list[int]] -> list[int] (list-map xs (fn [x] (string-length x))))"]
+        `shouldBe` [(Just "type-mismatch", "type mismatch in 'string-length': expected string, got int")]
     it "G1-S3-13 a call in a check statement is keyed by the statement's pointer" $
       Map.keys (Map.filterWithKey (\(_, f, _) _ -> f == "pick")
         (sitesG (lib ++ ["(check \"c\" (for-all [n: int] (= (pick n n) n)))"])))

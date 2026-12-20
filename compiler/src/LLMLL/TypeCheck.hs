@@ -3752,8 +3752,26 @@ inferExpr (EApp func args) = do
               checkExpr (EHole hk) (applySubst subst expected)
               pure subst
             _ -> do
-              actual <- inferExpr arg
               expected' <- expandAlias expected
+              -- LAMBDA-BYTES-LEN-1: a lambda whose expected function type is
+              -- ready is CHECKED against it ('checkLambdaAgainst'), as at a
+              -- generic call, so an unannotated parameter takes the element
+              -- type the earlier arguments fixed (the list comes first for
+              -- list-map, list-filter, list-fold and list-sort-by). Synthesized,
+              -- the parameter stayed @TCustom "_"@, which met any parameter
+              -- type in the body; a call in a lambda body earns no length
+              -- obligation, so a bytes[16] reached a bytes[32] parameter and
+              -- verify said SAFE. Not ready (the arity differs, or the expected
+              -- type at an unannotated parameter still has a free type
+              -- variable): synthesis, as before.
+              actual <- case arg of
+                ELambda ps _
+                  | TFn eps _ <- zonk subst expected'
+                  , length eps == length ps
+                  , and [ Set.null (freeTVarNames e)
+                        | ((_, TCustom "_"), e) <- zip ps eps ] ->
+                      checkLambdaAgainst eps arg
+                _ -> inferExpr arg
               actual'   <- expandAlias actual
               -- GENERICS-1 rule 4: the mismatch this would report is named
               -- for what it is. A rigid parameter never unifies with a
@@ -4743,8 +4761,10 @@ checkPolymorphicRecursion stmts = do
 --   7. The type arguments are recorded in the site table, an unfixed one as
 --      @TVar "?unfixed"@.
 --
--- Lambdas at builtin and non-generic calls keep the synthesis path, so no
--- existing verdict moves.
+-- LAMBDA-BYTES-LEN-1: a lambda at a builtin or non-generic call is checked
+-- with 'checkLambdaAgainst' too, when its expected parameter types are ready
+-- (the 'EApp' argument fold); otherwise it keeps the synthesis path. Verdicts
+-- move: an unannotated lambda parameter now has the type the call gives it.
 inferGenericApp :: Name -> Type -> [Expr] -> TC Type
 inferGenericApp func rawTy args = do
   mDecl <- gets (Map.lookup func . tcGenericDecls)
@@ -4958,7 +4978,9 @@ untypedArgUnknown func j =
 -- annotated one must agree with an expected type that is already known; the
 -- body is inferred under those bindings. Returns the lambda's function type,
 -- which the caller matches against the expected type to fix the result.
--- Runs only at generic calls; every other lambda keeps 'inferExpr' synthesis.
+-- Runs at generic calls and (LAMBDA-BYTES-LEN-1) at every builtin or
+-- non-generic call whose expected parameter types are ready; any other lambda
+-- keeps 'inferExpr' synthesis.
 checkLambdaAgainst :: [Type] -> Expr -> TC Type
 checkLambdaAgainst eps (ELambda ps body) = do
   ps' <- forM (zip ps (map Just eps ++ repeat Nothing)) $ \((x, t), me) ->

@@ -1,0 +1,12 @@
+(module m
+(import wasi.io (capability stdout))
+(def-shell cell [n: int i: int] -> int (pre (and (>= i 0) (< i n))) (post (= result i)) i)
+(def-shell z16 [] -> bytes[16] (bytes-zero))
+(def-shell z32 [] -> bytes[32] (bytes-zero))
+(def-shell mk [xs: list[bytes[16]] d: bytes[32]] -> bytes[32] (unwrap-or (list-head (list-map xs (fn [x: bytes[16]] x))) d))
+(def-shell f [xs: list[bytes[16]] d: bytes[32]] -> int (post true) (cell (bytes-length (mk xs d)) 31))
+(def-shell out [] -> string (int-to-string (f (list-prepend (z16) (list-empty)) (z32))))
+(def-shell init0 [] -> (int, Command) (pair 0 (wasi.io.stdout "start\n")))
+(def-shell step0 [s: int inp: string r: Response] -> (int, Command) (pair 1 (wasi.io.stdout (string-concat (out) "\n"))))
+(def-shell done0 [s: int] -> bool (= s 1))
+(def-main :mode console :init (init0) :step step0 :done? done0))
