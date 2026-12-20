@@ -4,6 +4,9 @@
 ;; renaming env, so a gate on those envs read it as the builtin and PROVED g.
 ;; Must never prove. Since FN-PARAM-UF-1 the call is opaque (a fresh result,
 ;; nothing assumed), so g is body-faithful and refuted.
+;; `check` refuses the parameter since aoc-sound1 step 12 (a function-typed
+;; binder may not take a builtin's name), so `verify` never reaches the emitter.
+;; Spec.hs MMF-6 still emits this file without the checker, as defence in depth.
 (def-shell g [min: (fn [int int] -> int) a: int b: int] -> int
   (post (<= result a))
   (min a b))

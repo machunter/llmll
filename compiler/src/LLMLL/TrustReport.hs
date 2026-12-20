@@ -88,6 +88,8 @@ import LLMLL.Syntax
 import LLMLL.Module (mergeCS)
 import LLMLL.PBT (canonicalPropBodyHash)
 import LLMLL.FixpointEmit (augmentContractPost, buildAliasMap, cacheAwareAliasMap, BuiltinAxiom(..), KeyEnv, buildKeyEnv)  -- DEF-RET Unit 2; RESP-FACT-1 merged aliases; TRUST-AXIOM rows
+-- REFINED-PARAM-UNCHECKED-1: a refined parameter or payload type is a declared pre ('implicitParamPre').
+import LLMLL.FixpointEmit (AliasMap, resolveAllRefinements, payloadArms, renameVar)
 -- RESP-FACT-1 (§12): the disclosure rows come from the same pure analysis the
 -- checker and the emitter run, so the three surfaces cannot drift.
 import LLMLL.RespFact (analyzeRespFacts, respFactPlanOrEmpty, RespFactPlan(..), AssumedFact(..))
@@ -1375,7 +1377,9 @@ injectOpenedAliases entryStmts allCS =
 
 -- | SHELL-CALL-PRE-1 Part 1: the (caller, callee) pairs where an entry-module
 -- function WITHOUT a body VC calls, or passes as a value, a callee that
--- declares a pre. Call-site pre obligations come only from a built body VC
+-- declares a pre, a refined parameter type or a refined payload
+-- (REFINED-PARAM-UNCHECKED-1: 'collectDeclaredRequires'). Call-site pre
+-- obligations come only from a built body VC
 -- ('FixpointEmit.collectCallPreObligations'), so nothing proved the callee's
 -- pre at these sites; the runtime assertion is the only check. 'faithful' is
 -- the emitter's body-faithful list.
@@ -1410,10 +1414,51 @@ uncheckedCallPres cache entryStmts faithful =
     fnName (SLetrec n _ _ _ _ _) = Just n
     fnName s = (\(n, _, _, _, _) -> n) <$> normalizeDefStmt s
 
+-- | REFINED-PARAM-UNCHECKED-1: the implicit precondition a function's
+-- parameter types carry, or Nothing. The body VC assumes these (the emitter's
+-- 'augmentContractPre' and its payload refinement env), so they are callee pres
+-- exactly as an explicit @pre@ is, and the @call-pre unchecked@ channel and the
+-- caller-obligation axis both read them through 'collectDeclaredRequires'.
+--
+-- Included (plan D1): (a) every refinement on a parameter type's alias chain
+-- ('resolveAllRefinements', stacked aliases conjoined), renamed to the parameter;
+-- (b) for a parameter of a sum type (@Result@ or a user sum, n arms, nullary arms
+-- beside) whose payload type is refined, one
+-- @(match p ((C x0) φ) … (_ true))@ over its refined arms.
+--
+-- Excluded: @bytes[n]@ (the type checker enforces the size at every call, so
+-- it is not 'paramRefinementPre', which adds the length), and pair components
+-- and list elements (the body VC does not assume them).
+implicitParamPre :: AliasMap -> [(Name, Type)] -> Maybe Expr
+implicitParamPre am params =
+  case direct ++ payloads of
+    []    -> Nothing
+    preds -> Just (foldr1 (\a b -> EApp "and" [a, b]) preds)
+  where
+    direct = [ renameVar x p phi | (p, t) <- params, (x, phi) <- resolveAllRefinements am t ]
+    payloads =
+      [ EMatch (EVar p) (arms ++ [(PWildcard, ELit (LitBool True))])
+      | (p, t) <- params
+      , let arms = [ (PConstructor (ctorOf k) [PVar x0], conj x0 refs)
+                   | (k, pt) <- payloadArms am t
+                   , refs@((x0, _) : _) <- [resolveAllRefinements am pt] ]
+      , not (null arms) ]
+    conj x0 refs = foldr1 (\a b -> EApp "and" [a, b]) [ renameVar x x0 phi | (x, phi) <- refs ]
+    ctorOf "$ok"  = "Success"
+    ctorOf "$err" = "Error"
+    ctorOf k      = maybe k id (T.stripPrefix "$" k)
+
 -- | TRUST-PRE (Part 2): rendered 'requires' predicate per (qualified) function
 -- name, from the live source contracts. Same key convention as
 -- 'collectAllContractStatus' / 'buildModuleEntries' so it joins against the
--- entry names. A function contributes iff it declares a pre clause.
+-- entry names. A function contributes iff it declares a pre clause, has a
+-- refined parameter, or a parameter with a refined payload
+-- (REFINED-PARAM-UNCHECKED-1). The text is the effective declared pre: the
+-- explicit pre alone (byte-identical to before), the implicit one
+-- ('implicitParamPre') alone, or @(and <explicit> <implicit>)@, the order the
+-- emitter's 'augmentContractPre' uses. Each statement list resolves aliases
+-- with its own cache-aware alias map, so a refinement alias imported into a
+-- module resolves there.
 collectDeclaredRequires :: ModuleCache -> [Statement] -> Map Name Text
 collectDeclaredRequires cache entryStmts =
   let cacheReqs = Map.foldlWithKey' (\acc path menv ->
@@ -1423,10 +1468,20 @@ collectDeclaredRequires cache entryStmts =
       entryReqs = fromStmts entryStmts
   in Map.union entryReqs cacheReqs
   where
-    fromStmts stmts = Map.fromList (mapMaybe declaredReq stmts)
-    declaredReq s = case contractOf s of
-      Just (name, c) -> fmap (\pre -> (name, renderRequiresPredicate pre)) (contractPre c)
+    fromStmts stmts =
+      let am = cacheAwareAliasMap stmts cache
+      in Map.fromList (mapMaybe (declaredReq am) stmts)
+    declaredReq am s = case contractOf s of
+      Just (name, c) ->
+        let implicit = implicitParamPre am (paramsOf s)
+            eff = case (contractPre c, implicit) of
+                    (Just e, Just i)  -> Just (EApp "and" [e, i])
+                    (Just e, Nothing) -> Just e
+                    (Nothing, mi)     -> mi
+        in fmap (\pre -> (name, renderRequiresPredicate pre)) eff
       Nothing        -> Nothing
+    paramsOf (SLetrec _ ps _ _ _ _) = ps
+    paramsOf s = maybe [] (\(_, ps, _, _, _) -> ps) (normalizeDefStmt s)
     contractOf (SDefLogic     name _ _ c _) = Just (name, c)
     contractOf (SLetrec       name _ _ c _ _) = Just (name, c)
     contractOf (SDef          name _ _ c _) = Just (name, c)
@@ -1872,6 +1927,10 @@ renderRequiresPredicate = go
     go (EPair a b)         = "(pair " <> go a <> " " <> go b <> ")"
     go (EIf c t e)         = "(if " <> go c <> " " <> go t <> " " <> go e <> ")"
     go (EAwait e)          = "(await " <> go e <> ")"
+    -- REFINED-PARAM-UNCHECKED-1: a refined payload's implicit pre is a match.
+    go (EMatch s arms)     = "(match " <> go s <> " "
+                               <> T.intercalate " " [ "(" <> pat p <> " " <> go b <> ")" | (p, b) <- arms ]
+                               <> ")"
     -- Predicates rarely contain the remaining shapes; fall back to a compact
     -- show so the field is never silently empty for an exotic pre.
     go other               = T.pack (show other)
@@ -1882,6 +1941,11 @@ renderRequiresPredicate = go
     renderLit (LitString s) = "\"" <> s <> "\""
     renderLit (LitBool b)   = if b then "true" else "false"
     renderLit LitUnit       = "()"
+    pat (PConstructor c []) = "(" <> c <> ")"
+    pat (PConstructor c ps) = "(" <> c <> " " <> T.intercalate " " (map pat ps) <> ")"
+    pat (PVar v)            = v
+    pat PWildcard           = "_"
+    pat (PLiteral l)        = renderLit l
 
 -- | TRUST-PRE: shared JSON object for one obligation — used by BOTH the
 -- trust-report emit and the '.verified.json' persistence so the two surfaces
@@ -1895,7 +1959,8 @@ callerObligationJson o = object
 -- | TRUST-PRE: populate every entry's 'teCallerObligations'.
 --
 -- 'declaredReqs' maps each (qualified) function name to the rendered 'requires'
--- of its own pre clause (from the live source contract). 'isVerified' is True
+-- of its own pre clause (from the live source contract), a refined parameter
+-- type or a refined payload (REFINED-PARAM-UNCHECKED-1: 'collectDeclaredRequires'). 'isVerified' is True
 -- for a function whose own post is body-faithful 'verified' — the gate for the
 -- (transitive) disjunct: a verified F discharged its callee pres, so it carries
 -- no escaped obligation (the strict-core backstop, see the note above).

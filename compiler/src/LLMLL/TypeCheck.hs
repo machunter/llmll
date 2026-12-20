@@ -38,6 +38,7 @@ module LLMLL.TypeCheck
     -- * Environment
   , TypeEnv
   , builtinEnv
+  , spelledNames   -- aoc-sound1 step 12 (ADV11): the names a fn-typed or applied binder may not take
     -- XMOD-CTOR-1: Module.buildModuleEnv needs the same constructor bindings the
     -- local checker installs, so an importer can CONSTRUCT a value of an
     -- imported sum type and not merely match one.
@@ -74,7 +75,7 @@ import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
 import Data.Text (Text)
 import qualified Data.Text as T
-import Data.Maybe (mapMaybe, fromMaybe, isJust, isNothing, listToMaybe, catMaybes)
+import Data.Maybe (mapMaybe, fromMaybe, isJust, isNothing, listToMaybe, catMaybes, maybeToList)
 import Data.List (nub, partition, (\\))
 import Data.Char (isDigit)
 import qualified Data.Set as Set
@@ -2147,6 +2148,10 @@ checkStatements rawStmts = do
   -- UPPER-BINDER-VERIFY-1 (QU1): a value binder may not take the name of a
   -- constructor in scope. Runs after 'tcAliasMap' holds the import closure.
   checkBinderNames stmts
+  -- aoc-sound1 step 12 (ADV11): a function-typed or applied binder may not
+  -- take a builtin's name. The inferred half (let, match payload and do
+  -- binders) is 'checkInferredBinders', called where their types are known.
+  checkBuiltinBinders stmts
   withEnv topLevel $ do
     -- Register ADT constructors as callable functions (LLMLL.md §3.3).
     let ctorBindings = collectConstructors stmts
@@ -2353,6 +2358,150 @@ checkArmCatchAllName scrutTy pat = case pat of
     maybe (pure ()) (binderNamesCtorError x) (Map.lookup x ctorTy)
   _ -> pure ()
 
+-- | aoc-sound1 step 12 (ADV11): the names the compiler reads, or produces, by
+-- spelling. Every builtin, and the names some reader or emitter arm matches
+-- that carry no 'builtinEnv' type:
+--
+--   * @rem@, @^@, @**@, @%@ and the operator spellings the verifier accepts
+--     ('FixpointEmit.calleeArmSkips', 'GuardClassifier.lookupPredOp');
+--   * @runtime-error@, which 'CodegenHs.emitExpr' lowers to a GHC @error@;
+--   * @cons@ and @nil@, the list encoding the @llmll test@ evaluator reads
+--     ('Contracts.evalBuiltinApp');
+--   * @Success@ and @Error@, Result's constructors.
+--
+-- Spec.hs (ADV11) pins that 'CodegenHs.spellingLoweredNames' and every name
+-- 'FixpointEmit.calleeArmSkips' holds are in this set.
+spelledNames :: Set.Set Name
+spelledNames = Map.keysSet builtinEnv `Set.union` Set.fromList
+  [ "rem", "^", "**", "%", "==", "/=", "\x2260", "\x2264", "\x2265"
+  , "runtime-error", "cons", "nil", "Success", "Error" ]
+
+-- | aoc-sound1 step 12: the refusal of binder @x@ in definition @mFn@. The
+-- message does not say which half of the rule fired, so a binder that breaks
+-- both is reported once per definition.
+builtinBinderError :: Maybe Name -> Name -> TC ()
+builtinBinderError mFn x = do
+  let msg = "binder '" <> x <> "'" <> maybe "" (\f -> " in '" <> f <> "'") mFn
+            <> " has the name of a builtin. A binder that is a function, or that is"
+            <> " applied, may not take a builtin's name; rename it (for example '"
+            <> x <> "-fn')."
+  seen <- gets (any ((== msg) . diagMessage) . tcErrors)
+  unless seen $ tcErrorK "builtin-redefinition" msg
+
+-- | aoc-sound1 step 12: the declared or inferred type of a binder is a
+-- function type, through aliases and refinements.
+isFnType :: Type -> TC Bool
+isFnType t = do
+  t' <- expandFnHead t
+  pure $ case t' of
+    TFn _ _ -> True
+    _       -> False
+
+-- | aoc-sound1 step 12: the binders whose type is known only by inference.
+checkInferredBinders :: [(Name, Type)] -> TC ()
+checkInferredBinders bs = forM_ bs $ \(x, t) ->
+  when (x `Set.member` spelledNames) $ do
+    fn <- isFnType t
+    mFn <- gets tcCurrentFn
+    when fn $ builtinBinderError mFn x
+
+-- | aoc-sound1 step 12 (ADV11-MAP-PARAM, ADV11-RESPFACT-SECOND and the class
+-- they belong to): a binder spelled like a builtin is the check error
+-- @builtin-redefinition@ when it is function-typed or applied. Six findings of
+-- one batch were readers of @EApp f@ that took @f@ for the builtin although a
+-- binder held it; refusing the program here means no later stage (RespFact,
+-- verify, contracts, codegen) ever meets one. A value binder (@ok@, @max@,
+-- @first: int@) stays legal: it is read as a variable everywhere.
+--
+-- This walk covers the binders with a declared type and every application. It
+-- is syntactic, like 'checkBinderNames', so it also sees the expressions
+-- 'inferExpr' does not visit (an inline @where@ predicate, the arguments of an
+-- unknown function). An operator node ('EOp') is the builtin in every stage, so
+-- it is not an application of a binder.
+--
+-- Two forms the parser rewrites count as applications. A list literal is
+-- @list-prepend@ / @list-empty@, and the generated code would call the binder.
+-- @(string-concat a b c)@ is @string-concat-many@ of a literal of three or
+-- more; written out by hand under a binder @string-concat@, that form is
+-- indistinguishable and is refused too.
+checkBuiltinBinders :: [Statement] -> TC ()
+checkBuiltinBinders = mapM_ stmt
+  where
+    bind x sc = if x `Set.member` spelledNames then Set.insert x sc else sc
+    bindAll xs sc = foldr bind sc xs
+    declared d (x, t) = when (x `Set.member` spelledNames) $ do
+      fn <- isFnType t
+      when fn $ builtinBinderError d x
+    params d sc ps = do
+      forM_ ps $ \p@(_, t) -> declared d p >> ty d sc t
+      pure (bindAll (map fst ps) sc)
+    ty d sc t = case t of
+      TDependent b base e -> declared d (b, base) >> ty d sc base >> expr d (bind b sc) e
+      TList a             -> ty d sc a
+      TMap k v            -> ty d sc k >> ty d sc v
+      TResult a b         -> ty d sc a >> ty d sc b
+      TPair a b           -> ty d sc a >> ty d sc b
+      TFn as r            -> mapM_ (ty d sc) as >> ty d sc r
+      TPromise a          -> ty d sc a
+      TSumType cs         -> forM_ cs $ \(_, mt) -> mapM_ (ty d sc) mt
+      _                   -> pure ()
+    patNames p = case p of
+      PVar x            -> [x]
+      PConstructor _ ps -> concatMap patNames ps
+      _                 -> []
+    applied d sc f = when (f `Set.member` sc) $ builtinBinderError d f
+    literalLen :: Expr -> Int
+    literalLen (EApp "list-prepend" [_, r]) = 1 + literalLen r
+    literalLen _                            = 0
+    expr d sc e = case e of
+      EApp f as -> do
+        applied d sc f
+        case (f, as) of
+          ("string-concat-many", [l]) | literalLen l > 2 -> applied d sc "string-concat"
+          _                                              -> pure ()
+        mapM_ (expr d sc) as
+      EOp _ as        -> mapM_ (expr d sc) as
+      ELet bs body    -> do
+        sc' <- foldM (\s (p, mt, rhs) -> do
+                        mapM_ (ty d s) mt
+                        expr d s rhs
+                        pure (bindAll (patNames p) s)) sc bs
+        expr d sc' body
+      EIf c a b       -> expr d sc c >> expr d sc a >> expr d sc b
+      EMatch s arms   -> expr d sc s >> forM_ arms (\(p, rhs) -> expr d (bindAll (patNames p) sc) rhs)
+      EPair a b       -> expr d sc a >> expr d sc b
+      EHole h         -> hole d sc h
+      EAwait a        -> expr d sc a
+      ELambda ps body -> params d sc ps >>= \sc' -> expr d sc' body
+      EDo steps       -> foldM_ (\s st -> expr d s (dsExpr st) >> pure (bindAll (maybeToList (dsName st)) s)) sc steps
+      ELit _          -> pure ()
+      EVar _          -> pure ()
+    hole d sc h = case h of
+      HDelegate s         -> ty d sc (delegateReturnType s) >> mapM_ (expr d sc) (delegateOnFailure s)
+      HDelegateAsync s    -> ty d sc (delegateReturnType s) >> mapM_ (expr d sc) (delegateOnFailure s)
+      HProofRequired _ me -> mapM_ (expr d sc) me
+      _                   -> pure ()
+    defn n ps mret c es = do
+      let d = Just n
+      sc <- params d Set.empty ps
+      mapM_ (ty d sc) mret
+      mapM_ (expr d sc) (catMaybes [contractPre c, contractPost c])
+      mapM_ (expr d sc) es
+    prop pr = params Nothing Set.empty (propBindings pr) >>= \sc -> expr Nothing sc (propBody pr)
+    stmt s = case s of
+      SDefLogic n ps mr c b        -> defn n ps mr c [b]
+      SDef n ps mr c b             -> defn n ps mr c [b]
+      SDefShell n ps mr c b ds _   -> defn n ps mr c (b : ds)
+      SDefInvariant n ps mr c b    -> defn n ps mr c [b]
+      SLetrec n ps mr c dec b      -> defn n ps mr c [b, dec]
+      SDefInterface _ fns laws     -> mapM_ (ty Nothing Set.empty . snd) fns >> mapM_ prop laws
+      STypeDef _ body              -> ty Nothing Set.empty body
+      SCheck pr                    -> prop pr
+      SExpr x                      -> expr Nothing Set.empty x
+      SDefMain _ mi st md mo mstat ->
+        mapM_ (expr Nothing Set.empty) (catMaybes [mi, Just st, md, mo, mstat])
+      _                            -> pure ()
+
 -- | BYTES-READ-1 / BYTES-WRITE-1, design edge case 6 (Rev 2a item 3): byte
 -- stdio needs :mode cli. In :mode console the harness owns standard input as
 -- its line source and captures standard output per step as UTF-8 text for the
@@ -2410,7 +2559,8 @@ checkDuplicateTopLevel stmts = do
   -- RESERVED-NAME-1: a top-level definition may not take a builtin's name.
   -- Before this check `(def string-concat [x: int] -> int x)` passed silently,
   -- and every later call got the builtin's argument hints. A parameter, let,
-  -- match or lambda binder may still shadow a builtin: that is lexical scope,
+  -- match or lambda binder may still shadow a builtin when it is a value
+  -- that is never applied ('checkBuiltinBinders'): that is lexical scope,
   -- and codegen renames the binder when its Haskell form collides
   -- (CodegenHs.buildRenameMap). This makes the SOpen builtin-shadow warning
   -- unreachable, because the declaring module now fails.
@@ -3292,6 +3442,7 @@ inferExpr (ELet bindings body) = do
         pure [(n, ty)]
       -- All other patterns (pair destructuring, nested, future extensions)
       _ -> checkPattern pat inferredTy
+    checkInferredBinders newBindings   -- aoc-sound1 step 12
     -- Extend scope for subsequent bindings
     mapM_ (uncurry tcInsert) newBindings
     -- FN-SHADOW-1: a later binding's RHS sees these names as let binders.
@@ -3386,6 +3537,7 @@ inferExpr (EMatch expr cases) = do
   -- Each arm pointer uses three clean tokens: "arms" / i / "body"
   nonHoleResults <- forM nonHoleArms $ \(i, pat, body) -> do
     patBindings <- checkPattern pat resolvedScrutType
+    checkInferredBinders patBindings   -- aoc-sound1 step 12
     -- OBLIG-1 v2b: a hole nested anywhere in this arm's body captures the arm's
     -- case hypothesis. withHyp sits INSIDE withTaggedEnv (see its haddock).
     t <- withTaggedEnv SrcMatchArm patBindings $
@@ -3408,6 +3560,7 @@ inferExpr (EMatch expr cases) = do
   -- Pass 2: check hole arm bodies against unified arm type (or record conflict/unknown)
   forM_ holeArms $ \(i, pat, body) -> do
     patBindings <- checkPattern pat resolvedScrutType
+    checkInferredBinders patBindings   -- aoc-sound1 step 12
     withTaggedEnv SrcMatchArm patBindings $
       withHyp (matchHypothesis expr pat) $
       withSegment "arms" $ withSegment (tshow i) $ withSegment "body" $ do
@@ -3808,6 +3961,7 @@ inferDoSteps steps = do
   let binding0 = case mName0 of
         Just n  -> [(n, s0)]
         Nothing -> [("_s_0", s0)]
+  checkInferredBinders binding0   -- aoc-sound1 step 12
   withEnv binding0 $ go s0 (1 :: Int) (tail steps)
   where
     go sType _ [] = pure (TPair sType (TCustom "Command"))
@@ -3823,6 +3977,7 @@ inferDoSteps steps = do
       let bindName = case mName of
             Just n  -> n
             Nothing -> "_s_" <> tshow i
+      checkInferredBinders [(bindName, si)]   -- aoc-sound1 step 12
       withEnv [(bindName, si)] $ go sType (i + 1) rest
 
 -- | DISCARD-1: a non-final step whose command is dropped must say so.

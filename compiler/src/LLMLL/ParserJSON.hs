@@ -42,7 +42,7 @@ import LLMLL.FloatLit (classifyFloatLit, floatLitRangeMessage, floatLitRangeTag)
 import Data.Scientific (Scientific)
 import qualified Data.Scientific as Sci
 import qualified Data.ByteString.Lazy.Char8 as BL8
-import Data.Char (isDigit)
+import Data.Char (isDigit, isAlphaNum)
 import Data.Int (Int64)
 
 -- ---------------------------------------------------------------------------
@@ -378,7 +378,7 @@ resolveClauseSide side mScalar mSrc (Just vs) = do
     []                 -> fail $ "contract-clause-shape: '" ++ side
                               ++ "_clauses' must contain at least one clause"
     [ProvClause e s]   -> pure (Just e, s, [])
-    _                  -> pure ( Just (foldl1 (\a b -> EApp "and" [a, b]) (map pcExpr cls))
+    _                  -> pure ( Just (foldl1 (\a b -> EOp "and" [a, b]) (map pcExpr cls))
                                , Nothing
                                , cls )
 
@@ -909,7 +909,20 @@ binderNameAs what n
   | "." `T.isInfixOf` n = fail (T.unpack (dottedBinderMessage what n))
   | "%" `T.isInfixOf` n = fail (T.unpack (percentNameMessage what n))
   | isReservedInternalName n = fail (T.unpack (reservedInternalBinderMessage what n))
+  -- aoc-sound1 step 10 (ADV9S1-JSON-OPSYM): a parameter, let, match, lambda
+  -- or do binder spelled by an operator symbol (@*@, @+@, @>=@, ...; no
+  -- letter, digit or @_@), which the S-expression identifier grammar
+  -- ('LLMLL.Parser.pIdent') never reads. The verifier read a call through it
+  -- as the operator, and the generated Haskell defines an operator instead.
+  -- Step 11 (ADV10B-JSON-FN-OPSYM): a top-level function name too. `check`
+  -- refuses the ones that are builtins (@builtin-redefinition@), but not
+  -- @==@, @/=@, @^@, @**@ or a Unicode alias, which the verifier also reads.
+  | operatorSymbolName n = fail $ "invalid-name: " ++ T.unpack what
+      ++ " name '" ++ T.unpack n ++ "' is an operator symbol, which the .llmll"
+      ++ " front end refuses as a binder too"
   | otherwise = pure n
+  where
+    operatorSymbolName m = not (T.null m) && T.all (\c -> not (isAlphaNum c || c == '_')) m
 
 -- | AST-NAME-DOT-1: a declared name that is not a value binder (an
 -- interface, an interface method, a type, a constructor, a type parameter)

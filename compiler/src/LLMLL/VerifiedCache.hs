@@ -516,8 +516,16 @@ reservedCallerObligationsKey = "caller_obligations"
 -- bytes-tabulate or a user call, and a contracted call let-bound in a map
 -- chain. fallback -> refuted: the same rules on wrong programs. Every one is
 -- rechecked.
+--
+-- "20" (AoC S1: REFINED-PARAM-UNCHECKED-1, B5-ADV-RESIDUE-1 items 2-5): a "19"
+-- sidecar can carry a false all-proved headline (a refined parameter or
+-- payload reached with no check) and lacks the refined caller obligations.
+-- verified -> partial when such a call is unchecked; SOLVER ERROR -> fallback
+-- for a non-bool clause match or a bool map read at a call site; abstraction
+-- fallback -> refuted for a parameter named like a builtin. Every one is
+-- rechecked.
 checkerSoundnessVersion :: Text
-checkerSoundnessVersion = "19"
+checkerSoundnessVersion = "20"
 
 -- | SAFE-ARG: reserved top-level sidecar key carrying 'checkerSoundnessVersion'.
 reservedCheckerSoundnessKey :: Text

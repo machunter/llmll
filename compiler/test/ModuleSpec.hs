@@ -33,7 +33,7 @@ import LLMLL.Module (loadModule, buildModuleEnv, mergeModuleEnvs, checkInterface
 import LLMLL.LoadClosure (loadImportClosure)  -- XMOD-POST-RT-1
 import LLMLL.Contracts (ContractsMode(..), instrumentClosure)  -- XMOD-POST-RT-1
 -- XMOD-SCOPE: build-closure name scope
-import LLMLL.BuildScope (closureOf, resolveQualifiedTypes, stripModuleQualifiers, closureDecls, Decl(..), Namespace(..))
+import LLMLL.BuildScope (closureOf, resolveQualifiedTypes, stripModuleQualifiers, sourceBinder, closureDecls, Decl(..), Namespace(..))
 import LLMLL.CodegenHs (generateHaskellMulti, cgHsSource)
 import LLMLL.TypeCheck (typeCheckWithCache)
 import LLMLL.Diagnostic (Diagnostic, DiagnosticReport, importNeedsFile)
@@ -622,6 +622,94 @@ moduleSpec = describe "Module System" $ do
                  [ (PConstructor "Ran" [], EApp "g" [EVar "x"])
                  , (PWildcard, EApp "wasi.io.stdout" [ELambda [("y", TInt)] (EApp "f" [EVar "y"])]) ])
               [] [] ]
+      it "H4 stripModuleQualifiers: a binder that would capture M.x is renamed with its references; every other binder keeps its name" $ do
+        let paths  = Set.fromList [["lib"]]
+            noC    = Contract Nothing Nothing Nothing Nothing Nothing [] []
+            sh ps c b ds = SDefShell "k" [ (p, TInt) | p <- ps ] Nothing c b ds []
+            body ps b = case stripModuleQualifiers paths [sh ps noC b []] of
+              [SDefShell _ ps' _ _ b' _ _] -> (map fst ps', b')
+              other -> error (show other)
+            lf x = EApp "lib.f" [x]
+            f  x = EApp "f" [x]
+            v    = EVar
+        -- parameter; a bare reference follows the binder, the import does not
+        body ["f", "x"] (EPair (lf (v "f")) (EApp "f" [v "x"]))
+          `shouldBe` (["f'm", "x"], EPair (f (v "f'm")) (EApp "f'm" [v "x"]))
+        -- a value use, and an operator argument
+        body ["f"] (EOp "+" [v "lib.f", v "f"]) `shouldBe` (["f'm"], EOp "+" [v "f", v "f'm"])
+        -- no capture in the scope: nothing is renamed
+        body ["f", "g"] (EPair (v "f") (EApp "lib.h" [v "g"])) `shouldBe` (["f", "g"], EPair (v "f") (EApp "h" [v "g"]))
+        -- the import is named outside the binder's scope only
+        body ["x"] (EPair (lf (v "x")) (ELambda [("f", TInt)] (v "f")))
+          `shouldBe` (["x"], EPair (f (v "x")) (ELambda [("f", TInt)] (v "f")))
+        -- an inner binder that captures nothing hides the renamed outer one
+        body ["f"] (EPair (lf (v "f")) (ELambda [("f", TInt)] (v "f")))
+          `shouldBe` (["f'm"], EPair (f (v "f'm")) (ELambda [("f", TInt)] (v "f")))
+        -- let: a binding sees the ones before it, not itself
+        body ["x"] (ELet [(PVar "f", Nothing, lf (v "x")), (PVar "y", Nothing, v "f")] (lf (v "f")))
+          `shouldBe` (["x"], ELet [(PVar "f'm", Nothing, f (v "x")), (PVar "y", Nothing, v "f'm")] (f (v "f'm")))
+        -- match: the arm is the scope, the scrutinee is not
+        body ["x"] (EMatch (lf (v "x")) [(PConstructor "lib.C" [PVar "f"], v "f"), (PVar "f", lf (v "f"))])
+          `shouldBe` (["x"], EMatch (f (v "x")) [(PConstructor "C" [PVar "f"], v "f"), (PVar "f'm", f (v "f'm"))])
+        -- do: a step sees the ones before it
+        body ["x"] (EDo [DoStep (Just "f") (lf (v "x")) True, DoStep Nothing (lf (v "f")) False])
+          `shouldBe` (["x"], EDo [DoStep (Just "f'm") (f (v "x")) True, DoStep Nothing (f (v "f'm")) False])
+        -- holes are read and rewritten
+        body ["f"] (EHole (HProofRequired "r" (Just (lf (v "f")))))
+          `shouldBe` (["f'm"], EHole (HProofRequired "r" (Just (f (v "f'm")))))
+        -- a name in use is never the fresh name
+        body ["f"] (ELambda [("f'm", TInt)] (lf (EPair (v "f") (v "f'm"))))
+          `shouldBe` (["f'm1"], ELambda [("f'm", TInt)] (f (EPair (v "f'm1") (v "f'm"))))
+        map sourceBinder ["f'm", "f'm1", "f", "'m", "f'mx"] `shouldBe` ["f", "f", "f", "'m", "f'mx"]
+        -- a capture in a clause or a measure alone renames the parameter in every position
+        let cl e   = noC { contractPre = Just e, contractPreClauses = [ProvClause e Nothing] }
+        stripModuleQualifiers paths [sh ["f"] (cl (lf (v "f"))) (v "f") [v "f"]]
+          `shouldBe` [SDefShell "k" [("f'm", TInt)] Nothing (cl (f (v "f'm"))) (v "f'm") [v "f'm"] []]
+        stripModuleQualifiers paths [sh ["f"] noC (v "f") [lf (v "f")]]
+          `shouldBe` [SDefShell "k" [("f'm", TInt)] Nothing noC (v "f'm") [f (v "f'm")] []]
+        -- a property's for-all binding
+        stripModuleQualifiers paths [SCheck (Property "p" [("f", TInt)] (lf (v "f")) [])]
+          `shouldBe` [SCheck (Property "p" [("f'm", TInt)] (f (v "f'm")) [])]
+      it "ADV14-H4-SCOPE-SITES stripModuleQualifiers: every statement form, nested patterns, own right sides, and every place a used name can be" $ do
+        let paths = Set.fromList [["lib"]]
+            noC   = Contract Nothing Nothing Nothing Nothing Nothing [] []
+            lf x  = EApp "lib.f" [x]
+            f  x  = EApp "f" [x]
+            v     = EVar
+            int n = (n, TInt)
+            one s = stripModuleQualifiers paths [s]
+            body ps b = case one (SDefShell "k" (map int ps) Nothing noC b [] []) of
+              [SDefShell _ ps' _ _ b' _ _] -> (map fst ps', b')
+              other -> error (show other)
+        -- every definition form scopes its parameters
+        one (SDef "k" [int "f"] Nothing noC (lf (v "f"))) `shouldBe` [SDef "k" [int "f'm"] Nothing noC (f (v "f'm"))]
+        one (SDefLogic "k" [int "f"] Nothing noC (lf (v "f"))) `shouldBe` [SDefLogic "k" [int "f'm"] Nothing noC (f (v "f'm"))]
+        one (SDefInvariant "k" [int "f"] Nothing noC (lf (v "f"))) `shouldBe` [SDefInvariant "k" [int "f'm"] Nothing noC (f (v "f'm"))]
+        one (SLetrec "k" [int "f"] Nothing noC (v "f") (lf (v "f"))) `shouldBe` [SLetrec "k" [int "f'm"] Nothing noC (v "f'm") (f (v "f'm"))]
+        one (SLetrec "k" [int "f"] Nothing noC (lf (v "f")) (v "f")) `shouldBe` [SLetrec "k" [int "f'm"] Nothing noC (f (v "f'm")) (v "f'm")]
+        -- a binder under two constructors
+        body ["x"] (EMatch (v "x") [(PConstructor "Success" [PConstructor "pair" [PVar "f", PVar "y"]], lf (v "f"))])
+          `shouldBe` (["x"], EMatch (v "x") [(PConstructor "Success" [PConstructor "pair" [PVar "f'm", PVar "y"]], f (v "f'm"))])
+        -- a right side is outside its own binder's scope
+        body ["x"] (ELet [(PVar "f", Nothing, v "f")] (lf (v "f")))
+          `shouldBe` (["x"], ELet [(PVar "f'm", Nothing, v "f")] (f (v "f'm")))
+        body ["x"] (EDo [DoStep (Just "f") (v "f") True, DoStep Nothing (lf (v "f")) False])
+          `shouldBe` (["x"], EDo [DoStep (Just "f'm") (v "f") True, DoStep Nothing (f (v "f'm")) False])
+        -- a call nested in a call argument, and a later binding only
+        body ["f"] (EApp "h" [lf (v "f")]) `shouldBe` (["f'm"], EApp "h" [f (v "f'm")])
+        body ["x"] (ELet [(PVar "f", Nothing, v "x"), (PVar "z", Nothing, lf (v "x"))] (v "z"))
+          `shouldBe` (["x"], ELet [(PVar "f'm", Nothing, v "x"), (PVar "z", Nothing, f (v "x"))] (v "z"))
+        -- the fresh name avoids a sibling parameter, and the name in every position
+        body ["f", "f'm"] (lf (v "f")) `shouldBe` (["f'm1", "f'm"], f (v "f'm1"))
+        let avoids e = fst (body ["f"] (EPair (lf (v "f")) e)) `shouldBe` ["f'm1"]
+        avoids (v "f'm")
+        avoids (EApp "f'm" [])
+        avoids (EOp "+" [v "f'm"])
+        avoids (EMatch (v "f") [(PVar "f'm", v "f")])
+        avoids (ELet [(PVar "f'm", Nothing, v "f")] (v "f"))
+        avoids (ELambda [int "f'm"] (v "f"))
+        avoids (EDo [DoStep (Just "f'm") (v "f") True, DoStep Nothing (v "f") False])
+        avoids (EHole (HProofRequired "r" (Just (v "f'm"))))
       it "codegen (r3main): Lib.hs carries the bare names, never lib_f, lib_Ran or lib_Ctl" $ do
         Right (ss, c) <- xsLoad "r3main"
         r <- xsCheck True "r3main"

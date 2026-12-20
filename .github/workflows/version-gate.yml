@@ -896,6 +896,197 @@ jobs:
           grep -q ' 139 passed' "$RUNNER_TEMP/aoc-b5.log" \
             || { echo "AoC B5: expected 139 passed cells"; exit 1; }
 
+      # B5-ADV-RESIDUE-1 item 1: the B5 adversary cells; `llmll run` in
+      # three files needs stack. Needs fixpoint and stack on PATH. Same skip
+      # and count guards.
+      - name: Run AoC B5 adversary cells (pytest, needs the solver and the toolchain)
+        run: |
+          set -euo pipefail
+          SUBJECT="$(cd compiler && stack path --local-install-root)/bin/llmll"
+          LLMLL_BIN="$SUBJECT" python3 -m pytest \
+            scripts/tests/test_aoc_b5_lambda_obligation.py \
+            scripts/tests/test_aoc_b5_lambda_twins.py \
+            scripts/tests/test_aoc_b5_lambda_match.py \
+            scripts/tests/test_aoc_b5_lambda_enum.py \
+            scripts/tests/test_aoc_b5_lambda_allowlist.py \
+            scripts/tests/test_aoc_b5_disc_parens.py \
+            scripts/tests/test_enum_match_exhaust_1.py -v -rs \
+            | tee "$RUNNER_TEMP/aoc-b5-adv.log"
+          if grep -q SKIPPED "$RUNNER_TEMP/aoc-b5-adv.log"; then
+            echo "an AoC B5 adversary cell skipped; LLMLL_BIN and stack must be set here"; exit 1
+          fi
+          grep -q ' 68 passed' "$RUNNER_TEMP/aoc-b5-adv.log" \
+            || { echo "AoC B5 adversary: expected 68 passed cells"; exit 1; }
+
+      # B4-ADV-RESIDUE-1 item 1: the B4 adversary step-7 cells. Needs
+      # fixpoint on PATH. Same skip and count guards.
+      - name: Run AoC B4 adversary step-7 cells (pytest, needs the solver)
+        run: |
+          set -euo pipefail
+          SUBJECT="$(cd compiler && stack path --local-install-root)/bin/llmll"
+          LLMLL_BIN="$SUBJECT" python3 -m pytest scripts/tests/test_adv7_b4.py -v -rs \
+            | tee "$RUNNER_TEMP/adv7-b4.log"
+          if grep -q SKIPPED "$RUNNER_TEMP/adv7-b4.log"; then
+            echo "an AoC B4 adversary cell skipped; LLMLL_BIN must be set here"; exit 1
+          fi
+          grep -q ' 2 passed' "$RUNNER_TEMP/adv7-b4.log" \
+            || { echo "AoC B4 adversary: expected 2 passed cells"; exit 1; }
+
+      # REFINED-PARAM-UNCHECKED-1: the AoC B2b step-9 adversary cells (a
+      # refined parameter or payload reached with no check). Needs fixpoint on
+      # PATH. Same skip and count guards.
+      - name: Run REFINED-PARAM-UNCHECKED-1 adversary cells (pytest, needs the solver)
+        run: |
+          set -euo pipefail
+          SUBJECT="$(cd compiler && stack path --local-install-root)/bin/llmll"
+          LLMLL_BIN="$SUBJECT" python3 -m pytest \
+            scripts/tests/test_aoc_b2b_adv_s9r7_refined_param_fnvalue.py -v -rs \
+            | tee "$RUNNER_TEMP/refined-param-adv.log"
+          if grep -q SKIPPED "$RUNNER_TEMP/refined-param-adv.log"; then
+            echo "a REFINED-PARAM-UNCHECKED-1 adversary cell skipped; LLMLL_BIN must be set here"; exit 1
+          fi
+          grep -q ' 6 passed' "$RUNNER_TEMP/refined-param-adv.log" \
+            || { echo "REFINED-PARAM-UNCHECKED-1 adversary: expected 6 passed cells"; exit 1; }
+
+      # AoC soundness batch S1 (aoc-sound1): REFINED-PARAM-UNCHECKED-1 and the
+      # B5-ADV-RESIDUE-1 items. `llmll run` in one cell needs stack. Needs
+      # fixpoint and stack on PATH. Same skip and count guards.
+      - name: Run AoC S1 cells (pytest, needs the solver and the toolchain)
+        run: |
+          set -euo pipefail
+          SUBJECT="$(cd compiler && stack path --local-install-root)/bin/llmll"
+          LLMLL_BIN="$SUBJECT" python3 -m pytest scripts/tests/test_aoc_sound1.py -v -rs \
+            | tee "$RUNNER_TEMP/aoc-sound1.log"
+          if grep -q SKIPPED "$RUNNER_TEMP/aoc-sound1.log"; then
+            echo "an AoC S1 cell skipped; LLMLL_BIN and stack must be set here"; exit 1
+          fi
+          grep -q ' 63 passed' "$RUNNER_TEMP/aoc-sound1.log" \
+            || { echo "AoC S1: expected 63 passed cells"; exit 1; }
+
+      # AoC S1 step-7 adversary cells (aoc-sound1 step 8, operator amendment 2):
+      # F1, a let or match binder named like a builtin is not the builtin, and
+      # the refined-pre killers; and (step 9, operator amendment 3) the step-8
+      # binder twins with F8-PARAM-MOD, a function-typed parameter named `mod`
+      # is not the builtin. The replay cells use `llmll run` (needs stack).
+      # Needs fixpoint and stack on PATH. Same skip and count guards.
+      - name: Run AoC S1 adversary step-7 cells (pytest, needs the solver and the toolchain)
+        run: |
+          set -euo pipefail
+          SUBJECT="$(cd compiler && stack path --local-install-root)/bin/llmll"
+          LLMLL_BIN="$SUBJECT" python3 -m pytest scripts/tests/test_adv7s1_local_builtin_name.py \
+            scripts/tests/test_adv7s1_refined_killers.py \
+            scripts/tests/test_adv8s1_binder_twins.py \
+            scripts/tests/test_aoc_sound1_cm_pvar.py \
+            scripts/tests/test_aoc_sound1_disc_capture.py -v -rs \
+            | tee "$RUNNER_TEMP/aoc-sound1-adv7.log"
+          if grep -qE 'SKIPPED|XFAIL|XPASS' "$RUNNER_TEMP/aoc-sound1-adv7.log"; then
+            echo "an AoC S1 adversary cell skipped or xfailed; LLMLL_BIN and stack must be set here"; exit 1
+          fi
+          grep -q ' 52 passed' "$RUNNER_TEMP/aoc-sound1-adv7.log" \
+            || { echo "AoC S1 adversary: expected 52 passed cells"; exit 1; }
+
+      # AoC S1 step-9 adversary cells (aoc-sound1 step 10, operator amendment
+      # 4): through the JSON-AST front end a call through a function-typed
+      # parameter spelled `not`, `and` or `or` is not the builtin
+      # (ADV9S1-JSON-BOOLOP), a binder spelled by an operator symbol is
+      # refused (ADV9S1-JSON-OPSYM), and an operator node `mod` stays the
+      # builtin beside a parameter `mod` (ADV9S1-JSON-OP-MOD). The replay cells
+      # use `llmll run` (needs stack). Needs fixpoint and stack on PATH. Same
+      # skip and count guards.
+      - name: Run AoC S1 adversary step-9 cells (pytest, needs the solver and the toolchain)
+        run: |
+          set -euo pipefail
+          SUBJECT="$(cd compiler && stack path --local-install-root)/bin/llmll"
+          LLMLL_BIN="$SUBJECT" python3 -m pytest scripts/tests/test_adv9s1_json_param_opname.py -v -rs \
+            | tee "$RUNNER_TEMP/aoc-sound1-adv9.log"
+          if grep -qE 'SKIPPED|XFAIL|XPASS' "$RUNNER_TEMP/aoc-sound1-adv9.log"; then
+            echo "an AoC S1 step-9 adversary cell skipped or xfailed; LLMLL_BIN and stack must be set here"; exit 1
+          fi
+          grep -q ' 17 passed' "$RUNNER_TEMP/aoc-sound1-adv9.log" \
+            || { echo "AoC S1 step-9 adversary: expected 17 passed cells"; exit 1; }
+
+      # AoC S1 step-10 adversary cells (aoc-sound1 step 11, operator amendment
+      # 6): codegen calls a parameter or local binder spelled `first`,
+      # `second`, `pair`, `sha1` or `runtime-error`, and a clause calls a
+      # parameter spelled like a guarded builtin (ADV10B-FIRST-PARAM); a
+      # binder nested in an operator node's operand (ADV10B-MENTION-NESTED);
+      # a JSON function named by an operator symbol is refused
+      # (ADV10B-JSON-FN-OPSYM); a JSON `op` node naming a builtin codegen does
+      # not lower (ADV10S1-JSON-OP-UNARY) and an operator node beside a binder
+      # of its name (ADV10S1-MENTION). The replay cells use `llmll run` (needs
+      # stack). Needs fixpoint and stack on PATH. Same skip and count guards.
+      - name: Run AoC S1 adversary step-10 cells (pytest, needs the solver and the toolchain)
+        run: |
+          set -euo pipefail
+          SUBJECT="$(cd compiler && stack path --local-install-root)/bin/llmll"
+          LLMLL_BIN="$SUBJECT" python3 -m pytest scripts/tests/test_adv10b_findings.py \
+            scripts/tests/test_adv10s1_json_op_unary_builtin.py \
+            scripts/tests/test_adv10s1_eop_binder_operand.py -v -rs \
+            | tee "$RUNNER_TEMP/aoc-sound1-adv10.log"
+          if grep -qE 'SKIPPED|XFAIL|XPASS' "$RUNNER_TEMP/aoc-sound1-adv10.log"; then
+            echo "an AoC S1 step-10 adversary cell skipped or xfailed; LLMLL_BIN and stack must be set here"; exit 1
+          fi
+          grep -q ' 64 passed' "$RUNNER_TEMP/aoc-sound1-adv10.log" \
+            || { echo "AoC S1 step-10 adversary: expected 64 passed cells"; exit 1; }
+
+      # AoC S1 step-11 adversary cells (aoc-sound1 step 12, operator amendment
+      # 7): a function-typed or applied binder may not take a builtin's name
+      # (`builtin-redefinition`), in every binder kind and both front ends;
+      # value binders stay legal; a binder that shadows a user definition is
+      # not read as it by RESP-FACT-1, and a requesting def used as a value is
+      # refused (amendment 8); several clauses fold into the operator `and`. The
+      # run cells use `llmll run` (needs stack). Needs fixpoint and stack on
+      # PATH. Same skip and count guards.
+      - name: Run AoC S1 adversary step-11 cells (pytest, needs the solver and the toolchain)
+        run: |
+          set -euo pipefail
+          SUBJECT="$(cd compiler && stack path --local-install-root)/bin/llmll"
+          LLMLL_BIN="$SUBJECT" python3 -m pytest scripts/tests/test_adv11_spelled_readers.py \
+            scripts/tests/test_adv11_clause_scope_sites.py -v -rs \
+            | tee "$RUNNER_TEMP/aoc-sound1-adv11.log"
+          if grep -qE 'SKIPPED|XFAIL|XPASS' "$RUNNER_TEMP/aoc-sound1-adv11.log"; then
+            echo "an AoC S1 step-11 adversary cell skipped or xfailed; LLMLL_BIN and stack must be set here"; exit 1
+          fi
+          grep -q ' 97 passed' "$RUNNER_TEMP/aoc-sound1-adv11.log" \
+            || { echo "AoC S1 step-11 adversary: expected 97 passed cells"; exit 1; }
+
+      # AoC S1 step-12 adversary cells (aoc-sound1 step 13, operator amendment
+      # 9, ADV12-IMPLICIT-CAPTURE): a head the compiler writes into an implicit
+      # clause is never captured by a value binder of that name. The sweep file
+      # renames a binder to every builtin name and compares the verdicts. One
+      # cell uses `llmll run` (needs stack). Needs fixpoint and stack on PATH.
+      # Same skip and count guards.
+      - name: Run AoC S1 adversary step-12 cells (pytest, needs the solver and the toolchain)
+        run: |
+          set -euo pipefail
+          SUBJECT="$(cd compiler && stack path --local-install-root)/bin/llmll"
+          LLMLL_BIN="$SUBJECT" python3 -m pytest scripts/tests/test_adv12_implicit_clause_capture.py \
+            scripts/tests/test_adv12_respfact_scope.py scripts/tests/test_adv12_value_binder_sweep.py \
+            scripts/tests/test_adv13_hygiene_gaps.py -v -rs \
+            | tee "$RUNNER_TEMP/aoc-sound1-adv12.log"
+          if grep -qE 'SKIPPED|XFAIL|XPASS' "$RUNNER_TEMP/aoc-sound1-adv12.log"; then
+            echo "an AoC S1 step-12 adversary cell skipped or xfailed; LLMLL_BIN and stack must be set here"; exit 1
+          fi
+          grep -q ' 388 passed' "$RUNNER_TEMP/aoc-sound1-adv12.log" \
+            || { echo "AoC S1 step-12 adversary: expected 388 passed cells"; exit 1; }
+
+      # H4 (aoc-sound1 step 14, operator amendment 10): a qualified `lib.f` in
+      # generated code and in `llmll test` is the import, also beside a local
+      # binder `f`. The cells verify a program, run it and compare. Needs
+      # fixpoint and stack on PATH. Same skip and count guards.
+      - name: Run AoC S1 H4 qualifier-capture cells (pytest, needs the solver and the toolchain)
+        run: |
+          set -euo pipefail
+          SUBJECT="$(cd compiler && stack path --local-install-root)/bin/llmll"
+          LLMLL_BIN="$SUBJECT" python3 -m pytest scripts/tests/test_h4_qualifier_capture.py \
+            scripts/tests/test_adv14_h4_scope_sites.py -v -rs \
+            | tee "$RUNNER_TEMP/aoc-sound1-h4.log"
+          if grep -qE 'SKIPPED|XFAIL|XPASS' "$RUNNER_TEMP/aoc-sound1-h4.log"; then
+            echo "an H4 cell skipped or xfailed; LLMLL_BIN, fixpoint and stack must be present here"; exit 1
+          fi
+          grep -q ' 61 passed' "$RUNNER_TEMP/aoc-sound1-h4.log" \
+            || { echo "H4 qualifier capture: expected 61 passed cells"; exit 1; }
+
       # AoC 2026 batch 4: POST-SELF-EQ-1 (PS), PBT-XMOD-CTOR-1 (PX),
       # ARM-CALL-FREEVAR-1 (AC). Needs fixpoint and stack on PATH. Same skip
       # and count guards as batch 3.

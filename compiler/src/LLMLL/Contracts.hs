@@ -206,37 +206,37 @@ instrumentStatement :: ContractsMode -> ContractStatus -> Statement -> Statement
 instrumentStatement ContractsNone _ stmt = stmt
 -- Full: instrument all contracts (SDefLogic)
 instrumentStatement ContractsFull _ (SDefLogic name params mRet contract body) =
-  let newBody = wrapWithContracts name contract body
+  let newBody = wrapWithContracts name params contract body
   in SDefLogic name params mRet noContract newBody
 -- Full: instrument all contracts (SLetrec)
 instrumentStatement ContractsFull _ (SLetrec name params mRet contract dec body) =
-  let newBody = wrapWithContracts name contract body
+  let newBody = wrapWithContracts name params contract body
   in SLetrec name params mRet noContract dec newBody
 -- LT-INV (v0.11): Full instrumentation for SDef and SDefShell.
 instrumentStatement ContractsFull _ (SDef name params mRet contract body) =
-  let newBody = wrapWithContracts name contract body
+  let newBody = wrapWithContracts name params contract body
   in SDef name params mRet noContract newBody
 instrumentStatement ContractsFull _ (SDefShell name params mRet contract body dec tps) =
-  let newBody = wrapWithContracts name contract body
+  let newBody = wrapWithContracts name params contract body
   in SDefShell name params mRet noContract newBody dec tps
 -- Unproven: strip proven contracts, keep unproven (SDefLogic)
 instrumentStatement ContractsUnproven cs (SDefLogic name params mRet contract body) =
   let stripped = filterContracts cs contract
-      newBody  = wrapWithContracts name stripped body
+      newBody  = wrapWithContracts name params stripped body
   in SDefLogic name params mRet noContract newBody
 -- Unproven: strip proven contracts, keep unproven (SLetrec)
 instrumentStatement ContractsUnproven cs (SLetrec name params mRet contract dec body) =
   let stripped = filterContracts cs contract
-      newBody  = wrapWithContracts name stripped body
+      newBody  = wrapWithContracts name params stripped body
   in SLetrec name params mRet noContract dec newBody
 -- LT-INV (v0.11): Unproven instrumentation for SDef and SDefShell.
 instrumentStatement ContractsUnproven cs (SDef name params mRet contract body) =
   let stripped = filterContracts cs contract
-      newBody  = wrapWithContracts name stripped body
+      newBody  = wrapWithContracts name params stripped body
   in SDef name params mRet noContract newBody
 instrumentStatement ContractsUnproven cs (SDefShell name params mRet contract body dec tps) =
   let stripped = filterContracts cs contract
-      newBody  = wrapWithContracts name stripped body
+      newBody  = wrapWithContracts name params stripped body
   in SDefShell name params mRet noContract newBody dec tps
 -- Everything else: pass through
 instrumentStatement _ _ stmt = stmt
@@ -307,10 +307,11 @@ clearContracts (SDefShell n p r _ b dec tps) = SDefShell n p r noContract b dec 
 clearContracts s = s
 
 -- | Wrap a function body with pre/post contract assertions.
-wrapWithContracts :: Name -> Contract -> Expr -> Expr
-wrapWithContracts funcName contract body =
-  let withPre  = wrapPre  funcName (contractPre  contract) body
-      withPost = wrapPost funcName (contractPost contract) withPre
+wrapWithContracts :: Name -> [(Name, Type)] -> Contract -> Expr -> Expr
+wrapWithContracts funcName params contract body =
+  let bound    = Set.fromList (map fst params)
+      withPre  = wrapPreIn  bound funcName (contractPre  contract) body
+      withPost = wrapPostIn bound funcName (contractPost contract) withPre
   in withPost
 
 -- | Wrap body with pre-condition check.
@@ -326,18 +327,22 @@ wrapWithContracts funcName contract body =
 -- with no reliance on `seq`/BangPatterns at the emission site.
 -- (if (not pre) (error "pre violated") body)
 wrapPre :: Name -> Maybe Expr -> Expr -> Expr
-wrapPre _ Nothing body = body
+wrapPre = wrapPreIn Set.empty
+
+-- | 'wrapPre' in the scope of the owning function's parameters.
+wrapPreIn :: Set.Set Name -> Name -> Maybe Expr -> Expr -> Expr
+wrapPreIn _ _ Nothing body = body
 -- XMOD-POST-RT-1 (F1): a bare `?proof-required` clause is the spec'd
 -- no-op (no runtime assertion); a predicate-carrying one asserts its
 -- predicate. Wrapping the hole itself would emit `error "PROOF REQUIRED"`
 -- as the guard and crash every call.
-wrapPre _ (Just (EHole (HProofRequired _ Nothing))) body = body
-wrapPre funcName (Just (EHole (HProofRequired _ (Just p)))) body =
-  wrapPre funcName (Just p) body
-wrapPre funcName (Just preExpr) body =
+wrapPreIn _ _ (Just (EHole (HProofRequired _ Nothing))) body = body
+wrapPreIn bound funcName (Just (EHole (HProofRequired _ (Just p)))) body =
+  wrapPreIn bound funcName (Just p) body
+wrapPreIn bound funcName (Just preExpr) body =
   EIf
-    (EOp "not" [guardClause ("Precondition of " <> funcName) preExpr])
-    (EApp "runtime-error"
+    (EOp "not" [guardClauseIn bound ("Precondition of " <> funcName) preExpr])
+    (EApp clauseErrorName
       [ELit (LitString ("Precondition violated in " <> funcName))])
     body
 
@@ -347,17 +352,21 @@ wrapPre funcName (Just preExpr) body =
 -- wrapPre above.
 -- (let [result body] (if (not post) (error "post violated") result))
 wrapPost :: Name -> Maybe Expr -> Expr -> Expr
-wrapPost _ Nothing body = body
+wrapPost = wrapPostIn Set.empty
+
+-- | 'wrapPost' in the scope of the owning function's parameters.
+wrapPostIn :: Set.Set Name -> Name -> Maybe Expr -> Expr -> Expr
+wrapPostIn _ _ Nothing body = body
 -- XMOD-POST-RT-1 (F1): same `?proof-required` cases as 'wrapPre'.
-wrapPost _ (Just (EHole (HProofRequired _ Nothing))) body = body
-wrapPost funcName (Just (EHole (HProofRequired _ (Just p)))) body =
-  wrapPost funcName (Just p) body
-wrapPost funcName (Just postExpr) body =
+wrapPostIn _ _ (Just (EHole (HProofRequired _ Nothing))) body = body
+wrapPostIn bound funcName (Just (EHole (HProofRequired _ (Just p)))) body =
+  wrapPostIn bound funcName (Just p) body
+wrapPostIn bound funcName (Just postExpr) body =
   ELet
     [ (PVar "result", Nothing, body) ]
     (EIf
-      (EOp "not" [guardClause ("Postcondition of " <> funcName) postExpr])  -- postExpr can reference 'result'
-      (EApp "runtime-error"
+      (EOp "not" [guardClauseIn bound ("Postcondition of " <> funcName) postExpr])  -- postExpr can reference 'result'
+      (EApp clauseErrorName
         [ELit (LitString ("Postcondition violated in " <> funcName))])
       (EVar "result"))
 
@@ -376,30 +385,60 @@ wrapPost funcName (Just postExpr) body =
 -- @llmll_@ prefix ('CodegenHs.emitApp').
 --
 -- A user call is not rewritten: the callee's own pre check names the
--- callee. RESERVED-NAME-1 keeps the builtin names unshadowable, so no scope
--- walk is needed. @rem@ is not a builtin (a user may define it), so it is
--- not rewritten either. A body is never passed here.
+-- callee. @rem@ is not a builtin (a user may define it), so it is not
+-- rewritten either. A body is never passed here.
 guardClause :: Text -> Expr -> Expr
-guardClause ctx = go
+guardClause = guardClauseIn Set.empty
+
+-- | 'guardClause' in the scope of the owning function's parameters.
+--
+-- aoc-sound1 step 11 (ADV10B-FIRST-PARAM, clause twin): RESERVED-NAME-1
+-- refuses a builtin's name only at the top level; a parameter or a local
+-- binder may take it. An application whose head such a binder holds is a
+-- call of the binder, so it is not rewritten. The first argument is the
+-- owning function's parameters, and the walk adds every binder it passes. An
+-- operator node ('EOp') is the builtin whatever binders are in scope.
+guardClauseIn :: Set.Set Name -> Text -> Expr -> Expr
+guardClauseIn params ctx = go params
   where
-    go e = case e of
+    go bound e = case e of
       EApp f as
-        | f `elem` clauseGuardedOps -> guarded f (map go as)
-        | otherwise                 -> EApp f (map go as)
+        | f `elem` clauseGuardedOps
+        , f `Set.notMember` bound   -> guarded f (map (go bound) as)
+        | otherwise                 -> EApp f (map (go bound) as)
       EOp o as
-        | o `elem` clauseGuardedOps -> guarded o (map go as)
-        | otherwise                 -> EOp o (map go as)
+        | o `elem` clauseGuardedOps -> guarded o (map (go bound) as)
+        | otherwise                 -> EOp o (map (go bound) as)
       ELit _          -> e
       EVar _          -> e
-      ELet bs b       -> ELet [ (p, t, go x) | (p, t, x) <- bs ] (go b)
-      EIf c t f       -> EIf (go c) (go t) (go f)
-      EMatch sc arms  -> EMatch (go sc) [ (p, go x) | (p, x) <- arms ]
-      EPair a b       -> EPair (go a) (go b)
+      -- Sequential: a binding's right-hand side sees the binders before it.
+      ELet bs b       ->
+        let step (bd, acc) (p, t, x) = (patNames p <> bd, (p, t, go bd x) : acc)
+            (bd', rbs) = foldl step (bound, []) bs
+        in ELet (reverse rbs) (go bd' b)
+      EIf c t f       -> EIf (go bound c) (go bound t) (go bound f)
+      EMatch sc arms  -> EMatch (go bound sc) [ (p, go (patNames p <> bound) x) | (p, x) <- arms ]
+      EPair a b       -> EPair (go bound a) (go bound b)
       EHole _         -> e
-      EAwait x        -> EAwait (go x)
-      ELambda ps b    -> ELambda ps (go b)
-      EDo steps       -> EDo [ st { dsExpr = go (dsExpr st) } | st <- steps ]
+      EAwait x        -> EAwait (go bound x)
+      ELambda ps b    -> ELambda ps (go (Set.fromList (map fst ps) <> bound) b)
+      EDo steps       ->
+        let step (bd, acc) st = ( maybe bd (`Set.insert` bd) (dsName st)
+                                , st { dsExpr = go bd (dsExpr st) } : acc )
+            (_, rsteps) = foldl step (bound, []) steps
+        in EDo (reverse rsteps)
+    patNames p = case p of
+      PVar n            -> Set.singleton n
+      PConstructor _ ps -> Set.unions (map patNames ps)
+      _                 -> Set.empty
     guarded op as = EApp (clauseGuardTag <> op) (ELit (LitString ctx) : as)
+
+-- | aoc-sound1 step 11: the internal name of the error a failed clause check
+-- raises. It is not the plain @runtime-error@, because the check is emitted in
+-- the scope of the function's parameters and a parameter of that name is
+-- called like any other binder ('CodegenHs.buildRenameMap').
+clauseErrorName :: Name
+clauseErrorName = clauseGuardTag <> "runtime-error"
 
 -- | The prefix of the internal name 'guardClause' gives a guarded builtin.
 clauseGuardTag :: Text

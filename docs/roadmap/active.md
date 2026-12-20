@@ -108,6 +108,8 @@
 
 **OPEN.** Filed 2026-10-31 from the Netpbm codec builds ([`examples/netpbm/FRICTION.md`](../../examples/netpbm/FRICTION.md), [`examples/netpbm-swarm/FRICTION.md`](../../examples/netpbm-swarm/FRICTION.md); netpbm F2). `LLMLL.md` §13.4 documents nested `let` destructuring as supported. `check` passes. Minimal witness on 0.33.2: `(def w5 [h: (int, int)] -> int (post (>= result 0)) (let [((pair c w) h)] (if (>= w 0) w 0)))`: after 30 s no `.fq` file has been written (the `/tmp/llmll-w5-*` file never appears), no solver process is running, and the `llmll` process holds 1.5 to 2.9 GB RSS; killed. The same body with no `post` finishes at once, and the same body as a `def-shell` with the post also hangs. So the loop is in the compiler's own emission for pattern binders, before the solver. The netpbm three-level form hangs the same way.
 
+**Evidence 2026-12-19** (AoC soundness batch S1, `F8-LETPAT-CTOR-HANG`; the same on v0.49.0). The constructor-pattern twin: `(type Box (| Fn int))` and `(def-shell a [bx: Box] -> int (post (>= result 0)) (let [[(Fn k) bx]] 0))` pass `check`, and `verify` prints nothing within 45 s on `ccfc037c` (an earlier run was stopped after more than 15 minutes).
+
 #### Next action
 
 **MEASURE:** Locate the non-terminating step (pattern-let desugaring or VC emission; a `+RTS -xc` or heap profile of the 2-line witness), then plan; until fixed, a pattern `let` in a contracted function should be refused with a diagnostic rather than hang.
@@ -582,20 +584,6 @@
 
 **DECIDE:** language-team: whether an `ite` result gets a per-arm alias (each arm's constraint already holds its own `result = r`), and whether a lemma rewritten by `MUL-VAR-1` keeps an exact length symbol.
 
-### CLAUSE-SHADOW-BUILTIN-1
-
-**CLAUSE-SHADOW-BUILTIN-1** (a clause reads the builtin when a parameter shadows its name, while the body reads the parameter) `[CT]`
-
-**Group:** G1 (P1) — The verdict: soundness and disclosure · **Marker:** MEASURE · **Filed:** 2026-11-07
-
-#### Status
-
-**OPEN.** Filed 2026-11-07 from the `CHAR-CODE-1` implementation, on branch `char-code-bitwise/step-1`, unreleased. With a parameter named `bit-and`, `(post (= result (bit-and x 15)))` reads the builtin in both the verifier and the run-time check: it verified, and the built program under `--contracts full` did not stop when the parameter returned 99. The two sides agree with each other, not with what a reader of the source expects. The `guardClause` comment says builtin names are unshadowable; the `builtin-redefinition` message says a parameter may shadow one.
-
-#### Next action
-
-**MEASURE:** Run the same witness on the existing guarded names and `string-length` on a released binary. From reading the code they behave the same; this was not run. Then decide whether a shadowing clause should be refused.
-
 ### FALLBACK-ASSUME-MSG-1
 
 **FALLBACK-ASSUME-MSG-1** (`W-BODY-FALLBACK` says "callers do not assume it" for a contract-post fallback, but the caller's constraints assume the post) `[CT]`
@@ -994,20 +982,6 @@
 
 **DECIDE:** Decide between a fixed-case `check` form that runs once and a sampler that always draws boundary values (0, 1, -1) first; in both, report how many samples a guarded property exercised.
 
-### REFINED-PARAM-UNCHECKED-1
-
-**REFINED-PARAM-UNCHECKED-1** (a refinement-typed parameter is an implicit precondition that is not checked or reported when the function is called through a function value, a lambda, or an uncontracted or fallback caller: a false all-proved headline) `[CT]`
-
-**Group:** G1 (P1) — The verdict: soundness and disclosure · **Marker:** PLAN · **Filed:** 2026-12-10
-
-#### Status
-
-**OPEN.** Filed 2026-12-10 from the soundness-adversary pass on AoC batch B2b (step 9, run 7, F1 CRITICAL), pre-existing: v0.46.1 gives the same output on every case. With `(type Pos (where [n: int] (> n 0)))` and `(def-shell h [n: Pos] -> int (post (> result 0)) n)`, the callee's body VC assumes `n > 0`, but `(apph h)` (a function value whose callee calls it with `0`) gives `✅ … SAFE`, `all_proved: true`, `call_pre_unchecked []`, and `llmll run` stops with `Postcondition violated in h`. The same holds for a call inside a lambda, a refined payload `[p: Result[Pos, int]]` passed as a value, an uncontracted caller `(def-shell c [x: int] -> int (h 0))` and a fallback caller. The explicit form `(pre (> n 0))` is reported as `call-pre unchecked` with a ⚠️ partial headline. Report: `loop-runs/aoc-b2b/step-9/attempt-1/adversary/report.md`; proposed test `test_aoc_b2b_adv_s9r7_refined_param_fnvalue.py` in its `tests/` (5 failing cases, 1 control).
-
-#### Next action
-
-**PLAN:** Feed a callee's refined parameter types and refined payloads into the `call-pre unchecked` collection as its explicit `pre` is, at every site that collects it: function value, lambda, no-body-VC caller and `def-main` slots. Adopt the adversary's test.
-
 ### PAYLOAD-INTRO-PATH-1
 
 **PAYLOAD-INTRO-PATH-1** (a refined-payload obligation where a sum is built is emitted outside the body VC, so it cannot use the path or the pre, and every non-reflexive case falls back) `[CT]`
@@ -1136,9 +1110,11 @@
 
 **OPEN, low.** Filed 2026-12-11 from the soundness-adversary passes on AoC batch B4 (loop run `aoc-b4`) and its doc pass; every item gives a fallback or no verdict, never a wrong one. (1) `scripts/tests/test_adv7_b4.py` (2 cells, the step 7 full pass) is in no `version-gate.yml` step. (2) New in B4 (step 3, F1): an int-valued `match` as an arm of a clause `if` reflects as a bool term, so `clauseIfSort` decides the arm bool and the join is built over int terms; `(def-shell mm [o: Opt y: int g: bool] -> int (post (>= (if g (match o ((Some v) v) ((None) 0)) y) 0)) 0)` gives `SOLVER ERROR` (`Sort mismatch`), where v0.47.1 fell back with `Refused by: if`. The root is older: a bare int `match` in a post already gives `SOLVER ERROR` on v0.47.1. (3) New in B4 (step 4, F1): a map-parameter leaf beside a call to a map callee with no contract falls back with cause `mixed-map-tail` and `Refused by: unclassified` (`nopost_callee_leaf.llmll`); v0.47.1 said `body-outside-fragment`, `Refused by: if`. (4) Pre-existing (step 1 recheck, R1): `(let [(a "ab") (b a)] (string-length b))` gives `SOLVER ERROR` (`Cannot unify`) on v0.47.1 and on the branch. `STRLIT-LET-FACT-1` sorts a `let` bound to a string literal at `Str`; a `let` bound to a string variable still gets `int` from `predSortOf`. (5) By design (plan D7): a clause `if` whose two arms are bare variables is not sorted, so AoC B3, `(def mx [a: int b: int] -> int (post (= result (if (> a b) a b))) (if (> a b) a b))`, still falls back with `contract-post-outside-fragment`, `Refused by: if` (measured 2026-12-12 on the branch build); `(post (= result (max a b)))` verifies. (6) Pre-existing (step 7 observation): `llmll test` accepts `(Success 0)` as a value in a `check`, while `verify` and `check` refuse it ("usable only as a match pattern"). The step 7 surviving mutants (ADV7-F1, ADV7-F2) are killed by the adopted cells C-1b, G-2b, G-4b and `test_adv7_b4.py`.
 
+**Update 2026-12-19** (AoC soundness batch S1, v0.50.0). Item (1) is done: `test_adv7_b4.py` is pinned (`29e5cfc1`). Item (2) is done: `mm` falls back with `Refused by: match` (`90f3299b`, cell `test_cm_b4_if_int_match`). Items (3) to (6) stay open.
+
 #### Next action
 
-**PLAN:** Pin `test_adv7_b4.py` in a CI step, refuse an int `match` arm in a clause `if`, keep the `Str` sort for a `let` bound to a string variable, name the construct in a `mixed-map-tail` fallback, and sort two variable arms of a clause `if` from their declared types.
+**PLAN:** Keep the `Str` sort for a `let` bound to a string variable, name the construct in a `mixed-map-tail` fallback, and sort two variable arms of a clause `if` from their declared types.
 
 ### BUILTIN-REFINED-SIG-1
 
@@ -1168,19 +1144,77 @@
 
 **PLAN:** Write the argument into `LLMLL.md` §5.3.3, and add a check (a test over the emitted `.fq` and the declarations LLMLL writes, not the liquid-fixpoint preamble) that no emitted constraint uses `str.at`, `str.to_code`, `str.++` or another interpreted content operation.
 
-### B5-ADV-RESIDUE-1
+### NAME-RESOLVE-1
 
-**B5-ADV-RESIDUE-1** (residue of AoC batch B5 that fails safe: adversary cells in no CI step, two solver errors, a lost refutation for a parameter named like a builtin, internal names in disclosure rows, and lambdas that fall back) `[CT]`
+**NAME-RESOLVE-1** (the compiler reads builtins by comparing spellings in about 290 places, so each stage can mistake a user name for a builtin) `[CT][SPEC]`
 
-**Group:** G1 (P1) — The verdict: soundness and disclosure · **Marker:** PLAN · **Filed:** 2026-12-14
+**Group:** G1 (P1) — The verdict: soundness and disclosure · **Marker:** DECIDE · **Filed:** 2026-12-19
 
 #### Status
 
-**OPEN, low.** Filed 2026-12-14 from the soundness-adversary passes on AoC batch B5 (loop run `aoc-b5`) and its doc pass; every item gives a fallback, a solver error or no verdict, never a wrong one. (1) `test_aoc_b5_lambda_obligation.py`, `test_aoc_b5_lambda_twins.py`, `test_aoc_b5_lambda_match.py`, `test_aoc_b5_lambda_enum.py`, `test_aoc_b5_lambda_allowlist.py`, `test_aoc_b5_disc_parens.py` and `test_enum_match_exhaust_1.py` are in no `version-gate.yml` step. (2) New in B5 (step 6, F1): a `string-concat` in a non-bool arm of a clause `match`, `(post (= result (match s ((A x) (string-concat x b)) (_ b))))`, used to fall back (`app:string-concat`, exit 0) and now reaches the bool-only clause `match` encoding `((not g) || a) && (g || b)`, so liquid-fixpoint stops on the whole file (`should have bool sort, but has Str`, SOLVER ERROR, exit 1); reproduced on the branch build 2026-12-14. The root is pre-existing (F2): `(match s ((A x) (string-length x)) (_ 0))` in a clause stops the solver on v0.48.0 too. (3) New spelling of a pre-existing crash (step 7, F1): a callee or generator clause that reads `(map-get m k)` of a `map[int,bool]` as a bool gets an Int-sorted `Map_select` (`Sort mismatch`) on the three new map-argument paths (a pure map term argument, a `bytes-tabulate` map argument, a call step of a map-return chain); on v0.48.0 a map variable argument already crashed. (4) Step 5, A1: a function-typed parameter named like a list or string builtin (`string-lower`, `string-upper`, `int-to-string`, `list-reverse`) marks its opaque result as an abstracted builtin result, so a true refutation (REFUTED on v0.48.0) becomes `abstraction:app:<name>`, exit 0. (5) Step 8, F2: the `list-tail`, `list-head` and `list-nth` disclosure rows print the guard and payload as `_bv__match_success_N` and `_bv_t_N`. (6) `Syntax.hs` `classifyNArmAdtArms` still says exhaustiveness is guaranteed upstream; the check now sits in its caller (`ENUM-MATCH-EXHAUST-1`). (7) Completeness: a lambda argument of a list builtin that is not total falls back whole (`LAMBDA-BODY-OBLIG-1`); its call-pres could be translated or reported as `call-pre unchecked` instead.
+**OPEN.** Filed 2026-12-19 from the AoC soundness batch S1 (loop run `aoc-sound1`). Nine findings of that batch were one class, a name read by its spelling after a user binder took it: F1, `F8-PARAM-MOD`, `ADV9S1-JSON-BOOLOP`, `ADV10S1-JSON-OP-UNARY`, `ADV10B-FIRST-PARAM`, `ADV11-RESPFACT-SECOND`, `ADV11-MAP-PARAM`, `ADV12-IMPLICIT-CAPTURE` and H4 (a qualified name captured by a local binder). The batch closed each one and refused the shape at `check`, which stops the known cases and does not remove the cause. Design: [`design/name-resolve-proposal.md`](../design/name-resolve-proposal.md) Rev 1 DRAFT (resolve every name once after parsing; a closed `Builtin` sum), with the professor review [`design/name-resolve-review.md`](../design/name-resolve-review.md), "accept with changes".
+
+**Evidence 2026-12-19** (review H9, the solver boundary, which the first phase leaves open). `sanitizeFQId` is not injective, so two names that print alike withdraw a constraint. The constraint value variable is `v` at many sites, and the emitter comments that a parameter `v` would be captured; no witness has been run. The emitter says `result` is reserved, and no rule refuses a parameter of that name outside a `pre`. And `.fq` keywords are not escaped: a value parameter named `mod`, `not`, `data`, `define`, `func`, `forall`, `exists`, `qualif`, `coerce`, `rewrite` or `autorewrite` stops the solver for the whole file (measured on `ccfc037c`).
 
 #### Next action
 
-**PLAN:** Pin the B5 adversary files in a CI step, refuse (or encode) a non-bool clause `match` arm, sort a `map[int,bool]` argument's value reads as bool on the new map-argument paths, key the builtin classification on the callee binding rather than its name, print arm-lemma rows with source names, and translate or mark a lambda's call-pres instead of falling back.
+**DECIDE:** language-team Rev 2 with the review folded in (H1 to H8), then the user decides D1 to D6, whether `result` is a reserved binder name, and whether an interface method may have a builtin's name.
+
+### WEAKNESS-CAPTURE-1
+
+**WEAKNESS-CAPTURE-1** (`--weakness-check` and `--cdp` miss a weak contract when a parameter is named `list-empty`, `list-prepend`, `ok` or `err`) `[CT]`
+
+**Group:** G1 (P1) — The verdict: soundness and disclosure · **Marker:** PLAN · **Filed:** 2026-12-19
+
+#### Status
+
+**OPEN.** Filed 2026-12-19 from the AoC soundness batch S1 (loop run `aoc-sound1`), step 13 adversary (`ADV13-WEAKNESS-CAPTURE`, MEDIUM); pre-existing on v0.49.0. `WeaknessCheck.trivialExpr` builds candidate bodies from those heads, and `tryCandidate` type-checks them under the function's parameters, so a parameter of that name makes the candidate fail and it is dropped with no message. Measured on `ccfc037c`: `(def-shell g [list-empty: string] -> list[string] (pre (> (string-length list-empty) 0)) (post (>= (list-length result) 0)) (string-split list-empty ","))` prints `No spec weaknesses detected.`, and the same function with the parameter `zzq` prints `Spec weakness detected`. Step 13's helper marks heads in clauses, and the type checker does not know the marked names, so it does not apply here. No verdict is wrong.
+
+#### Next action
+
+**PLAN:** Build the candidates with heads no parameter can capture, or rename the parameters first, and report a candidate that does not type-check. Adopt `test_adv13_weakness_capture.py` from the step 13 adversary folder.
+
+### FNPARAM-RESULT-MATCH-1
+
+**FNPARAM-RESULT-MATCH-1** (a `match` on the result of a call through a function-typed parameter that returns `Result` stops the solver) `[CT]`
+
+**Group:** G1 (P1) — The verdict: soundness and disclosure · **Marker:** PLAN · **Filed:** 2026-12-19
+
+#### Status
+
+**OPEN, low.** Filed 2026-12-19 from the AoC soundness batch S1 (loop run `aoc-sound1`) plan; pre-existing on v0.48.0 and v0.49.0, measured again on `ccfc037c`. `(def-shell g [hd: (fn [list[int]] -> Result[int, string]) xs: list[int]] -> int (post (>= result 0)) (match (hd xs) ((Success v) v) ((Error e) 0)))` gives SOLVER ERROR, exit 1, whatever the parameter's name. It fails closed, and the whole file loses its verdicts.
+
+#### Next action
+
+**PLAN:** Declare the opaque result of such a call at its `Result` sort, or make the function fall back.
+
+### B5-ADV-RESIDUE-1 residue (7)
+
+**B5-ADV-RESIDUE-1 residue (7)** (a lambda argument of a list builtin that is not total sends the whole function to fallback) `[CT]`
+
+**Group:** G1 (P1) — The verdict: soundness and disclosure · **Marker:** PLAN · **Filed:** 2026-12-19
+
+#### Status
+
+**OPEN, low.** Filed 2026-12-19 when `B5-ADV-RESIDUE-1` closed for items 1 to 6 ([Closed record](closed-rows.md)). A completeness limit, never a wrong verdict: a lambda argument of `list-map`, `list-filter` or `list-sort-by` that holds a partial builtin makes the function fall back (`LAMBDA-BODY-OBLIG-1`).
+
+#### Next action
+
+**PLAN:** Translate the lambda's call-pres, or list them as `call-pre unchecked`, instead of falling back.
+
+### S1-ADV-RESIDUE-1
+
+**S1-ADV-RESIDUE-1** (residue of AoC soundness batch S1 that fails safe: four solver errors, three extra fallbacks, an imprecise label and an outdated message) `[CT]`
+
+**Group:** G1 (P1) — The verdict: soundness and disclosure · **Marker:** PLAN · **Filed:** 2026-12-19
+
+#### Status
+
+**OPEN, low.** Filed 2026-12-19 from the AoC soundness batch S1 (loop run `aoc-sound1`); every item gives a fallback, a solver error or an imprecise text, never a wrong verdict, and items 1 to 4 and 6 are pre-existing on v0.49.0. Items 1 to 4 and 8 were measured again on `ccfc037c`. (1) `ADV12-STR-PAYLOAD`: a `match` that binds a refined string payload, `(type S (where [s: string] (> (string-length s) 0)))` in `(type R (| K S) (| N))`, gives SOLVER ERROR. (2) A function that returns a refined string, `-> Ne` with a post on `string-length`, gives SOLVER ERROR. (3) `ADV11-BOOLMAP-GUARD`: a body guard that reads a `map[int,bool]` value, `(if (map-get m k) 1 0)`, gives SOLVER ERROR; the call-site form is closed. (4) `ADV13-RENAME-CAPTURE`: a refinement whose `match` binder has the name of the function's parameter, `(type A (where [v: Result[int, int]] (match v ((Success p) (and (> p 0) (is-ok v))) ((Error e) false))))` on a parameter `p: A`, gives SOLVER ERROR at a call. (5) A clause `match` whose arms are all bool variables falls back; v0.49.0 decided it. (6) `ADV13-INTBUILTIN-SCOPE`: a binder `min`, `max` or `abs` blocks that builtin in the whole clause or body, also outside the binder's scope. (7) `ADV10S1-EOP-OPERAND-FALLBACK`: `(let [[and false]] (and and true))` falls back; v0.49.0 proved it. (8) The top-level `builtin-redefinition` message still says "A parameter or let binding may shadow it", which is true only of a plain value. (9) `F8-LABEL`: some fallbacks through a local binder name `let` and not the call.
+
+#### Next action
+
+**PLAN:** Sort refined string payloads and returns, and a bool map read in a body guard; rename the refinement's binders before substitution; scope `markIntBuiltins`; correct the message and its copy in `LLMLL.md` §8.5.
 
 ## G2 (P1) — Crash-freedom of built programs
 
@@ -1213,6 +1247,20 @@
 #### Next action
 
 **DECIDE:** Choose between a run-time dispatcher (a transport, a timeout, a type check of the reply) and narrowing §11.2 to compile-time delegation through checkout/patch, with `?delegate-async` refused at `build`. The documentation pass of 2026-11-16 states the current behaviour and cites this row.
+
+### JSON-OP-LOWER-1
+
+**JSON-OP-LOWER-1** (a JSON-AST `op` node that names a builtin codegen does not lower builds a program that computes something else) `[CT]`
+
+**Group:** G2 (P1) — Crash-freedom of built programs · **Marker:** PLAN · **Filed:** 2026-12-19
+
+#### Status
+
+**OPEN.** Filed 2026-12-19 from the AoC soundness batch S1 (loop run `aoc-sound1`), step 10 (`ADV10S1-JSON-OP-UNARY`). `{"kind":"op","op":"abs","args":[x]}` passes `check`, and `CodegenHs.emitOp` prints a unary operator node it does not know as its argument, so the program returns `x`. Since v0.50.0 `verify` falls back on such a node (`Refused by: app:abs`; v0.49.0 reported it proved), but `check`, `build` and `run` still accept it, and the `llmll test` evaluator applies the builtin. Other names (`first`, `max`) compute something else or do not build. The S-expression parser never writes such a node.
+
+#### Next action
+
+**PLAN:** Refuse an `op` node whose name is not an operator at load, or lower every builtin `op` node as its `app` form; `NAME-RESOLVE-1` decision D4 proposes both. The second changes programs that build today, so it raises `codegen_semantics_version`.
 
 ### RESULT-LIT-ARM-EXHAUST-1
 
@@ -1928,9 +1976,53 @@
 
 **OPEN, low.** Filed 2026-12-10 from the soundness-adversary pass on AoC batch B2b (step 2, LOW-1), pre-existing. `(check "c" (for-all [Oct: int] …))` beside a constructor `Oct`, and a plainly ill-typed body, both pass `llmll test` (exit 0, a PBT witness recorded) while `check`, `verify` and `build` refuse them. No wrong `verified` was found: `verify` refuses at check before it reads the sidecar. Related: `TEST-BUILD-SCOPE-1`.
 
+**Evidence 2026-12-19** (AoC soundness batch S1). The new `builtin-redefinition` rule is bypassed the same way: a file whose function takes `[first: (fn [int] -> int)]` is refused by `check`, and `llmll test` runs its property and passes it (measured on `ccfc037c`).
+
 #### Next action
 
 **PLAN:** Run `checkStatements` on the `test` path before properties run, as `TEST-BUILD-SCOPE-1` plans for the build-scope check.
+
+### LET-REBIND-TYPE-1
+
+**LET-REBIND-TYPE-1** (a name bound twice at different types in one `let` keeps its first type at `check`) `[CT]`
+
+**Group:** G3 (P2) — One verdict across `check`, `build` and diagnostics · **Marker:** PLAN · **Filed:** 2026-12-19
+
+#### Status
+
+**OPEN, low.** Filed 2026-12-19 from the AoC soundness batch S1 (loop run `aoc-sound1`), step 14 adversary; pre-existing on v0.49.0, measured again on `ccfc037c`. `(let [[f true] [f 3]] (+ f x))` is refused (`type mismatch in '+': expected int, got bool`) although the second `f` is an int, and `(let [[f 2] [f true]] (+ f x))` passes `check`. With `(post (= result 5))`, `(let [[f 5] [f true]] f)` passes `check` and gives SOLVER ERROR in `verify`. A nested `let` types correctly.
+
+#### Next action
+
+**PLAN:** Give each binding of a `let` the type of the latest earlier binding of that name, or refuse a name bound twice in one `let`.
+
+### RUN-AST-JSON-NAME-1
+
+**RUN-AST-JSON-NAME-1** (`llmll run` fails on a file named `*.ast.json`) `[CT]`
+
+**Group:** G3 (P2) — One verdict across `check`, `build` and diagnostics · **Marker:** PLAN · **Filed:** 2026-12-19
+
+#### Status
+
+**OPEN, low.** Filed 2026-12-19 from the AoC soundness batch S1 (loop run `aoc-sound1`), step 14; not caused by it. `llmll run hangman.ast.json` fails in Stack with `invalid dependency "llmll-hangman.ast"` (measured on `ccfc037c`), because the package name keeps `.ast`. A file named `q.json` runs.
+
+#### Next action
+
+**PLAN:** Remove `.ast.json` as one extension when the package name is made.
+
+### PBT-QUAL-STALE-1
+
+**PBT-QUAL-STALE-1** (a test record from a property that writes a qualified name is always stale, and a lambda parameter `cons` makes `llmll test` skip a property) `[CT]`
+
+**Group:** G3 (P2) — One verdict across `check`, `build` and diagnostics · **Marker:** PLAN · **Filed:** 2026-12-19
+
+#### Status
+
+**OPEN, low.** Filed 2026-12-19 from the AoC soundness batch S1 (loop run `aoc-sound1`), steps 13 and 14; both fail closed and are not caused by the batch. (1) The witness hash is taken after `M.` is removed and the trust report hashes the source form, so evidence from a property that calls `lib.f` is downgraded to `asserted`; observed on an interface law, and `check` blocks use the same two hash functions. (2) `PBT-CONS-CAPTURE`: `(list-map xs (fn [cons: int] (+ cons (list-length ys))))` in a property is skipped with `property body did not reduce`, and runs with the parameter renamed (measured on `ccfc037c`); the evaluator writes its own lists with the head `cons`.
+
+#### Next action
+
+**PLAN:** Hash the same form in both places, and give the evaluator's list cells a head no program can bind.
 
 ## G4 (P2) — Command, Response and replay
 

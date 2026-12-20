@@ -1246,8 +1246,10 @@ classifyResultArms arms = case arms of
 -- constructors) plus an OPTIONAL wildcard/PVar tail body (the terminal else). A
 -- wildcard, if present, must be the LAST arm (first-match order). Any arm that is
 -- not a nullary/single-payload constructor or a final wildcard → 'Nothing' (the
--- whole match falls back); exhaustiveness is guaranteed upstream by
--- 'TypeCheck.checkExhaustive', so the verifier need not re-check coverage.
+-- whole match falls back). Coverage is not checked here: a match with no
+-- wildcard must name every constructor, and its callers check that
+-- (ENUM-MATCH-EXHAUST-1: 'buildOpaqueSumBranchN' in FixpointEmit, and the
+-- bodyToPredM n-arm clause).
 classifyNArmAdtArms :: [(Pattern, Expr)] -> Maybe ([(Name, Maybe Name, Expr)], Maybe Expr)
 classifyNArmAdtArms arms0 = go arms0 []
   where

@@ -73,6 +73,7 @@ module LLMLL.CodegenHs
   , isReservedHsName
   , buildRenameMap
   , renameStatements
+  , spellingLoweredNames   -- aoc-sound1 step 12 (ADV11): pinned against TypeCheck.spelledNames in Spec.hs
   ) where
 
 import Data.Text (Text)
@@ -194,7 +195,8 @@ generateHaskellMulti modName importedEnvs entryStmts =
   -- XMOD-SCOPE R3: a qualified value name ('lib.f', 'lib.Ran') is emitted as
   -- its bare Haskell name. The checker accepted it only for a direct import
   -- that exports it, and R1 makes the bare name unique in this one Lib.hs, so
-  -- dropping the qualifier cannot capture another declaration. The AST keeps
+  -- dropping the qualifier cannot capture another declaration; a local binder
+  -- of the bare name is renamed where it would capture (H4). The AST keeps
   -- the qualified name up to this point, because the verifier's contract key
   -- and the evidence key read it.
   let paths    = Set.fromList (map mePath importedEnvs)
@@ -2666,7 +2668,9 @@ emitExpr (EPair a b)       =
 emitExpr (EIf c t f)       =
   "(if " <> emitExpr c <> " then " <> emitExpr t <> " else " <> emitExpr f <> ")"
 emitExpr (ELet bs body)    = emitLet bs body
-emitExpr (EApp "runtime-error" [msg])  = "(error " <> emitExpr msg <> ")"  -- v0.6.3: contract assertion (BUG-2)
+emitExpr (EApp f [msg])                   -- v0.6.3: contract assertion (BUG-2)
+  | f == "runtime-error" || f == clauseGuardTag <> "runtime-error"
+  = "(error " <> emitExpr msg <> ")"
 -- EVAL-STRICT-1 (LLMLL.md §4): a call to a zero-parameter function passes ().
 emitExpr (EApp func [])
   | esZeroArgCall func     = "(" <> toHsIdent func <> " ())"
@@ -3786,6 +3790,20 @@ emitFfiDecl (fname, ftype) =
 -- An uppercase VALUE binder (a let, parameter, lambda, match, do or check
 -- binder, or a function name) is therefore renamed to @v_<hsname>@. Type,
 -- constructor and interface names keep their uppercase form.
+--
+-- ADV10B-FIRST-PARAM (aoc-sound1 step 11): 'emitApp' and 'emitExpr' lower an
+-- application by the LLMLL spelling of its head. A binder may take a
+-- builtin's spelling, and a call through it is a call of the binder. Most of
+-- those spellings are renamed already, because their Haskell form is a
+-- preamble or Prelude name; 'spellingLoweredNames' holds the rest. Such a
+-- binder is renamed as a colliding one is, so no spelling equation reads it.
+
+-- | The names codegen lowers by spelling whose own Haskell form is not
+-- reserved, so a binder of that name needs a rename of its own. Spec.hs
+-- (ADV10B-FIRST-PARAM) checks that every spelling-lowered name is renamed.
+spellingLoweredNames :: Set.Set Name
+spellingLoweredNames = Set.fromList
+  ["first", "second", "pair", "sha1", "runtime-error"]
 
 -- | R: every Haskell name a user-bound name must not take. Values, types,
 -- classes and constructors alike, because LLMLL has one namespace for them all
@@ -4019,8 +4037,8 @@ holeExprs h = case h of
   _                          -> []
 
 -- | The rename map: LLMLL name to emitted Haskell name, for colliding names
--- only. A name collides when its Haskell form is reserved ('isReservedHsName')
--- or when another user name has the same Haskell form (@a-b@ and @a_b@). A
+-- only. A name collides when its Haskell form is reserved ('isReservedHsName'),
+-- when codegen lowers it by its spelling ('spellingLoweredNames'), or when another user name has the same Haskell form (@a-b@ and @a_b@). A
 -- colliding name becomes @<hsname>_u<k>@, k the smallest integer >= 1 whose
 -- result is not reserved, is not the Haskell form of any user name, and is not
 -- already taken by an earlier entry. Names are assigned in ascending order,
@@ -4048,6 +4066,7 @@ buildRenameMap stmts = snd (foldl assign (Set.empty, Map.empty) colliding)
                                  , startsUpper (hsOf n) ]
     colliding = [ n | n <- names
                     , isReservedHsName (hsOf n)
+                      || n `Set.member` spellingLoweredNames
                       || Map.findWithDefault 0 (hsOf n) formCount > 1
                       || n `Set.member` upper ]
     -- The property names this program's checks and laws emit. A renamed
@@ -4084,7 +4103,10 @@ renameStatements m stmts
     topVals = Set.fromList $
       [ n | s <- stmts, Just n <- [defNameOf s] ]
       ++ [ c | STypeDef _ body <- stmts, c <- typeDefCtors body ]
-      ++ [ f | SDefInterface _ fns _ <- stmts, (f, _) <- fns ]
+      -- Not a method spelled like a name codegen lowers: `check` resolves no
+      -- call to a method, so that call is the builtin's.
+      ++ [ f | SDefInterface _ fns _ <- stmts, (f, _) <- fns
+             , f `Set.notMember` spellingLoweredNames ]
       ++ ffiEntryNames stmts  -- FFI-TIER1-1: a call to an entry takes its binding's name
     topTypes = Set.fromList $
       [ n | STypeDef n _ <- stmts ] ++ [ n | SDefInterface n _ _ <- stmts ]

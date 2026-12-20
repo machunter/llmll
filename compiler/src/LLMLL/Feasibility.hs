@@ -154,10 +154,10 @@ data Query = Query
 --
 --   The precondition is the /effective/ precondition: @contractPre@ conjoined with
 --   any refinement carried by a refinement-typed parameter (α-renamed to the param
---   name, exactly as 'LLMLL.FixpointEmit.paramRefinementPre' assembles it). Omitting
+--   name, exactly as 'LLMLL.FixpointEmit.paramRefinementPreFor' assembles it). Omitting
 --   a param refinement would weaken @pre@ and risk a spurious REJECT, so it is
 --   folded in. The return refinement @Rret@ is extracted the same way and α-renamed
---   to @result@ (cf. 'LLMLL.FixpointEmit.returnRefinementPost').
+--   to @result@ (cf. 'LLMLL.FixpointEmit.returnRefinementPieces').
 buildQuery :: AliasMap -> [(Name, Type)] -> Maybe Type -> Contract -> Maybe Query
 buildQuery am params mRet contract = do
   ret     <- mRet                       -- no declared return type ⇒ cannot type `result`

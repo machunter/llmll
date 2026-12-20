@@ -259,4 +259,15 @@ def test_pls6_if_valued_let_of_a_projected_call_result(tmp_path):
 def test_pls7_json_ast_op_node_projection_is_sorted_too(tmp_path):
     # a1 written as JSON-AST with `first` as an "op" node (an EOp, not an EApp).
     # 50cf2f9c: solver crash ("_bv_p_0" sorted int), positive records demoted.
-    _assert_clean_safe(_verify(tmp_path, "verifier/a1_op.ast.json"), "a1_op.ast.json")
+    # aoc-sound1 step 10 (ADV10S1-JSON-OP-UNARY, user-approved 2026-12-17): an
+    # "op" node is the builtin only for the names codegen lowers; codegen emits
+    # an "op" `first` as its bare argument (build-json fails on v0.49.0), so
+    # `c1` falls back instead of ✅. The crash this cell was written for stays
+    # pinned: exit 0, no solver crash dump, `ok1` still body-faithful.
+    p = _verify(tmp_path, "verifier/a1_op.ast.json")
+    out = _out(p)
+    assert p.returncode == 0, out
+    assert "liquid-fixpoint: {" not in out, out  # no solver crash dump
+    assert "body-faithful: ok1" in out, out
+    assert "body-fallback: c1" in out, out
+    assert "✅ a1_op.ast.json" not in out, out

@@ -586,10 +586,13 @@ pDeterministicFlag = do
 -- each clause's :source as a 'ProvClause' (previously dropped as "ambiguous
 -- provenance", LLMLL.md §4.6). The fold order is the author order; RFC-COV-1
 -- and the trust report's pre_sources/post_sources arrays index against it.
+-- The join is the operator node @EOp "and"@, as a written @(and a b)@ is: an
+-- application of @and@ would be a call of a parameter of that name
+-- (ADV11-CLAUSE-FOLD-AND).
 foldClauses :: [(Expr, Maybe Text)] -> (Maybe Expr, Maybe Text, [ProvClause])
 foldClauses []       = (Nothing, Nothing, [])
 foldClauses [(p, s)] = (Just p, s, [])
-foldClauses ps       = ( Just (foldl1 (\a b -> EApp "and" [a, b]) (map fst ps))
+foldClauses ps       = ( Just (foldl1 (\a b -> EOp "and" [a, b]) (map fst ps))
                        , Nothing
                        , map (uncurry ProvClause) ps )
 

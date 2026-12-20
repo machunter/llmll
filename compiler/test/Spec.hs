@@ -78,7 +78,7 @@ import System.Environment (setEnv, unsetEnv, lookupEnv, getEnvironment)
 import System.Process (callProcess, readProcessWithExitCode, readCreateProcessWithExitCode, createProcess, waitForProcess, proc, StdStream(..))
 import qualified System.Process as SP
 import Data.List (isSuffixOf, isInfixOf, isPrefixOf, sort, find, nub, intercalate, (\\), permutations)
-import Data.Char (isAlphaNum, isLower)
+import Data.Char (isAlphaNum, isLower, isUpper)
 import LLMLL.RegexPattern (validatePattern, rxMeaningfulEscapes, RegexProblem(..))
 import qualified Text.Regex.TDFA as RX
 import qualified Data.Set as Set
@@ -133,7 +133,7 @@ import qualified LLMLL.ProgramGraph as PG
 -- FN-SHADOW-1
 import qualified LLMLL.CallGraph as FSCG
 import LLMLL.HoleAnalysis (extractCallsScoped, valueRefsScoped, buildCallGraph)
-import LLMLL.TrustReport (uncheckedCallPres)
+import LLMLL.TrustReport (uncheckedCallPres, collectDeclaredRequires)  -- AoC S1: S1-RP-3, S1-RP-5
 import qualified LLMLL.TrustReport as BTTR (TrustDependency(..))  -- BYTES-TABULATE-1 step 2
 import LLMLL.FixpointEmit (scopedContractEnv, localBinderNames, sigmaAutoPred)
 import LLMLL.FixpointEmit (addCongruence, congruenceFact, conjoinAll)
@@ -143,6 +143,8 @@ import LLMLL.FixpointEmit (isPureIfArm, joinPureIf)      -- AoC B4 R2 (PATH-CAP-
 import LLMLL.FixpointEmit (measureArgVars)                -- AoC B4 DECREASES-IF-GUARD-1
 import LLMLL.FixpointEmit (markTailArrLeaves)              -- AoC B4 MAP-IF-1 (D9 (a))
 import LLMLL.FixpointEmit (markCtorRefs)                   -- UPPER-BINDER-VERIFY-1
+import LLMLL.FixpointEmit (markBodyCtorRefs)               -- aoc-sound1 step 8 adversary (ADV8S1-MB-1)
+import LLMLL.FixpointEmit (ClauseUse(..), compilerHeadTag, joinClausePieces, markIntBuiltins, openCompilerHeads)  -- aoc-sound1 step 13 (ADV12-IMPLICIT-CAPTURE)
 import LLMLL.FixpointEmit (foldClosedFQ)                   -- DECREASES-LIT-COMPONENT-1
 import LLMLL.TypeAdmissibility (isCtorRef)                 -- UPPER-BINDER-VERIFY-1
 import LLMLL.FixpointEmit (bodyToPredFromRS)
@@ -154,6 +156,9 @@ import LLMLL.ProductRecheck (recheckVerdict)               -- BYTES-TABULATE-1 s
 import LLMLL.DiagnosticFQ (tabulateObligationText)         -- BYTES-TABULATE-1 step 3
 import LLMLL.DiagnosticFQ (nonSafeHeadline)                -- VERIFY-NOVERDICT-HEADLINE-1
 import LLMLL.FixpointEmit (PreObl(..))                     -- BYTES-TABULATE-1 step 3
+import LLMLL.TypeCheck (spelledNames)                      -- aoc-sound1 step 12 (ADV11)
+import LLMLL.CodegenHs (spellingLoweredNames)
+import LLMLL.FixpointEmit (calleeArmSkips)
 import LLMLL.Contracts (clauseGuardedOps)
 import qualified LLMLL.Contracts as PCP  -- PBT-CALLEE-PRE-1
 import qualified Data.Bits as Bits
@@ -2116,11 +2121,11 @@ main = hspec $ do
         let c = contractSC (parseSC twoPreSrc)
         map pcSource (contractPreClauses c) `shouldBe` [Just "RFC 1350 s5", Just "RFC 1350 s4"]
         case contractPre c of
-          Just (EApp "and" [_, _]) -> pure ()
+          Just (EOp "and" [_, _]) -> pure ()
           other -> expectationFailure ("expected and-folded scalar, got: " ++ show other)
         -- invariant: scalar = left and-fold of the clause exprs
         contractPre c `shouldBe`
-          Just (foldl1 (\a b -> EApp "and" [a, b]) (map pcExpr (contractPreClauses c)))
+          Just (foldl1 (\a b -> EOp "and" [a, b]) (map pcExpr (contractPreClauses c)))
 
       it "SC1-2: three pre clauses with an unsourced middle keep positional sources" $ do
         let c = contractSC (parseSC "(def-shell g [m: int] -> int (pre (>= m 0) :source \"A\") (pre (<= m 9)) (pre (>= m 1) :source \"C\") m)")
@@ -2131,7 +2136,7 @@ main = hspec $ do
         let c = contractSC (parseSC "(def-shell h [x: int] -> int (post (>= result 0) :source \"A\") (post (<= result x) :source \"B\") x)")
         map pcSource (contractPostClauses c) `shouldBe` [Just "A", Just "B"]
         case contractPost c of
-          Just (EApp "and" [_, _]) -> pure ()
+          Just (EOp "and" [_, _]) -> pure ()
           other -> expectationFailure ("expected and-folded post, got: " ++ show other)
 
       it "SC1-4: a single sourced clause keeps the legacy scalar shape (empty clause list)" $ do
@@ -2147,7 +2152,7 @@ main = hspec $ do
             let c = contractSC stmts
             map pcSource (contractPreClauses c) `shouldBe` [Just "RFC 1350 s5", Nothing]
             contractPre c `shouldBe`
-              Just (foldl1 (\a b -> EApp "and" [a, b]) (map pcExpr (contractPreClauses c)))
+              Just (foldl1 (\a b -> EOp "and" [a, b]) (map pcExpr (contractPreClauses c)))
 
       it "SC2-2: scalar pre and pre_clauses on the same side is a named parse error" $ do
         let doc = BLC.pack "{\"schemaVersion\":\"0.9.0\",\"statements\":[{\"kind\":\"def-shell\",\"name\":\"f\",\"params\":[{\"name\":\"m\"}],\"pre\":{\"kind\":\"var\",\"name\":\"m\"},\"pre_clauses\":[{\"expr\":{\"kind\":\"var\",\"name\":\"m\"}}],\"body\":{\"kind\":\"var\",\"name\":\"m\"}}]}"
@@ -13673,6 +13678,93 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
         markCtorRefs oc Set.empty (EApp "Ap" [EVar "Oc"])
           `shouldBe` EApp "Ap" [EApp "Oc" []]
 
+      -- aoc-sound1 step 8 adversary (F8-M5/M6/M7): the body walk renames every
+      -- locally bound head (let rhs, lambda, do), never a parameter or a free builtin.
+      it "ADV8S1-MB-1: markBodyCtorRefs renames every locally bound head, never a parameter or a free builtin" $ do
+        let m = markBodyCtorRefs Set.empty (Set.fromList ["g"])
+        -- lambda parameter spelled like a builtin (M6)
+        m (ELambda [("string-length", TInt)] (EApp "string-length" [EVar "s"]))
+          `shouldBe` ELambda [("string-length", TInt)] (EApp "bound-head%string-length" [EVar "s"])
+        -- do binder spelled like a builtin (M7)
+        m (EDo [DoStep (Just "mod") (EVar "x") False, DoStep Nothing (EApp "mod" [EVar "x"]) False])
+          `shouldBe` EDo [DoStep (Just "mod") (EVar "x") False, DoStep Nothing (EApp "bound-head%mod" [EVar "x"]) False]
+        -- let binder applied in a LATER binding's right-hand side (M5)
+        m (ELet [(PVar "mod", Nothing, EVar "h"), (PVar "r", Nothing, EApp "mod" [EVar "x"])] (EVar "r"))
+          `shouldBe` ELet [(PVar "mod", Nothing, EVar "h"), (PVar "r", Nothing, EApp "bound-head%mod" [EVar "x"])] (EVar "r")
+        -- a binding's own right-hand side does not see itself (sequential let)
+        m (ELet [(PVar "mod", Nothing, EApp "mod" [EVar "x", EVar "y"])] (EVar "mod"))
+          `shouldBe` ELet [(PVar "mod", Nothing, EApp "mod" [EVar "x", EVar "y"])] (EVar "mod")
+        -- a parameter applied as a head keeps its name (fnParamCallees, step 4)
+        m (EApp "g" [EVar "x"]) `shouldBe` EApp "g" [EVar "x"]
+        -- a free builtin head is untouched
+        m (EApp "string-length" [EVar "s"]) `shouldBe` EApp "string-length" [EVar "s"]
+
+      -- aoc-sound1 step 13 (ADV12-IMPLICIT-CAPTURE): the one join of clause
+      -- pieces with different scopes. Each piece is (its own bound names, e).
+      it "ADV12-IMPLICIT-CAPTURE: a head the joined clause's scope would capture is tagged, and opens to the plain join" $ do
+        let var   = EVar "y"
+            ps    = Set.fromList
+            sealT f = compilerHeadTag <> f
+            own   = (ps ["and", "bytes-length"], EOp "and" [EVar "and", EVar "bytes-length"])  -- a written clause
+            len   = (Set.empty, EApp "bytes-length" [var])                                     -- a length clause
+            ref f = (ps ["p"], EApp f [var])                                                   -- a refinement of binder p
+            join' = joinClausePieces ForMarking (ps ["and", "bytes-length"])
+            plain = joinClausePieces ForReading (ps ["and", "bytes-length"]) [own, len, ref "string-length"]
+        -- the joining `and` and the length head are captured, string-length is not
+        join' [own, len, ref "string-length"]
+          `shouldBe` Just (EApp (sealT "and") [snd own, EApp (sealT "and") [EApp (sealT "bytes-length") [var], EApp "string-length" [var]]])
+        -- the scope walk leaves a tagged head alone, and opening gives the plain join
+        (openCompilerHeads . markCtorRefs Set.empty (ps ["and", "bytes-length"]) <$> join' [own, len, ref "string-length"])
+          `shouldBe` plain
+        -- no capture: the same tree for both uses, so the .fq and the key are unchanged
+        joinClausePieces ForMarking (ps ["x"]) [(ps ["x"], EVar "x"), len, ref "max"]
+          `shouldBe` joinClausePieces ForReading (ps ["x"]) [(ps ["x"], EVar "x"), len, ref "max"]
+        -- a head the piece's own binder holds is a call through that binder
+        joinClausePieces ForMarking (ps ["x"]) [ref "p"] `shouldBe` Just (EApp "bound-head%p" [var])
+        -- a binder inside ANOTHER piece captures too ('markIntBuiltins' tests the whole clause)
+        let m = (ps ["x"], EMatch (EVar "x") [(PConstructor "Success" [PVar "max"], EVar "max"), (PWildcard, EVar "x")])
+        joinClausePieces ForMarking (ps ["x"]) [m, ref "max"]
+          `shouldBe` Just (EApp "and" [snd m, EApp (sealT "max") [var]])
+        (markIntBuiltins Set.empty <$> joinClausePieces ForMarking (ps ["x"]) [m, ref "max"])
+          `shouldBe` Just (EApp "and" [snd m, EApp (intBuiltinTag <> "max") [var]])
+
+      -- aoc-sound1 step-13 adversary (ADV13-RENAME-HEADS, test gap). Place after
+      -- the "ADV12-IMPLICIT-CAPTURE" cell. One row per arm of 'renameHeads':
+      -- a captured head is tagged, and opened again, wherever it stands, and a
+      -- head its own binder holds is a call through that binder.
+      it "ADV13-RENAME-HEADS: the head walk reaches every position and every binder of a piece" $ do
+        let y      = EVar "y"
+            seal   = compilerHeadTag <> "max"
+            app f  = EApp f [y]
+            join1 e = joinClausePieces ForMarking (Set.fromList ["max", "x"]) [(Set.singleton "p", e)]
+            free =
+              [ ("argument",     \f -> EApp "g" [app f])
+              , ("operator",     \f -> EOp ">" [app f, y])
+              , ("pair left",    \f -> EPair (app f) y)
+              , ("pair right",   \f -> EPair y (app f))
+              , ("await",        \f -> EAwait (app f))
+              , ("if condition", \f -> EIf (app f) y y)
+              , ("if then",      \f -> EIf y (app f) y)
+              , ("if else",      \f -> EIf y y (app f))
+              , ("lambda body",  \f -> ELambda [("q", TInt)] (app f))
+              , ("let rhs",      \f -> ELet [(PVar "q", Nothing, app f)] y)
+              , ("let body",     \f -> ELet [(PVar "q", Nothing, y)] (app f))
+              , ("scrutinee",    \f -> EMatch (app f) [(PWildcard, y)])
+              , ("match arm",    \f -> EMatch y [(PConstructor "K" [PVar "q"], y), (PWildcard, app f)])
+              , ("do step",      \f -> EDo [DoStep Nothing (app f) False])
+              -- the binder `max` does not hold the head outside its scope
+              , ("own let rhs",  \f -> ELet [(PVar "max", Nothing, app f)] y)
+              , ("other arm",    \f -> EMatch y [(PConstructor "K" [PVar "max"], y), (PWildcard, app f)]) ]
+            bound =
+              [ ("lambda", \f -> ELambda [("max", TInt)] (app f))
+              , ("let",    \f -> ELet [(PVar "max", Nothing, y)] (app f))
+              , ("later let", \f -> ELet [(PVar "max", Nothing, y), (PVar "q", Nothing, app f)] y)
+              , ("match",  \f -> EMatch y [(PConstructor "K" [PVar "max"], app f)])
+              , ("do",     \f -> EDo [DoStep (Just "max") y False, DoStep Nothing (app f) False]) ]
+        [ s | (s, k) <- free, join1 (k "max") /= Just (k seal) ] `shouldBe` []
+        [ s | (s, k) <- free, openCompilerHeads (k seal) /= k "max" ] `shouldBe` []
+        [ s | (s, k) <- bound, join1 (k "max") /= Just (k "bound-head%max") ] `shouldBe` []
+
     -- Adopted from the step-2 quick adversary (F1, review 3 rule B1): outside
     -- the exact hspec count.
     describe "B2B-ADV" $ do
@@ -23557,9 +23649,9 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
       -- DIV-POST-WD-EVIDENCE-1 to "11", DESCENT-SCC-1 step 2b to "12",
       -- SCRUT-SHADOW-TAG-1 / PAYLOAD-REFINE-GUARD-1 to "13", BV-NAME-RESERVE-1
       -- to "14", AoC B2a to "15", AoC B2b to "16", AoC B2c to "17", AoC B4 to
-      -- "18", AoC B5 to "19" (pinned by T-V24); FS-13 pins "3" as discarded.
-      it "RF-P4 checker_soundness_version is \"19\" (AoC B5): a sidecar stamped \"1\" or \"2\" is discarded" $ do
-        checkerSoundnessVersion `shouldBe` "19"
+      -- "18", AoC B5 to "19", AoC S1 to "20" (pinned by T-V24); FS-13 pins "3" as discarded.
+      it "RF-P4 checker_soundness_version is \"20\" (AoC S1): a sidecar stamped \"1\" or \"2\" is discarded" $ do
+        checkerSoundnessVersion `shouldBe` "20"
         sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "2")]) `shouldBe` True
         sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "1")]) `shouldBe` True
 
@@ -23769,6 +23861,33 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
           cvPreObligation vc `shouldBe` Just (FQBinPred FQGe (FQVar "y") (FQLit 1))
         other -> expectationFailure (show other)
       snd (bodyToPredFrom 0 intSe Map.empty Set.empty (op "/" (v "x") (i 0))) `shouldBe` Nothing
+    -- aoc-sound1 step-9 adversary (ADV9S1-M1): the constant-divisor arm of
+    -- 'bodyToPredM' refuses a head the function binds with a let ('env'), as
+    -- the DIV-VAR-1 arm does. Unreachable end to end today (markBodyCtorRefs
+    -- renames every let-bound head first), so this pins the backup check.
+    it "ADV9S1-M1: a let-bound name spelled mod is not the builtin in the constant-divisor arm" $ do
+      snd (bodyToPredFrom 0 intSe Map.empty Set.empty
+             (ELet [(PVar "mod", Nothing, ELit (LitInt 3))] (EApp "mod" [v "x", i 5])))
+        `shouldBe` Nothing
+      snd (bodyToPredFrom 0 intSe Map.empty Set.empty
+             (ELet [(PVar "k", Nothing, ELit (LitInt 3))] (EApp "mod" [v "x", i 5])))
+        `shouldSatisfy` isJust
+    -- aoc-sound1 step-10 adversary adv10b (ADV10B-M4, LOW): the EApp-head
+    -- conjunct of 'mentionsName' in the EOp fold ('f == n'). Unreachable end
+    -- to end today (markBodyCtorRefs renames every let/lambda/match/do head
+    -- and every parameter head 'calleeArmSkips' names before bodyToPredM), so
+    -- this pins the backup check: an operand APPLYING the binder keeps the
+    -- node out of the builtin reading. Under the mutant (drop 'f == n ||') the
+    -- first expectation gets Just.
+    it "ADV10B-M4: an EOp mod whose operand applies a let binder mod falls back" $ do
+      snd (bodyToPredFrom 0 intSe Map.empty Set.empty
+             (ELet [(PVar "mod", Nothing, ELit (LitInt 3))]
+                   (EOp "mod" [EApp "mod" [v "x", i 5], i 7])))
+        `shouldBe` Nothing
+      snd (bodyToPredFrom 0 intSe Map.empty Set.empty
+             (ELet [(PVar "k", Nothing, ELit (LitInt 3))]
+                   (EOp "mod" [EApp "mod" [v "x", i 5], i 7])))
+        `shouldSatisfy` isJust
     it "SCA-15: classifyGuardM classifies a parity guard (= (mod x 2) 0)" $
       evalState (classifyGuardM noRename intSe (EApp "=" [EApp "mod" [v "x", i 2], i 0])) 0
         `shouldBe` Just (FQBinPred FQEq (FQBinArith FQMod (FQVar "x") (FQLit 2)) (FQLit 0))
@@ -27109,6 +27228,209 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
           "(string-concat (g \"x\") (int-to-string (f 1 2)))")
           "x3"
 
+    -- aoc-sound1 step 11 (ADV10B-FIRST-PARAM). The sweep runs over the whole
+    -- builtin table, so a new spelling-lowered name that no rename covers
+    -- fails here.
+    describe "a binder spelled like a builtin is called (ADV10B-FIRST-PARAM)" $ do
+      let swept = [ n | n <- nub (Map.keys builtinEnv ++ clauseGuardedOps
+                                  ++ ["map-empty", "bytes-zero", "runtime-error"])
+                      , T.any isAlphaNum n, not ("." `T.isInfixOf` n)
+                      , not (isUpper (T.head n)) ]
+          ints k = [ ELit (LitInt j) | j <- [1 .. k] ]
+          fnTy k = TFn (replicate (fromIntegral k) TInt) TInt
+          noC    = Contract Nothing Nothing Nothing Nothing Nothing [] []
+          shell ps c b = SDefShell "a" ps (Just TInt) c b [] []
+          -- the emitted call of a binder: its final name, then its arguments
+          callOf ss n k = "(" <> Map.findWithDefault (T.replace "-" "_" n) n (buildRenameMap ss)
+                          <> (if k == 0 then " ())" else " ((1 :: Integer)")
+          missed mk = [ (n, k) | n <- swept, k <- [0 .. 3 :: Integer]
+                      , let ss = [mk n k]
+                      , not (callOf ss n k `T.isInfixOf` cgHsSource (generateHaskell "rn" ss)) ]
+      it "the sweep holds the names that were emitted as the builtin" $
+        ["first", "second", "pair", "sha1", "runtime-error", "mod", "unwrap", "bytes-get"]
+          `shouldSatisfy` all (`elem` swept)
+      it "a parameter, at every arity" $
+        missed (\n k -> shell [(n, fnTy k)] noC (EApp n (ints k))) `shouldBe` []
+      it "a let binder" $
+        missed (\n k -> shell [("g", fnTy k)] noC
+                         (ELet [(PVar n, Nothing, EVar "g")] (EApp n (ints k)))) `shouldBe` []
+      it "a match payload binder" $
+        missed (\n k -> shell [("g", TResult (fnTy k) TInt)] noC
+                         (EMatch (EVar "g") [ (PConstructor "Success" [PVar n], EApp n (ints k))
+                                            , (PConstructor "Error" [PVar "e"], EVar "e") ]))
+          `shouldBe` []
+      it "a lambda binder" $
+        missed (\n k -> shell [] noC
+                         (ELet [(PVar "h", Nothing, ELambda [(n, fnTy k)] (EApp n (ints k)))]
+                               (ELit (LitInt 0)))) `shouldBe` []
+      let clause f n k = instrumentStatement ContractsFull (ContractStatus Nothing Nothing [])
+                           (shell [(n, fnTy k)] (f (EOp "=" [EApp n (ints k), ELit (LitInt 1)]))
+                                  (ELit (LitInt 0)))
+      it "a parameter called in a pre" $
+        missed (clause (\e -> noC { contractPre = Just e })) `shouldBe` []
+      it "a parameter called in a post" $
+        missed (clause (\e -> noC { contractPost = Just e })) `shouldBe` []
+      it "a let, match or lambda binder in a clause is not guarded" $ do
+        let callM = EApp "mod" [ELit (LitInt 7), ELit (LitInt 5)]
+            tagged e = "clause%mod" `T.isInfixOf` T.pack (show e)
+        guardClause "C" (ELet [(PVar "mod", Nothing, EVar "g")] callM) `shouldNotSatisfy` tagged
+        guardClause "C" (EMatch (EVar "r") [(PConstructor "Success" [PVar "mod"], callM)])
+          `shouldNotSatisfy` tagged
+        guardClause "C" (ELambda [("mod", fnTy 2)] callM) `shouldNotSatisfy` tagged
+        guardClause "C" (EDo [DoStep (Just "mod") (EVar "g") False, DoStep Nothing callM False])
+          `shouldNotSatisfy` tagged
+        -- the binding's own right side, and a sibling arm, see the builtin
+        guardClause "C" (ELet [(PVar "mod", Nothing, callM)] (EVar "mod")) `shouldSatisfy` tagged
+        guardClause "C" (EMatch (EVar "r") [ (PConstructor "Success" [PVar "mod"], EVar "c")
+                                           , (PConstructor "Error" [PVar "e"], callM) ])
+          `shouldSatisfy` tagged
+        -- an operator node is the builtin whatever binders are in scope
+        guardClause "C" (ELambda [("mod", fnTy 2)] (EOp "mod" [EVar "x", EVar "y"]))
+          `shouldSatisfy` tagged
+      it "a failed check raises the error, not the parameter runtime-error" $ do
+        let hs = cgHsSource (generateHaskell "rn"
+                   [ clause (\e -> noC { contractPost = Just e }) "runtime-error" 1 ])
+        hs `shouldSatisfy` T.isInfixOf "(error \"Postcondition violated in a\")"
+      it "control: first and second with no binder are still fst and snd" $ do
+        let hs = libOf (T.unpack (T.unlines
+                   [ "(def-shell f [p: (int, int)] -> int (first p))"
+                   , "(def-shell s [p: (int, int)] -> int (second p))"
+                   , "(def-shell g [first: int] -> int first)" ]))
+        hs `shouldSatisfy` T.isInfixOf "f p =\n  (fst p)\n"
+        hs `shouldSatisfy` T.isInfixOf "s p =\n  (snd p)\n"
+        hs `shouldSatisfy` T.isInfixOf "g first_u1 =\n  first_u1\n"
+      it "control: an interface method named first does not take the builtin's calls" $ do
+        let hs = libOf (T.unpack (T.unlines
+                   [ "(def-interface I [first (fn [int] -> int)])"
+                   , "(def-shell f [p: (int, int)] -> int (first p))" ]))
+        hs `shouldSatisfy` T.isInfixOf "f p =\n  (fst p)\n"
+
+    -- aoc-sound1 step 12 (operator amendment 7): a function-typed or applied
+    -- binder may not take a name the compiler reads by spelling. The sweep runs
+    -- over the whole name set and every binder kind, on ASTs, so it covers both
+    -- front ends and the forms only one of them can write.
+    describe "a binder spelled like a builtin is refused (ADV11)" $ do
+      let fnT    = TFn [TInt] TInt
+          one    = ELit (LitInt 1)
+          true_  = ELit (LitBool True)
+          noC    = Contract Nothing Nothing Nothing Nothing Nothing [] []
+          shell ps b = SDefShell "a" ps (Just TInt) noC b [] []
+          call n = EApp n [one]
+          -- (kind, the statements for a binder n of type t whose scope is `use`
+          -- (an int) or `prd` (a bool))
+          kinds :: [(String, Name -> Type -> Expr -> Expr -> [Statement])]
+          kinds =
+            [ ("param",     \n t use _ -> [shell [(n, t)] use])
+            , ("def param", \n t use _ -> [SDef "a" [(n, t)] (Just TInt) noC use])
+            , ("pre",       \n t _ prd -> [SDefShell "a" [(n, t)] (Just TInt) noC { contractPre = Just prd } one [] []])
+            , ("post",      \n t _ prd -> [SDefShell "a" [(n, t)] (Just TInt) noC { contractPost = Just prd } one [] []])
+            , ("decreases", \n t use _ -> [SDefShell "a" [(n, t)] (Just TInt) noC one [use] []])
+            , ("let",       \n t use _ -> [shell [("g", t)] (ELet [(PVar n, Nothing, EVar "g")] use)])
+            , ("later let binding", \n t use _ ->
+                [shell [("g", t)] (ELet [(PVar n, Nothing, EVar "g"), (PVar "r", Nothing, use)] (EVar "r"))])
+            , ("let pair",  \n t use _ ->
+                [shell [("g", t)] (ELet [(PConstructor "pair" [PVar n, PVar "q"], Nothing, EPair (EVar "g") one)] use)])
+            , ("match payload", \n t use _ ->
+                [shell [("g", TResult t TInt)]
+                  (EMatch (EVar "g") [ (PConstructor "Success" [PVar n], use), (PConstructor "Error" [PVar "e"], one) ])])
+            , ("lambda",    \n t use _ -> [shell [] (ELet [(PVar "h", Nothing, ELambda [(n, t)] use)] one)])
+            , ("where",     \n t _ prd -> [STypeDef "T" (TDependent n t prd)])
+            , ("inline where", \n t _ prd -> [shell [("x", TDependent n t prd)] one])
+            , ("for-all",   \n t _ prd -> [SCheck (Property "c" [(n, t)] prd [])])
+            , ("law",       \n t _ prd -> [SDefInterface "I" [("m", fnT)] [Property "c" [(n, t)] prd []]])
+            , ("proof-required", \n t _ prd ->
+                [shell [(n, t)] (ELet [(PVar "z", Nothing, EHole (HProofRequired "r" (Just prd)))] one)]) ]
+          names  = [ n | n <- Set.toList spelledNames ]
+          msgs ss = errsOfKind "builtin-redefinition" (tcStmts ss)
+          prdOf n = EOp "=" [call n, one]
+      it "the name set holds every builtin and every name an emitter or reader lists by spelling" $ do
+        filter (`Set.notMember` spelledNames) (Map.keys builtinEnv ++ Set.toList spellingLoweredNames ++ clauseGuardedOps)
+          `shouldBe` []
+        filter (\n -> calleeArmSkips n && Set.notMember n spelledNames)
+          ["+", "-", "*", "/", "mod", "rem", "^", "**", "not", "and", "or", "=", "==", "!=", "/=", "<", ">", "<=", ">="
+          , "\x2260", "\x2264", "\x2265"] `shouldBe` []
+      forM_ kinds $ \(k, mk) -> do
+        it (k ++ ": refused when function-typed") $
+          [ n | n <- names, length (msgs (mk n fnT one true_)) /= 1 ] `shouldBe` []
+        it (k ++ ": refused when applied, whatever its type") $
+          [ n | n <- names, length (msgs (mk n TInt (call n) (prdOf n))) /= 1 ] `shouldBe` []
+        it (k ++ ": a value binder that nothing applies is legal, and so is any other name") $ do
+          [ n | n <- names, not (null (msgs (mk n TInt one true_))) ] `shouldBe` []
+          msgs (mk "zzp" fnT (call "zzp") (prdOf "zzp")) `shouldBe` []
+      it "a letrec parameter and its measure" $ do
+        let lr t use = [SLetrec "a" [("mod", t)] (Just TInt) noC use one]
+            legacy ss = errsOfKind "builtin-redefinition" (typeCheck GrammarLegacy emptyEnv ss)
+        length (legacy (lr fnT one)) `shouldBe` 1
+        length (legacy (lr TInt (call "mod"))) `shouldBe` 1
+        legacy (lr TInt one) `shouldBe` []
+      it "a do binder, function-typed and applied" $ do
+        let st n t use = [shell [("g", TPair t (TCustom "Command"))]
+                           (EDo [DoStep (Just n) (EVar "g") True, DoStep Nothing (EPair use (EVar "c")) False])]
+        length (msgs (st "mod" fnT one)) `shouldBe` 1
+        length (msgs (st "mod" TInt (call "mod"))) `shouldBe` 1
+        msgs (st "mod" TInt one) `shouldBe` []
+      it "an alias, a refinement and an alias of a refinement of a function type are function types" $ do
+        let al = [ STypeDef "F" fnT, STypeDef "G" (TDependent "f" (TCustom "F") true_), STypeDef "H" (TCustom "G") ]
+        [ length (msgs (al ++ [shell [("abs", TCustom t)] one])) | t <- ["F", "G", "H"] ] `shouldBe` [1, 1, 1]
+      it "an operator node and a builtin call outside the binder's scope do not apply it" $ do
+        msgs [shell [("mod", TInt)] (EOp "mod" [EVar "mod", one])] `shouldBe` []
+        msgs [shell [] (ELet [(PVar "abs", Nothing, EApp "abs" [one])] (EVar "abs"))] `shouldBe` []
+        msgs [shell [("g", TResult TInt TInt)]
+               (EMatch (EVar "g") [ (PConstructor "Success" [PVar "abs"], EVar "abs")
+                                  , (PConstructor "Error" [PVar "e"], EApp "abs" [EVar "e"]) ])] `shouldBe` []
+      it "the message names the binder and its definition" $
+        msgs [shell [("abs", fnT)] (call "abs")]
+          `shouldBe` [ "binder 'abs' in 'a' has the name of a builtin. A binder that is a function, or that is"
+                       <> " applied, may not take a builtin's name; rename it (for example 'abs-fn')." ]
+      -- aoc-sound1 step-12 adversary (ADV12-WALK, test gap). Place beside "the
+      -- message names the binder and its definition" (same `let` block). Each
+      -- position is one arm of 'checkBuiltinBinders' or one call of
+      -- 'checkInferredBinders' that no other cell reaches.
+      it "ADV12-WALK: the walk reaches every position of an expression, a type and a statement" $ do
+        let sh use = shell [("mod", TInt)] use
+            applied =
+              [ ("if condition",   [sh (EIf (prdOf "mod") one one)])
+              , ("if then",        [sh (EIf true_ (call "mod") one)])
+              , ("if else",        [sh (EIf true_ one (call "mod"))])
+              , ("match scrutinee", [sh (EMatch (call "mod") [(PWildcard, one)])])
+              , ("await",          [sh (EAwait (call "mod"))])
+              , ("pair left",      [sh (EPair (call "mod") one)])
+              , ("pair right",     [sh (EPair one (call "mod"))])
+              , ("def-logic",      [SDefLogic "a" [("mod", TInt)] (Just TInt) noC (call "mod")])
+              , ("def-invariant",  [SDefInvariant "a" [("mod", TInt)] (Just TBool) noC (prdOf "mod")])
+              , ("top-level expression", [SExpr (ELet [(PVar "mod", Nothing, one)] (call "mod"))])
+              ] ++
+              [ ("def-main " ++ s, [SDefMain ModeCli i st d o t])
+              | let app = ELet [(PVar "mod", Nothing, one)] (call "mod")
+              , (s, i, st, d, o, t) <-
+                  [ (":init",    Just app, one, Nothing, Nothing, Nothing)
+                  , (":step",    Nothing, app, Nothing, Nothing, Nothing)
+                  , (":done?",   Nothing, one, Just app, Nothing, Nothing)
+                  , (":on-done", Nothing, one, Nothing, Just app, Nothing)
+                  , (":status",  Nothing, one, Nothing, Nothing, Just app) ] ]
+            -- a refinement whose binder is function-typed, at every type position
+            dep = TDependent "mod" fnT true_
+            typed =
+              [ ("return type",     [SDefShell "a" [] (Just dep) noC one [] []])
+              , ("let annotation",  [shell [] (ELet [(PVar "q", Just dep, one)] one)])
+              , ("interface method", [SDefInterface "I" [("m", dep)] []])
+              , ("refinement base", [STypeDef "T" (TDependent "q" dep true_)]) ] ++
+              [ (s, [STypeDef "T" t])
+              | (s, t) <- [ ("list", TList dep), ("map key", TMap dep TInt), ("map value", TMap TInt dep)
+                          , ("result ok", TResult dep TInt), ("result err", TResult TInt dep)
+                          , ("pair left", TPair dep TInt), ("pair right", TPair TInt dep)
+                          , ("fn argument", TFn [dep] TInt), ("fn result", TFn [TInt] dep)
+                          , ("promise", TPromise dep), ("sum payload", TSumType [("A", Just dep), ("B", Nothing)]) ] ]
+            missed = [ s | (s, ss) <- applied ++ typed, length (msgs ss) /= 1 ]
+        missed `shouldBe` []
+        -- the inferred half: a match arm whose body is a hole, a later do step
+        length (msgs [shell [("g", TResult fnT TInt)]
+                 (EMatch (EVar "g") [ (PConstructor "Success" [PVar "mod"], EHole (HNamed "h"))
+                                    , (PConstructor "Error" [PVar "e"], one) ])]) `shouldBe` 1
+        length (msgs [shell [("g", TPair fnT (TCustom "Command"))]
+                 (EDo [ DoStep Nothing (EVar "g") True, DoStep (Just "mod") (EVar "g") True
+                      , DoStep Nothing (EVar "g") False ])]) `shouldBe` 1
+
     describe "checker" $ do
       it "a user constructor named True is rejected with reserved-constructor-name" $
         errsOfKind "reserved-constructor-name" (tcStmts (parseOk "(type T (| True) (| B))"))
@@ -29257,7 +29579,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
     -- step 5 past "9", DIV-POST-WD-EVIDENCE-1 past "10", DESCENT-SCC-1 step 2b
     -- past "11", SCRUT-SHADOW-TAG-1 / PAYLOAD-REFINE-GUARD-1 past "12",
     -- BV-NAME-RESERVE-1 past "13", AoC B2a past "14", AoC B2b past "15", AoC B2c
-    -- past "16", AoC B4 past "17", AoC B5 past "18" (T-V24 pins "19").
+    -- past "16", AoC B4 past "17", AoC B5 past "18", AoC S1 past "19" (T-V24 pins "20").
     it "AGP-9 a sidecar stamped \"5\" or \"7\" is discarded" $ do
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "5")]) `shouldBe` True
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "7")]) `shouldBe` True
@@ -29816,7 +30138,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
 
     it "A4 the writer emits the epoch member" $ do
       let js = BLC.unpack (encode liveComposedVersions)
-      js `shouldSatisfy` isInfixOf "\"checker_soundness_version\":\"19\""
+      js `shouldSatisfy` isInfixOf "\"checker_soundness_version\":\"20\""
 
     it "A5 proof_artifact_version is 0.4.0 (BYTES-TABULATE-1)" $
       proofArtifactVersion `shouldBe` "0.4.0"
@@ -31785,8 +32107,8 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "10")]) `shouldBe` True
     it "T-V23 a sidecar stamped \"11\" (v0.44.0) is discarded (DESCENT-SCC-1 step 2b)" $
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "11")]) `shouldBe` True
-    it "T-V24 checker_soundness_version is \"19\" (AoC B5): a sidecar stamped \"12\", \"13\", \"14\", \"15\", \"16\" or \"17\" is discarded" $ do
-      checkerSoundnessVersion `shouldBe` "19"
+    it "T-V24 checker_soundness_version is \"20\" (AoC S1): a sidecar stamped \"12\", \"13\", \"14\", \"15\", \"16\" or \"17\" is discarded" $ do
+      checkerSoundnessVersion `shouldBe` "20"
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "12")]) `shouldBe` True
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "13")]) `shouldBe` True
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "14")]) `shouldBe` True
@@ -31805,7 +32127,8 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
     it "T-V28 a sidecar stamped \"18\" or \"17\" is revalidated (AoC B5)" $ do
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "18")]) `shouldBe` True
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "17")]) `shouldBe` True
-    it "T-V29 a sidecar stamped \"19\" is not revalidated (AoC B5)" $ sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "19")]) `shouldBe` False
+    it "T-V29 a sidecar stamped \"19\" is revalidated (AoC S1)" $ sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "19")]) `shouldBe` True
+    it "T-V30 a sidecar stamped \"20\" is not revalidated (AoC S1)" $ sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "20")]) `shouldBe` False
 
   -- -----------------------------------------------------------------------
   -- BYTE-IO step 3, S6 (BYTES-READ-1): the sixth Response arm, RBytes. It sits
@@ -32008,6 +32331,8 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
   b5MapSpec
   -- AoC B5 step 8: per-function lemma disclosure, exact or bound
   b5DiscSpec
+  -- AoC S1 (REFINED-PARAM-UNCHECKED-1): refined parameter and payload types are implicit pres
+  aocSound1Spec
 
 -- | GENERIC-COMPARE-PAIR-1 (GP-2..GP-4): a value of the test-only evaluator
 -- over the compare unfolding.
@@ -33406,3 +33731,81 @@ b5MapSpec = describe "B5-MAP" $ do
       FQNot a           -> predVars' a
       FQApp _ as        -> concatMap predVars' as
       _                 -> []
+
+-- | AoC S1, step 2 (REFINED-PARAM-UNCHECKED-1): a refined parameter type or a
+-- refined payload type is the callee's implicit pre. 'collectDeclaredRequires'
+-- carries it (alone, or conjoined after an explicit pre), so 'uncheckedCallPres'
+-- lists an edge to such a callee exactly as it lists one to an explicit pre.
+-- A pair component or a list element refinement is not an implicit pre (plan D1).
+aocSound1Spec :: Spec
+aocSound1Spec = describe "AOC-SOUND1" $ do
+  let parsedOk src = case parseStatements GrammarCoreInversion "<t>" (T.pack src) of
+        Left e   -> error (show e)
+        Right ss -> ss
+      pos = "(type Pos (where [n: int] (> n 0)))"
+      fv = parsedOk $ unlines
+        [ pos
+        , "(def-shell h [n: Pos] -> int (post (> result 0)) n)"
+        , "(def-shell apph [f: (fn [int] -> int)] -> int (post true) (f 0))"
+        , "(def-shell top [x: int] -> int (post true) (apph h))" ]
+      fvPlain = parsedOk $ unlines
+        [ "(def-shell h [n: int] -> int (post (> result -1)) 1)"
+        , "(def-shell apph [f: (fn [int] -> int)] -> int (post true) (f 0))"
+        , "(def-shell top [x: int] -> int (post true) (apph h))" ]
+      adt = parsedOk $ unlines
+        [ pos
+        , "(type Box (| B Pos) (| E))"
+        , "(def-shell g [b: Box] -> int (post (> result 0)) (match b ((B v) v) ((E) 1)))"
+        , "(def-shell c [x: int] -> int (g (B 0)))" ]
+      pairc = parsedOk $ unlines
+        [ pos
+        , "(def-shell h [p: (Pos, int)] -> int (post true) (first p))"
+        , "(def-shell app [f: (fn [(int, int)] -> int)] -> int (post true) (f (pair 0 1)))"
+        , "(def-shell top [x: int] -> int (post true) (app h))" ]
+      listc = parsedOk $ unlines
+        [ pos
+        , "(def-shell h [xs: list[Pos]] -> int (post true) (list-length xs))"
+        , "(def-shell app [f: (fn [list[int]] -> int)] -> int (post true) (f (list-prepend 0 (list-empty))))"
+        , "(def-shell top [x: int] -> int (post true) (app h))" ]
+      trRef = parsedOk $ unlines
+        [ pos
+        , "(def-shell h [n: Pos] -> int (post (> result 0)) n)"
+        , "(def-shell c [x: int] -> int (h x))" ]
+      trExp = parsedOk $ unlines
+        [ "(def-shell h [n: int] -> int (pre (> n 0)) (post (> result 0)) n)"
+        , "(def-shell c [x: int] -> int (h x))" ]
+      mixed = parsedOk $ unlines
+        [ pos
+        , "(def-shell h [m: int n: Pos] -> int (pre (> m 0)) (post (> result 0)) n)"
+        , "(def-shell c [x: int] -> int (h x x))" ]
+
+  it "S1-RP-1 uncheckedCallPres lists a refined parameter passed as a value" $
+    uncheckedCallPres Map.empty fv ["h", "apph", "top"] `shouldBe` [("top", "h")]
+
+  it "S1-RP-2 uncheckedCallPres lists a refined payload callee from an uncontracted caller" $
+    uncheckedCallPres Map.empty adt ["g"] `shouldBe` [("c", "g")]
+
+  it "S1-RP-3 a pair component or list element refinement is not an implicit pre" $ do
+    Map.member "h" (collectDeclaredRequires Map.empty pairc) `shouldBe` False
+    Map.member "h" (collectDeclaredRequires Map.empty listc) `shouldBe` False
+
+  it "S1-RP-4 an unrefined twin carries no implicit pre" $
+    uncheckedCallPres Map.empty fvPlain ["h", "apph", "top"] `shouldBe` []
+
+  it "S1-RP-5 the refined and the explicit twin render the same requires" $ do
+    Map.lookup "h" (collectDeclaredRequires Map.empty trRef) `shouldBe` Just "(> n 0)"
+    Map.lookup "h" (collectDeclaredRequires Map.empty trExp) `shouldBe` Just "(> n 0)"
+    Map.lookup "h" (collectDeclaredRequires Map.empty mixed) `shouldBe` Just "(and (> m 0) (> n 0))"
+    Map.lookup "g" (collectDeclaredRequires Map.empty adt) `shouldBe` Just "(match b ((B n) (> n 0)) (_ true))"
+
+  -- B5-ADV-RESIDUE-1 item 5 (plan step 3, D7): a Result-arm builtin row reads
+  -- the match guard as (is-ok result) and each payload by its source name.
+  it "S1-DISC-1 a list-tail row renders the guard as (is-ok result) and the payload as t" $ do
+    src <- TIO.readFile "../scripts/tests/fixtures/aoc_b5/disc_arms.llmll"
+    er <- emitFixpointWithCache defaultEmitOptions { emitBodyVCs = True } "disc_arms.llmll"
+            Map.empty Map.empty (parsedOk (T.unpack src))
+    let rows = [ a | (f, as) <- erBuiltinAxioms er, f == "tl", a <- as, baBuiltin a == "list-tail" ]
+    [row] <- pure rows
+    baPredicate row `shouldSatisfy` T.isInfixOf "(is-ok result)"
+    baPredicate row `shouldSatisfy` T.isInfixOf "(listLen t)"
+    baPredicate row `shouldNotSatisfy` T.isInfixOf "_bv_"
