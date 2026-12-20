@@ -195,7 +195,8 @@ generateHaskellMulti modName importedEnvs entryStmts =
   -- XMOD-SCOPE R3: a qualified value name ('lib.f', 'lib.Ran') is emitted as
   -- its bare Haskell name. The checker accepted it only for a direct import
   -- that exports it, and R1 makes the bare name unique in this one Lib.hs, so
-  -- dropping the qualifier cannot capture another declaration. The AST keeps
+  -- dropping the qualifier cannot capture another declaration; a local binder
+  -- of the bare name is renamed where it would capture (H4). The AST keeps
   -- the qualified name up to this point, because the verifier's contract key
   -- and the evidence key read it.
   let paths    = Set.fromList (map mePath importedEnvs)

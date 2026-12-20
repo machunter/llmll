@@ -31,6 +31,7 @@ module LLMLL.BuildScope
   , unresolvedQualifiedTypes
   , foreignQualifiedRefs
   , stripModuleQualifiers
+  , sourceBinder
   , longestModulePrefix
   ) where
 
@@ -344,22 +345,149 @@ foreignQualifiedRefs _ cl =
 
 -- | R3. Rewrite @EVar@, the @EApp@ callee and @PConstructor@ names of the form
 -- @M.x@ to @x@ when M is in the set (longest prefix). R1 makes the bare name
--- unique in @Lib.hs@, so the rewrite cannot capture another declaration. A
--- @wasi.*@ name never matches, because no @wasi@ module is in a cache.
+-- unique among the declarations of @Lib.hs@, so the rewrite cannot capture
+-- another declaration. A @wasi.*@ name never matches, because no @wasi@ module
+-- is in a cache.
+--
+-- H4: a LOCAL binder can have the bare name (a parameter, a @let@, @match@,
+-- lambda or @do@ binder, a @for-all@ binding, the @result@ binder
+-- 'LLMLL.Contracts' writes). @(def-shell g [f: (fn [int] -> int) x: int]
+-- (lib.f x))@ then called the parameter, while the verifier read the import.
+-- So a binder whose scope holds a qualified @M.x@ and whose name is @x@ is
+-- renamed, with its own references, to 'freshBinder' of @x@. Every other
+-- binder keeps its name, so a program with no such collision gives the same
+-- statements as a plain rewrite.
+--
+-- Hole expressions and interface laws are rewritten as well. Left qualified,
+-- @lib.f@ is emitted as @lib_f@, which a user name @lib-f@ could capture.
 stripModuleQualifiers :: Set ModulePath -> [Statement] -> [Statement]
 stripModuleQualifiers paths
   | Set.null paths = id
-  | otherwise      = map (runIdentity . travStmtExprs (Identity . goE))
+  | otherwise      = map stmt
   where
     strip n = maybe n snd (longestModulePrefix paths n)
-    goE e = case e of
-      EVar n       -> EVar (strip n)
-      EApp f as    -> EApp (strip f) (map goE as)
-      EMatch sc as -> EMatch (goE sc) [ (goP p, goE x) | (p, x) <- as ]
-      _            -> runIdentity (descendExpr (Identity . goE) e)
-    goP p = case p of
-      PConstructor c ps -> PConstructor (strip c) (map goP ps)
+
+    stmt s = case s of
+      SDef n ps r c b              -> params ps [b] c $ \ps' ex c' -> SDef n ps' r c' (ex b)
+      SDefShell n ps r c b ds tps  -> params ps (b : ds) c $ \ps' ex c' ->
+                                        SDefShell n ps' r c' (ex b) (map ex ds) tps
+      SDefLogic n ps r c b         -> params ps [b] c $ \ps' ex c' -> SDefLogic n ps' r c' (ex b)
+      SDefInvariant n ps r c b     -> params ps [b] c $ \ps' ex c' -> SDefInvariant n ps' r c' (ex b)
+      SLetrec n ps r c d b         -> params ps [d, b] c $ \ps' ex c' -> SLetrec n ps' r c' (ex d) (ex b)
+      SCheck p                     -> SCheck (prop p)
+      SDefInterface n fns laws     -> SDefInterface n fns (map prop laws)
+      _                            -> runIdentity (travStmtExprs (Identity . go Map.empty) s)
+
+    -- Parameters are in scope in the bodies, the measures and every clause.
+    params ps bodies c k =
+      let ren = bind Map.empty (map fst ps) (bodies ++ contractExprs c)
+          ex  = go ren
+      in k [ (renamed ren n, t) | (n, t) <- ps ] ex (runIdentity (travContract (Identity . ex) c))
+    prop p =
+      let ren = bind Map.empty (map fst (propBindings p)) [propBody p]
+      in p { propBindings = [ (renamed ren n, t) | (n, t) <- propBindings p ]
+           , propBody     = go ren (propBody p) }
+
+    contractExprs = getConst . travContract (\e -> Const [e])
+
+    -- The renames in force under binders @ns@ whose scope is @scope@: a binder
+    -- that would capture a qualified name there takes a fresh name; any other
+    -- one hides an outer rename of its name.
+    bind ren ns scope
+      | null ns   = ren
+      | otherwise = foldr add ren ns
+      where
+        captured = Set.fromList (concatMap qualified scope)
+        used     = Set.fromList (concatMap allNames scope) <> Set.fromList ns
+        add n acc | n `Set.member` captured = Map.insert n (freshBinder used n) acc
+                  | otherwise               = Map.delete n acc
+    renamed ren n = Map.findWithDefault n n ren
+
+    -- The bare name of every qualified reference in an expression.
+    qualified e = [ x | n <- refNames e, Just (_, x) <- [longestModulePrefix paths n] ]
+
+    go ren e = case e of
+      EVar n       -> EVar (ref ren n)
+      EApp f as    -> EApp (ref ren f) (map (go ren) as)
+      EMatch sc as ->
+        EMatch (go ren sc)
+          [ (pat ren' p, go ren' x) | (p, x) <- as, let ren' = bind ren (patNames p) [x] ]
+      ELambda ps b ->
+        let ren' = bind ren (map fst ps) [b]
+        in ELambda [ (renamed ren' n, t) | (n, t) <- ps ] (go ren' b)
+      -- A binding and a step see the ones before them.
+      ELet bs b ->
+        let lets r [] = ([], go r b)
+            lets r ((p, t, x) : rest) =
+              let r'         = bind r (patNames p) ([ y | (_, _, y) <- rest ] ++ [b])
+                  (rest', k) = lets r' rest
+              in ((pat r' p, t, go r x) : rest', k)
+        in uncurry ELet (lets ren bs)
+      EDo steps ->
+        let walk _ [] = []
+            walk r (st : rest) =
+              let r' = bind r (maybe [] pure (dsName st)) (map dsExpr rest)
+              in st { dsName = fmap (renamed r') (dsName st), dsExpr = go r (dsExpr st) } : walk r' rest
+        in EDo (walk ren steps)
+      EHole h      -> EHole (runIdentity (travHoleExprs (Identity . go ren) h))
+      _            -> runIdentity (descendExpr (Identity . go ren) e)
+    ref ren n = Map.findWithDefault (strip n) n ren
+    pat ren p = case p of
+      PVar n            -> PVar (renamed ren n)
+      PConstructor c ps -> PConstructor (strip c) (map (pat ren) ps)
       _                 -> p
+
+-- | H4: a name for a binder that must not capture. A quote is in no source
+-- name (the lexer reads none), and it is legal in a Haskell name. A number
+-- follows when the name is in use in the scope all the same: the JSON-AST front
+-- end does not refuse a quote.
+freshBinder :: Set Name -> Name -> Name
+freshBinder used n =
+  head [ c | c <- (n <> "'m") : [ n <> "'m" <> T.pack (show k) | k <- [1 :: Int ..] ]
+           , c `Set.notMember` used ]
+
+-- | The source name of a binder 'stripModuleQualifiers' may have renamed, for
+-- a message to the user.
+sourceBinder :: Name -> Name
+sourceBinder n = case T.breakOnEnd "'m" n of
+  (pre, k) | Just base <- T.stripSuffix "'m" pre, not (T.null base), T.all (`elem` ['0' .. '9']) k -> base
+  _ -> n
+
+-- | The binders of a pattern.
+patNames :: Pattern -> [Name]
+patNames p = case p of
+  PVar n            -> [n]
+  PConstructor _ ps -> concatMap patNames ps
+  _                 -> []
+
+-- | The names an expression refers to: variables and call heads.
+refNames :: Expr -> [Name]
+refNames e = case e of
+  EVar n    -> [n]
+  EApp f as -> f : concatMap refNames as
+  EHole h   -> getConst (travHoleExprs (Const . refNames) h)
+  _         -> getConst (descendExpr (Const . refNames) e)
+
+-- | 'refNames', and the binders.
+allNames :: Expr -> [Name]
+allNames e = case e of
+  EVar n       -> [n]
+  EApp f as    -> f : concatMap allNames as
+  EMatch _ as  -> concatMap (patNames . fst) as ++ deeper
+  ELet bs _    -> concat [ patNames p | (p, _, _) <- bs ] ++ deeper
+  ELambda ps _ -> map fst ps ++ deeper
+  EDo steps    -> [ n | Just n <- map dsName steps ] ++ deeper
+  EHole h      -> getConst (travHoleExprs (Const . allNames) h)
+  _            -> deeper
+  where deeper = getConst (descendExpr (Const . allNames) e)
+
+-- | The expressions a hole carries.
+travHoleExprs :: Applicative f => (Expr -> f Expr) -> HoleKind -> f HoleKind
+travHoleExprs ex h = case h of
+  HDelegate d         -> (\x -> HDelegate d { delegateOnFailure = x }) <$> traverse ex (delegateOnFailure d)
+  HDelegateAsync d    -> (\x -> HDelegateAsync d { delegateOnFailure = x }) <$> traverse ex (delegateOnFailure d)
+  HProofRequired r mp -> HProofRequired r <$> traverse ex mp
+  _                   -> pure h
 
 -- ---------------------------------------------------------------------------
 -- Generic traversals

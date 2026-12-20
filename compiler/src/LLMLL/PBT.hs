@@ -73,7 +73,7 @@ import LLMLL.Syntax
 import LLMLL.Contracts (evalExprPBT, Halt(..), FuncDef(..), FuncEnv, buildFuncEnv, maxFuel, modeledBuiltins, builtinCtorNames, bytesValE, bytesFlat)
 import Data.Word (Word8)
 import LLMLL.Ffi (FfiEntry(..), ffiEntriesOf, camelName)
-import LLMLL.BuildScope (stripModuleQualifiers, longestModulePrefix)
+import LLMLL.BuildScope (stripModuleQualifiers, sourceBinder, longestModulePrefix)
 import LLMLL.CallGraph (extractRefs)
 import LLMLL.HoleAnalysis (extractCalls)
 
@@ -184,7 +184,8 @@ data PBTResult = PBTResult
 --     no forwarded definition reaches stays out (M-08.3).
 --   * 'BuildScope.stripModuleQualifiers' rewrites @M.f@ to @f@ for every
 --     cached module path. R1 ('checkBuildScope') makes each top-level name
---     unique in the closure, so the rewrite cannot capture a declaration.
+--     unique in the closure, so the rewrite cannot capture a declaration, and
+--     a local binder named @f@ is renamed where it would capture (H4).
 --
 -- PBT-XMOD-CTOR-1: the type declarations of every cached module, exported or
 -- not, are forwarded ahead of the forwarded definitions, so a property can
@@ -943,7 +944,7 @@ unreducedReason ctors ffi fe bound0 body0 = go Set.empty [] (Set.fromList bound0
 formatBinding :: Map Name Expr -> Text
 formatBinding env =
   T.intercalate ", " $
-    map (\(n, v) -> n <> " = " <> formatExpr v) (Map.toList env)
+    map (\(n, v) -> sourceBinder n <> " = " <> formatExpr v) (Map.toList env)
 
 formatExpr :: Expr -> Text
 formatExpr (ELit (LitInt n))    = T.pack (show n)

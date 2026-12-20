@@ -1067,6 +1067,22 @@ jobs:
           grep -q ' 376 passed' "$RUNNER_TEMP/aoc-sound1-adv12.log" \
             || { echo "AoC S1 step-12 adversary: expected 376 passed cells"; exit 1; }
 
+      # H4 (aoc-sound1 step 14, operator amendment 10): a qualified `lib.f` in
+      # generated code and in `llmll test` is the import, also beside a local
+      # binder `f`. The cells verify a program, run it and compare. Needs
+      # fixpoint and stack on PATH. Same skip and count guards.
+      - name: Run AoC S1 H4 qualifier-capture cells (pytest, needs the solver and the toolchain)
+        run: |
+          set -euo pipefail
+          SUBJECT="$(cd compiler && stack path --local-install-root)/bin/llmll"
+          LLMLL_BIN="$SUBJECT" python3 -m pytest scripts/tests/test_h4_qualifier_capture.py -v -rs \
+            | tee "$RUNNER_TEMP/aoc-sound1-h4.log"
+          if grep -qE 'SKIPPED|XFAIL|XPASS' "$RUNNER_TEMP/aoc-sound1-h4.log"; then
+            echo "an H4 cell skipped or xfailed; LLMLL_BIN, fixpoint and stack must be present here"; exit 1
+          fi
+          grep -q ' 56 passed' "$RUNNER_TEMP/aoc-sound1-h4.log" \
+            || { echo "H4 qualifier capture: expected 56 passed cells"; exit 1; }
+
       # AoC 2026 batch 4: POST-SELF-EQ-1 (PS), PBT-XMOD-CTOR-1 (PX),
       # ARM-CALL-FREEVAR-1 (AC). Needs fixpoint and stack on PATH. Same skip
       # and count guards as batch 3.
