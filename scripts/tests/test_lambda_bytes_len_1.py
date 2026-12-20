@@ -7,10 +7,16 @@ and `verify` printed a false SAFE: no length obligation is earned for a call
 in a lambda body. The false-SAFE programs are now refused at `check` with the
 same text as their annotated twin (b15_annot).
 
+Step 2: a value with no declared type (an unannotated def-shell parameter)
+never satisfies a bytes[n] or map[k,bool] type, at the argument seam
+(`structuralUnify`, the new "no declared type" text) and at the return seam
+(`compatibleWith`, the generic mismatch text). checker_soundness_version "21".
+
 Fixtures: scripts/tests/fixtures/lambda_bytes_len_1/. Every cell copies its
 fixture into `tmp_path` and runs there, so no `.verified.json` is written in
 the repo.
 """
+import json
 import os
 import shutil
 import subprocess
@@ -125,3 +131,47 @@ def test_p27_ok_accepted_and_safe(tmp_path):
     assert rc == 0, out
     hl = _headline(out)
     assert hl and hl[-1].startswith("✅ p27_ok.llmll — SAFE"), out
+
+
+# --- step 2: the untyped-value seam ------------------------------------------
+
+UNTYPED = "got a value with no declared type (an unannotated parameter)"
+SEAM = {
+    # v0.50.0: accepted, `bad` assumed (W-FQ-FREEVAR), GHC refused the build.
+    "b11_named": ["type mismatch in 'mid': expected bytes[32], " + UNTYPED,
+                  "a length the verifier must prove at this position",
+                  "annotate the parameter, for example [x: bytes[32]]."],
+    # v0.50.0: accepted, `r` assumed. The return seam reports the generic text.
+    "p25_ret": ["type mismatch in 'r': expected bytes[32], got _"],
+    # v0.50.0: accepted, verify SAFE.
+    "p26_map": ["type mismatch in 'g': expected map[int,bool], " + UNTYPED,
+                "a per-key value range that the verifier asserts from the declaration",
+                "annotate the parameter, for example [x: map[int,bool]]."],
+}
+
+
+@pytest.mark.parametrize("name", sorted(SEAM))
+def test_untyped_seam(tmp_path, name):
+    rc, out = _cli(tmp_path, "check", _cp(tmp_path, name))
+    assert rc == 1, out
+    for t in SEAM[name]:
+        assert t in out, (t, out)
+
+
+def test_p24_namedfst_recorded(tmp_path):
+    # (first c) gives a type variable, not the untyped wildcard, so the step-2
+    # seam does not fire: still accepted, `bad` still disclosed as assumed.
+    f = _cp(tmp_path, "p24_namedfst")
+    rc, out = _cli(tmp_path, "check", f)
+    assert rc == 0, out
+    rc, out = _cli(tmp_path, "verify", f)
+    hl = _headline(out)
+    assert hl and "partial" in hl[-1] and "assumed, not proved: bad" in hl[-1], out
+
+
+def test_stamp_21(tmp_path):
+    f = _cp(tmp_path, "p27_ok")
+    rc, out = _cli(tmp_path, "verify", f)
+    assert rc == 0, out
+    side = json.loads((tmp_path / "p27_ok.llmll.verified.json").read_text())
+    assert side.get("checker_soundness_version") == "21", side

@@ -90,7 +90,7 @@ import LLMLL.Diagnostic
 -- makes CR-01's defect class — checker guarding a narrower set than the emitter
 -- asserts for — unrepresentable. Leaf module; no cycle with FixpointEmit, which
 -- this module does not import.
-import LLMLL.TypeAdmissibility (AliasMap, builtinAliases, sealedTypeNames, wildAssumeRejects, bytesLenOf, isBytesTy, boolValuedMapTy, jsonTypeName, mentionsJson, noEqWitness, noOrdWitness, noKeyWitness, procSpecTypeName)
+import LLMLL.TypeAdmissibility (AliasMap, builtinAliases, sealedTypeNames, wildAssumeRejects, untypedRejects, bytesLenOf, isBytesTy, boolValuedMapTy, jsonTypeName, mentionsJson, noEqWitness, noOrdWitness, noKeyWitness, procSpecTypeName)
 import LLMLL.HoleAnalysis (isNonLinear, buildCallGraph, extractCalls)
 -- DEF-ADMIT-XMOD-1: the module-qualified graph, shared with the verify headline.
 import LLMLL.CallGraph (qualifiedCallGraph, resolveIn, extractRefs, undischargedCycleMembers, callerClosure)
@@ -1010,6 +1010,27 @@ tcWildAssumeError ctx labelTy resolvedTy = do
             { diagKind     = Just "type-mismatch"
             , diagExpected = Just (typeLabel labelTy)
             , diagGot      = Just "?"
+            } ] }
+
+-- | LAMBDA-BYTES-LEN-1: the refusal of a value with no declared type (an
+-- unannotated parameter, @TCustom "_"@) where a @bytes[n]@ or @map[k,bool]@
+-- is expected ('LLMLL.TypeAdmissibility.untypedRejects'). Same kind and
+-- diagnostic triple as 'tcWildAssumeError'.
+tcUntypedParamError :: Text -> Type -> TC ()
+tcUntypedParamError ctx ty = do
+  am <- gets tcAliasMap
+  let lbl = typeLabel ty
+      msg = "type mismatch in '" <> ctx <> "': expected " <> lbl
+              <> ", got a value with no declared type (an unannotated parameter). A "
+              <> lbl <> " value carries " <> wildAssumeFactNoun am ty
+              <> ", and inference cannot supply it; annotate the parameter, for example [x: "
+              <> lbl <> "]."
+  modify $ \s -> s
+    { tcErrors = tcErrors s ++
+        [ (mkError Nothing msg)
+            { diagKind     = Just "type-mismatch"
+            , diagExpected = Just lbl
+            , diagGot      = Just "_"
             } ] }
 
 -- | RET-BRANCH-PREF Stage 1: at an 'if' join, prefer the CONCRETE branch's type when
@@ -5127,12 +5148,14 @@ structuralUnify func subst expected actual =
     -- premise. Measured false SAFE, v0.14.34..v0.14.72
     -- (docs/design/finding-arg-position-false-safe.md).
     --
-    -- FACT-AG-LEN Stage 3: for the bytes arm this seam is now a DIAGNOSTIC, not a
-    -- soundness gate. The length is earned (bytesLenParamPre / bytesLenRetPost),
-    -- so the same hop is refuted downstream whether or not the checker stops it.
-    -- The seam is KEPT because a type error here names the remedy (annotate the
-    -- callee's return) and a refuted obligation does not; hence 'wildAssumeRejects'
-    -- rather than 'admits'. The map arm is still a soundness gate.
+    -- FACT-AG-LEN Stage 3: the length is earned (bytesLenParamPre /
+    -- bytesLenRetPost) at a call-site or body-VC obligation, and there the same
+    -- hop is refuted downstream. A call in a lambda body earns NO length
+    -- obligation (LAMBDA-BYTES-LEN-1), so for such a call this seam, the
+    -- @TCustom "_"@ seam below ('untypedRejects') and lambda checking at the
+    -- call are what enforce the length. A type error here also names the
+    -- remedy (annotate the callee's return); hence 'wildAssumeRejects' rather
+    -- than 'admits'. The map arm is a soundness gate.
     (_, TVar _) | isBareWildcard actual -> do
       -- ADMIT-SHARED: 'wildAssumeRejects' is total on unnormalized input, so this
       -- seam no longer depends on the EApp/EOp call sites having stripped and
@@ -5173,9 +5196,14 @@ structuralUnify func subst expected actual =
     (TDependent _ a _, b) -> structuralUnify func subst a b
     (a, TDependent _ b _) -> structuralUnify func subst a b
 
-    -- TCustom wildcard
+    -- TCustom wildcard. LAMBDA-BYTES-LEN-1: an untyped value (an unannotated
+    -- parameter) does not satisfy a bytes[n] or map[k,bool] type; the expected
+    -- side stays unguarded, as at the TVar seam.
     (TCustom "_", _) -> pure subst
-    (_, TCustom "_") -> pure subst
+    (_, TCustom "_") -> do
+      am <- gets tcAliasMap
+      when (untypedRejects am expected) $ tcUntypedParamError func expected
+      pure subst
 
     -- GENERICS-1: a rigid type parameter unifies only with itself. An
     -- expected 'TVar' still binds to it (first arm), which is how a generic
@@ -5232,6 +5260,10 @@ compatibleWith am t a@(TVar _)
   | isBareWildcard a, wildAssumeRejects am t = False
 compatibleWith _  _ (TVar _)         = True
 compatibleWith _  (TCustom "_") _    = True  -- untyped param wildcard
+-- LAMBDA-BYTES-LEN-1: the return / checkExpr seam for an untyped value. Actual
+-- side only, as for the TVar seam above.
+compatibleWith am t (TCustom "_")
+  | untypedRejects am t = False
 compatibleWith _  _ (TCustom "_")    = True
 compatibleWith _  (TCustom a) (TCustom b) = a == b
 compatibleWith am (TDependent _ a _) b   = compatibleWith am a b

@@ -944,4 +944,4 @@ def test_d_text(tmp_path):
 def test_d_stamp(tmp_path):
     _safe(tmp_path, B5 / "rl_count.llmll", faithful=["count"])
     data = json.loads((tmp_path / "rl_count.llmll.verified.json").read_text())
-    assert data.get("checker_soundness_version") == "20", data
+    assert data.get("checker_soundness_version") == "21", data

@@ -1426,9 +1426,13 @@ uncheckedCallPres cache entryStmts faithful =
 -- beside) whose payload type is refined, one
 -- @(match p ((C x0) φ) … (_ true))@ over its refined arms.
 --
--- Excluded: @bytes[n]@ (the type checker enforces the size at every call, so
--- it is not 'paramRefinementPre', which adds the length), and pair components
--- and list elements (the body VC does not assume them).
+-- Excluded: @bytes[n]@ (it is not 'paramRefinementPre', which adds the
+-- length), and pair components and list elements (the body VC does not assume
+-- them). A call in a lambda body earns no length obligation, so the type
+-- checker must enforce the size there: since LAMBDA-BYTES-LEN-1 it checks a
+-- lambda against the call's expected type and refuses an untyped value at a
+-- bytes[n] position. Adding the length here (half b of that row) is deferred
+-- to stage 3a of docs/design/indexed-types-proposal.md.
 implicitParamPre :: AliasMap -> [(Name, Type)] -> Maybe Expr
 implicitParamPre am params =
   case direct ++ payloads of

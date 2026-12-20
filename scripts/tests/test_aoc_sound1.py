@@ -775,4 +775,4 @@ def test_s1_stamp(tmp_path):
     assert rc == 0, d
     assert d["all_proved"] is True, d
     side = json.loads((tmp_path / "direct_ok.llmll.verified.json").read_text())
-    assert side.get("checker_soundness_version") == "20", side
+    assert side.get("checker_soundness_version") == "21", side

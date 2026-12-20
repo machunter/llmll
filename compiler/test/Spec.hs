@@ -108,7 +108,7 @@ import LLMLL.CDP
   , DecompQuality(..), UnvouchedMeet(..), cdpQuality, dqMeet )
 import LLMLL.SpecCoverage (CoverageReport(..), FunctionClass(..), FunctionEntry(..), CoverageSummary(..), LawEntry(..), runCoverage, runCoverageWithLevels, formatCoverageJson, formatCoverageJsonWith, formatCoverageText)
 import LLMLL.TypeCheck (ScopeSource(..), ScopeBinding(..), structuralUnify, runTC, runTCWithAliases, expandAlias, occursIn, TC, typeCheckStrict)
-import LLMLL.TypeAdmissibility (admits, wildAssumeRejects, normalizeTy, mentionsJson, noOrdWitness, noEqWitness, noKeyWitness)
+import LLMLL.TypeAdmissibility (admits, wildAssumeRejects, untypedRejects, normalizeTy, mentionsJson, noOrdWitness, noEqWitness, noKeyWitness)
 import Test.QuickCheck (Gen, forAll, elements, oneof, listOf1, vectorOf)
 import Data.Time.Clock (UTCTime(..), secondsToDiffTime, addUTCTime, getCurrentTime, diffUTCTime)
 import Data.Time.Calendar (fromGregorian)
@@ -2685,6 +2685,43 @@ main = hspec $ do
     acceptedLbl "LBL-NR a lambda whose expected type has a free type variable is synthesized as before"
       ["(def-shell h [] -> int (list-length (list-map (list-empty) (fn [x] (list-prepend x (list-prepend (list-prepend x x) x))))))"]
 
+    -- Step 2: a value with no declared type (an unannotated def-shell
+    -- parameter, TCustom "_") never satisfies a bytes[n] or map[k,bool] type.
+    let untypedText = "got a value with no declared type (an unannotated parameter)"
+        untypedRefused name srcLines expectTy noun =
+          it name $ case lblTc srcLines of
+            Left e -> expectationFailure e
+            Right report -> do
+              reportSuccess report `shouldBe` False
+              let ms = lblMsgs report
+              ms `shouldSatisfy` any (\m -> T.isInfixOf untypedText m
+                                          && T.isInfixOf ("expected " <> expectTy) m
+                                          && T.isInfixOf noun m
+                                          && T.isInfixOf ("annotate the parameter, for example [x: " <> expectTy <> "]") m)
+    untypedRefused "LBL-S1 an untyped def-shell parameter cannot meet a bytes[32] argument (b11_named)"
+      (lblPrefix ++ [ "(def-shell z16 [] -> bytes[16] (post true) (bytes-zero))"
+                    , "(def-shell bad [c] -> int (post true) (mid c))" ])
+      "bytes[32]" "a length the verifier must prove at this position"
+    -- LBL-S2: the return seam is 'compatibleWith', reached through 'unify',
+    -- whose diagnostic router names only the TVar wildcard; so the refusal
+    -- carries the generic mismatch text.
+    it "LBL-S2 an untyped parameter cannot meet a bytes[32] return (p25_ret)" $
+      case lblTc [ "(def-shell r [c] -> bytes[32] c)"
+                 , "(def-shell u [b: bytes[16]] -> int (post true) (bytes-length (r b)))" ] of
+        Left e -> expectationFailure e
+        Right report -> do
+          reportSuccess report `shouldBe` False
+          lblMsgs report `shouldSatisfy` any (T.isInfixOf "type mismatch in 'r': expected bytes[32], got _")
+    untypedRefused "LBL-S3 an untyped parameter cannot meet a map[int,bool] argument (p26_map)"
+      [ "(def-shell g [m: map[int,bool]] -> int (post true) (if (map-has m 1) (if (map-get m 1) 1 0) 0))"
+      , "(def-shell k [c] -> int (g c))" ]
+      "map[int,bool]" "a per-key value range that the verifier asserts"
+    -- LBL-S4: the unsized bytes is not in the set: an unsized value owes no
+    -- length and earns no fact, so bytes-concat of an untyped lambda
+    -- parameter (synthesized: the list is (list-empty)) is accepted.
+    acceptedLbl "LBL-S4 an untyped value still meets the unsized bytes (bytes-concat)"
+      [ "(def-shell cc [c] -> int (list-length (list-map (list-empty) (fn [x] (bytes-concat x c)))))" ]
+
   -- -----------------------------------------------------------------------
   -- SAFE-ARG / WILD-ASSUME: a bare inference wildcard may not satisfy a type
   -- that asserts an undischarged fact (docs/design/finding-arg-position-false-safe.md)
@@ -3187,6 +3224,12 @@ main = hspec $ do
     it "ADM-PROP-SUB admits implies wildAssumeRejects (the seams are never narrower)" $
       forAll (genTy 3) $ \t ->
         not (admits admitDelta t) || wildAssumeRejects admitDelta t
+
+    -- LAMBDA-BYTES-LEN-1: the untyped-value seam sits between the two sets.
+    it "ADM-PROP-UNTYPED admits ==> untypedRejects ==> wildAssumeRejects" $
+      forAll (genTy 3) $ \t ->
+        (not (admits admitDelta t) || untypedRejects admitDelta t)
+          && (not (untypedRejects admitDelta t) || wildAssumeRejects admitDelta t)
 
   -- -----------------------------------------------------------------------
   -- SAFE-ARG: checker-soundness stamp drives sidecar revalidation
@@ -23723,9 +23766,10 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
       -- DIV-POST-WD-EVIDENCE-1 to "11", DESCENT-SCC-1 step 2b to "12",
       -- SCRUT-SHADOW-TAG-1 / PAYLOAD-REFINE-GUARD-1 to "13", BV-NAME-RESERVE-1
       -- to "14", AoC B2a to "15", AoC B2b to "16", AoC B2c to "17", AoC B4 to
-      -- "18", AoC B5 to "19", AoC S1 to "20" (pinned by T-V24); FS-13 pins "3" as discarded.
-      it "RF-P4 checker_soundness_version is \"20\" (AoC S1): a sidecar stamped \"1\" or \"2\" is discarded" $ do
-        checkerSoundnessVersion `shouldBe` "20"
+      -- "18", AoC B5 to "19", AoC S1 to "20", LAMBDA-BYTES-LEN-1 to "21" (pinned
+      -- by T-V24); FS-13 pins "3" as discarded.
+      it "RF-P4 checker_soundness_version is \"21\" (LAMBDA-BYTES-LEN-1): a sidecar stamped \"1\" or \"2\" is discarded" $ do
+        checkerSoundnessVersion `shouldBe` "21"
         sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "2")]) `shouldBe` True
         sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "1")]) `shouldBe` True
 
@@ -30215,7 +30259,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
 
     it "A4 the writer emits the epoch member" $ do
       let js = BLC.unpack (encode liveComposedVersions)
-      js `shouldSatisfy` isInfixOf "\"checker_soundness_version\":\"20\""
+      js `shouldSatisfy` isInfixOf "\"checker_soundness_version\":\"21\""
 
     it "A5 proof_artifact_version is 0.4.0 (BYTES-TABULATE-1)" $
       proofArtifactVersion `shouldBe` "0.4.0"
@@ -32184,8 +32228,8 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "10")]) `shouldBe` True
     it "T-V23 a sidecar stamped \"11\" (v0.44.0) is discarded (DESCENT-SCC-1 step 2b)" $
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "11")]) `shouldBe` True
-    it "T-V24 checker_soundness_version is \"20\" (AoC S1): a sidecar stamped \"12\", \"13\", \"14\", \"15\", \"16\" or \"17\" is discarded" $ do
-      checkerSoundnessVersion `shouldBe` "20"
+    it "T-V24 checker_soundness_version is \"21\" (LAMBDA-BYTES-LEN-1): a sidecar stamped \"12\", \"13\", \"14\", \"15\", \"16\" or \"17\" is discarded" $ do
+      checkerSoundnessVersion `shouldBe` "21"
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "12")]) `shouldBe` True
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "13")]) `shouldBe` True
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "14")]) `shouldBe` True
@@ -32205,7 +32249,8 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "18")]) `shouldBe` True
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "17")]) `shouldBe` True
     it "T-V29 a sidecar stamped \"19\" is revalidated (AoC S1)" $ sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "19")]) `shouldBe` True
-    it "T-V30 a sidecar stamped \"20\" is not revalidated (AoC S1)" $ sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "20")]) `shouldBe` False
+    it "T-V30 a sidecar stamped \"20\" (AoC S1) is revalidated (LAMBDA-BYTES-LEN-1)" $ sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "20")]) `shouldBe` True
+    it "T-V31 a sidecar stamped \"21\" is not revalidated (LAMBDA-BYTES-LEN-1)" $ sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "21")]) `shouldBe` False
 
   -- -----------------------------------------------------------------------
   -- BYTE-IO step 3, S6 (BYTES-READ-1): the sixth Response arm, RBytes. It sits

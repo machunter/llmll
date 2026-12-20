@@ -1,0 +1,3 @@
+(module m
+(def-shell g [m: map[int,bool]] -> int (post true) (if (map-has m 1) (if (map-get m 1) 1 0) 0))
+(def-shell k [c] -> int (g c)))
