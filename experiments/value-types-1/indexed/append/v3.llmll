@@ -1,0 +1,11 @@
+(module m
+(type (Vec [n: int]) (where [xs: list[int]] (= (list-length xs) n)))
+(def-shell app [x: int y: int a: (Vec x) b: (Vec y)] -> (Vec (+ x y))
+  (decreases x)
+  (match (list-head a)
+    ((Error e) (list-reverse b))
+    ((Success h) (match (list-tail a)
+      ((Error e) (list-reverse b))
+      ((Success t) (let [[r (app (- x 1) y t b)]] (list-prepend h r)))))))
+(def-shell swap [x: int y: int a: (Vec x) b: (Vec y)] -> (Vec (+ y x))
+  (app x y a b)))

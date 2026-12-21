@@ -1,0 +1,24 @@
+{
+ "mistake": "M6",
+ "arm": "B",
+ "rule": 9,
+ "answered": true,
+ "found": true,
+ "false_alarms": 0,
+ "named": [
+  9
+ ],
+ "where": [
+  "lwalk",
+  "lwalk-at"
+ ],
+ "right_place": true,
+ "cost": 0.009345589999999999,
+ "out_tokens": 14417,
+ "seconds": 59,
+ "models": [
+  "claude-haiku-5-5"
+ ],
+ "end": "success",
+ "text": "Rule 9 is the only one broken. The other eleven rules are stated correctly in the types and conditions.\n\n**Rule 9 (broken).** `lwalk` is declared to return `(Upto (- n w))`, which only bounds the result to `[0, n-w]`. It does not say the result is at or after `last`, so the type allows a row before `last`. `lwalk-at` has the same weak return type, and it is the function that recurses with the new `last`. The code happens to return rows at or after `last`, but the declared types do not promise it. Changing both return types to `(From last (- n w))` would state the rule.\n\nThe other rules hold for these reasons:\n- **1:** `corners` returns `Hit` (0 or 1), and the square's four corners are correctly placed at `offA+c`, `offA+c+k`, `offB+c`, `offB+c+k`.\n- **2:** `wwalk` and `wwalk-at` return `(From i n)`.\n- **3, 7, 10:** Every count-and-limit loop returns a `Grown` or `Added` type whose count is at least its input count, and the limit growth is bounded. In `kwalk-next`, `AtLeast got` on `gcap` supplies the `got \u2264 gcap` step.\n- **4:** Every `Stride` argument is `(+ w 1)`.\n- **5:** `Row` gives `0 \u2264 o` and `o + w \u2264 n`.\n- **6:** `rwalk` adds `(- w k)` to the limit for each row pair.\n- **8:** `Total` is `0 \u2264 first \u2264 second`, which `Grown` from `kwalk` implies.\n- **11:** `skip2` returns `(From i lim)`.\n- **12:** `c2run` returns `(Upto (- (- w a) t))`, and `r2walk` adds the same amount to the limit.\n\n{\"broken\": [{\"rule\": 9, \"where\": [\"lwalk\", \"lwalk-at\"]}]}"
+}

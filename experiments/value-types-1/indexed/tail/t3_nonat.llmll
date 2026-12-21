@@ -1,0 +1,9 @@
+(module m
+(def-shell tl :type-params [e] [a: list[e]] -> list[e]
+  (pre true)
+  (post (= (list-length result) (- (list-length a) 1)))
+  (match (list-tail a) ((Success t) (list-reverse t)) ((Error x) (list-empty))))
+(def-shell two [a: list[string]] -> list[string]
+  (pre (= (list-length a) 3))
+  (post (= (list-length result) 1))
+  (tl (tl a))))

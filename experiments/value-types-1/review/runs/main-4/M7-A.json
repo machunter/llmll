@@ -1,0 +1,24 @@
+{
+ "mistake": "M7",
+ "arm": "A",
+ "rule": 12,
+ "answered": true,
+ "found": true,
+ "false_alarms": 0,
+ "named": [
+  12
+ ],
+ "where": [
+  "c2run",
+  "r2walk"
+ ],
+ "right_place": true,
+ "cost": 0.007138789999999999,
+ "out_tokens": 9599,
+ "seconds": 41,
+ "models": [
+  "claude-haiku-5-5"
+ ],
+ "end": "success",
+ "text": "Rule 12 is the only broken rule. Rules 1\u201311 are stated correctly.\n\n**Rule 12 (broken):** For a leg `a` and tilt `t`, one top row should give at most `w - a - t` squares, and the limit should grow by that same amount.\n- `c2run` has the post `(<= result (- w a))`, which omits the tilt. Since `c2walk` starts at column `t`, the correct bound is `(- (- w a) t)`.\n- `r2walk` grows the limit by `(- w a)` in `(+ cap (- w a))`, not `(- (- w a) t)`.\n\nThe proof still passes because both bounds are weaker than the rule requires, so the program overcounts its limit.\n\nThe other rules hold: the candidate values are 0 or 1 (rule 1), the scans stay in range (rules 2, 5, 9, 11), the row stride is `w+1` everywhere (rule 4), the column loops and pair loops never shrink their counts (rules 3, 7, 10), and the per-row-pair limit is `w - k` (rule 6). The final `Total` type matches rule 8.\n\n{\"broken\": [{\"rule\": 12, \"where\": [\"c2run\", \"r2walk\"]}]}"
+}

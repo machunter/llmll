@@ -1,0 +1,24 @@
+{
+ "mistake": "M7",
+ "arm": "B",
+ "rule": 12,
+ "answered": true,
+ "found": true,
+ "false_alarms": 0,
+ "named": [
+  12
+ ],
+ "where": [
+  "r2walk",
+  "c2run"
+ ],
+ "right_place": true,
+ "cost": 0.007637689999999999,
+ "out_tokens": 11006,
+ "seconds": 47,
+ "models": [
+  "claude-haiku-5-5"
+ ],
+ "end": "success",
+ "text": "Rule 12 is broken. The other rules hold as stated.\n\n**Rule 12 (broken):** For a leg `a` and tilt `t`, one top row gives at most `w - a - t` squares, and the limit should grow by that same amount.\n- `c2run` declares its result as `(Upto (- w a))`. That allows up to `w - a` squares, which is more than the rule permits. `c2walk` does track the correct bound (starting at `c = t`, it ends with `Added 0 (w-a-t)`), but `c2run` does not state it.\n- `r2walk` grows the limit by `(- w a)` (`(+ cap (- w a))`). The rule requires `(- (- w a) t)`. The proof still goes through because the limit is looser than it should be.\n\n**Rules 1\u201311 hold:**\n1. `corners` and the `h` values in `c2walk-p` are 0 or 1.\n2. `wwalk` returns `(From i n)`.\n3. Every `Grown`/`Added` return keeps the count at or above its input.\n4. `Stride` is `w + 1` everywhere it is used.\n5. `Row` requires `o + w <= n`, and `lwalk` provides that for `last`.\n6. `rwalk` grows the limit by `w - k`.\n7. `cwalk`, `cwalk-at`, `c2walk` and `c2walk-p` never return a smaller count than they were given.\n8. `Total` gives `0 <= first <= second`, and both grid runs return it.\n9. `lwalk` returns `(From last (- n w))`.\n10. Each recursive `Grown` step adds no more count than limit (the `got <= gcap` / `got <= w-k` checks hold).\n11. `skip2` returns `(From i lim)`.\n\n{\"broken\": [{\"rule\": 12, \"where\": [\"r2walk\", \"c2run\"]}]}"
+}

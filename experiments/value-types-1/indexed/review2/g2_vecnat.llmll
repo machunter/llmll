@@ -1,0 +1,5 @@
+(module m
+(type Nat0 (where [x: int] (>= x 0)))
+(def-shell cell [i: int] -> int (pre (>= i 0)) (post (= result i)) i)
+(def-shell f [a: list[Nat0]] -> int (pre (= (list-length a) 1)) (post true) (list-length a))
+(def-shell h [] -> int (post true) (f (list-prepend -5 (list-empty)))))

@@ -1,0 +1,41 @@
+{
+ "run": "N1-A-p1",
+ "proof": true,
+ "build": true,
+ "right": 45,
+ "tests": 45,
+ "bugs": {
+  "planted": 28,
+  "caught": 17,
+  "missed": [
+   "plus-at: >= becomes >",
+   "plus-at: >= becomes >",
+   "plus-at: < becomes <=",
+   "plus-at: read one to the right",
+   "plus-at: read one to the left",
+   "plus-at: read one to the right",
+   "plus-at: read one to the left",
+   "plus-at: read one to the right",
+   "plus-at: read one to the left",
+   "col-count: a step of 2 in place of 1",
+   "col-max: > becomes >="
+  ]
+ },
+ "ref_share": 0.722,
+ "share": 0.607,
+ "changed_files": [],
+ "pass": true,
+ "cost": 0.07915599999999999,
+ "turns": 7,
+ "end": "success",
+ "models": [
+  "claude-sonnet-5-5"
+ ],
+ "out_tokens": 3316,
+ "seconds": 58,
+ "timeout": false,
+ "exit": 0,
+ "verify_runs": 4,
+ "verify_failed": 3,
+ "suspicious": []
+}

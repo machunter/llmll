@@ -1,0 +1,2177 @@
+{
+ "H3-A-s1": [
+  [
+   "wwalk",
+   "(= n (bytes-length b))"
+  ],
+  [
+   "wwalk-at",
+   "(= n (bytes-length b))"
+  ],
+  [
+   "lwalk",
+   "(= n (bytes-length b))"
+  ],
+  [
+   "lwalk",
+   "(= stride (+ w 1))"
+  ],
+  [
+   "lwalk-at",
+   "(= n (bytes-length b))"
+  ],
+  [
+   "lwalk-at",
+   "(= stride (+ w 1))"
+  ],
+  [
+   "cwalk",
+   "(= n (bytes-length b))"
+  ],
+  [
+   "cwalk-at",
+   "(= n (bytes-length b))"
+  ],
+  [
+   "rwalk",
+   "(= n (bytes-length b))"
+  ],
+  [
+   "rwalk",
+   "(= stride (+ w 1))"
+  ],
+  [
+   "kwalk",
+   "(= n (bytes-length b))"
+  ],
+  [
+   "kwalk",
+   "(= stride (+ w 1))"
+  ],
+  [
+   "kwalk-next",
+   "(= n (bytes-length b))"
+  ],
+  [
+   "kwalk-next",
+   "(= stride (+ w 1))"
+  ],
+  [
+   "grid-run",
+   "(= n (bytes-length b))"
+  ],
+  [
+   "skip2",
+   "(= n (bytes-length buf))"
+  ],
+  [
+   "c2walk",
+   "(= n (bytes-length buf))"
+  ],
+  [
+   "c2walk-p",
+   "(= n (bytes-length buf))"
+  ],
+  [
+   "c2run",
+   "(= n (bytes-length buf))"
+  ],
+  [
+   "r2walk",
+   "(= n (bytes-length buf))"
+  ],
+  [
+   "r2walk",
+   "(= stride (+ w 1))"
+  ],
+  [
+   "r2run",
+   "(= n (bytes-length buf))"
+  ],
+  [
+   "r2run",
+   "(= stride (+ w 1))"
+  ],
+  [
+   "t2walk",
+   "(= n (bytes-length buf))"
+  ],
+  [
+   "t2walk",
+   "(= stride (+ w 1))"
+  ],
+  [
+   "t2walk-next",
+   "(= n (bytes-length buf))"
+  ],
+  [
+   "t2walk-next",
+   "(= stride (+ w 1))"
+  ],
+  [
+   "t2run",
+   "(= n (bytes-length buf))"
+  ],
+  [
+   "t2run",
+   "(= stride (+ w 1))"
+  ],
+  [
+   "a2walk",
+   "(= n (bytes-length buf))"
+  ],
+  [
+   "a2walk",
+   "(= stride (+ w 1))"
+  ],
+  [
+   "a2walk-next",
+   "(= n (bytes-length buf))"
+  ],
+  [
+   "a2walk-next",
+   "(= stride (+ w 1))"
+  ],
+  [
+   "grid2-run",
+   "(= n (bytes-length buf))"
+  ]
+ ],
+ "H3-A-s2": [
+  [
+   "wwalk",
+   "(= n (bytes-length b))"
+  ],
+  [
+   "wwalk-at",
+   "(= n (bytes-length b))"
+  ],
+  [
+   "lwalk",
+   "(= n (bytes-length b))"
+  ],
+  [
+   "lwalk",
+   "(= stride (+ w 1))"
+  ],
+  [
+   "lwalk-at",
+   "(= n (bytes-length b))"
+  ],
+  [
+   "lwalk-at",
+   "(= stride (+ w 1))"
+  ],
+  [
+   "cwalk",
+   "(= n (bytes-length b))"
+  ],
+  [
+   "cwalk-at",
+   "(= n (bytes-length b))"
+  ],
+  [
+   "rwalk",
+   "(= n (bytes-length b))"
+  ],
+  [
+   "kwalk",
+   "(= n (bytes-length b))"
+  ],
+  [
+   "kwalk-next",
+   "(= n (bytes-length b))"
+  ],
+  [
+   "grid-run",
+   "(= n (bytes-length b))"
+  ],
+  [
+   "skip2",
+   "(= n (bytes-length buf))"
+  ],
+  [
+   "c2walk",
+   "(= n (bytes-length buf))"
+  ],
+  [
+   "c2walk-p",
+   "(= n (bytes-length buf))"
+  ],
+  [
+   "c2run",
+   "(= n (bytes-length buf))"
+  ],
+  [
+   "r2walk",
+   "(= n (bytes-length buf))"
+  ],
+  [
+   "r2walk",
+   "(= stride (+ w 1))"
+  ],
+  [
+   "r2run",
+   "(= n (bytes-length buf))"
+  ],
+  [
+   "r2run",
+   "(= stride (+ w 1))"
+  ],
+  [
+   "t2walk",
+   "(= n (bytes-length buf))"
+  ],
+  [
+   "t2walk",
+   "(= stride (+ w 1))"
+  ],
+  [
+   "t2walk-next",
+   "(= n (bytes-length buf))"
+  ],
+  [
+   "t2walk-next",
+   "(= stride (+ w 1))"
+  ],
+  [
+   "t2run",
+   "(= n (bytes-length buf))"
+  ],
+  [
+   "t2run",
+   "(= stride (+ w 1))"
+  ],
+  [
+   "a2walk",
+   "(= n (bytes-length buf))"
+  ],
+  [
+   "a2walk",
+   "(= stride (+ w 1))"
+  ],
+  [
+   "a2walk-next",
+   "(= n (bytes-length buf))"
+  ],
+  [
+   "a2walk-next",
+   "(= stride (+ w 1))"
+  ],
+  [
+   "grid2-run",
+   "(= n (bytes-length buf))"
+  ]
+ ],
+ "H3-A-s3": [
+  [
+   "lwalk",
+   "(= stride (+ w 1))"
+  ],
+  [
+   "lwalk-at",
+   "(= stride (+ w 1))"
+  ],
+  [
+   "r2walk",
+   "(= stride (+ w 1))"
+  ],
+  [
+   "r2run",
+   "(= stride (+ w 1))"
+  ],
+  [
+   "t2walk",
+   "(= stride (+ w 1))"
+  ],
+  [
+   "t2walk-next",
+   "(= stride (+ w 1))"
+  ],
+  [
+   "t2run",
+   "(= stride (+ w 1))"
+  ],
+  [
+   "a2walk",
+   "(= stride (+ w 1))"
+  ],
+  [
+   "a2walk-next",
+   "(= stride (+ w 1))"
+  ]
+ ],
+ "H3-A-s4": [
+  [
+   "wwalk",
+   "(= n (bytes-length b))"
+  ],
+  [
+   "wwalk-at",
+   "(= n (bytes-length b))"
+  ],
+  [
+   "lwalk",
+   "(= n (bytes-length b))"
+  ],
+  [
+   "lwalk",
+   "(= stride (+ w 1))"
+  ],
+  [
+   "lwalk-at",
+   "(= n (bytes-length b))"
+  ],
+  [
+   "lwalk-at",
+   "(= stride (+ w 1))"
+  ],
+  [
+   "cwalk",
+   "(= n (bytes-length b))"
+  ],
+  [
+   "cwalk-at",
+   "(= n (bytes-length b))"
+  ],
+  [
+   "rwalk",
+   "(= n (bytes-length b))"
+  ],
+  [
+   "rwalk",
+   "(= stride (+ w 1))"
+  ],
+  [
+   "kwalk",
+   "(= n (bytes-length b))"
+  ],
+  [
+   "kwalk",
+   "(= stride (+ w 1))"
+  ],
+  [
+   "kwalk-next",
+   "(= n (bytes-length b))"
+  ],
+  [
+   "kwalk-next",
+   "(= stride (+ w 1))"
+  ],
+  [
+   "grid-run",
+   "(= n (bytes-length b))"
+  ],
+  [
+   "skip2",
+   "(= n (bytes-length buf))"
+  ],
+  [
+   "c2walk",
+   "(= n (bytes-length buf))"
+  ],
+  [
+   "c2walk-p",
+   "(= n (bytes-length buf))"
+  ],
+  [
+   "c2run",
+   "(= n (bytes-length buf))"
+  ],
+  [
+   "r2walk",
+   "(= n (bytes-length buf))"
+  ],
+  [
+   "r2walk",
+   "(= stride (+ w 1))"
+  ],
+  [
+   "r2run",
+   "(= n (bytes-length buf))"
+  ],
+  [
+   "r2run",
+   "(= stride (+ w 1))"
+  ],
+  [
+   "t2walk",
+   "(= n (bytes-length buf))"
+  ],
+  [
+   "t2walk",
+   "(= stride (+ w 1))"
+  ],
+  [
+   "t2walk-next",
+   "(= n (bytes-length buf))"
+  ],
+  [
+   "t2walk-next",
+   "(= stride (+ w 1))"
+  ],
+  [
+   "t2run",
+   "(= n (bytes-length buf))"
+  ],
+  [
+   "t2run",
+   "(= stride (+ w 1))"
+  ],
+  [
+   "a2walk",
+   "(= n (bytes-length buf))"
+  ],
+  [
+   "a2walk",
+   "(= stride (+ w 1))"
+  ],
+  [
+   "a2walk-next",
+   "(= n (bytes-length buf))"
+  ],
+  [
+   "a2walk-next",
+   "(= stride (+ w 1))"
+  ],
+  [
+   "grid2-run",
+   "(= n (bytes-length buf))"
+  ]
+ ],
+ "H3-A-s5": [
+  [
+   "lwalk",
+   "(= stride (+ w 1))"
+  ],
+  [
+   "lwalk-at",
+   "(= stride (+ w 1))"
+  ],
+  [
+   "rwalk",
+   "(= stride (+ w 1))"
+  ],
+  [
+   "kwalk",
+   "(= stride (+ w 1))"
+  ],
+  [
+   "kwalk-next",
+   "(= stride (+ w 1))"
+  ],
+  [
+   "r2walk",
+   "(= stride (+ w 1))"
+  ],
+  [
+   "r2run",
+   "(= stride (+ w 1))"
+  ],
+  [
+   "t2walk",
+   "(= stride (+ w 1))"
+  ],
+  [
+   "t2walk-next",
+   "(= stride (+ w 1))"
+  ],
+  [
+   "t2run",
+   "(= stride (+ w 1))"
+  ],
+  [
+   "a2walk",
+   "(= stride (+ w 1))"
+  ],
+  [
+   "a2walk-next",
+   "(= stride (+ w 1))"
+  ]
+ ],
+ "H3-A-s6": [
+  [
+   "lwalk",
+   "(= stride (+ w 1))"
+  ],
+  [
+   "lwalk-at",
+   "(= stride (+ w 1))"
+  ],
+  [
+   "rwalk",
+   "(= stride (+ w 1))"
+  ],
+  [
+   "kwalk",
+   "(= stride (+ w 1))"
+  ],
+  [
+   "kwalk-next",
+   "(= stride (+ w 1))"
+  ],
+  [
+   "r2walk",
+   "(= stride (+ w 1))"
+  ],
+  [
+   "r2run",
+   "(= stride (+ w 1))"
+  ],
+  [
+   "t2walk",
+   "(= stride (+ w 1))"
+  ],
+  [
+   "t2walk-next",
+   "(= stride (+ w 1))"
+  ],
+  [
+   "t2run",
+   "(= stride (+ w 1))"
+  ],
+  [
+   "a2walk",
+   "(= stride (+ w 1))"
+  ],
+  [
+   "a2walk-next",
+   "(= stride (+ w 1))"
+  ]
+ ],
+ "H3-A-s7": [
+  [
+   "lwalk",
+   "(= stride (+ w 1))"
+  ],
+  [
+   "lwalk-at",
+   "(= stride (+ w 1))"
+  ],
+  [
+   "rwalk",
+   "(= stride (+ w 1))"
+  ],
+  [
+   "kwalk",
+   "(= stride (+ w 1))"
+  ],
+  [
+   "kwalk-next",
+   "(= stride (+ w 1))"
+  ],
+  [
+   "r2walk",
+   "(= stride (+ w 1))"
+  ],
+  [
+   "r2run",
+   "(= stride (+ w 1))"
+  ],
+  [
+   "t2walk",
+   "(= stride (+ w 1))"
+  ],
+  [
+   "t2walk-next",
+   "(= stride (+ w 1))"
+  ],
+  [
+   "t2run",
+   "(= stride (+ w 1))"
+  ],
+  [
+   "a2walk",
+   "(= stride (+ w 1))"
+  ],
+  [
+   "a2walk-next",
+   "(= stride (+ w 1))"
+  ]
+ ],
+ "H3-A-s8": [
+  [
+   "lwalk",
+   "(= stride (+ w 1))"
+  ],
+  [
+   "lwalk-at",
+   "(= stride (+ w 1))"
+  ],
+  [
+   "r2walk",
+   "(= stride (+ w 1))"
+  ],
+  [
+   "r2run",
+   "(= stride (+ w 1))"
+  ],
+  [
+   "t2walk",
+   "(= stride (+ w 1))"
+  ],
+  [
+   "t2walk-next",
+   "(= stride (+ w 1))"
+  ],
+  [
+   "t2run",
+   "(= stride (+ w 1))"
+  ],
+  [
+   "a2walk",
+   "(= stride (+ w 1))"
+  ],
+  [
+   "a2walk-next",
+   "(= stride (+ w 1))"
+  ]
+ ],
+ "H3-A-s9": [
+  [
+   "wwalk",
+   "(= n (bytes-length b))"
+  ],
+  [
+   "wwalk-at",
+   "(= n (bytes-length b))"
+  ],
+  [
+   "lwalk",
+   "(= n (bytes-length b))"
+  ],
+  [
+   "lwalk",
+   "(= stride (+ w 1))"
+  ],
+  [
+   "lwalk-at",
+   "(= n (bytes-length b))"
+  ],
+  [
+   "lwalk-at",
+   "(= stride (+ w 1))"
+  ],
+  [
+   "cwalk",
+   "(= n (bytes-length b))"
+  ],
+  [
+   "cwalk-at",
+   "(= n (bytes-length b))"
+  ],
+  [
+   "rwalk",
+   "(= n (bytes-length b))"
+  ],
+  [
+   "rwalk",
+   "(= stride (+ w 1))"
+  ],
+  [
+   "kwalk",
+   "(= n (bytes-length b))"
+  ],
+  [
+   "kwalk",
+   "(= stride (+ w 1))"
+  ],
+  [
+   "kwalk-next",
+   "(= n (bytes-length b))"
+  ],
+  [
+   "kwalk-next",
+   "(= stride (+ w 1))"
+  ],
+  [
+   "grid-run",
+   "(= n (bytes-length b))"
+  ],
+  [
+   "skip2",
+   "(= n (bytes-length buf))"
+  ],
+  [
+   "c2walk",
+   "(= n (bytes-length buf))"
+  ],
+  [
+   "c2walk-p",
+   "(= n (bytes-length buf))"
+  ],
+  [
+   "c2run",
+   "(= n (bytes-length buf))"
+  ],
+  [
+   "r2walk",
+   "(= n (bytes-length buf))"
+  ],
+  [
+   "r2walk",
+   "(= stride (+ w 1))"
+  ],
+  [
+   "r2run",
+   "(= n (bytes-length buf))"
+  ],
+  [
+   "r2run",
+   "(= stride (+ w 1))"
+  ],
+  [
+   "t2walk",
+   "(= n (bytes-length buf))"
+  ],
+  [
+   "t2walk",
+   "(= stride (+ w 1))"
+  ],
+  [
+   "t2walk-next",
+   "(= n (bytes-length buf))"
+  ],
+  [
+   "t2walk-next",
+   "(= stride (+ w 1))"
+  ],
+  [
+   "t2run",
+   "(= n (bytes-length buf))"
+  ],
+  [
+   "t2run",
+   "(= stride (+ w 1))"
+  ],
+  [
+   "a2walk",
+   "(= n (bytes-length buf))"
+  ],
+  [
+   "a2walk",
+   "(= stride (+ w 1))"
+  ],
+  [
+   "a2walk-next",
+   "(= n (bytes-length buf))"
+  ],
+  [
+   "a2walk-next",
+   "(= stride (+ w 1))"
+  ],
+  [
+   "grid2-run",
+   "(= n (bytes-length buf))"
+  ]
+ ],
+ "H3-A-s10": [
+  [
+   "wwalk",
+   "(= n (bytes-length b))"
+  ],
+  [
+   "wwalk-at",
+   "(= n (bytes-length b))"
+  ],
+  [
+   "lwalk",
+   "(= n (bytes-length b))"
+  ],
+  [
+   "lwalk",
+   "(= stride (+ w 1))"
+  ],
+  [
+   "lwalk-at",
+   "(= n (bytes-length b))"
+  ],
+  [
+   "lwalk-at",
+   "(= stride (+ w 1))"
+  ],
+  [
+   "cwalk",
+   "(= n (bytes-length b))"
+  ],
+  [
+   "cwalk-at",
+   "(= n (bytes-length b))"
+  ],
+  [
+   "rwalk",
+   "(= n (bytes-length b))"
+  ],
+  [
+   "kwalk",
+   "(= n (bytes-length b))"
+  ],
+  [
+   "kwalk-next",
+   "(= n (bytes-length b))"
+  ],
+  [
+   "grid-run",
+   "(= n (bytes-length b))"
+  ],
+  [
+   "skip2",
+   "(= n (bytes-length buf))"
+  ],
+  [
+   "c2walk",
+   "(= n (bytes-length buf))"
+  ],
+  [
+   "c2walk-p",
+   "(= n (bytes-length buf))"
+  ],
+  [
+   "c2run",
+   "(= n (bytes-length buf))"
+  ],
+  [
+   "r2walk",
+   "(= n (bytes-length buf))"
+  ],
+  [
+   "r2walk",
+   "(= stride (+ w 1))"
+  ],
+  [
+   "r2run",
+   "(= n (bytes-length buf))"
+  ],
+  [
+   "r2run",
+   "(= stride (+ w 1))"
+  ],
+  [
+   "t2walk",
+   "(= n (bytes-length buf))"
+  ],
+  [
+   "t2walk",
+   "(= stride (+ w 1))"
+  ],
+  [
+   "t2walk-next",
+   "(= n (bytes-length buf))"
+  ],
+  [
+   "t2walk-next",
+   "(= stride (+ w 1))"
+  ],
+  [
+   "t2run",
+   "(= n (bytes-length buf))"
+  ],
+  [
+   "t2run",
+   "(= stride (+ w 1))"
+  ],
+  [
+   "a2walk",
+   "(= n (bytes-length buf))"
+  ],
+  [
+   "a2walk",
+   "(= stride (+ w 1))"
+  ],
+  [
+   "a2walk-next",
+   "(= n (bytes-length buf))"
+  ],
+  [
+   "a2walk-next",
+   "(= stride (+ w 1))"
+  ],
+  [
+   "grid2-run",
+   "(= n (bytes-length buf))"
+  ]
+ ],
+ "H3-B-s1": [
+  [
+   "wwalk",
+   "(= n (bytes-length b))"
+  ],
+  [
+   "wwalk-at",
+   "(= n (bytes-length b))"
+  ],
+  [
+   "lwalk",
+   "(= n (bytes-length b))"
+  ],
+  [
+   "lwalk",
+   "(= stride (+ w 1))"
+  ],
+  [
+   "lwalk-at",
+   "(= n (bytes-length b))"
+  ],
+  [
+   "lwalk-at",
+   "(= stride (+ w 1))"
+  ],
+  [
+   "cwalk",
+   "(= n (bytes-length b))"
+  ],
+  [
+   "cwalk-at",
+   "(= n (bytes-length b))"
+  ],
+  [
+   "rwalk",
+   "(= n (bytes-length b))"
+  ],
+  [
+   "rwalk",
+   "(= stride (+ w 1))"
+  ],
+  [
+   "kwalk",
+   "(= n (bytes-length b))"
+  ],
+  [
+   "kwalk",
+   "(= stride (+ w 1))"
+  ],
+  [
+   "kwalk-next",
+   "(= n (bytes-length b))"
+  ],
+  [
+   "kwalk-next",
+   "(= stride (+ w 1))"
+  ],
+  [
+   "grid-run",
+   "(= n (bytes-length b))"
+  ],
+  [
+   "skip2",
+   "(= n (bytes-length buf))"
+  ],
+  [
+   "c2walk",
+   "(= n (bytes-length buf))"
+  ],
+  [
+   "c2walk-p",
+   "(= n (bytes-length buf))"
+  ],
+  [
+   "c2run",
+   "(= n (bytes-length buf))"
+  ],
+  [
+   "r2walk",
+   "(= n (bytes-length buf))"
+  ],
+  [
+   "r2walk",
+   "(= stride (+ w 1))"
+  ],
+  [
+   "r2run",
+   "(= n (bytes-length buf))"
+  ],
+  [
+   "r2run",
+   "(= stride (+ w 1))"
+  ],
+  [
+   "t2walk",
+   "(= n (bytes-length buf))"
+  ],
+  [
+   "t2walk",
+   "(= stride (+ w 1))"
+  ],
+  [
+   "t2walk-next",
+   "(= n (bytes-length buf))"
+  ],
+  [
+   "t2walk-next",
+   "(= stride (+ w 1))"
+  ],
+  [
+   "t2run",
+   "(= n (bytes-length buf))"
+  ],
+  [
+   "t2run",
+   "(= stride (+ w 1))"
+  ],
+  [
+   "a2walk",
+   "(= n (bytes-length buf))"
+  ],
+  [
+   "a2walk",
+   "(= stride (+ w 1))"
+  ],
+  [
+   "a2walk-next",
+   "(= n (bytes-length buf))"
+  ],
+  [
+   "a2walk-next",
+   "(= stride (+ w 1))"
+  ],
+  [
+   "grid2-run",
+   "(= n (bytes-length buf))"
+  ]
+ ],
+ "H3-B-s2": [
+  [
+   "lwalk",
+   "(= stride (+ w 1))"
+  ],
+  [
+   "lwalk-at",
+   "(= stride (+ w 1))"
+  ],
+  [
+   "r2walk",
+   "(= stride (+ w 1))"
+  ],
+  [
+   "r2run",
+   "(= stride (+ w 1))"
+  ],
+  [
+   "t2walk",
+   "(= stride (+ w 1))"
+  ],
+  [
+   "t2walk-next",
+   "(= stride (+ w 1))"
+  ],
+  [
+   "t2run",
+   "(= stride (+ w 1))"
+  ],
+  [
+   "a2walk",
+   "(= stride (+ w 1))"
+  ],
+  [
+   "a2walk-next",
+   "(= stride (+ w 1))"
+  ]
+ ],
+ "H3-B-s3": [
+  [
+   "wwalk",
+   "(= n (bytes-length b))"
+  ],
+  [
+   "wwalk-at",
+   "(= n (bytes-length b))"
+  ],
+  [
+   "lwalk",
+   "(= n (bytes-length b))"
+  ],
+  [
+   "lwalk-at",
+   "(= n (bytes-length b))"
+  ],
+  [
+   "cwalk",
+   "(= n (bytes-length b))"
+  ],
+  [
+   "cwalk-at",
+   "(= n (bytes-length b))"
+  ],
+  [
+   "rwalk",
+   "(= n (bytes-length b))"
+  ],
+  [
+   "kwalk",
+   "(= n (bytes-length b))"
+  ],
+  [
+   "kwalk-next",
+   "(= n (bytes-length b))"
+  ],
+  [
+   "grid-run",
+   "(= n (bytes-length b))"
+  ],
+  [
+   "skip2",
+   "(= n (bytes-length buf))"
+  ],
+  [
+   "c2walk",
+   "(= n (bytes-length buf))"
+  ],
+  [
+   "c2walk-p",
+   "(= n (bytes-length buf))"
+  ],
+  [
+   "c2run",
+   "(= n (bytes-length buf))"
+  ],
+  [
+   "r2walk",
+   "(= n (bytes-length buf))"
+  ],
+  [
+   "r2walk",
+   "(= stride (+ w 1))"
+  ],
+  [
+   "r2run",
+   "(= n (bytes-length buf))"
+  ],
+  [
+   "r2run",
+   "(= stride (+ w 1))"
+  ],
+  [
+   "t2walk",
+   "(= n (bytes-length buf))"
+  ],
+  [
+   "t2walk",
+   "(= stride (+ w 1))"
+  ],
+  [
+   "t2walk-next",
+   "(= n (bytes-length buf))"
+  ],
+  [
+   "t2walk-next",
+   "(= stride (+ w 1))"
+  ],
+  [
+   "t2run",
+   "(= n (bytes-length buf))"
+  ],
+  [
+   "t2run",
+   "(= stride (+ w 1))"
+  ],
+  [
+   "a2walk",
+   "(= n (bytes-length buf))"
+  ],
+  [
+   "a2walk",
+   "(= stride (+ w 1))"
+  ],
+  [
+   "a2walk-next",
+   "(= n (bytes-length buf))"
+  ],
+  [
+   "a2walk-next",
+   "(= stride (+ w 1))"
+  ],
+  [
+   "grid2-run",
+   "(= n (bytes-length buf))"
+  ]
+ ],
+ "H3-B-s4": [
+  [
+   "wwalk",
+   "(= n (bytes-length b))"
+  ],
+  [
+   "wwalk-at",
+   "(= n (bytes-length b))"
+  ],
+  [
+   "lwalk",
+   "(= n (bytes-length b))"
+  ],
+  [
+   "lwalk-at",
+   "(= n (bytes-length b))"
+  ],
+  [
+   "cwalk",
+   "(= n (bytes-length b))"
+  ],
+  [
+   "cwalk-at",
+   "(= n (bytes-length b))"
+  ],
+  [
+   "rwalk",
+   "(= n (bytes-length b))"
+  ],
+  [
+   "kwalk",
+   "(= n (bytes-length b))"
+  ],
+  [
+   "kwalk-next",
+   "(= n (bytes-length b))"
+  ],
+  [
+   "grid-run",
+   "(= n (bytes-length b))"
+  ],
+  [
+   "skip2",
+   "(= n (bytes-length buf))"
+  ],
+  [
+   "c2walk",
+   "(= n (bytes-length buf))"
+  ],
+  [
+   "c2walk-p",
+   "(= n (bytes-length buf))"
+  ],
+  [
+   "c2run",
+   "(= n (bytes-length buf))"
+  ],
+  [
+   "r2walk",
+   "(= n (bytes-length buf))"
+  ],
+  [
+   "r2walk",
+   "(= stride (+ w 1))"
+  ],
+  [
+   "r2run",
+   "(= n (bytes-length buf))"
+  ],
+  [
+   "r2run",
+   "(= stride (+ w 1))"
+  ],
+  [
+   "t2walk",
+   "(= n (bytes-length buf))"
+  ],
+  [
+   "t2walk",
+   "(= stride (+ w 1))"
+  ],
+  [
+   "t2walk-next",
+   "(= n (bytes-length buf))"
+  ],
+  [
+   "t2walk-next",
+   "(= stride (+ w 1))"
+  ],
+  [
+   "t2run",
+   "(= n (bytes-length buf))"
+  ],
+  [
+   "t2run",
+   "(= stride (+ w 1))"
+  ],
+  [
+   "a2walk",
+   "(= n (bytes-length buf))"
+  ],
+  [
+   "a2walk",
+   "(= stride (+ w 1))"
+  ],
+  [
+   "a2walk-next",
+   "(= n (bytes-length buf))"
+  ],
+  [
+   "a2walk-next",
+   "(= stride (+ w 1))"
+  ],
+  [
+   "grid2-run",
+   "(= n (bytes-length buf))"
+  ]
+ ],
+ "H3-B-s5": [
+  [
+   "wwalk",
+   "(= n (bytes-length b))"
+  ],
+  [
+   "wwalk-at",
+   "(= n (bytes-length b))"
+  ],
+  [
+   "lwalk",
+   "(= n (bytes-length b))"
+  ],
+  [
+   "lwalk",
+   "(= stride (+ w 1))"
+  ],
+  [
+   "lwalk-at",
+   "(= n (bytes-length b))"
+  ],
+  [
+   "lwalk-at",
+   "(= stride (+ w 1))"
+  ],
+  [
+   "cwalk",
+   "(= n (bytes-length b))"
+  ],
+  [
+   "cwalk-at",
+   "(= n (bytes-length b))"
+  ],
+  [
+   "rwalk",
+   "(= n (bytes-length b))"
+  ],
+  [
+   "kwalk",
+   "(= n (bytes-length b))"
+  ],
+  [
+   "kwalk-next",
+   "(= n (bytes-length b))"
+  ],
+  [
+   "grid-run",
+   "(= n (bytes-length b))"
+  ],
+  [
+   "skip2",
+   "(= n (bytes-length buf))"
+  ],
+  [
+   "c2walk",
+   "(= n (bytes-length buf))"
+  ],
+  [
+   "c2walk-p",
+   "(= n (bytes-length buf))"
+  ],
+  [
+   "c2run",
+   "(= n (bytes-length buf))"
+  ],
+  [
+   "r2walk",
+   "(= n (bytes-length buf))"
+  ],
+  [
+   "r2walk",
+   "(= stride (+ w 1))"
+  ],
+  [
+   "r2run",
+   "(= n (bytes-length buf))"
+  ],
+  [
+   "r2run",
+   "(= stride (+ w 1))"
+  ],
+  [
+   "t2walk",
+   "(>= a 1)"
+  ],
+  [
+   "t2walk",
+   "(= n (bytes-length buf))"
+  ],
+  [
+   "t2walk",
+   "(= stride (+ w 1))"
+  ],
+  [
+   "t2walk-next",
+   "(>= a 1)"
+  ],
+  [
+   "t2walk-next",
+   "(= n (bytes-length buf))"
+  ],
+  [
+   "t2walk-next",
+   "(= stride (+ w 1))"
+  ],
+  [
+   "t2run",
+   "(= n (bytes-length buf))"
+  ],
+  [
+   "t2run",
+   "(= stride (+ w 1))"
+  ],
+  [
+   "a2walk",
+   "(= n (bytes-length buf))"
+  ],
+  [
+   "a2walk",
+   "(= stride (+ w 1))"
+  ],
+  [
+   "a2walk-next",
+   "(= n (bytes-length buf))"
+  ],
+  [
+   "a2walk-next",
+   "(= stride (+ w 1))"
+  ],
+  [
+   "grid2-run",
+   "(= n (bytes-length buf))"
+  ]
+ ],
+ "H3-B-s6": [
+  [
+   "r2walk",
+   "(= stride (+ w 1))"
+  ],
+  [
+   "r2run",
+   "(= stride (+ w 1))"
+  ],
+  [
+   "t2walk",
+   "(= stride (+ w 1))"
+  ],
+  [
+   "t2walk-next",
+   "(= stride (+ w 1))"
+  ],
+  [
+   "t2run",
+   "(= stride (+ w 1))"
+  ],
+  [
+   "a2walk",
+   "(= stride (+ w 1))"
+  ],
+  [
+   "a2walk-next",
+   "(= stride (+ w 1))"
+  ]
+ ],
+ "H3-B-s7": [
+  [
+   "wwalk",
+   "(= n (bytes-length b))"
+  ],
+  [
+   "wwalk-at",
+   "(= n (bytes-length b))"
+  ],
+  [
+   "lwalk",
+   "(= n (bytes-length b))"
+  ],
+  [
+   "lwalk",
+   "(= stride (+ w 1))"
+  ],
+  [
+   "lwalk-at",
+   "(= n (bytes-length b))"
+  ],
+  [
+   "lwalk-at",
+   "(= stride (+ w 1))"
+  ],
+  [
+   "cwalk",
+   "(= n (bytes-length b))"
+  ],
+  [
+   "cwalk-at",
+   "(= n (bytes-length b))"
+  ],
+  [
+   "rwalk",
+   "(= n (bytes-length b))"
+  ],
+  [
+   "kwalk",
+   "(= n (bytes-length b))"
+  ],
+  [
+   "kwalk-next",
+   "(= n (bytes-length b))"
+  ],
+  [
+   "grid-run",
+   "(= n (bytes-length b))"
+  ],
+  [
+   "skip2",
+   "(= n (bytes-length buf))"
+  ],
+  [
+   "c2walk",
+   "(= n (bytes-length buf))"
+  ],
+  [
+   "c2walk-p",
+   "(= n (bytes-length buf))"
+  ],
+  [
+   "c2run",
+   "(= n (bytes-length buf))"
+  ],
+  [
+   "r2walk",
+   "(= n (bytes-length buf))"
+  ],
+  [
+   "r2walk",
+   "(= stride (+ w 1))"
+  ],
+  [
+   "r2run",
+   "(= n (bytes-length buf))"
+  ],
+  [
+   "r2run",
+   "(= stride (+ w 1))"
+  ],
+  [
+   "t2walk",
+   "(= n (bytes-length buf))"
+  ],
+  [
+   "t2walk",
+   "(= stride (+ w 1))"
+  ],
+  [
+   "t2walk-next",
+   "(= n (bytes-length buf))"
+  ],
+  [
+   "t2walk-next",
+   "(= stride (+ w 1))"
+  ],
+  [
+   "t2run",
+   "(= n (bytes-length buf))"
+  ],
+  [
+   "t2run",
+   "(= stride (+ w 1))"
+  ],
+  [
+   "a2walk",
+   "(= n (bytes-length buf))"
+  ],
+  [
+   "a2walk",
+   "(= stride (+ w 1))"
+  ],
+  [
+   "a2walk-next",
+   "(= n (bytes-length buf))"
+  ],
+  [
+   "a2walk-next",
+   "(= stride (+ w 1))"
+  ],
+  [
+   "grid2-run",
+   "(= n (bytes-length buf))"
+  ]
+ ],
+ "H3-B-s8": [
+  [
+   "r2walk",
+   "(= stride (+ w 1))"
+  ],
+  [
+   "r2run",
+   "(= stride (+ w 1))"
+  ],
+  [
+   "t2walk",
+   "(= stride (+ w 1))"
+  ],
+  [
+   "t2walk-next",
+   "(= stride (+ w 1))"
+  ],
+  [
+   "t2run",
+   "(= stride (+ w 1))"
+  ],
+  [
+   "a2walk",
+   "(= stride (+ w 1))"
+  ],
+  [
+   "a2walk-next",
+   "(= stride (+ w 1))"
+  ]
+ ],
+ "H3-B-s9": [],
+ "H3-B-s10": [
+  [
+   "r2walk",
+   "(= stride (+ w 1))"
+  ],
+  [
+   "r2run",
+   "(= stride (+ w 1))"
+  ],
+  [
+   "t2walk",
+   "(= stride (+ w 1))"
+  ],
+  [
+   "t2walk-next",
+   "(= stride (+ w 1))"
+  ],
+  [
+   "t2run",
+   "(= stride (+ w 1))"
+  ],
+  [
+   "a2walk",
+   "(= stride (+ w 1))"
+  ],
+  [
+   "a2walk-next",
+   "(= stride (+ w 1))"
+  ]
+ ],
+ "R1-A-s1": [
+  [
+   "row-sum",
+   "(= size (+ f 2))"
+  ],
+  [
+   "row-value",
+   "(= size (+ f 2))"
+  ],
+  [
+   "rows",
+   "(= size (+ f 2))"
+  ],
+  [
+   "cell",
+   "(= size (+ f 2))"
+  ],
+  [
+   "col-sum",
+   "(= size (+ f 2))"
+  ],
+  [
+   "cols",
+   "(= size (+ f 2))"
+  ]
+ ],
+ "R1-A-s2": [
+  [
+   "row-sum",
+   "(= size (+ f 2))"
+  ],
+  [
+   "row-value",
+   "(= size (+ f 2))"
+  ],
+  [
+   "rows",
+   "(= size (+ f 2))"
+  ],
+  [
+   "cell",
+   "(= size (+ f 2))"
+  ],
+  [
+   "col-sum",
+   "(= size (+ f 2))"
+  ],
+  [
+   "cols",
+   "(= size (+ f 2))"
+  ]
+ ],
+ "R1-A-s3": [
+  [
+   "row-sum",
+   "(= size (+ f 2))"
+  ],
+  [
+   "row-value",
+   "(= size (+ f 2))"
+  ],
+  [
+   "rows",
+   "(= size (+ f 2))"
+  ],
+  [
+   "cell",
+   "(= size (+ f 2))"
+  ],
+  [
+   "col-sum",
+   "(= size (+ f 2))"
+  ],
+  [
+   "cols",
+   "(= size (+ f 2))"
+  ]
+ ],
+ "R1-A-s4": [
+  [
+   "row-sum",
+   "(= size (+ f 2))"
+  ],
+  [
+   "row-value",
+   "(= size (+ f 2))"
+  ],
+  [
+   "rows",
+   "(= size (+ f 2))"
+  ],
+  [
+   "cell",
+   "(= size (+ f 2))"
+  ],
+  [
+   "col-sum",
+   "(= size (+ f 2))"
+  ],
+  [
+   "cols",
+   "(= size (+ f 2))"
+  ]
+ ],
+ "R1-A-s5": [
+  [
+   "row-sum",
+   "(= size (+ f 2))"
+  ],
+  [
+   "row-value",
+   "(= size (+ f 2))"
+  ],
+  [
+   "rows",
+   "(= size (+ f 2))"
+  ],
+  [
+   "cell",
+   "(= size (+ f 2))"
+  ],
+  [
+   "col-sum",
+   "(= size (+ f 2))"
+  ],
+  [
+   "cols",
+   "(= size (+ f 2))"
+  ]
+ ],
+ "R1-A-s6": [
+  [
+   "row-sum",
+   "(= size (+ f 2))"
+  ],
+  [
+   "row-value",
+   "(= size (+ f 2))"
+  ],
+  [
+   "rows",
+   "(= size (+ f 2))"
+  ],
+  [
+   "cell",
+   "(= size (+ f 2))"
+  ],
+  [
+   "col-sum",
+   "(= size (+ f 2))"
+  ],
+  [
+   "cols",
+   "(= size (+ f 2))"
+  ]
+ ],
+ "R1-A-s7": [
+  [
+   "row-sum",
+   "(= size (+ f 2))"
+  ],
+  [
+   "row-value",
+   "(= size (+ f 2))"
+  ],
+  [
+   "rows",
+   "(= size (+ f 2))"
+  ],
+  [
+   "cell",
+   "(= size (+ f 2))"
+  ],
+  [
+   "col-sum",
+   "(= size (+ f 2))"
+  ],
+  [
+   "cols",
+   "(= size (+ f 2))"
+  ]
+ ],
+ "R1-A-s8": [
+  [
+   "row-sum",
+   "(= size (+ f 2))"
+  ],
+  [
+   "row-value",
+   "(= size (+ f 2))"
+  ],
+  [
+   "rows",
+   "(= size (+ f 2))"
+  ],
+  [
+   "cell",
+   "(= size (+ f 2))"
+  ],
+  [
+   "col-sum",
+   "(= size (+ f 2))"
+  ],
+  [
+   "cols",
+   "(= size (+ f 2))"
+  ]
+ ],
+ "R1-A-s9": [
+  [
+   "row-sum",
+   "(= size (+ f 2))"
+  ],
+  [
+   "row-value",
+   "(= size (+ f 2))"
+  ],
+  [
+   "rows",
+   "(= size (+ f 2))"
+  ],
+  [
+   "cell",
+   "(= size (+ f 2))"
+  ],
+  [
+   "col-sum",
+   "(= size (+ f 2))"
+  ],
+  [
+   "cols",
+   "(= size (+ f 2))"
+  ]
+ ],
+ "R1-A-s10": [
+  [
+   "row-sum",
+   "(= size (+ f 2))"
+  ],
+  [
+   "row-value",
+   "(= size (+ f 2))"
+  ],
+  [
+   "rows",
+   "(= size (+ f 2))"
+  ],
+  [
+   "cell",
+   "(= size (+ f 2))"
+  ],
+  [
+   "col-sum",
+   "(= size (+ f 2))"
+  ],
+  [
+   "cols",
+   "(= size (+ f 2))"
+  ]
+ ],
+ "R1-B-s1": [
+  [
+   "row-sum",
+   "(= size (+ f 2))"
+  ],
+  [
+   "row-value",
+   "(= size (+ f 2))"
+  ],
+  [
+   "rows",
+   "(= size (+ f 2))"
+  ],
+  [
+   "cell",
+   "(= size (+ f 2))"
+  ],
+  [
+   "col-sum",
+   "(= size (+ f 2))"
+  ],
+  [
+   "cols",
+   "(= size (+ f 2))"
+  ]
+ ],
+ "R1-B-s2": [
+  [
+   "row-sum",
+   "(= size (+ f 2))"
+  ],
+  [
+   "row-value",
+   "(= size (+ f 2))"
+  ],
+  [
+   "rows",
+   "(= size (+ f 2))"
+  ],
+  [
+   "cell",
+   "(= size (+ f 2))"
+  ],
+  [
+   "col-sum",
+   "(= size (+ f 2))"
+  ],
+  [
+   "cols",
+   "(= size (+ f 2))"
+  ]
+ ],
+ "R1-B-s3": [
+  [
+   "row-sum",
+   "(= size (+ f 2))"
+  ],
+  [
+   "row-value",
+   "(= size (+ f 2))"
+  ],
+  [
+   "rows",
+   "(= size (+ f 2))"
+  ],
+  [
+   "cell",
+   "(= size (+ f 2))"
+  ],
+  [
+   "col-sum",
+   "(= size (+ f 2))"
+  ],
+  [
+   "cols",
+   "(= size (+ f 2))"
+  ]
+ ],
+ "R1-B-s4": [
+  [
+   "row-sum",
+   "(= size (+ f 2))"
+  ],
+  [
+   "row-value",
+   "(= size (+ f 2))"
+  ],
+  [
+   "rows",
+   "(= size (+ f 2))"
+  ],
+  [
+   "cell",
+   "(= size (+ f 2))"
+  ],
+  [
+   "col-sum",
+   "(= size (+ f 2))"
+  ],
+  [
+   "cols",
+   "(= size (+ f 2))"
+  ]
+ ],
+ "R1-B-s5": [
+  [
+   "row-sum",
+   "(= size (+ f 2))"
+  ],
+  [
+   "row-value",
+   "(= size (+ f 2))"
+  ],
+  [
+   "rows",
+   "(= size (+ f 2))"
+  ],
+  [
+   "cell",
+   "(= size (+ f 2))"
+  ],
+  [
+   "col-sum",
+   "(= size (+ f 2))"
+  ],
+  [
+   "cols",
+   "(= size (+ f 2))"
+  ]
+ ],
+ "R1-B-s6": [
+  [
+   "row-sum",
+   "(= size (+ f 2))"
+  ],
+  [
+   "row-value",
+   "(= size (+ f 2))"
+  ],
+  [
+   "rows",
+   "(= size (+ f 2))"
+  ],
+  [
+   "cell",
+   "(= size (+ f 2))"
+  ],
+  [
+   "col-sum",
+   "(= size (+ f 2))"
+  ],
+  [
+   "cols",
+   "(= size (+ f 2))"
+  ]
+ ],
+ "R1-B-s7": [
+  [
+   "row-sum",
+   "(= size (+ f 2))"
+  ],
+  [
+   "row-value",
+   "(= size (+ f 2))"
+  ],
+  [
+   "rows",
+   "(= size (+ f 2))"
+  ],
+  [
+   "cell",
+   "(= size (+ f 2))"
+  ],
+  [
+   "col-sum",
+   "(= size (+ f 2))"
+  ],
+  [
+   "cols",
+   "(= size (+ f 2))"
+  ]
+ ],
+ "R1-B-s8": [
+  [
+   "row-sum",
+   "(= size (+ f 2))"
+  ],
+  [
+   "row-value",
+   "(= size (+ f 2))"
+  ],
+  [
+   "rows",
+   "(= size (+ f 2))"
+  ],
+  [
+   "cell",
+   "(= size (+ f 2))"
+  ],
+  [
+   "col-sum",
+   "(= size (+ f 2))"
+  ],
+  [
+   "cols",
+   "(= size (+ f 2))"
+  ]
+ ],
+ "R1-B-s9": [
+  [
+   "row-sum",
+   "(= size (+ f 2))"
+  ],
+  [
+   "row-value",
+   "(= size (+ f 2))"
+  ],
+  [
+   "rows",
+   "(= size (+ f 2))"
+  ],
+  [
+   "cell",
+   "(= size (+ f 2))"
+  ],
+  [
+   "col-sum",
+   "(= size (+ f 2))"
+  ],
+  [
+   "cols",
+   "(= size (+ f 2))"
+  ]
+ ],
+ "R1-B-s10": [
+  [
+   "row-sum",
+   "(= size (+ f 2))"
+  ],
+  [
+   "row-value",
+   "(= size (+ f 2))"
+  ],
+  [
+   "rows",
+   "(= size (+ f 2))"
+  ],
+  [
+   "cell",
+   "(= size (+ f 2))"
+  ],
+  [
+   "col-sum",
+   "(= size (+ f 2))"
+  ],
+  [
+   "cols",
+   "(= size (+ f 2))"
+  ]
+ ]
+}

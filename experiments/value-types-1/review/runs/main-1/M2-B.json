@@ -1,0 +1,23 @@
+{
+ "mistake": "M2",
+ "arm": "B",
+ "rule": 3,
+ "answered": true,
+ "found": true,
+ "false_alarms": 0,
+ "named": [
+  3
+ ],
+ "where": [
+  "Grown"
+ ],
+ "right_place": true,
+ "cost": 0.009255489999999998,
+ "out_tokens": 14240,
+ "seconds": 59,
+ "models": [
+  "claude-haiku-5-5"
+ ],
+ "end": "success",
+ "text": "Rule 3 is broken. The other eleven rules look correct.\n\n**Rule 3 (broken, `Grown`):** `Grown` requires `0 <= first r`, `cap <= second r`, `first r <= second r`, and `(first r) - cnt <= (second r) - cap`. It never requires `cnt <= (first r)`. A loop typed `(Grown cnt cap)` can therefore return a count below the one it was given. For example, with `cnt = 5` and `cap = 5`, the result `(0, 5)` passes every condition. Every counting loop that returns `Grown` (`rwalk`, `kwalk`, `kwalk-next`, `r2walk`, `t2walk`, `t2walk-next`, `a2walk`, `a2walk-next`) inherits this gap. The fix is to add `(<= cnt (first r))` to `Grown`.\n\nThe other rules hold on checking:\n\n1. `corners` returns 0 or 1 through `Hit`.\n2. `wwalk` and `wwalk-at` return `(From i n)`, so the result is at or after `i` and at most `n`.\n4. `Stride` is `w + 1`, and every row step uses it.\n5. `Row` requires `0 <= o` and `o + w <= n`, and `lwalk` returns a value within `Row`.\n6. `rwalk` adds `(- w k)` to the limit for each row pair.\n7. `Added` enforces `cnt <= r` for `cwalk`, `cwalk-at`, `c2walk`, and `c2walk-p`.\n8. `Total` requires `0 <= first <= second`.\n9. `lwalk` returns `(From last (- n w))`, so it never returns a row before `last`.\n10. `Grown` includes `(first r) - cnt <= (second r) - cap`, and `Added` includes the same bound on the count growth.\n11. `skip2` returns `(From i lim)`.\n12. `c2run` starts at `c = t`, so it covers `w - a - t` columns, and `r2walk` adds the same amount to the limit.\n\n{\"broken\": [{\"rule\": 3, \"where\": [\"Grown\"]}]}"
+}

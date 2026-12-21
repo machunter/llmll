@@ -1,0 +1,5 @@
+(module m
+(type Open (| OpenConn int))
+(type Shut (| ClosedConn int))
+(def-shell send [c: Open] -> int (match c ((OpenConn s) s)))
+(def-shell bad [u: int] -> int (send (first (pair (ClosedConn 1) 0)))))

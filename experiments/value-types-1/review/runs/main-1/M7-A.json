@@ -1,0 +1,24 @@
+{
+ "mistake": "M7",
+ "arm": "A",
+ "rule": 12,
+ "answered": true,
+ "found": true,
+ "false_alarms": 0,
+ "named": [
+  12
+ ],
+ "where": [
+  "c2run",
+  "r2walk"
+ ],
+ "right_place": true,
+ "cost": 0.007286989999999999,
+ "out_tokens": 9909,
+ "seconds": 42,
+ "models": [
+  "claude-haiku-5-5"
+ ],
+ "end": "success",
+ "text": "Rules 1 through 11 hold as written. Rule 12 is broken in two places:\n\n- **`c2run`**: Its post is `(<= result (- w a))`, but the rule says one top row gives at most `w - a - t`. `c2run` calls `c2walk` with `c = t` and `cnt = 0`, so `c2walk`'s post already gives `result <= (w - a) - t`. The stated post is weaker than the rule requires.\n- **`r2walk`**: It grows the limit with `(+ cap (- w a))`. The rule says the limit grows by `w - a - t`, the same number as the squares one top row can give. The `w - a` growth is looser than the rule, and `t` is missing.\n\nThe other rules check out:\n\n- **Rule 1**: `corners` and `h` in `c2walk-p` are 0 or 1.\n- **Rule 2**: `wwalk` returns a value in `[i, n]`.\n- **Rules 3 and 10**: Every count-and-limit loop has `(<= cnt (first result))` in its post, and each step's count growth is bounded by its limit growth.\n- **Rule 4**: Every row offset uses `stride = w + 1`, including the `grid-run`, `grid2-run`, and `a2walk` call sites.\n- **Rule 5**: `lwalk` and `lwalk-at` give `(+ result w) <= n`.\n- **Rule 6**: `rwalk` adds `w - k` to the limit, which is the number of column positions.\n- **Rule 7**: `cwalk`, `cwalk-at`, `c2walk`, and `c2walk-p` never return a smaller count.\n- **Rule 8**: Every grid result has type `Total`, which requires `0 <= count <= limit`.\n- **Rule 9**: `lwalk` and `lwalk-at` never return a row before `last`.\n- **Rule 11**: `skip2` returns a position in `[i, lim]`.\n\n{\"broken\": [{\"rule\": 12, \"where\": [\"c2run\", \"r2walk\"]}]}"
+}

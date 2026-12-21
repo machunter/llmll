@@ -1,0 +1,26 @@
+{
+ "mistake": "M4",
+ "arm": "A",
+ "rule": 7,
+ "answered": true,
+ "found": true,
+ "false_alarms": 0,
+ "named": [
+  7
+ ],
+ "where": [
+  "cwalk",
+  "cwalk-at",
+  "c2walk",
+  "c2walk-p"
+ ],
+ "right_place": true,
+ "cost": 0.006672689999999999,
+ "out_tokens": 8678,
+ "seconds": 37,
+ "models": [
+  "claude-haiku-5-5"
+ ],
+ "end": "success",
+ "text": "Rule 7 is broken. The other eleven rules are stated correctly.\n\n- **Rule 1:** `corners` returns 1 only when all four cells are trees, and 0 otherwise. `c2walk-p` adds 1 or 0. Both stay in 0..1.\n- **Rule 2:** `wwalk` and `wwalk-at` have `i <= result <= n`.\n- **Rule 3:** The count-and-limit loops (`rwalk`, `kwalk`, `kwalk-next`, `r2walk`, `t2walk`, `t2walk-next`, `a2walk`, `a2walk-next`) all state `cnt <= first result` or `tot <= first result`.\n- **Rule 4:** Every row step uses `stride = w + 1`, and the `stride` precondition enforces it.\n- **Rule 5:** `lwalk` and `lwalk-at` enforce `last + w <= n` on input and `result + w <= n` on output.\n- **Rule 6:** `rwalk` adds `(- w k)` to the limit per row pair, which is the number of possible positions.\n- **Rule 7:** The post of `cwalk`, `cwalk-at`, `c2walk` and `c2walk-p` gives `0 <= result` and an upper bound on `result - cnt`. It has no lower bound `cnt <= result`, so a result below `cnt` satisfies the condition. The rule requires that lower bound.\n- **Rule 8:** `Total` requires `0 <= first r <= second r`.\n- **Rule 9:** `lwalk` and `lwalk-at` state `last <= result`.\n- **Rule 10:** Every count-and-limit loop states `(first - cnt) <= (second - cap)`, or the `tot`/`cap` equivalent.\n- **Rule 11:** `skip2` states `i <= result <= lim`.\n- **Rule 12:** `c2run` states `result <= (w - a) - t`, and `r2walk` adds the same `(- (- w a) t)` to the limit.\n\n{\"broken\": [{\"rule\": 7, \"where\": [\"cwalk\", \"cwalk-at\", \"c2walk\", \"c2walk-p\"]}]}"
+}

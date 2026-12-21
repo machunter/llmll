@@ -1,0 +1,19 @@
+{
+ "mistake": "M1",
+ "arm": "A",
+ "rule": 10,
+ "answered": true,
+ "found": false,
+ "false_alarms": 0,
+ "named": [],
+ "where": [],
+ "right_place": false,
+ "cost": 0.01602449,
+ "out_tokens": 27444,
+ "seconds": 111,
+ "models": [
+  "claude-haiku-5-5"
+ ],
+ "end": "success",
+ "text": "I checked each rule against the types, pre/post conditions, and limit arithmetic. I found no place where a condition allows what a rule forbids.\n\n- **Rule 1:** `corners` and the `h` in `c2walk-p` are 0 or 1, and `Hit` enforces that.\n- **Rule 2:** `wwalk` and `wwalk-at` have `i <= result <= n`.\n- **Rule 3:** Every pair-returning loop (`rwalk`, `kwalk`, `kwalk-next`, `r2walk`, `t2walk`, `t2walk-next`, `a2walk`, `a2walk-next`) has `count <= (first result)`.\n- **Rule 4:** Every `stride` is `w + 1`, both in preconditions and at every call site, and every row step adds `stride`.\n- **Rule 5:** `lwalk` and `lwalk-at` have `(<= (+ result w) n)`.\n- **Rule 6:** `rwalk` adds `(- w k)` to the limit per row pair, and `cwalk` gives at most `w - k` for one pair.\n- **Rule 7:** `cwalk`, `cwalk-at`, `c2walk`, and `c2walk-p` all have `cnt <= result`.\n- **Rule 8:** `Total` requires `0 <= first <= second`, and the grid results use it.\n- **Rule 9:** `lwalk` and `lwalk-at` have `last <= result`.\n- **Rule 10:** Each count increment is bounded by the matching limit increment. In `kwalk-next`, `t2walk-next`, and `a2walk-next` this comes from the `got <= gcap` precondition. In `rwalk` and `r2walk` it comes from the `cwalk` and `c2run` posts.\n- **Rule 11:** `skip2` has `i <= result <= lim`.\n- **Rule 12:** `c2run` gives at most `(w - a) - t`, and `r2walk` adds exactly that to the limit.\n\nI also checked that every call site passes arguments in the order the signature declares, which is where a silent swap would show up.\n\n{\"broken\": []}"
+}

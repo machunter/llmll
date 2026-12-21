@@ -1,0 +1,19 @@
+{
+ "mistake": "M1",
+ "arm": "A",
+ "rule": 10,
+ "answered": true,
+ "found": false,
+ "false_alarms": 0,
+ "named": [],
+ "where": [],
+ "right_place": false,
+ "cost": 0.015292990000000001,
+ "out_tokens": 25981,
+ "seconds": 108,
+ "models": [
+  "claude-haiku-5-5"
+ ],
+ "end": "success",
+ "text": "No rule is broken. I checked each rule against the types, pre/post conditions, and the arithmetic in the calls:\n\n- **Rule 1:** `corners` and the `h` in `c2walk-p` are 0 or 1 by construction, and `Hit` states it.\n- **Rule 2:** `wwalk` and `wwalk-at` both have `i <= result <= n`.\n- **Rules 3, 7, 10:** Every count-and-limit loop has `cnt <= result`, and each recursive step adds at most what the limit adds (`got <= gcap` by the `rwalk` / `r2run` posts, or the `pre`s of the `-next` helpers).\n- **Rule 4:** Every row step uses `stride = w + 1`, and `kOff` and `aS` are k\u00b7stride and a\u00b7stride.\n- **Rules 5, 9:** `lwalk` keeps `last + w <= n` and `last <= result`.\n- **Rule 6:** `rwalk` adds `w - k` to the limit per row pair, and `cwalk` yields at most `w - k` columns.\n- **Rule 8:** `Total` and the `kwalk` / `a2walk` posts give `0 <= count <= limit`.\n- **Rule 11:** `skip2` has `i <= result <= lim`.\n- **Rule 12:** The `c2walk-p` corners are (0,d), (t,d+a), (a+t,d+a\u2212t), (a,d\u2212t), which form a square. Columns run over d \u2208 [t, w\u2212a\u22121], giving w\u2212a\u2212t squares per top row, and `r2walk` adds exactly that to the limit.\n\nOne observation that is not a rule violation: `c2walk-p` does not check the top corner (`off + d`) in its type or `pre`. Its only callers pass a tree position, so the program is correct, but the contract does not state that.\n\n{\"broken\": []}"
+}

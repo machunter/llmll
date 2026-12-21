@@ -1,0 +1,23 @@
+{
+ "mistake": "M2",
+ "arm": "B",
+ "rule": 3,
+ "answered": true,
+ "found": true,
+ "false_alarms": 0,
+ "named": [
+  3
+ ],
+ "where": [
+  "Grown"
+ ],
+ "right_place": true,
+ "cost": 0.010117290000000001,
+ "out_tokens": 15962,
+ "seconds": 66,
+ "models": [
+  "claude-haiku-5-5"
+ ],
+ "end": "success",
+ "text": "Rule 3 is the only broken rule. The other eleven are stated correctly.\n\n- **Rule 3 (broken):** `Grown` requires that the limit grows by at least the count growth and that the result is ordered, but it never requires `cnt <= (first r)`. A loop typed `Grown cnt cap` can therefore return a smaller count than it was given. The fix is to add `(<= cnt (first r))`, as `Added` already does. Every loop that returns a count and a limit uses `Grown` (`rwalk`, `kwalk`, `kwalk-next`, `r2walk`, `t2walk`, `t2walk-next`, `a2walk`, `a2walk-next`), so the defect sits in the type, not in those functions.\n- **Rule 1:** `corners` and the `h` in `c2walk-p` are bounded to 0 or 1 by `Hit` and the `if` branches.\n- **Rule 2:** `wwalk` and `wwalk-at` return `From i n`, which keeps the result between the start and `n`.\n- **Rule 4:** `Stride` is `w + 1`, and every call site passes `(+ w 1)`.\n- **Rule 5:** `Row` requires `o >= 0` and `o + w <= n`, and `lwalk`'s output stays within `n - w`.\n- **Rule 6:** `rwalk` adds `(- w k)` to the limit per pair of rows, which matches the `w - k` positions that `cwalk` covers.\n- **Rule 7:** `Added` enforces `cnt <= r`, and `cwalk`, `cwalk-at`, `c2walk` and `c2walk-p` all return `Added`.\n- **Rule 8:** `Total` requires `0 <= first <= second`.\n- **Rule 9:** `lwalk` and `lwalk-at` return `From last (- n w)`, so they never return a row before `last`.\n- **Rule 10:** `Grown` enforces `(first - cnt) <= (second - cap)`.\n- **Rule 11:** `skip2` returns `From i lim`, and its recursive call keeps `i + 1 <= lim`.\n- **Rule 12:** `c2run` returns `Upto (w - a - t)`, and `r2walk` adds `(w - a - t)` to the limit.\n\n{\"broken\": [{\"rule\": 3, \"where\": [\"Grown\"]}]}"
+}

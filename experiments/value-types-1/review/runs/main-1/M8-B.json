@@ -1,0 +1,23 @@
+{
+ "mistake": "M8",
+ "arm": "B",
+ "rule": 6,
+ "answered": true,
+ "found": true,
+ "false_alarms": 0,
+ "named": [
+  6
+ ],
+ "where": [
+  "rwalk"
+ ],
+ "right_place": true,
+ "cost": 0.00801929,
+ "out_tokens": 11768,
+ "seconds": 49,
+ "models": [
+  "claude-haiku-5-5"
+ ],
+ "end": "success",
+ "text": "Only rule 6 is broken. The other eleven rules are stated correctly in the types and limit computations.\n\n**Rule 6 (broken, `rwalk`):** The limit for one pair of rows should grow by `w - k`, the number of possible squares for side `k`. `rwalk` takes `k` as a parameter but grows the limit by `w`: `(rwalk ... (+ cnt got) (+ cap w))`. The count it adds per row pair is at most `w - k`, so the `Grown` condition still holds, but the stated limit is wrong. It should be `(+ cap (- w k))`.\n\nThe remaining rules check out:\n- **1:** `corners` and the `h` values in `c2walk-p` are 0 or 1.\n- **2:** `wwalk` and `wwalk-at` return `From i n`.\n- **3, 7, 10:** `Added` and `Grown` encode \"count never shrinks\" and \"count grows no faster than the limit\" correctly.\n- **4:** Every `Stride` argument is `w + 1`, and every row step adds a stride.\n- **5, 9:** `Row` requires `o \u2265 0` and `o + w \u2264 n`, and `lwalk` returns `From last (- n w)`.\n- **8:** `Total` requires `0 \u2264 first \u2264 second`.\n- **11:** `skip2` returns a position in `[i, lim]`.\n- **12:** `c2run` returns `Upto (w - a - t)`, and `r2walk` grows the limit by `(w - a - t)`.\n\n{\"broken\": [{\"rule\": 6, \"where\": [\"rwalk\"]}]}"
+}

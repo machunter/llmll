@@ -1,0 +1,26 @@
+{
+ "mistake": "M4",
+ "arm": "A",
+ "rule": 7,
+ "answered": true,
+ "found": true,
+ "false_alarms": 0,
+ "named": [
+  7
+ ],
+ "where": [
+  "cwalk",
+  "cwalk-at",
+  "c2walk",
+  "c2walk-p"
+ ],
+ "right_place": true,
+ "cost": 0.00840569,
+ "out_tokens": 12144,
+ "seconds": 50,
+ "models": [
+  "claude-haiku-5-5"
+ ],
+ "end": "success",
+ "text": "Rule 7 is the only broken rule. The other eleven state the rule correctly.\n\n**Rule 7 (broken).** The column loops `cwalk`, `cwalk-at`, `c2walk` and `c2walk-p` have posts that give `0 <= result` and `(result - cnt) <= (w - k - c)` (or `w - a - c`), but nothing that says `cnt <= result`. The conditions allow a return below the given count. For example, with `cnt = 5` a result of `3` satisfies both clauses. The rule's lower bound is missing from all four functions. The program's callers happen to pass `cnt = 0`, so the error does not show up in the outputs.\n\n**Rules that hold:**\n- **1:** `corners` and `c2walk-p` both produce 0 or 1.\n- **2:** `wwalk` and `wwalk-at` keep the position between `i` and `n`.\n- **3:** Every pair-returning loop has `cnt <= (first result)`.\n- **4:** Every `stride` parameter is required to equal `w + 1`, and every row step adds `stride`.\n- **5:** `lwalk` and `lwalk-at` ensure `result + w <= n`.\n- **6:** `rwalk` adds `w - k` to the limit.\n- **8:** `Total` requires `0 <= first <= second`.\n- **9:** `lwalk` and `lwalk-at` ensure `last <= result`.\n- **10:** Every pair-returning loop has the `(first - cnt) <= (second - cap)` clause.\n- **11:** `skip2` ensures `i <= result <= lim`.\n- **12:** `r2walk` adds `(w - a) - t` to the limit, and `c2run` bounds its result by the same amount.\n\n{\"broken\": [{\"rule\": 7, \"where\": [\"cwalk\", \"cwalk-at\", \"c2walk\", \"c2walk-p\"]}]}"
+}

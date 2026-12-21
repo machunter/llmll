@@ -1,0 +1,7 @@
+(module m
+(type Open (| OpenConn int))
+(type Shut (| ClosedConn))
+(def write [sock: int n: int] -> int (post (= result sock)) sock)
+(def-shell send [c: Open n: int] -> Open
+  (match c ((OpenConn sock) (let [[k (write sock n)]] (OpenConn k)))))
+(def-shell bad [u: int] -> Open (send ClosedConn 1)))

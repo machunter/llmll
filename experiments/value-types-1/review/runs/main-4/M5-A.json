@@ -1,0 +1,24 @@
+{
+ "mistake": "M5",
+ "arm": "A",
+ "rule": 2,
+ "answered": true,
+ "found": true,
+ "false_alarms": 0,
+ "named": [
+  2
+ ],
+ "where": [
+  "wwalk",
+  "wwalk-at"
+ ],
+ "right_place": true,
+ "cost": 0.00637859,
+ "out_tokens": 8089,
+ "seconds": 33,
+ "models": [
+  "claude-haiku-5-5"
+ ],
+ "end": "success",
+ "text": "Rule 2 is broken. The other eleven rules hold as the program states them.\n\n- **Rule 2:** `wwalk` and `wwalk-at` both have `post (and (<= 0 result) (<= result n))`. Neither states that the result is at or after the starting position `i`, so the scan's lower bound is not stated. Compare `lwalk`, whose post includes `(<= last result)`.\n- **Rule 1:** `corners` and the `if` in `c2walk-p` each give 0 or 1.\n- **Rules 3 and 10:** every pair-returning loop (`rwalk`, `kwalk`, `kwalk-next`, `r2walk`, `t2walk`, `t2walk-next`, `a2walk`, `a2walk-next`) has `cnt`/`tot` \u2264 first result, and `(first - cnt) \u2264 (second - cap)`.\n- **Rule 4:** every `stride` precondition is `w + 1`, and every row step adds `stride`.\n- **Rule 5:** `lwalk` returns `last` with `last + w \u2264 n`.\n- **Rule 6:** `rwalk` grows `cap` by `w - k`.\n- **Rules 7 and 9:** `cwalk`, `cwalk-at`, `c2walk`, `c2walk-p` never shrink `cnt`, and `lwalk` never returns a row before `last`.\n- **Rule 8:** `Total` requires `0 \u2264 first \u2264 second`.\n- **Rule 11:** `skip2` returns a value in `[i, lim]`.\n- **Rule 12:** `c2run` bounds the result by `(w - a) - t`, and `r2walk` grows `cap` by that amount.\n\n{\"broken\": [{\"rule\": 2, \"where\": [\"wwalk\", \"wwalk-at\"]}]}"
+}

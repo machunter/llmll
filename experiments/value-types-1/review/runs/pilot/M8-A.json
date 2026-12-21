@@ -1,0 +1,23 @@
+{
+ "mistake": "M8",
+ "arm": "A",
+ "rule": 6,
+ "answered": true,
+ "found": true,
+ "false_alarms": 0,
+ "named": [
+  6
+ ],
+ "where": [
+  "rwalk"
+ ],
+ "right_place": true,
+ "cost": 0.0562889,
+ "out_tokens": 1298,
+ "seconds": 10,
+ "models": [
+  "claude-sonnet-5-5"
+ ],
+ "end": "success",
+ "text": "Rule 6 is the only one the program states wrongly.\n\n- **Rule 6 (broken):** In `rwalk`, each row pair adds `w` to the limit: `(+ cap w)`. The rule says it should add `w - k`, the number of possible squares for side `k`. `cwalk` itself only guarantees a gain of at most `w - k`, so the limit is too loose. Because `rwalk`'s `post` only compares the count growth to the limit growth, the proof still passes.\n- **Rule 12 (holds):** `r2walk` adds `(- (- w a) t)` to the limit, and `c2run`'s `post` bounds the top-row count by the same amount.\n- **Rules 1\u20135 and 7\u201311 (hold):** `Hit` restricts a candidate to 0 or 1. The `post` conditions on `wwalk`, `lwalk`, `skip2` and the column loops give the required bounds. The `post` conditions on the count-and-limit loops give the monotonic count and limit and the bound on count growth. `stride = w + 1` is required in every `pre` and passed as `(+ w 1)` by callers. The `Total` type gives a non-negative count that is at most its limit.\n\n{\"broken\": [{\"rule\": 6, \"where\": [\"rwalk\"]}]}"
+}

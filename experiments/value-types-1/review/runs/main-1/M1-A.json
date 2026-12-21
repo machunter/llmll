@@ -1,0 +1,30 @@
+{
+ "mistake": "M1",
+ "arm": "A",
+ "rule": 10,
+ "answered": true,
+ "found": true,
+ "false_alarms": 0,
+ "named": [
+  10
+ ],
+ "where": [
+  "rwalk",
+  "kwalk",
+  "kwalk-next",
+  "r2walk",
+  "t2walk",
+  "t2walk-next",
+  "a2walk",
+  "a2walk-next"
+ ],
+ "right_place": true,
+ "cost": 0.01436579,
+ "out_tokens": 24141,
+ "seconds": 99,
+ "models": [
+  "claude-haiku-5-5"
+ ],
+ "end": "success",
+ "text": "I checked each rule against the types, pre/post conditions, and limit arithmetic. Rules 1\u20139 and 11\u201312 are stated correctly. Rule 10 is not.\n\n- **Rule 1:** `corners` and the `h` in `c2walk-p` are 0 or 1, and `cwalk-at` and `c2walk` add only that `h`.\n- **Rule 2:** `wwalk` and `wwalk-at` keep `i \u2264 result \u2264 n`.\n- **Rule 3:** Every pair-returning loop has `cnt \u2264 (first result)`.\n- **Rule 4:** Every row stride is `w + 1`, and every row step adds `stride`.\n- **Rule 5:** `lwalk` and `lwalk-at` give `result + w \u2264 n`.\n- **Rule 6:** `rwalk` adds `w - k` to the limit.\n- **Rule 7:** `cwalk`, `cwalk-at`, `c2walk`, and `c2walk-p` keep `cnt \u2264 result`.\n- **Rule 8:** `Total` gives `0 \u2264 first \u2264 second`, and `Count` gives `\u2265 0`.\n- **Rule 9:** `lwalk` gives `last \u2264 result`.\n- **Rule 10:** Broken. No pair-returning loop states that the count grows by no more than the limit grows. Each post only says `cnt \u2264 first`, `cap \u2264 second`, and `first \u2264 second`. Those conditions allow a loop that starts at `(cnt, cap) = (0, 2)` and returns `(3, 3)`: count grows by 3, limit by 1. The eight loops are `rwalk`, `kwalk`, `kwalk-next`, `r2walk`, `t2walk`, `t2walk-next`, `a2walk`, and `a2walk-next`. The bodies do satisfy the rule, since each sub-call adds at most its own limit, but the stated conditions do not enforce it.\n- **Rule 11:** `skip2` gives `i \u2264 result \u2264 lim`.\n- **Rule 12:** The tilted square with side vector `(t, a)` has `w - a - t` placements per top row. `c2run` bounds the result by `(w - a) - t`, and `r2walk` adds the same amount to the limit.\n\nI did not run the verifier, since I have no tools here. This review is by reading only.\n\n{\"broken\": [{\"rule\": 10, \"where\": [\"rwalk\", \"kwalk\", \"kwalk-next\", \"r2walk\", \"t2walk\", \"t2walk-next\", \"a2walk\", \"a2walk-next\"]}]}"
+}

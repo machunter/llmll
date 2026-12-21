@@ -1,0 +1,23 @@
+{
+ "mistake": "M3",
+ "arm": "B",
+ "rule": 4,
+ "answered": true,
+ "found": true,
+ "false_alarms": 0,
+ "named": [
+  4
+ ],
+ "where": [
+  "Stride"
+ ],
+ "right_place": true,
+ "cost": 0.00951849,
+ "out_tokens": 14764,
+ "seconds": 61,
+ "models": [
+  "claude-haiku-5-5"
+ ],
+ "end": "success",
+ "text": "Rule 4 is broken. The other eleven rules are stated correctly in the types and limits.\n\n**Rule 4 (broken):** `Stride` is `(>= s (+ w 1))`, a lower bound. Rule 4 requires the distance between row starts to be exactly `w + 1`, so the type should be `(= s (+ w 1))`. The callers happen to pass exactly `(+ w 1)`, so the proof still passes, but the type allows larger strides that the rule forbids.\n\n**Other rules, checked:**\n- **1:** `corners` and the `(if ... 1 0)` in `c2walk-p` give 0 or 1, and `Hit` enforces that.\n- **2:** `wwalk` and `wwalk-at` return `From i n`, which is at or after the start and not after `n`.\n- **3:** Every count-and-limit loop (`rwalk`, `kwalk`, `kwalk-next`, `t2walk`, `a2walk`, `r2walk`, `cwalk`, `c2walk`, and their helpers) returns a result whose count is at least the input count.\n- **5:** `Row` requires `0 <= o` and `o + w <= n`, which is the whole row inside the input.\n- **6:** `rwalk` adds `(- w k)` to the limit for each row pair.\n- **7:** The column loops all return `Added`, so the count never decreases.\n- **8:** `Total` requires `0 <= first <= second`.\n- **9:** `lwalk` and `lwalk-at` return `From last ...`, so they never return a row before `last`.\n- **10:** `Grown` and `Added` bound the count's growth by the limit's growth.\n- **11:** `skip2` returns `From i lim`.\n- **12:** `c2walk` starts its column at `t` and stops when `c + a >= w`, giving `w - a - t` positions. `r2walk` adds `(- (- w a) t)` to the limit.\n\n{\"broken\": [{\"rule\": 4, \"where\": [\"Stride\"]}]}"
+}

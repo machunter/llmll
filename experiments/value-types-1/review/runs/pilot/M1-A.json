@@ -1,0 +1,30 @@
+{
+ "mistake": "M1",
+ "arm": "A",
+ "rule": 10,
+ "answered": true,
+ "found": true,
+ "false_alarms": 0,
+ "named": [
+  10
+ ],
+ "where": [
+  "rwalk",
+  "kwalk",
+  "kwalk-next",
+  "r2walk",
+  "t2walk",
+  "t2walk-next",
+  "a2walk",
+  "a2walk-next"
+ ],
+ "right_place": true,
+ "cost": 0.06506490000000001,
+ "out_tokens": 2252,
+ "seconds": 17,
+ "models": [
+  "claude-sonnet-5-5"
+ ],
+ "end": "success",
+ "text": "Rule 10 is the only one broken; the other 11 rules are stated correctly.\n\n**Rule 10 is broken.** Every loop that returns a (count, limit) pair has a `post` that is too weak: `(and (<= cnt (first result)) (and (<= cap (second result)) (<= (first result) (second result))))`.\n\n- It says the count does not shrink, the limit does not shrink, and the count stays at or below the limit.\n- It does not say that `(- (first result) cnt)` is at most `(- (second result) cap)`, so the count could grow by more than the limit grows.\n- The `Total` type only requires `0 <= first <= second`, so it does not close this gap either.\n\nThe loops affected are `rwalk`, `kwalk`, `kwalk-next`, `r2walk`, `t2walk`, `t2walk-next`, `a2walk` and `a2walk-next`. The inner column loops `cwalk` and `c2walk` do state this bound, in the form `result - cnt <= w - k - c`.\n\n**The other rules hold:**\n- **1:** `corners` returns `Hit`, and `c2walk-p` computes `h` as 0 or 1.\n- **2:** `wwalk` returns `Ix` with `i <= result <= n`.\n- **3:** every pair-returning loop has `cnt <= (first result)` in its `post`.\n- **4:** `stride = w + 1` is in each `pre`, and the callers pass `(+ w 1)`.\n- **5:** `lwalk` guarantees `result + w <= n`, and the callers require `last + w <= n`.\n- **6:** `rwalk` adds `(- w k)` to the limit, and `cwalk` bounds each pair of rows by `w - k - c`.\n- **7:** `cwalk`, `cwalk-at`, `c2walk` and `c2walk-p` all have `cnt <= result`.\n- **8:** `Total` requires `0 <= first <= second`, and `answer1` and `answer2` return `Count`.\n- **9:** `lwalk` has `last <= result` in its `post`.\n- **11:** `skip2` has `i <= result <= lim`.\n- **12:** `c2run` is bounded by `w - a - t`, and `r2walk` adds the same amount to the limit.\n\n{\"broken\": [{\"rule\": 10, \"where\": [\"rwalk\", \"kwalk\", \"kwalk-next\", \"r2walk\", \"t2walk\", \"t2walk-next\", \"a2walk\", \"a2walk-next\"]}]}"
+}

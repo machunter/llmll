@@ -1,0 +1,24 @@
+{
+ "mistake": "M5",
+ "arm": "A",
+ "rule": 2,
+ "answered": true,
+ "found": true,
+ "false_alarms": 0,
+ "named": [
+  2
+ ],
+ "where": [
+  "wwalk",
+  "wwalk-at"
+ ],
+ "right_place": true,
+ "cost": 0.00590839,
+ "out_tokens": 7147,
+ "seconds": 31,
+ "models": [
+  "claude-haiku-5-5"
+ ],
+ "end": "success",
+ "text": "Rule 2 is the only rule the program states incorrectly. The other eleven hold on the code as written.\n\n**Rule 2 (broken).** `wwalk` promises only `0 <= result <= n`. Nothing states `i <= result`, so the verifier would accept a scan that returns a position before where it started. The helper `wwalk-at` has the same gap in its `post`. Adding `(<= i result)` to both would fix it.\n\n**Rules that hold:**\n- **1:** `corners` and the `if` in `c2walk-p` both yield 0 or 1.\n- **3, 7, 10:** Every count-and-limit loop has `cnt <= result` (or `tot`/`cap` equivalents), and each has `(first - cnt) <= (second - cap)`. Each recursive step adds at most the limit it grows by.\n- **4:** `lwalk-at`'s `pre` includes `stride = w+1`, and the other row walks pass `(+ w 1)` as the stride.\n- **5, 9:** `lwalk` and `lwalk-at` keep `last + w <= n` and `last <= result`.\n- **6, 12:** `rwalk` adds `w-k` to the limit, and `r2walk` adds `(w-a)-t`, matching `cwalk`'s and `c2run`'s limits.\n- **8:** `Total` requires `0 <= first <= second`, and `grid-run` starts `kwalk` at `0, 0`.\n- **11:** `skip2` has `i <= result <= lim`.\n\n{\"broken\": [{\"rule\": 2, \"where\": [\"wwalk\", \"wwalk-at\"]}]}"
+}

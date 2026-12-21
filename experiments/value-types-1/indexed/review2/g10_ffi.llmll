@@ -1,0 +1,5 @@
+(module m
+(import haskell.text (interface [[length (fn [s: hs-text] -> hs-int)]]))
+(def-shell cell [i: int] -> int (pre (>= i 0)) (post (= result i)) i)
+(def-shell w [s: string] -> int (length s))
+(def-shell f [s: string] -> int (post true) (if (>= (w s) 0) (cell (w s)) 0)))

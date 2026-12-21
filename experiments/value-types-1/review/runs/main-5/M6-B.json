@@ -1,0 +1,24 @@
+{
+ "mistake": "M6",
+ "arm": "B",
+ "rule": 9,
+ "answered": true,
+ "found": true,
+ "false_alarms": 0,
+ "named": [
+  9
+ ],
+ "where": [
+  "lwalk",
+  "lwalk-at"
+ ],
+ "right_place": true,
+ "cost": 0.007494689999999999,
+ "out_tokens": 10700,
+ "seconds": 44,
+ "models": [
+  "claude-haiku-5-5"
+ ],
+ "end": "success",
+ "text": "Rule 9 is broken. The other eleven rules state what they require.\n\n- **Rule 9:** `lwalk` and `lwalk-at` return `(Upto (- n w))`, which only bounds the result to `[0, n-w]`. Nothing ties the result to `last`, so the type allows a row before `last`. The fix is a return type of `(From last (- n w))`.\n- **Rules 1\u20138, 10\u201312:** Each checked type or limit matches its rule. `Hit`, `Row`, `Stride`, `Grown`, `Added` and `Total` state the required bounds, and the limit increments (`w-k` in `rwalk`, `w-a-t` in `r2walk`) match. `skip2` returns `(From i lim)` as rule 11 requires.\n\n{\"broken\": [{\"rule\": 9, \"where\": [\"lwalk\", \"lwalk-at\"]}]}"
+}

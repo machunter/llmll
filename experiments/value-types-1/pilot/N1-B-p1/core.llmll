@@ -1,0 +1,81 @@
+(module core
+(type Nat (where [v: int] (>= v 0)))
+(type (Buf [n: int]) (where [b: bytes] (= n (bytes-length b))))
+(type (Upto [hi: int]) (where [i: int] (and (>= i 0) (<= i hi))))
+(type (Below [hi: int]) (where [i: int] (and (>= i 0) (< i hi))))
+(type (Grown [old: int room: int]) (where [c: int] (and (<= old c) (<= (- c old) room))))
+(type (Stride [n: int]) (where [s: int] (and (>= s 1) (<= s (+ n 1)))))
+(type Bit (where [v: int] (and (>= v 0) (<= v 1))))
+
+;; Index of the first newline plus one, or n+1 if there is none.
+(def-shell stride [b: (Buf n) n: int i: (Upto n)] -> (Stride n)
+  (pre (>= (+ i 1) 1))
+  (decreases (- n i))
+  (if (>= i n)
+      (+ n 1)
+      (if (= (bytes-get b i) 10)
+          (+ i 1)
+          (stride b n (+ i 1)))))
+
+(def-shell plus-at [b: (Buf n) n: int s: int i: (Below n)] -> Bit
+  (pre (>= s 1))
+  (if (= (bytes-get b i) 35)
+      (if (>= (- i s) 0)
+          (if (< (+ i s) n)
+              (if (>= (- i 1) 0)
+                  (if (< (+ i 1) n)
+                      (if (= (bytes-get b (- i s)) 35)
+                          (if (= (bytes-get b (+ i s)) 35)
+                              (if (= (bytes-get b (- i 1)) 35)
+                                  (if (= (bytes-get b (+ i 1)) 35) 1 0)
+                                  0)
+                              0)
+                          0)
+                      0)
+                  0)
+              0)
+          0)
+      0))
+
+(def-shell pluses [b: (Buf n) n: int s: int i: (Upto n) acc: Nat] -> (Grown acc (- n i))
+  (pre (>= s 1))
+  (decreases (- n i))
+  (if (>= i n)
+      acc
+      (pluses b n s (+ i 1) (+ acc (plus-at b n s i)))))
+
+;; Number of '#' in the column that holds position p, from p down.
+(def-shell colcount [b: (Buf n) n: int s: int p: Nat cnt: Nat] -> Nat
+  (pre (and (>= s 1) (<= p (+ n s))))
+  (post (>= result cnt))
+  (decreases (- (+ n s) p))
+  (if (>= p n)
+      cnt
+      (if (= (bytes-get b p) 35)
+          (colcount b n s (+ p s) (+ cnt 1))
+          (colcount b n s (+ p s) cnt))))
+
+(def-shell maxcol [b: (Buf n) n: int s: (Stride n) c: Nat best: Nat] -> Nat
+  (pre (<= c (- s 1)))
+  (post (>= result best))
+  (decreases (- (- s 1) c))
+  (if (>= c (- s 1))
+      best
+      (let [[k (colcount b n s c 0)]]
+        (if (> k best)
+            (maxcol b n s (+ c 1) k)
+            (maxcol b n s (+ c 1) best)))))
+
+(def-shell answer1 [b: bytes] -> int
+  (post (>= result 0))
+  (let [[n (bytes-length b)]]
+    (let [[s (stride b n 0)]]
+      (pluses b n s 0 0))))
+
+(def-shell answer2 [b: bytes] -> int
+  (post (>= result 0))
+  (let [[n (bytes-length b)]]
+    (let [[s (stride b n 0)]]
+      (maxcol b n s 0 0))))
+
+(export answer1 answer2))

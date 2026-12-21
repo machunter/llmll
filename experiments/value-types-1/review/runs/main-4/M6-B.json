@@ -1,0 +1,24 @@
+{
+ "mistake": "M6",
+ "arm": "B",
+ "rule": 9,
+ "answered": true,
+ "found": true,
+ "false_alarms": 0,
+ "named": [
+  9
+ ],
+ "where": [
+  "lwalk",
+  "lwalk-at"
+ ],
+ "right_place": true,
+ "cost": 0.01197969,
+ "out_tokens": 19686,
+ "seconds": 80,
+ "models": [
+  "claude-haiku-5-5"
+ ],
+ "end": "success",
+ "text": "Rule 9 is broken. The other eleven rules are stated correctly.\n\n**Rule 9 (broken).** `lwalk` returns `(Upto (- n w))`, which allows any row from 0 to `n-w`. Nothing ties the result to `last`, so the type permits returning a row before the `last` it was given, which the rule forbids. The body never does this, but the type does not state the rule. `lwalk-at` declares the same `Upto` return and recurses into `lwalk`, so it has the same gap. A return type of `(From last (- n w))` on both would state the rule and still check: `last` is a `Row`, so its lower bound is non-negative, and `Row` and `Upto (- n w)` agree on the upper bound.\n\n**Rules 1\u20138, 10, 11, 12 (not broken):**\n- **1:** `corners` returns `Hit` (0..1), and `c2walk-p` adds a value that is 0 or 1.\n- **2:** `wwalk` and `wwalk-at` return `(From i n)`, which gives `i \u2264 result \u2264 n`.\n- **3, 7, 10:** `Grown` and `Added` both require the returned count to be at least the input count. `Grown` also requires count growth to be at most limit growth.\n- **4:** `Stride` is `s = w + 1`, and every caller passes `(+ w 1)` or a `Stride`.\n- **5:** `Row` is `o \u2265 0` and `o + w \u2264 n`, which is the whole row inside the input.\n- **6:** `rwalk` adds `(- w k)` to the limit for each row pair, and `cwalk` covers `w - k` positions.\n- **8:** `Total` is `0 \u2264 first \u2264 second`.\n- **11:** `skip2` returns `(From i lim)`.\n- **12:** `c2run` returns `Upto (w - a - t)`, and `r2walk` adds `(w - a - t)` to the limit.\n\n{\"broken\": [{\"rule\": 9, \"where\": [\"lwalk\", \"lwalk-at\"]}]}"
+}

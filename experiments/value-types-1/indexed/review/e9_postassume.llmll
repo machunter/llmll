@@ -1,0 +1,12 @@
+(module m
+(type Nat (where [i: int] (>= i 0)))
+(type W (| A Nat) (| Z int))
+(def-shell cell [n: int i: int] -> int
+  (pre (and (>= i 0) (< i n)))
+  (post (= result i))
+  i)
+(def-shell use [n: int w: W] -> int
+  (post true)
+  (match w ((A i) (if (< i n) (cell n i) 0)) ((Z j) 0)))
+(def-shell g [i: int] -> int (pre (>= i 0)) (post (>= result 0)) i)
+(def-shell f [u: int] -> int (post true) (cell 3 (if (< (g (- 0 5)) 3) (g (- 0 5)) 0))))

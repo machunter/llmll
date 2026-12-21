@@ -1,0 +1,6 @@
+(module m
+(def-shell f [a: string r: Result[string,string]] -> int
+  (pre (match r ((Success q) (= (string-length q) (string-length a))) ((Error e) true)))
+  (post true)
+  1)
+(def-shell g [u: int] -> int (post true) (f "x" (ok "yz"))))

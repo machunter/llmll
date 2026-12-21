@@ -1,0 +1,24 @@
+{
+ "mistake": "M7",
+ "arm": "B",
+ "rule": 12,
+ "answered": true,
+ "found": true,
+ "false_alarms": 0,
+ "named": [
+  12
+ ],
+ "where": [
+  "c2run",
+  "r2walk"
+ ],
+ "right_place": true,
+ "cost": 0.00859069,
+ "out_tokens": 12912,
+ "seconds": 55,
+ "models": [
+  "claude-haiku-5-5"
+ ],
+ "end": "success",
+ "text": "Rules 1 through 11 hold as written. Rule 12 is broken in two places:\n\n- **`r2walk`** grows the limit by `(- w a)`, but rule 12 says the limit grows by the same `w - a - t` that bounds one top row. The tilt `t` is in scope as a parameter, so the increment should be `(- (- w a) t)`. The proof still passes because `got \u2264 w - a - t \u2264 w - a` is a weaker inequality, which is why this goes unnoticed.\n- **`c2run`** returns `(Upto (- w a))`, which allows a count above `w - a - t`. The bound that rule 12 requires is `(Upto (- (- w a) t))`. The body is sound, since `c2walk`'s `Added` type gives at most `w - a - t`, but the stated type is looser than the rule.\n\nFor the other rules, I checked the `Added`, `Grown`, `Total`, `Row`, `Stride` and `Hit` definitions against the loops that use them, along with the stride and offset arithmetic, and found no contradictions.\n\n{\"broken\": [{\"rule\": 12, \"where\": [\"c2run\", \"r2walk\"]}]}"
+}

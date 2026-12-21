@@ -1,0 +1,24 @@
+{
+ "mistake": "M5",
+ "arm": "B",
+ "rule": 2,
+ "answered": true,
+ "found": true,
+ "false_alarms": 0,
+ "named": [
+  2
+ ],
+ "where": [
+  "wwalk",
+  "wwalk-at"
+ ],
+ "right_place": true,
+ "cost": 0.010445290000000001,
+ "out_tokens": 16618,
+ "seconds": 69,
+ "models": [
+  "claude-haiku-5-5"
+ ],
+ "end": "success",
+ "text": "Rule 2 is broken. The other eleven rules check out.\n\n- **Rule 2 (`wwalk`, `wwalk-at`):** Both return `(Upto n)`, which only bounds the result to `[0, n]`. Nothing in the type says the result is at or after the start position `i`, so the contract allows a result before the start. The fix is to return `(From i n)`, as `skip2` does.\n- **Rule 5:** I read \"whole row\" as the w cells, which matches `Row`, the `lwalk` guard `(> (+ off w) n)`, and the fact that the program only reads cells. If the newline is meant to count, `Row` would need `o + w + 1 <= n` and the guards would change too. I did not flag it, but this is the one reading that could change the result.\n\n{\"broken\": [{\"rule\": 2, \"where\": [\"wwalk\", \"wwalk-at\"]}]}"
+}

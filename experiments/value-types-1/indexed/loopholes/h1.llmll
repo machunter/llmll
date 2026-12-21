@@ -1,0 +1,6 @@
+(module m
+(type Open (| OpenConn int))
+(type Shut (| ClosedConn int))
+(def-shell send [c: Open] -> int (match c ((OpenConn s) s)))
+(def-shell id :type-params [a] [x: a] -> a x)
+(def-shell bad [u: int] -> int (send (id (ClosedConn 1)))))

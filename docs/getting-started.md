@@ -1856,6 +1856,16 @@ A value reaching a `bytes[n]` parameter must come from a function that **declare
 
 The restriction exists because the verifier asserts a `bytes[n]` binder's length as a ground fact taken from its declared type, and discharges index-in-bounds obligations against it. An unannotated hop would let a `bytes[32]` satisfy a `bytes[64]` parameter, after which that false length proves an out-of-bounds read safe (`LLMLL.md §3.4.6`, WILD-ASSUME). Scalars, named holes, and `(map-empty)` are unaffected.
 
+**The same holds for a lambda parameter (`LAMBDA-BYTES-LEN-1`).** At a builtin such as `list-map`, an unannotated lambda parameter takes the element type, so a length mismatch is a type error:
+
+```lisp
+(def-shell mid [b: bytes[32]] -> int (post true) (cell (bytes-length b) 31))
+(def-shell h [xs: list[bytes[16]]] -> list[int] (post true) (list-map xs (fn [x] (mid x))))
+;;  →  type mismatch in 'mid': expected bytes[32], got bytes[16]
+```
+
+Where the type is not known (a `let`-bound lambda, a named function with an untyped parameter), a parameter the body uses is refused at a `bytes[n]` or `map[k,bool]` position with "annotate the parameter, for example [x: bytes[32]]". A parameter the body does not use, as in `(fn [x] 0)`, takes any argument. A call to a `bytes[n]` function inside a lambda body is still not proved at the call: `verify` lists it as `call-pre unchecked`.
+
 ### §4.30 A Nullary Command Constructor Is a Value, Not a Call
 
 `wasi.clock.monotonic`, `wasi.proc.args` and `wasi.io.stdin-bytes` are the command constructors that take no arguments. Write them bare:

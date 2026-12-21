@@ -1,0 +1,24 @@
+{
+ "mistake": "M7",
+ "arm": "A",
+ "rule": 12,
+ "answered": true,
+ "found": true,
+ "false_alarms": 0,
+ "named": [
+  12
+ ],
+ "where": [
+  "r2walk",
+  "c2run"
+ ],
+ "right_place": true,
+ "cost": 0.004761690000000001,
+ "out_tokens": 4860,
+ "seconds": 21,
+ "models": [
+  "claude-haiku-5-5"
+ ],
+ "end": "success",
+ "text": "Rules 1\u201311 hold as written. Rule 12 is broken in two places, because the code uses the leg `a` but not the tilt `t` when it computes the per-row bound and limit.\n\n- **`r2walk`**: each top row adds `(+ cap (- w a))` to the limit. The rule says the limit grows by `w - a - t`, since a top row gives at most `w - a - t` squares. The post-condition still holds, but it is looser than the rule and allows a larger limit than the rule forbids.\n- **`c2run`**: the post-condition is `(<= result (- w a))`. The loop starts at column `t`, so a top row gives at most `w - a - t`. The stated bound allows `t` more squares than the rule permits.\n\nRules 1\u201311 check out. For example, rule 6's `(- w k)` per row pair matches the count of positions, and the pair loops in rules 3 and 10 all state the required inequalities.\n\n{\"broken\": [{\"rule\": 12, \"where\": [\"r2walk\", \"c2run\"]}]}"
+}

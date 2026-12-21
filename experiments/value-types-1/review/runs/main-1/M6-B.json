@@ -1,0 +1,24 @@
+{
+ "mistake": "M6",
+ "arm": "B",
+ "rule": 9,
+ "answered": true,
+ "found": true,
+ "false_alarms": 0,
+ "named": [
+  9
+ ],
+ "where": [
+  "lwalk",
+  "lwalk-at"
+ ],
+ "right_place": true,
+ "cost": 0.01108719,
+ "out_tokens": 17901,
+ "seconds": 75,
+ "models": [
+  "claude-haiku-5-5"
+ ],
+ "end": "success",
+ "text": "Rule 9 is the only one the program states wrongly.\n\n- **Rule 9 (broken):** `lwalk` and `lwalk-at` are declared to return `(Upto (- n w))`, which only bounds the result to `[0, n-w]`. Nothing ties the result to `last`, so the declared type allows a row before `last`. Both have `last: (Row n w)` as a parameter, and their return type should be a lower bound on `last`, such as `(From last (- n w))`. `lwalk-at` has the same wrong return type, since it returns either `last` or the result of `lwalk`.\n\nThe other rules hold as stated:\n\n- **Rule 1:** `corners` and the `if` in `c2walk-p` both yield only 0 or 1.\n- **Rule 2:** `wwalk` and `wwalk-at` return `(From i n)`.\n- **Rule 3:** every counting loop returns `Added` or `Grown`, and both require the result count to be at least the input count.\n- **Rule 4:** every row step uses `Stride w`, which is `w+1`.\n- **Rule 5:** `Row n w` is `0 <= o` and `o + w <= n`, and `lwalk` returns `Upto (n-w)`, which gives the same bound.\n- **Rule 6:** `rwalk` adds `w-k` to the limit, and `cwalk` gives room `w-k` at `c=0`.\n- **Rule 7:** `cwalk`, `cwalk-at`, `c2walk` and `c2walk-p` all return `Added cnt ...`.\n- **Rule 8:** `Total` requires `0 <= first` and `first <= second`.\n- **Rule 10:** each `Grown` loop adds at most as much to the count as to the limit (`rwalk` adds at most `w-k`, `kwalk-next` and `t2walk-next` and `a2walk-next` use `AtLeast` bounds, `r2walk` adds at most `w-a-t`).\n- **Rule 11:** `skip2` returns `(From i lim)`.\n- **Rule 12:** `c2run` returns `Upto (w-a-t)`, and `r2walk` adds exactly `w-a-t` to the limit.\n\nOutside the 12 rules, `lwalk-at` tests `(bytes-get b off)` for a newline, but the row's newline sits at `off + w`. For a rectangular grid the test never fires, so the scan ends only through the `off + w > n` check. I did not count this against any rule.\n\n{\"broken\": [{\"rule\": 9, \"where\": [\"lwalk\", \"lwalk-at\"]}]}"
+}

@@ -1,0 +1,23 @@
+{
+ "mistake": "M8",
+ "arm": "A",
+ "rule": 6,
+ "answered": true,
+ "found": true,
+ "false_alarms": 0,
+ "named": [
+  6
+ ],
+ "where": [
+  "rwalk"
+ ],
+ "right_place": true,
+ "cost": 0.00433329,
+ "out_tokens": 4002,
+ "seconds": 17,
+ "models": [
+  "claude-haiku-5-5"
+ ],
+ "end": "success",
+ "text": "Rule 6 is broken. `rwalk` grows the limit by `w` on each row pair, but the rule requires `w - k`. Its post-condition, and the post-conditions of the functions that call it, are written to match the wrong `w` bound. The other eleven rules are stated correctly.\n\n- **Rule 6, broken:** `rwalk` calls itself with `(+ cap w)`. It should be `(+ cap (- w k))`, which would also match the `w - k` count that `cwalk` produces for one row pair.\n- **Rule 1:** `corners` returns a `Hit` (0 or 1), and `c2walk-p` adds `1` or `0`.\n- **Rule 2:** `wwalk` and `wwalk-at` state `i <= result <= n`.\n- **Rule 3:** every count-and-limit loop (`rwalk`, `kwalk`, `kwalk-next`, `r2walk`, `t2walk`, `t2walk-next`, `a2walk`, `a2walk-next`) states `cnt <= first result`.\n- **Rule 4:** `stride` is `w + 1` at every entry point and is used for every row advance.\n- **Rule 5:** `lwalk` states `last <= result` and `result + w <= n`.\n- **Rule 7:** `cwalk`, `cwalk-at`, `c2walk` and `c2walk-p` all state the count does not decrease.\n- **Rule 8:** `Total` requires `0 <= first <= second`, and `grid-run`, `grid2-run` and `solve2` return it.\n- **Rule 9:** `lwalk` and `lwalk-at` state `last <= result`.\n- **Rule 10:** every count-and-limit loop states the count grows by no more than the limit.\n- **Rule 11:** `skip2` states `i <= result <= lim`.\n- **Rule 12:** `c2run` states `result <= (w - a) - t`, and `r2walk` grows the limit by `(w - a) - t`.\n\n{\"broken\": [{\"rule\": 6, \"where\": [\"rwalk\"]}]}"
+}

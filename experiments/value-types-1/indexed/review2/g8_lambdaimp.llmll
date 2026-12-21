@@ -1,0 +1,5 @@
+(module m
+(type Nat0 (where [x: int] (>= x 0)))
+(def-shell cell [i: int] -> int (pre (>= i 0)) (post (= result i)) i)
+(def-shell absurd [] -> int (pre false) (post true) 0)
+(def-shell f [a: list[int]] -> list[int] (post true) (list-map a (fn [x: int] (absurd)))))

@@ -1,0 +1,23 @@
+{
+ "mistake": "M8",
+ "arm": "B",
+ "rule": 6,
+ "answered": true,
+ "found": true,
+ "false_alarms": 0,
+ "named": [
+  6
+ ],
+ "where": [
+  "rwalk"
+ ],
+ "right_place": true,
+ "cost": 0.006218189999999999,
+ "out_tokens": 8149,
+ "seconds": 34,
+ "models": [
+  "claude-haiku-5-5"
+ ],
+ "end": "success",
+ "text": "Rule 6 is broken: `rwalk` grows the limit by `w`, but a pair of rows with side `k` has `w - k` possible squares.\n\nI checked the other rules against the types, conditions and limit arithmetic and found no mistakes:\n\n- **Rule 1:** `corners` returns `Hit`, which is 0 or 1.\n- **Rule 2:** `wwalk` returns `(From i n)`.\n- **Rules 3 and 10:** every count-and-limit loop returns `Grown` or `Added`. Both types keep the count from shrinking, and keep the count's growth at or below the limit's growth.\n- **Rule 4:** `Stride` requires `w + 1`, and `grid-run` and `grid2-run` pass `(+ w 1)`.\n- **Rule 5:** `Row` requires `o >= 0` and `o + w <= n`.\n- **Rule 7:** `cwalk`, `cwalk-at`, `c2walk` and `c2walk-p` all return `Added` from the incoming count.\n- **Rule 8:** `Total` requires `0 <= first <= second`.\n- **Rule 9:** `lwalk` returns `(From last ...)`, so it never goes before `last`.\n- **Rule 11:** `skip2` returns `(From i lim)`.\n- **Rule 12:** `c2run` returns at most `w - a - t`, and `r2walk` grows the limit by `(- (- w a) t)`.\n\nThe proof still passes with the `rwalk` error because `Grown` only bounds the limit from above, so a larger limit increase is accepted.\n\n{\"broken\": [{\"rule\": 6, \"where\": [\"rwalk\"]}]}"
+}

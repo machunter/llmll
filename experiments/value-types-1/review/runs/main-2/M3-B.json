@@ -1,0 +1,23 @@
+{
+ "mistake": "M3",
+ "arm": "B",
+ "rule": 4,
+ "answered": true,
+ "found": true,
+ "false_alarms": 0,
+ "named": [
+  4
+ ],
+ "where": [
+  "Stride"
+ ],
+ "right_place": true,
+ "cost": 0.00471559,
+ "out_tokens": 5159,
+ "seconds": 22,
+ "models": [
+  "claude-haiku-5-5"
+ ],
+ "end": "success",
+ "text": "Only rule 4 is broken. The other eleven rules are stated correctly.\n\n**Rule 4 is broken.** `Stride` says the distance between row starts is at least `w + 1`: `(>= s (+ w 1))`. The rule requires it to be exactly `w + 1`, so the type admits strides the rule forbids. Every call site passes `(+ w 1)`, so the fix is `(= s (+ w 1))`.\n\nThe other rules check out:\n1. `corners` returns `Hit`, which is 0 or 1.\n2. `wwalk` and `wwalk-at` return `From i n`.\n3. Every loop that returns a count and a limit uses `Added` or `Grown`, and both bound the result below by the input count.\n5. `Row` requires `o >= 0` and `o + w <= n`.\n6. `rwalk` adds `(- w k)` to the limit.\n7. `cwalk`, `cwalk-at`, `c2walk` and `c2walk-p` return `Added`, so the count never shrinks.\n8. `Total` requires `0 <= first` and `first <= second`.\n9. `lwalk` and `lwalk-at` return `From last ...`.\n10. `Grown` includes `(first - cnt) <= (second - cap)`.\n11. `skip2` returns `From i lim`.\n12. `c2run` returns `Upto (w - a - t)` and `r2walk` adds `(w - a - t)` to the limit.\n\n{\"broken\": [{\"rule\": 4, \"where\": [\"Stride\"]}]}"
+}

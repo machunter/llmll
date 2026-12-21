@@ -1,0 +1,28 @@
+;; Input and output only. Do not change this file.
+(import core)
+(import wasi.io (capability stdout :deterministic false))
+(import wasi.fs (capability read "." :deterministic false))
+(import wasi.proc (capability args :deterministic false))
+
+(def-shell answers [s: string] -> string
+  (string-concat-many [(int-to-string (core.answer1 (bytes-from-string s))) "\n" (int-to-string (core.answer2 (bytes-from-string s)))]))
+
+(def-shell step [st: (int, string) r: Response] -> ((int, string), Command)
+  (match r
+    ((RList xs) (pair (pair 1 "") (wasi.fs.read (unwrap-or (list-nth xs 0) "input.txt"))))
+    ((RText t)  (pair (pair 2 (answers t)) (wasi.io.stdout "")))
+    ((RErr e)   (pair (pair 2 (string-concat "error: " e)) (wasi.io.stdout "")))
+    ((RNone)    (pair (pair 2 "error: no response") (wasi.io.stdout "")))
+    ((RCode c)  (pair (pair 2 "error: code") (wasi.io.stdout "")))
+    ((RBytes b) (pair (pair 2 "error: bytes") (wasi.io.stdout "")))))
+
+(def-shell done? [st: (int, string)] -> bool (>= (first st) 2))
+
+(def-shell report [st: (int, string)] -> Command
+  (wasi.io.stdout (string-concat (second st) "\n")))
+
+(def-main :mode cli
+  :init (pair (pair 0 "") wasi.proc.args)
+  :step step
+  :done? done?
+  :on-done report)

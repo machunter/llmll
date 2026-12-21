@@ -1,0 +1,12 @@
+(module m
+(def-shell app :type-params [e] [a: list[e] b: list[e]] -> list[e]
+  (post (= (list-length result) (+ (list-length a) (list-length b))))
+  (decreases (list-length a))
+  (match (list-head a)
+    ((Error x) (list-reverse b))
+    ((Success h) (match (list-tail a)
+      ((Error x) (list-reverse b))
+      ((Success t) (let [[r (app t b)]] (list-prepend h r)))))))
+(def-shell usei [a: list[string]] -> list[string]
+  (post (= (list-length result) (+ (list-length a) (list-length a))))
+  (app a a)))

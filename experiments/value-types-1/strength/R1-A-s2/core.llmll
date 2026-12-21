@@ -1,0 +1,133 @@
+;; A table of records. Each record has f digits, a flag (A for active), and one newline.
+;; answer1: the greatest sum of the digits of one active record.
+;; answer2: the greatest total of one column, where only active records count.
+;; The input is read in place. Record offsets are carried from record to record, so index arithmetic is linear.
+(module core
+
+;; A position in the input.
+(type Ix (where [i: int] (>= i 0)))
+;; The number of digits in a record.
+(type Width (where [f: int] (>= f 1)))
+;; A sum of digits.
+(type Sum (where [s: int] (>= s 0)))
+;; The value of one character.
+(type Digit (where [d: int] (and (>= d 0) (<= d 9))))
+
+(def-shell digit [code: int] -> Digit
+  (if (and (<= 48 code) (<= code 57)) (- code 48) 0))
+
+(def-shell larger [a: Sum best: Sum] -> Sum
+  (post (<= best result))
+  (if (> a best) a best))
+
+;; The first newline from i on, or n if there is none.
+(def-shell line-end [b: bytes n: int i: Ix] -> Ix
+  (pre (and (= n (bytes-length b)) (<= i n)))
+  (post (and (<= i result) (<= result n)))
+  (decreases (- n i))
+  (if (>= i n)
+      i
+      (if (= (bytes-get b i) 10) i (line-end b n (+ i 1)))))
+
+;; The sum of the digits c, c+1, ... of the record at off. A record has f digits, then size-f other characters.
+(def-shell row-sum [b: bytes n: int f: Width size: int off: Ix c: Ix sum: Sum] -> Sum
+  (pre (and (= n (bytes-length b)) (and (>= size (+ f 2)) (and (<= (+ off size) n) (<= c f)))))
+  (decreases (- f c))
+  (if (>= c f)
+      sum
+      (row-sum b n f size off (+ c 1) (+ sum (digit (bytes-get b (+ off c)))))))
+
+;; The sum for an active record, and 0 for another record.
+(def-shell row-value [b: bytes n: int f: Width size: int off: Ix] -> Sum
+  (pre (and (= n (bytes-length b)) (and (>= size (+ f 2)) (<= (+ off size) n))))
+  (if (= (bytes-get b (+ off f)) 65) (row-sum b n f size off 0 0) 0))
+
+;; The first record offset from off on, stepping by size, where the separator starts or where no record fits.
+(def-shell find-sep [b: bytes n: int size: int off: Ix] -> Ix
+  (pre (and (= n (bytes-length b)) (and (>= size 3) (<= off n))))
+  (post (and (<= off result) (<= result n)))
+  (decreases (- n off))
+  (if (> (+ off size) n)
+      off
+      (if (= (bytes-get b off) 61)
+          off
+          (find-sep b n size (+ off size)))))
+
+;; The greatest record sum from the record at off to stop.
+(def-shell rows [b: bytes n: int f: Width size: int stop: Ix off: Ix best: Sum] -> Sum
+  (pre (and (= n (bytes-length b)) (and (>= size (+ f 2)) (and (<= stop n) (<= off stop)))))
+  (post (<= best result))
+  (decreases (- stop off))
+  (if (> (+ off size) stop)
+      best
+      (let [[v (row-value b n f size off)]]
+        (let [[m (larger v best)]]
+          (rows b n f size stop (+ off size) m)))))
+
+;; The digit c of the record at off if the record is active, and 0 if it is not.
+(def-shell cell [b: bytes n: int f: Width size: int off: Ix c: Ix] -> Digit
+  (pre (and (= n (bytes-length b)) (and (>= size (+ f 2)) (and (<= (+ off size) n) (< c f)))))
+  (if (= (bytes-get b (+ off f)) 65) (digit (bytes-get b (+ off c))) 0))
+
+;; The total of column c from the record at off to stop.
+(def-shell col-sum [b: bytes n: int f: Width size: int stop: Ix off: Ix c: Ix sum: Sum] -> Sum
+  (pre (and (= n (bytes-length b)) (and (>= size (+ f 2)) (and (<= stop n) (and (<= off stop) (< c f))))))
+  (decreases (- stop off))
+  (if (> (+ off size) stop)
+      sum
+      (let [[v (cell b n f size off c)]]
+        (col-sum b n f size stop (+ off size) c (+ sum v)))))
+
+;; The greatest total of the columns c, c+1, ... of the records from the start to stop.
+(def-shell cols [b: bytes n: int f: Width size: int stop: Ix start: Ix c: Ix best: Sum] -> Sum
+  (pre (and (= n (bytes-length b)) (and (>= size (+ f 2)) (and (<= stop n) (and (<= start stop) (<= c f))))))
+  (post (<= best result))
+  (decreases (- f c))
+  (if (>= c f)
+      best
+      (let [[v (col-sum b n f size stop start c 0)]]
+        (let [[m (larger v best)]]
+          (cols b n f size stop start (+ c 1) m)))))
+
+;; Table 1 occupies [0, p) with f1 digits; table 2 starts at s = p + 2 with f2 digits (size f2 + 4).
+;; Each answer is given by `which`: 1 for answer1, 2 for answer2.
+(def-shell table1 [b: bytes n: int which: int] -> Sum
+  (pre (= n (bytes-length b)))
+  (let [[e (line-end b n 0)]]
+    (if (< e 2)
+        0
+        (let [[p (find-sep b n (+ e 1) 0)]]
+          (if (= which 1)
+              (rows b n (- e 1) (+ e 1) p 0 0)
+              (cols b n (- e 1) (+ e 1) p 0 0 0))))))
+
+(def-shell table2 [b: bytes n: int which: int] -> Sum
+  (pre (= n (bytes-length b)))
+  (let [[e (line-end b n 0)]]
+    (if (< e 2)
+        0
+        (let [[p (find-sep b n (+ e 1) 0)]]
+          (if (> (+ p 2) n)
+              0
+              (let [[s (+ p 2)]]
+                (let [[e2 (line-end b n s)]]
+                  (let [[f2 (- (- e2 s) 3)]]
+                    (if (< f2 1)
+                        0
+                        (if (= which 1)
+                            (rows b n f2 (+ f2 4) n s 0)
+                            (cols b n f2 (+ f2 4) n s 0 0)))))))))))
+
+(def-shell answer1 [b: bytes] -> Sum
+  (let [[n (bytes-length b)]]
+    (let [[x (table1 b n 1)]]
+      (let [[y (table2 b n 1)]]
+        (larger x y)))))
+
+(def-shell answer2 [b: bytes] -> Sum
+  (let [[n (bytes-length b)]]
+    (let [[x (table1 b n 2)]]
+      (let [[y (table2 b n 2)]]
+        (larger x y)))))
+
+(export answer1 answer2))

@@ -1,0 +1,23 @@
+{
+ "mistake": "M8",
+ "arm": "B",
+ "rule": 6,
+ "answered": true,
+ "found": true,
+ "false_alarms": 0,
+ "named": [
+  6
+ ],
+ "where": [
+  "rwalk"
+ ],
+ "right_place": true,
+ "cost": 0.01099559,
+ "out_tokens": 17719,
+ "seconds": 74,
+ "models": [
+  "claude-haiku-5-5"
+ ],
+ "end": "success",
+ "text": "Rule 6 is broken, in `rwalk`. Every other rule holds as stated.\n\n- **Rule 6 (broken, `rwalk`):** `rwalk` adds `w` to the limit for each pair of rows (`(+ cap w)`). The rule says the limit grows by `w - k`, which is the number of candidate squares. `cwalk` already bounds each pair's count by `w - k`, so the limit should grow by `(- w k)`. `r2walk` gets this right with `(+ cap (- (- w a) t))`.\n- **Rule 1:** `corners` returns `Hit`, which is 0 or 1. The `if` that `c2walk-p` uses also gives 0 or 1.\n- **Rule 2:** `wwalk` and `wwalk-at` return `From i n`, so the result is never before `i` or after `n`.\n- **Rule 3:** Every `Grown` or `Added` return keeps the count at or above the count it was given, and every `pair` return uses that count as its first component.\n- **Rule 4:** `grid-run` and `grid2-run` both pass `(+ w 1)`, and every row advance uses `stride`.\n- **Rule 5:** `Row` requires `0 <= o` and `o + w <= n`. `lwalk` only stops at `(> (+ off w) n)`, and its result is bounded by `n - w`.\n- **Rule 7:** `cwalk`, `cwalk-at`, `c2walk` and `c2walk-p` never return less than the `cnt` they were given.\n- **Rule 8:** `Total` requires `0 <= first <= second`, and `Grown` from `kwalk`/`a2walk` with zero start values implies it.\n- **Rule 9:** `lwalk` and `lwalk-at` return `From last (- n w)`.\n- **Rule 10:** Each recursive `Grown` step adds `got` to the count and a limit increase at least as large.\n- **Rule 11:** `skip2` returns `From i lim`.\n- **Rule 12:** `c2run` returns `Upto (- (- w a) t)`, and `r2walk` adds `(- (- w a) t)` to the limit for each top row.\n\n{\"broken\": [{\"rule\": 6, \"where\": [\"rwalk\"]}]}"
+}

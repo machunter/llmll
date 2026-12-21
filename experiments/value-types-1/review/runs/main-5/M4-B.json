@@ -1,0 +1,23 @@
+{
+ "mistake": "M4",
+ "arm": "B",
+ "rule": 7,
+ "answered": true,
+ "found": true,
+ "false_alarms": 0,
+ "named": [
+  7
+ ],
+ "where": [
+  "Added"
+ ],
+ "right_place": true,
+ "cost": 0.00826119,
+ "out_tokens": 12255,
+ "seconds": 51,
+ "models": [
+  "claude-haiku-5-5"
+ ],
+ "end": "success",
+ "text": "Only rule 7 is broken. The other eleven rules are stated correctly.\n\n- **Rule 7 (broken):** `Added` is `(and (>= r 0) (<= (- r cnt) room))`. It never says `cnt <= r`, so a column loop could return less than the count it was given. `cwalk`, `cwalk-at`, `c2walk` and `c2walk-p` all return `Added`, so the weak bound propagates to them. The fix is to add `(<= cnt r)`, which makes `Added` match the `Grown`-style bound.\n- **Rule 1:** `corners` gives 1 only when all four cells are trees, and `Hit` is `[0, 1]`.\n- **Rule 2:** `wwalk` and `wwalk-at` return `From i n`, which is at or after the start and not after `n`.\n- **Rule 3:** every count-and-limit loop returns `Grown`, which includes `cnt <= first`.\n- **Rule 4:** `Stride w` is `w + 1`, and every caller passes `(+ w 1)`.\n- **Rule 5:** `Row n w` requires `o >= 0` and `o + w <= n`, which is the whole row inside the input.\n- **Rule 6:** `rwalk` adds `(- w k)` to the limit for each row pair.\n- **Rule 8:** `Total` requires `0 <= first <= second`.\n- **Rule 9:** `lwalk` and `lwalk-at` return `From last (- n w)`.\n- **Rule 10:** `Grown` requires `(first - cnt) <= (second - cap)`.\n- **Rule 11:** `skip2` returns `From i lim`.\n- **Rule 12:** `r2walk` adds `(- (- w a) t)` to the limit, and `c2run` returns at most `w - a - t`.\n\n{\"broken\": [{\"rule\": 7, \"where\": [\"Added\"]}]}"
+}

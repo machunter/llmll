@@ -1,0 +1,19 @@
+{
+ "mistake": "M9",
+ "arm": "A",
+ "rule": null,
+ "answered": true,
+ "found": null,
+ "false_alarms": 0,
+ "named": [],
+ "where": [],
+ "right_place": false,
+ "cost": 0.011611890000000001,
+ "out_tokens": 18558,
+ "seconds": 77,
+ "models": [
+  "claude-haiku-5-5"
+ ],
+ "end": "success",
+ "text": "I checked each rule against the type, `pre`, and `post` declarations and the limit arithmetic. I found no statement that allows something a rule forbids.\n\n- **Rule 1:** `corners` returns `Hit`, which is bounded to 0..1. The inline `(if ... 1 0)` in `c2walk-p` is always 0 or 1.\n- **Rule 2:** `wwalk` and `wwalk-at` both have `post (<= i result) (<= result n)`.\n- **Rule 3:** Every loop returning a pair (`rwalk`, `kwalk`, `kwalk-next`, `r2walk`, `t2walk`, `t2walk-next`, `a2walk`, `a2walk-next`) has `(<= tot/cnt (first result))`.\n- **Rule 4:** `stride` is `w+1` at every entry point (`grid-run`, `grid2-run`, `lwalk`, `r2run`, `t2run`, and so on). Row advances use `stride` throughout.\n- **Rule 5:** `lwalk` and `lwalk-at` both have `post (<= (+ result w) n)`, and the initial `last=0` satisfies `0+w<=n`.\n- **Rule 6:** `rwalk` adds `(- w k)` to `cap` once per row pair.\n- **Rule 7:** `cwalk`, `cwalk-at`, `c2walk`, and `c2walk-p` all have `(<= cnt result)`.\n- **Rule 8:** `Total` requires `0 <= first <= second`, and `grid-run` and `grid2-run` return `Total`.\n- **Rule 9:** `lwalk` and `lwalk-at` both have `(<= last result)`.\n- **Rule 10:** Each pair-returning loop has `(<= (- first cnt) (- second cap))`. The increments are consistent with the callee bounds: `got <= w-k` from `cwalk`, and `got <= w-a-t` from `c2run`.\n- **Rule 11:** `skip2` has `post (<= i result) (<= result lim)`.\n- **Rule 12:** `c2run` bounds the count by `(w-a)-t`, and `r2walk` grows `cap` by exactly `(w-a)-t`.\n\nThis is a read-through only. I did not run the verifier.\n\n{\"broken\": []}"
+}

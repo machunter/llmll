@@ -1,0 +1,23 @@
+{
+ "mistake": "M8",
+ "arm": "A",
+ "rule": 6,
+ "answered": true,
+ "found": true,
+ "false_alarms": 0,
+ "named": [
+  6
+ ],
+ "where": [
+  "rwalk"
+ ],
+ "right_place": true,
+ "cost": 0.007499689999999999,
+ "out_tokens": 10334,
+ "seconds": 43,
+ "models": [
+  "claude-haiku-5-5"
+ ],
+ "end": "success",
+ "text": "Only rule 6 is broken, in `rwalk`. The other eleven rules hold as written.\n\n**Rule 6 (broken, `rwalk`):** The rule says one pair of rows with side `k` adds `w - k` possible squares to the limit. `rwalk` instead does `(+ cap w)`. Its per-pair call `cwalk ... 0 0` has limit `w - k`, so the limit should grow by `(- w k)`. The current `(+ cap w)` is weaker than the rule, so the proof still goes through. It also breaks the link with `kwalk-next`, whose limit comes from `rwalk`.\n\n**Rules that hold:**\n- **1:** `corners` and the `c2walk-p` term `h` both give 0 or 1.\n- **2:** `wwalk` and `wwalk-at` satisfy `i <= result <= n`.\n- **3:** Every count-and-limit loop has `cnt <= result` or `tot <= result`.\n- **4:** `stride` is `w + 1` everywhere it is set.\n- **5:** `lwalk` gives `result + w <= n`.\n- **7:** `cwalk`, `cwalk-at`, `c2walk` and `c2walk-p` never lower the count.\n- **8:** `Total` gives `0 <= first <= second`.\n- **9:** `lwalk` and `lwalk-at` give `last <= result`.\n- **10:** Each count-and-limit loop bounds count growth by limit growth. In `rwalk`, count grows by at most `w - k` while the limit grows by `w`, so this still holds, though rule 6 does not.\n- **11:** `skip2` gives `i <= result <= lim`.\n- **12:** `c2run` gives `result <= (w - a) - t`, and `r2walk` grows `cap` by `(w - a) - t`.\n\n{\"broken\": [{\"rule\": 6, \"where\": [\"rwalk\"]}]}"
+}

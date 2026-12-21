@@ -1,0 +1,19 @@
+{
+ "mistake": "M0",
+ "arm": "A",
+ "rule": null,
+ "answered": true,
+ "found": null,
+ "false_alarms": 0,
+ "named": [],
+ "where": [],
+ "right_place": false,
+ "cost": 0.0673449,
+ "out_tokens": 2404,
+ "seconds": 17,
+ "models": [
+  "claude-sonnet-5-5"
+ ],
+ "end": "success",
+ "text": "I found no broken rules. I checked each rule against the types, `pre`, `post` and limit computations in the program.\n\n1. `Hit` is limited to 0..1. `corners` returns a `Hit`, and `c2walk-p` builds `h` as `(if ... 1 0)`, so each candidate adds 0 or 1.\n2. `wwalk` and `wwalk-at` have `post (and (<= i result) (<= result n))`, which is exactly what the rule says.\n3. `rwalk`, `kwalk`, `r2walk`, `t2walk`, `a2walk` and their `-next` helpers all state `(<= cnt (first result))` (or `tot`).\n4. Every function that takes `stride` requires `(= stride (+ w 1))`. `grid-run` and `grid2-run` pass `(+ w 1)`. The offsets always move by `stride`.\n5. `lwalk` and `lwalk-at` guarantee `(<= (+ result w) n)`, and the initial `last = 0` satisfies it because `w <= n`.\n6. `rwalk` adds `(- w k)` to `cap` for each row pair. `cwalk` bounds its growth by `(- (- w k) c)`, which is `w - k` when `c = 0`.\n7. `cwalk`, `cwalk-at`, `c2walk` and `c2walk-p` all have `(<= cnt result)`.\n8. `Total` requires `0 <= first <= second`. `grid-run`, `grid2-run`, `solve` and `solve2` all return `Total`.\n9. `lwalk` and `lwalk-at` have `(<= last result)`.\n10. Every pair-returning loop has `(<= (- (first result) tot) (- (second result) cap))`.\n11. `skip2` has `post (and (<= i result) (<= result lim))`.\n12. `c2walk` starts at `c = t`, so its bound `(- (- w a) c)` becomes `w - a - t`. `c2run` states `result <= w - a - t`, and `r2walk` adds the same amount to `cap`.\n\n{\"broken\": []}"
+}

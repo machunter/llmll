@@ -1,0 +1,23 @@
+{
+ "mistake": "M3",
+ "arm": "B",
+ "rule": 4,
+ "answered": true,
+ "found": true,
+ "false_alarms": 0,
+ "named": [
+  4
+ ],
+ "where": [
+  "Stride"
+ ],
+ "right_place": true,
+ "cost": 0.008092189999999999,
+ "out_tokens": 11913,
+ "seconds": 48,
+ "models": [
+  "claude-haiku-5-5"
+ ],
+ "end": "success",
+ "text": "Rule 4 is broken. Every other rule's types and limit computations match what the rule requires.\n\n- **Rule 1:** `corners` and the `c2walk-p` test both return 0 or 1.\n- **Rule 2:** `wwalk` and `wwalk-at` return `(From i n)`, so the result is at or after `i` and not after `n`.\n- **Rule 3:** every loop that returns a count and a limit (`rwalk`, `kwalk`, `kwalk-next`, `r2walk`, `t2walk`, `t2walk-next`, `a2walk`, `a2walk-next`) returns `Grown` with the count at least its input.\n- **Rule 4:** `Stride` is declared as `(>= s (+ w 1))`. The rule says the row distance is exactly `w + 1`, so the type admits larger distances. Both callers pass `(+ w 1)`, but the type itself states the wrong fact.\n- **Rule 5:** `Row` is `(>= o 0)` and `(<= (+ o w) n)`, which keeps the whole row inside the input.\n- **Rule 6:** `rwalk` adds `(- w k)` to the limit per row pair.\n- **Rule 7:** `cwalk`, `cwalk-at`, `c2walk` and `c2walk-p` return `Added` with the count at least its input.\n- **Rule 8:** `Total` is `0 <= first <= second`.\n- **Rule 9:** `lwalk` and `lwalk-at` return `(From last (- n w))`, so the row is never before `last`.\n- **Rule 10:** `Grown` requires the count's growth to be at most the limit's growth.\n- **Rule 11:** `skip2` returns `(From i lim)`.\n- **Rule 12:** `c2run` returns `Upto (- (- w a) t)` and `r2walk` adds the same amount to the limit.\n\nThe fix for rule 4 is to change `Stride` to `(= s (+ w 1))`.\n\n{\"broken\": [{\"rule\": 4, \"where\": [\"Stride\"]}]}"
+}

@@ -1,0 +1,293 @@
+;; Counts squares of trees in a grid. answer1: squares with horizontal and vertical sides.
+;; answer2: squares at any rotation.
+;; The input is the text of the grid. Cells are read in place, at offset row*(w+1)+col.
+;; Row offsets are carried from row to row, so all index arithmetic is linear.
+(module core
+
+;; ─── Domain types ────────────────────────────────────────────────────────────
+
+;; One grid cell.
+(type Cell (| Tree) (| Ground))
+;; Side length of a square (k >= 1).
+(type Side (where [k: int] (>= k 1)))
+;; Column index / non-negative byte offset into the input.
+(type Ix (where [i: int] (>= i 0)))
+;; Non-negative count.
+(type Count (where [x: int] (>= x 0)))
+;; 0/1 indicator: does one candidate square have four tree corners?
+(type Hit (where [h: int] (and (>= h 0) (<= h 1))))
+
+;; A count and an upper limit for it.
+(type Total (where [r: (int, int)] (and (<= 0 (first r)) (<= (first r) (second r)))))
+
+;; ─── Cell decoding ───────────────────────────────────────────────────────────
+
+(def cell-of [code: int] -> Cell
+  (post (and (=> (= code 35) (= result Tree)) (=> (not (= code 35)) (= result Ground))))
+  (if (= code 35) Tree Ground))
+
+;; The square counts iff all four corners are trees.
+(def corners [a: Cell b: Cell c: Cell d: Cell] -> Hit
+  (post (and (=> (and (= a Tree) (and (= b Tree) (and (= c Tree) (= d Tree)))) (= result 1))
+             (=> (not (and (= a Tree) (and (= b Tree) (and (= c Tree) (= d Tree))))) (= result 0))))
+  (if (and (= a Tree) (and (= b Tree) (and (= c Tree) (= d Tree)))) 1 0))
+
+;; ─── Grid shape ──────────────────────────────────────────────────────────────
+;; Width = index of the first newline (or n). Read/update split: *-walk reads, *-at updates.
+
+(def-shell wwalk [b: bytes n: int i: Ix] -> Ix
+  (pre (and (<= i n) (= n (bytes-length b))))
+  (post (and (<= i result) (<= result n)))
+  (decreases (* 2 (- n i)))
+  (if (>= i n)
+      i
+      (let [[code (bytes-get b i)]]
+        (wwalk-at b n i code))))
+
+(def-shell wwalk-at [b: bytes n: int i: Ix code: int] -> Ix
+  (pre (and (< i n) (= n (bytes-length b))))
+  (post (and (<= i result) (<= result n)))
+  (decreases (- (* 2 (- n i)) 1))
+  (if (= code 10) i (wwalk b n (+ i 1))))
+
+;; Offset of the last row: rows start at multiples of stride = w+1; a row at `off` exists if
+;; off + w <= n and it is not a blank line. Post: the returned row fits in the string.
+(def-shell lwalk [b: bytes n: int w: int stride: int off: Ix last: Ix] -> Ix
+  (pre (and (= n (bytes-length b)) (and (<= 1 w) (and (= stride (+ w 1)) (and (<= (+ last w) n) (and (<= last off) (<= off (+ n stride))))))))
+  (post (and (<= last result) (<= (+ result w) n)))
+  (decreases (* 2 (- (+ n stride) off)))
+  (if (> (+ off w) n)
+      last
+      (let [[code (bytes-get b off)]]
+        (lwalk-at b n w stride off last code))))
+
+(def-shell lwalk-at [b: bytes n: int w: int stride: int off: Ix last: Ix code: int] -> Ix
+  (pre (and (= n (bytes-length b)) (and (<= 1 w) (and (= stride (+ w 1)) (and (<= (+ last w) n) (and (<= last off) (<= (+ off w) n)))))))
+  (post (and (<= last result) (<= (+ result w) n)))
+  (decreases (- (* 2 (- (+ n stride) off)) 1))
+  (if (= code 10) last (lwalk b n w stride (+ off stride) off)))
+
+;; ─── Clear sides ─────────────────────────────────────────────────────────────
+;; 1 if no cell at i, i+step, ... (below end) is a tree, else 0. Every read is at i < end <= n.
+(def-shell clear [b: bytes n: int i: Ix end: int step: Side] -> Hit
+  (pre (and (= n (bytes-length b)) (and (<= end n) (<= i (+ end step)))))
+  (decreases (- (+ end step) i))
+  (if (>= i end)
+      1
+      (if (= (bytes-get b i) 35)
+          0
+          (clear b n (+ i step) end step))))
+
+;; A row side strictly between the corners at columns c and c+k of the row at off.
+(def-shell hside [b: bytes n: int w: int off: Ix k: Side c: Ix] -> Hit
+  (pre (and (= n (bytes-length b)) (and (<= (+ off w) n) (< (+ c k) w))))
+  (clear b n (+ (+ off c) 1) (+ (+ off c) k) 1))
+
+;; A column side strictly between the rows at offA and offB, in column col.
+(def-shell vside [b: bytes n: int w: int stride: Side offA: Ix offB: Ix col: Ix] -> Hit
+  (pre (and (= n (bytes-length b)) (and (= stride (+ w 1)) (and (<= offA offB) (and (<= (+ offB w) n) (< col w))))))
+  (clear b n (+ (+ offA col) stride) (+ offB col) stride))
+
+;; 1 if all four sides of the square (top-left offA+c, side k) are clear between corners.
+(def-shell sides [b: bytes n: int w: int stride: Side k: Side offA: Ix offB: Ix c: Ix] -> Hit
+  (pre (and (= n (bytes-length b)) (and (= stride (+ w 1)) (and (<= offA offB) (and (<= (+ offA w) n) (and (<= (+ offB w) n) (< (+ c k) w)))))))
+  (let [[top (hside b n w offA k c)]]
+    (let [[bot (hside b n w offB k c)]]
+      (let [[lft (vside b n w stride offA offB c)]]
+        (let [[rgt (vside b n w stride offA offB (+ c k))]]
+          (if (and (= top 1) (and (= bot 1) (and (= lft 1) (= rgt 1)))) 1 0))))))
+
+;; ─── Innermost loop: columns c for side k, rows at offA (top) and offB (bottom) ───
+;; Post: the count added for this row pair is between 0 and (w - k - c), so 0 .. w-k from c = 0.
+
+(def-shell cwalk [b: bytes n: int w: int stride: Side k: Side offA: Ix offB: Ix c: Ix cnt: Count] -> Count
+  (pre (and (= n (bytes-length b)) (and (= stride (+ w 1)) (and (<= offA offB) (and (<= (+ offA w) n) (and (<= (+ offB w) n) (<= (+ c k) w)))))))
+  (post (and (<= cnt result) (<= (- result cnt) (- (- w k) c))))
+  (decreases (* 2 (- w c)))
+  (if (>= (+ c k) w)
+      cnt
+      (let [[a (cell-of (bytes-get b (+ offA c)))]]
+        (let [[bb (cell-of (bytes-get b (+ (+ offA c) k)))]]
+          (let [[x (cell-of (bytes-get b (+ offB c)))]]
+            (let [[y (cell-of (bytes-get b (+ (+ offB c) k)))]]
+              (let [[h0 (corners a bb x y)]]
+                (if (= h0 1)
+                    (let [[h (sides b n w stride k offA offB c)]]
+                      (cwalk-at b n w stride k offA offB c cnt h))
+                    (cwalk-at b n w stride k offA offB c cnt 0)))))))))
+
+(def-shell cwalk-at [b: bytes n: int w: int stride: Side k: Side offA: Ix offB: Ix c: Ix cnt: Count h: Hit] -> Count
+  (pre (and (= n (bytes-length b)) (and (= stride (+ w 1)) (and (<= offA offB) (and (<= (+ offA w) n) (and (<= (+ offB w) n) (< (+ c k) w)))))))
+  (post (and (<= cnt result) (<= (- result cnt) (- (- w k) c))))
+  (decreases (- (* 2 (- w c)) 1))
+  (cwalk b n w stride k offA offB (+ c 1) (+ cnt h)))
+
+;; ─── Middle loop: row pairs (offA, offB = offA + k*stride) for one side k ───
+;; Ghost `cap` grows by w-k per row pair; post: added count <= added cap, both >= 0.
+
+(def-shell rwalk [b: bytes n: int w: int stride: int last: Ix k: Side offA: Ix offB: Ix cnt: Count cap: Count] -> (int, int)
+  (pre (and (= n (bytes-length b)) (and (= stride (+ w 1)) (and (<= 1 k) (and (< k w) (and (<= (+ last w) n) (and (<= offA offB) (and (<= offB (+ last stride)) (<= cnt cap)))))))))
+  (post (and (<= cnt (first result)) (and (<= cap (second result)) (and (<= (first result) (second result)) (<= (- (first result) cnt) (- (second result) cap))))))
+  (decreases (+ (- (+ last stride) offB) (+ (* 2 w) 1)))
+  (if (> offB last)
+      (pair cnt cap)
+      (let [[got (cwalk b n w stride k offA offB 0 0)]]
+        (rwalk b n w stride last k (+ offA stride) (+ offB stride) (+ cnt got) (+ cap (- w k))))))
+
+;; ─── Outer loop: side k, kOff = k*stride carried incrementally ───
+;; Trampoline (kwalk / kwalk-next) because kwalk recurses on a pair-returning call.
+
+(def-shell kwalk [b: bytes n: int w: int stride: int last: Ix k: Side kOff: Ix tot: Count cap: Count] -> (int, int)
+  (pre (and (= n (bytes-length b)) (and (= stride (+ w 1)) (and (<= (+ last w) n) (and (<= k w) (and (<= kOff (+ last stride)) (<= tot cap)))))))
+  (post (and (<= tot (first result)) (and (<= cap (second result)) (and (<= (first result) (second result)) (<= (- (first result) tot) (- (second result) cap))))))
+  (decreases (+ (* 2 (- (+ last stride) kOff)) (+ (* 2 w) 4)))
+  (if (or (>= k w) (> kOff last))
+      (pair tot cap)
+      (let [[res (rwalk b n w stride last k 0 kOff 0 0)]]
+        (kwalk-next b n w stride last k kOff tot cap (first res) (second res)))))
+
+(def-shell kwalk-next [b: bytes n: int w: int stride: int last: Ix k: Side kOff: Ix tot: Count cap: Count got: Count gcap: Count] -> (int, int)
+  (pre (and (= n (bytes-length b)) (and (= stride (+ w 1)) (and (<= (+ last w) n) (and (< k w) (and (<= kOff last) (and (<= tot cap) (<= got gcap))))))))
+  (post (and (<= tot (first result)) (and (<= cap (second result)) (and (<= (first result) (second result)) (<= (- (first result) tot) (- (second result) cap))))))
+  (decreases (+ (* 2 (- (+ last stride) kOff)) (+ (* 2 w) 3)))
+  (kwalk b n w stride last (+ k 1) (+ kOff stride) (+ tot got) (+ cap gcap)))
+
+;; ─── Whole grid ───────────────────────────────────────────────────────────────
+
+(def-shell grid-run [b: bytes n: int w: int] -> Total
+  (pre (and (= n (bytes-length b)) (and (<= 1 w) (<= w n))))
+  (let [[last (lwalk b n w (+ w 1) (+ w 1) 0)]]
+    (kwalk b n w (+ w 1) last 1 (+ w 1) 0 0)))
+
+;; (count, cap) for the input; (0, 0) for an empty grid.
+(def-shell solve [b: bytes] -> Total
+  (let [[n (bytes-length b)]]
+    (let [[w (wwalk b n 0)]]
+      (if (< w 1)
+          (pair 0 0)
+          (grid-run b n w)))))
+
+(def-shell answer1 [b: bytes] -> Count
+  (first (solve b)))
+
+;; ═══ Part 2: squares at any rotation (vector-outer) ═════════════════════════
+;; Canonical edge vector (a, t) with a >= 1 (Leg), t >= 0 (Tilt). From p = (r, c):
+;; q = (r+t, c+a), third = (r+a+t, c+a-t), fourth = (r+a, c-t). t = 0 is Part 1.
+;; Loop order: a -> t -> top row r -> column c (t <= c, c+a < W). Row offsets are carried
+;; incrementally: off = r*S, tS = t*S, aS = a*S (S = W+1), so every index is linear.
+;; Proved: every read in bounds; termination of every loop; for each (a, t, r) the count lies in
+;; 0 .. W-a-t; ghost `cap` (+ W-a-t per row) bounds every partial total.
+;; Nested measured loops are separated by unmeasured wrapper shells (c2run, r2run, t2run).
+
+(type Leg (where [a: int] (>= a 1)))
+(type Tilt (where [t: int] (>= t 0)))
+;; Skip-ahead scan: first index in i .. lim-1 holding a tree, or lim if none.
+(def-shell skip2 [buf: bytes n: int lim: int i: Ix] -> Ix
+  (pre (and (= n (bytes-length buf)) (and (<= i lim) (<= lim n))))
+  (post (and (<= i result) (<= result lim)))
+  (decreases (- lim i))
+  (if (>= i lim)
+      i
+      (if (= (bytes-get buf i) 35)
+          i
+          (skip2 buf n lim (+ i 1)))))
+
+;; Column walk. skip2 jumps to the next tree p in the top row; q, third, fourth are read only there.
+;; Two-way split with interleaved measures 2(w-c), 2(w-c)-1.
+(def-shell c2walk [buf: bytes n: int w: int a: Leg t: Tilt off: Ix tS: Ix aS: Ix c: Ix cnt: Count] -> Count
+  (pre (and (= n (bytes-length buf)) (and (<= t c) (and (<= (+ c a) w) (<= (+ (+ off (+ aS tS)) w) n)))))
+  (post (and (<= cnt result) (<= (- result cnt) (- (- w a) c))))
+  (decreases (* 2 (- w c)))
+  (if (>= (+ c a) w)
+      cnt
+      (if (= (bytes-get buf (+ off c)) 35)
+          (c2walk-p buf n w a t off tS aS c cnt c)
+          (let [[j (skip2 buf n (+ off (- w a)) (+ off c))]]
+            (c2walk-p buf n w a t off tS aS c cnt (- j off))))))
+
+;; d = column of the next tree (or w-a if none); c <= d.
+(def-shell c2walk-p [buf: bytes n: int w: int a: Leg t: Tilt off: Ix tS: Ix aS: Ix c: Ix cnt: Count d: int] -> Count
+  (pre (and (= n (bytes-length buf)) (and (<= t c) (and (<= c d) (and (<= (+ d a) w) (<= (+ (+ off (+ aS tS)) w) n))))))
+  (post (and (<= cnt result) (<= (- result cnt) (- (- w a) c))))
+  (decreases (- (* 2 (- w c)) 1))
+  (if (>= (+ d a) w)
+      cnt
+      (let [[q (bytes-get buf (+ (+ off tS) (+ d a)))]]
+        (let [[x (bytes-get buf (+ (+ off (+ aS tS)) (- (+ d a) t)))]]
+          (let [[y (bytes-get buf (+ (+ off aS) (- d t)))]]
+            (let [[h (if (and (= q 35) (and (= x 35) (= y 35))) 1 0)]]
+              (c2walk buf n w a t off tS aS (+ d 1) (+ cnt h))))))))
+
+;; Count for one (a, t, top row): 0 .. W-a-t.
+(def-shell c2run [buf: bytes n: int w: int a: Leg t: Tilt off: Ix tS: Ix aS: Ix] -> Count
+  (pre (and (= n (bytes-length buf)) (and (< (+ t a) w) (<= (+ (+ off (+ aS tS)) w) n))))
+  (post (<= result (- (- w a) t)))
+  (c2walk buf n w a t off tS aS t 0))
+
+;; Top rows: off = 0, S, 2S, ... while the bottom row off+aS+tS exists.
+(def-shell r2walk [buf: bytes n: int w: int stride: int last: Ix a: Leg t: Tilt aS: Ix tS: Ix off: Ix cnt: Count cap: Count] -> (int, int)
+  (pre (and (= n (bytes-length buf)) (and (= stride (+ w 1)) (and (< (+ t a) w) (and (<= (+ last w) n) (and (<= off (+ last stride)) (<= cnt cap)))))))
+  (post (and (<= cnt (first result)) (and (<= cap (second result)) (and (<= (first result) (second result)) (<= (- (first result) cnt) (- (second result) cap))))))
+  (decreases (- (+ last stride) off))
+  (if (> (+ off (+ aS tS)) last)
+      (pair cnt cap)
+      (let [[got (c2run buf n w a t off tS aS)]]
+        (r2walk buf n w stride last a t aS tS (+ off stride) (+ cnt got) (+ cap (- (- w a) t))))))
+
+(def-shell r2run [buf: bytes n: int w: int stride: int last: Ix a: Leg t: Tilt aS: Ix tS: Ix] -> Total
+  (pre (and (= n (bytes-length buf)) (and (= stride (+ w 1)) (and (< (+ t a) w) (<= (+ last w) n)))))
+  (r2walk buf n w stride last a t aS tS 0 0 0))
+
+;; Tilt loop for a fixed leg a: t = 0, 1, ... while a+t < W and row a+t exists.
+(def-shell t2walk [buf: bytes n: int w: int stride: int last: Ix a: Leg aS: Ix t: Tilt tS: Ix tot: Count cap: Count] -> (int, int)
+  (pre (and (= n (bytes-length buf)) (and (= stride (+ w 1)) (and (<= (+ last w) n) (and (<= t w) (<= tot cap))))))
+  (post (and (<= tot (first result)) (and (<= cap (second result)) (and (<= (first result) (second result)) (<= (- (first result) tot) (- (second result) cap))))))
+  (decreases (* 2 (- w t)))
+  (if (or (>= (+ a t) w) (> (+ aS tS) last))
+      (pair tot cap)
+      (let [[res (r2run buf n w stride last a t aS tS)]]
+        (t2walk-next buf n w stride last a aS t tS tot cap (first res) (second res)))))
+
+(def-shell t2walk-next [buf: bytes n: int w: int stride: int last: Ix a: Leg aS: Ix t: Tilt tS: Ix tot: Count cap: Count got: Count gcap: Count] -> (int, int)
+  (pre (and (= n (bytes-length buf)) (and (= stride (+ w 1)) (and (<= (+ last w) n) (and (< (+ a t) w) (and (<= tot cap) (<= got gcap)))))))
+  (post (and (<= tot (first result)) (and (<= cap (second result)) (and (<= (first result) (second result)) (<= (- (first result) tot) (- (second result) cap))))))
+  (decreases (- (* 2 (- w t)) 1))
+  (t2walk buf n w stride last a aS (+ t 1) (+ tS stride) (+ tot got) (+ cap gcap)))
+
+(def-shell t2run [buf: bytes n: int w: int stride: int last: Ix a: Leg aS: Ix] -> Total
+  (pre (and (= n (bytes-length buf)) (and (= stride (+ w 1)) (and (<= (+ last w) n) (< a w)))))
+  (t2walk buf n w stride last a aS 0 0 0 0))
+
+;; Leg loop: a = 1, 2, ... while a < W and row a exists.
+(def-shell a2walk [buf: bytes n: int w: int stride: int last: Ix a: Leg aS: Ix tot: Count cap: Count] -> (int, int)
+  (pre (and (= n (bytes-length buf)) (and (= stride (+ w 1)) (and (<= (+ last w) n) (and (<= a w) (<= tot cap))))))
+  (post (and (<= tot (first result)) (and (<= cap (second result)) (and (<= (first result) (second result)) (<= (- (first result) tot) (- (second result) cap))))))
+  (decreases (* 2 (- w a)))
+  (if (or (>= a w) (> aS last))
+      (pair tot cap)
+      (let [[res (t2run buf n w stride last a aS)]]
+        (a2walk-next buf n w stride last a aS tot cap (first res) (second res)))))
+
+(def-shell a2walk-next [buf: bytes n: int w: int stride: int last: Ix a: Leg aS: Ix tot: Count cap: Count got: Count gcap: Count] -> (int, int)
+  (pre (and (= n (bytes-length buf)) (and (= stride (+ w 1)) (and (<= (+ last w) n) (and (< a w) (and (<= tot cap) (<= got gcap)))))))
+  (post (and (<= tot (first result)) (and (<= cap (second result)) (and (<= (first result) (second result)) (<= (- (first result) tot) (- (second result) cap))))))
+  (decreases (- (* 2 (- w a)) 1))
+  (a2walk buf n w stride last (+ a 1) (+ aS stride) (+ tot got) (+ cap gcap)))
+
+(def-shell grid2-run [buf: bytes n: int w: int] -> Total
+  (pre (and (= n (bytes-length buf)) (and (<= 1 w) (<= w n))))
+  (let [[last (lwalk buf n w (+ w 1) (+ w 1) 0)]]
+    (a2walk buf n w (+ w 1) last 1 (+ w 1) 0 0)))
+
+;; (count, cap) for Part 2; (0, 0) for an empty grid.
+(def-shell solve2 [buf: bytes] -> Total
+  (let [[n (bytes-length buf)]]
+    (let [[w (wwalk buf n 0)]]
+      (if (< w 1)
+          (pair 0 0)
+          (grid2-run buf n w)))))
+
+(def-shell answer2 [b: bytes] -> Count
+  (first (solve2 b)))
+
+(export answer1 answer2))

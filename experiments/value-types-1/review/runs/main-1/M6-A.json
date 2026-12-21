@@ -1,0 +1,24 @@
+{
+ "mistake": "M6",
+ "arm": "A",
+ "rule": 9,
+ "answered": true,
+ "found": true,
+ "false_alarms": 0,
+ "named": [
+  9
+ ],
+ "where": [
+  "lwalk",
+  "lwalk-at"
+ ],
+ "right_place": true,
+ "cost": 0.00793269,
+ "out_tokens": 11198,
+ "seconds": 47,
+ "models": [
+  "claude-haiku-5-5"
+ ],
+ "end": "success",
+ "text": "Rule 9 is the only one I found broken. The other eleven are stated correctly.\n\n- **Rule 1:** `corners` returns a `Hit` (0 or 1) that matches the all-tree test. `c2walk-p` builds its increment with `if ... 1 0`, which also yields 0 or 1.\n- **Rule 2:** `wwalk` and `wwalk-at` post `i <= result <= n`.\n- **Rule 3:** Every loop that returns a count and a limit (`rwalk`, `kwalk`, `kwalk-next`, `r2walk`, `t2walk`, `t2walk-next`, `a2walk`, `a2walk-next`) posts `cnt <= first result`.\n- **Rule 4:** Every row step adds `stride`, and every entry point pins `stride = w + 1`.\n- **Rule 5:** `lwalk` posts `result + w <= n`, so the last row lies fully inside the input.\n- **Rule 6:** `rwalk` grows the cap by `w - k`.\n- **Rule 7:** `cwalk`, `cwalk-at`, `c2walk` and `c2walk-p` all post `cnt <= result`.\n- **Rule 8:** `Total` requires `0 <= first <= second`, and `solve`/`solve2` return it.\n- **Rule 9:** `lwalk` and `lwalk-at` post only `0 <= result`. Nothing ties the result to `last`, so the stated condition allows a row before `last`. The code does advance `last` monotonically, but the condition does not say so. The missing fact is `(<= last result)`.\n- **Rule 10:** Each count/limit loop posts `(- first cnt) <= (- second cap)`, which bounds the growth of the count by the growth of the limit.\n- **Rule 11:** `skip2` posts `i <= result <= lim`.\n- **Rule 12:** `c2run` posts `result <= (w - a) - t`, and `r2walk` grows the cap by `(w - a) - t`.\n\n{\"broken\": [{\"rule\": 9, \"where\": [\"lwalk\", \"lwalk-at\"]}]}"
+}

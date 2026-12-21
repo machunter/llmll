@@ -1,0 +1,26 @@
+{
+ "mistake": "M4",
+ "arm": "A",
+ "rule": 7,
+ "answered": true,
+ "found": true,
+ "false_alarms": 0,
+ "named": [
+  7
+ ],
+ "where": [
+  "cwalk",
+  "cwalk-at",
+  "c2walk",
+  "c2walk-p"
+ ],
+ "right_place": true,
+ "cost": 0.006674089999999999,
+ "out_tokens": 8680,
+ "seconds": 37,
+ "models": [
+  "claude-haiku-5-5"
+ ],
+ "end": "success",
+ "text": "Rules 1\u20136 and 8\u201312 look correctly stated. Rule 7 is not.\n\n**Rule 7 is broken.** The column loops must never return a count smaller than the one they were given, but their `post` conditions only bound the growth from above and `result` from below by 0:\n\n- `cwalk` post: `(<= 0 result)` and `(<= (- result cnt) (- (- w k) c))`. Nothing forbids `result < cnt`. For example, with `cnt = 5`, `result = 0` satisfies both clauses whenever `w - k - c >= -5`.\n- `cwalk-at` has the same post, so it has the same gap.\n- `c2walk` post: `(<= 0 result)` and the growth bound. Again no `(<= cnt result)`.\n- `c2walk-p` has the same post.\n\nThe pair-returning loops (rule 3) do state `(<= cnt (first result))`, so the omission is specific to the column loops. The fix is to add `(<= cnt result)` to the `post` of each of these four functions.\n\nI checked the other rules as follows:\n\n- **Rule 1:** `corners` and the `if` in `c2walk-p` give 0 or 1, and `Hit` enforces it.\n- **Rules 2, 5, 9, 11:** the `post` conditions on `wwalk`, `lwalk`, `skip2` and their helpers state the required bounds.\n- **Rules 3, 10:** every pair-returning loop states both the lower bound on the count and the growth bound against the limit.\n- **Rule 4:** `stride = w + 1` is preserved at every row step, including `kwalk-next`, `t2walk-next` and `r2walk`.\n- **Rules 6, 12:** `rwalk` adds `w - k` and `r2walk` adds `(w - a) - t`, which match the rules.\n- **Rule 8:** `Total` requires `0 <= first <= second`.\n\n{\"broken\": [{\"rule\": 7, \"where\": [\"cwalk\", \"cwalk-at\", \"c2walk\", \"c2walk-p\"]}]}"
+}

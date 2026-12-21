@@ -1,0 +1,34 @@
+{
+ "mistake": "M3",
+ "arm": "A",
+ "rule": 4,
+ "answered": true,
+ "found": true,
+ "false_alarms": 0,
+ "named": [
+  4
+ ],
+ "where": [
+  "lwalk",
+  "lwalk-at",
+  "rwalk",
+  "kwalk",
+  "kwalk-next",
+  "r2walk",
+  "r2run",
+  "t2walk",
+  "t2walk-next",
+  "t2run",
+  "a2walk",
+  "a2walk-next"
+ ],
+ "right_place": true,
+ "cost": 0.011351090000000001,
+ "out_tokens": 18030,
+ "seconds": 77,
+ "models": [
+  "claude-haiku-5-5"
+ ],
+ "end": "success",
+ "text": "Rules 1, 2, 3, 5, 6, 7, 8, 9, 10, 11 and 12 match the code. Rule 4 does not.\n\n- **Rule 1:** `corners` and `c2walk-p` return `Hit` (0 or 1).\n- **Rule 2:** `wwalk` and `wwalk-at` have `i <= result <= n`.\n- **Rule 3:** Every count-and-limit loop has `cnt <= result` (or `tot`/`cap` for the pair loops).\n- **Rule 5:** `lwalk` and `lwalk-at` guarantee `result + w <= n`, so the last row fits.\n- **Rule 6:** `rwalk` adds `w - k` to the limit per row pair, and `cwalk` visits `w - k` columns.\n- **Rule 7:** `cwalk-at` and `c2walk-p` keep `cnt <= result`.\n- **Rule 8:** `Total` requires `0 <= first <= second`, and `solve` and `solve2` return values of that form.\n- **Rule 9:** `lwalk` and `lwalk-at` keep `last <= result`.\n- **Rule 10:** Every pair-returning loop has `first - cnt <= second - cap`. The recursive steps preserve this because `got <= gcap`.\n- **Rule 11:** `skip2` has `i <= result <= lim`.\n- **Rule 12:** `c2run` gives at most `(w - a) - t`, and `r2walk` adds that same amount to the limit.\n\n**Rule 4:** Every call passes `stride = w + 1`, and the proof holds. But every function that takes `stride` only requires `stride >= w + 1` in its `pre`. That lets a caller use a distance other than `w + 1`, which the rule forbids. The fix is `(= stride (+ w 1))` in those preconditions. I'm less sure this is intended as a planted error, since the `>=` form is used consistently, but it is the only place I found a gap between a rule and the code.\n\n{\"broken\": [{\"rule\": 4, \"where\": [\"lwalk\", \"lwalk-at\", \"rwalk\", \"kwalk\", \"kwalk-next\", \"r2walk\", \"r2run\", \"t2walk\", \"t2walk-next\", \"t2run\", \"a2walk\", \"a2walk-next\"]}]}"
+}

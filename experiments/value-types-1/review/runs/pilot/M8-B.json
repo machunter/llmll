@@ -1,0 +1,23 @@
+{
+ "mistake": "M8",
+ "arm": "B",
+ "rule": 6,
+ "answered": true,
+ "found": true,
+ "false_alarms": 0,
+ "named": [
+  6
+ ],
+ "where": [
+  "rwalk"
+ ],
+ "right_place": true,
+ "cost": 0.0531609,
+ "out_tokens": 1364,
+ "seconds": 11,
+ "models": [
+  "claude-sonnet-5-5"
+ ],
+ "end": "success",
+ "text": "Only rule 6 is broken. In `rwalk`, each pair of rows grows the limit by `w`, but a side of length `k` allows only `w - k` squares. The code is `(+ cap w)`; it should be `(+ cap (- w k))`. The proof still passes because `cwalk` returns `(Added cnt (- (- w k) c))` and `w` is a looser bound than `w - k`.\n\nI found no problem with the other rules:\n\n- **Rule 1:** `corners` returns `Hit`, which is 0 or 1.\n- **Rule 2:** `wwalk` returns `(From i n)`.\n- **Rule 3:** `Grown` requires the returned count to be at least the count passed in.\n- **Rule 4:** `Stride` fixes the distance between row starts at `w + 1`.\n- **Rule 5:** `Row n w` keeps the whole row inside the input.\n- **Rule 7:** `Added` keeps the column loops from returning a smaller count.\n- **Rule 8:** `Total` requires `0 <= count <= limit`.\n- **Rule 9:** `lwalk` returns `(From last (- n w))`.\n- **Rule 10:** `Grown` requires the count's growth to be at most the limit's growth.\n- **Rule 11:** `skip2` returns `(From i lim)`.\n- **Rule 12:** `c2run` returns `(Upto (- (- w a) t))`, and `r2walk` grows the limit by exactly `w - a - t`.\n\n{\"broken\": [{\"rule\": 6, \"where\": [\"rwalk\"]}]}"
+}

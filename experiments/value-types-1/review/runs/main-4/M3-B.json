@@ -1,0 +1,23 @@
+{
+ "mistake": "M3",
+ "arm": "B",
+ "rule": 4,
+ "answered": true,
+ "found": true,
+ "false_alarms": 0,
+ "named": [
+  4
+ ],
+ "where": [
+  "Stride"
+ ],
+ "right_place": true,
+ "cost": 0.0042864900000000004,
+ "out_tokens": 4284,
+ "seconds": 19,
+ "models": [
+  "claude-haiku-5-5"
+ ],
+ "end": "success",
+ "text": "Only rule 4 is broken. The other eleven rules are stated correctly in the types and conditions.\n\n**Rule 4 (broken):** `Stride` is defined as `(>= s (+ w 1))`, which allows any stride at or above `w + 1`. The rule requires the distance between row starts to be exactly `w + 1`, so the type should be `(= s (+ w 1))`. Every function that takes `stride: (Stride w)` inherits the weak bound.\n\nThe other rules check out:\n- **Rules 1, 2, 9, 11:** `corners`/`c2walk-p` return 0 or 1, `wwalk` returns `From i n`, `lwalk` returns `From last ...`, and `skip2` returns `From i lim`. Each matches its rule.\n- **Rules 3, 8, 10:** `Grown` and `Total` require the count to stay within `[0, limit]`, with the count growth bounded by the limit growth.\n- **Rules 5, 6, 7, 12:** `Row` bounds the last row inside the input, `rwalk` adds `w - k` to the limit, `Added` makes the column loops non-decreasing, and `c2run`/`r2walk` give `w - a - t`.\n\n{\"broken\": [{\"rule\": 4, \"where\": [\"Stride\"]}]}"
+}

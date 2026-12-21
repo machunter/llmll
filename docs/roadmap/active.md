@@ -22,6 +22,48 @@
 
 ## G1 (P1) — The verdict: soundness and disclosure
 
+### GENERIC-UNINST-HEADLINE-1
+
+**GENERIC-UNINST-HEADLINE-1** (a generic function that nothing calls is not verified, and the headline can still be `✅ SAFE`) `[CT]`
+
+**Group:** G1 (P1) — The verdict: soundness and disclosure · **Marker:** PLAN · **Filed:** 2026-12-20
+
+#### Status
+
+**OPEN.** Filed 2026-12-20 from [`design/indexed-types-review-2.md`](../design/indexed-types-review-2.md) K9, measured on a clean build of `72c1b7b3` (v0.50.0). A generic `tl` with a wrong `post`, in a file with one proved function and no caller of `tl`, gives `✅ SAFE`, exit 0 (`experiments/value-types-1/indexed/review2/g1_uninst.llmll`). A file with only the generic says `nothing proved: no function carries a postcondition`, which is also incorrect, and `--strict-verified-core` gives exit 0. The trust report is correct: `unverified (generic, not instantiated)`. A run-time program is not affected, because a call creates an instance. The author of a generic library sees `SAFE` for a wrong function.
+
+#### Next action
+
+**PLAN:** Name each generic definition with no instance and a contract in the headline (`⚠️ … not verified (no instance): f`) and in `--json`, and fail it under `--strict-verified-core`. Acceptance: `g1_uninst` does not print `✅`; with one caller it is refuted as today. Whether `verify` also proves one instance at an opaque type is a separate question.
+
+### BYTES-PARAM-RT-LEN-1
+
+**BYTES-PARAM-RT-LEN-1** (nothing checks a `bytes[n]` parameter's length at run time, so a call the verifier reports as unchecked has no run-time backup) `[CT][SPEC]`
+
+**Group:** G1 (P1) — The verdict: soundness and disclosure · **Marker:** DECIDE · **Filed:** 2026-12-20
+
+#### Status
+
+**OPEN.** Filed 2026-12-20 from the step 3 adversary of LAMBDA-BYTES-LEN-1 Rev 1 (finding L2, pre-existing on v0.50.0; `loop-runs/lbl-rev1/step-1/attempt-2/adversary/report.md`). Rev 1 step 3 makes a sized `bytes[n]` parameter's length a declared precondition for `call-pre unchecked`. The comment on `uncheckedCallPres` says that for an unchecked call "the runtime assertion is the only check". That holds for an explicit `pre`, which the generated code checks at entry. It does not hold for the length: no entry check exists. Probe: `mid [b: bytes[32]] -> int (post (= result 32)) (bytes-length b)` reached from a lambda with a `bytes[16]`. `verify` now discloses `call-pre unchecked: h -> mid`; the built program stops with `Postcondition violated in mid`, so only the `post` caught it; with `--contracts none` it would return 16 silently. Related: decision X6 of `design/indexed-types-proposal.md` (libraries keep run-time checks).
+
+#### Next action
+
+**DECIDE:** Add an entry length check for `bytes[n]` parameters when contracts are on (cost: one comparison per call), or state in `LLMLL.md` that the length of a `bytes[n]` parameter is a verifier fact only, with no run-time check. Then fix the `uncheckedCallPres` comment either way.
+
+### LAMBDA-BODY-UNTYPED-1
+
+**LAMBDA-BODY-UNTYPED-1** (a `let`-bound lambda whose untyped parameter is used at one type is applied at another; `check` accepts it and GHC refuses the build) `[CT]`
+
+**Group:** G2 — Diagnostics and one-shot correctness · **Marker:** PLAN · **Filed:** 2026-12-21
+
+#### Status
+
+**OPEN.** Filed 2026-12-21 from the step 4 adversary of LAMBDA-BYTES-LEN-1 Rev 1 (finding A2, pre-existing on v0.50.0; `loop-runs/lbl-rev1/step-2/attempt-1/adversary/report.md`, fixture `a2_int_strlen_preexisting.llmll`). `(let [(f (fn [x] (string-length x)))] (list-map xs f))` with `xs: list[int]` passes `check` on v0.50.0, on the LAMBDA-BYTES-LEN-1 branch and on its step 4 rule, because the body was typed with `x` unknown and is never checked against `int`. GHC then refuses the generated Haskell. Not a false proof: the build fails. The `bytes[n]` and `map[k,bool]` cases are refused by LAMBDA-BYTES-LEN-1; this row is the same gap for every other type.
+
+#### Next action
+
+**PLAN:** Re-check a `let`-bound lambda body against the parameter type at its application, or refuse a used untyped parameter of a `let`-bound lambda passed to a call, with "annotate the parameter".
+
 ### SHELL-CALL-PRE-1
 
 **SHELL-CALL-PRE-1** (a call from a `def-shell` body that falls back proves nothing about the callee's `pre`, and `verify` does not say so) `[CT][SPEC]`
@@ -69,6 +111,20 @@
 #### Next action
 
 **DECIDE:** Whether a property lifts a subject's post only when it entails it (for example, its body contains the post instantiated at the subject's call), or whether the report must print which property backs each `tested` post and `LLMLL.md` §4.4 must say the link is the author's claim.
+
+### TRUST-IMPORT-DEPTH-1
+
+**TRUST-IMPORT-DEPTH-1** (an importer's trust report shows `verified` and no drift when an imported callee rests on an unproved function in its own module) `[CT]`
+
+**Group:** G1 (P1) — The verdict: soundness and disclosure · **Marker:** PLAN · **Filed:** 2026-12-19
+
+#### Status
+
+**OPEN.** Filed 2026-12-19, measured on a clean build of `ee9f1266` (v0.49.0). In module `base`, `h` falls back, so its post `(and (>= result 0) (< result 12))` is asserted, and it is false at run time (the body returns 13). `g` has the post `(< result 12)` and the body `(h x)`. An importer has `(def ug [x: int] -> int (post (< result 12)) (base.g x))`. Its `--trust-report` shows `ug` and `base.g` as `post: verified`, prints no drift line, and the JSON gives `effective_level` `verified` and `drifts` `[]`. The same three functions in one file give two drift lines and `verified: 0`. This contradicts the transitive propagation that `LLMLL.md` states ("no `verified` conclusion rests silently on an `asserted` assumption", and the report "computes the transitive trust closure" over all imported modules). Cause, read in the code: `mkEntry` (`TrustReport.hs`) looks up each callee by the name in the source, `h`, while the evidence of an imported module is keyed `base.h`, so the edge is dropped and `transitiveClose` stops at the first imported function. The verdict is not affected: the headline says `1 proved on unproved imported contracts: ug (via base.h)`, and `--strict-verified-core` exits 1. Different from `TRUST-SUMMARY-1` (how the summary counts) and `TRUST-REFUTED-PERSIST-1` (a refuted callee shown as `asserted`).
+
+#### Next action
+
+**PLAN:** Resolve the calls inside an imported module to their qualified names when the report builds its dependency lists; `qualifiedCallGraph` already computes this graph for `partial_fns`. Acceptance: the witness prints the same drift lines for `base.g` and `ug` as the one-file twin, in text and JSON, through one and two levels of import and with an `open` import; a twin whose `h` is proved prints none; check every other reader of the dependency lists, and whether the change moves the importer's stored evidence.
 
 ### TRUST-SUMMARY-1
 
@@ -211,6 +267,34 @@
 #### Next action
 
 **DECIDE:** Whether `unwrap-or` over a `Result` builtin carries the two arm lemmas as an `ite` on the tag, or the row stays out of the fragment and `LLMLL.md` §13.12 says so.
+
+### HEAD-OF-TAIL-CMP-1
+
+**HEAD-OF-TAIL-CMP-1** (the payload of `(list-head t)`, where `t` is bound by a `list-tail` match, cannot be compared, so the function falls back) `[CT]`
+
+**Group:** G1 (P1) — The verdict: soundness and disclosure · **Marker:** MEASURE · **Filed:** 2026-12-19
+
+#### Status
+
+**OPEN.** Filed 2026-12-19 from the reflection design ([`design/reflection-proposal.md`](../design/reflection-proposal.md), M6), measured on a clean build of `ee9f1266` (v0.49.0). Witness: `(def-shell v1 [xs: list[int]] -> bool (post (or result (not result))) (decreases (list-length xs)) (match (list-tail xs) ((Error e) true) ((Success t) (match (list-head t) ((Error e2) true) ((Success b) (<= b 3))))))` falls back with `body-outside-fragment`, `Refused by: app:list-head, app:list-tail`. The same match that ignores `b` is body-faithful, and so is a comparison of the heads of two list parameters. So the label names the matches and not the refused payload. A recursive `sorted` over a list has this shape: it falls back, and its `decreases` is not discharged. Fail-safe: a missed proof, not a false one.
+
+#### Next action
+
+**MEASURE:** Find where the payload of `list-head` on a `list-tail` binder loses its element sort, and whether `list-nth` and a nested `list-tail` lose it too. Acceptance: `v1` and a recursive `sorted` with a trivial post are body-faithful, the `decreases` of `sorted` is discharged, a false post on each is refuted, and the fallback label names the payload when it is still refused.
+
+### LIST-PARAM-LEAF-1
+
+**LIST-PARAM-LEAF-1** (a list parameter returned unchanged, as a whole body or as one `if` arm, sends the function to fallback, so a length post over it is assumed) `[CT]`
+
+**Group:** G1 (P1) — The verdict: soundness and disclosure · **Marker:** PLAN · **Filed:** 2026-12-19
+
+#### Status
+
+**OPEN.** Filed 2026-12-19 from the dependent-types probe (see Lever C in the roadmap), measured on a clean build of `ee9f1266` (v0.49.0). `(def-shell idl [x: int xs: list[int]] -> list[int] (post (= (list-length result) (list-length xs))) xs)` falls back with `body-outside-fragment`, `Refused by: var`. In an `if` the label names the wrong term: `(if (<= x 0) (list-prepend x xs) xs)` with the post `(>= (list-length result) (list-length xs))` falls back with `Refused by: app:list-prepend`, while the same function with `(list-reverse xs)` in place of the last `xs` is body-faithful and verified. Fail-safe: a missed proof, not a false one. A wrong body that returns `xs` is also not refuted (exit 0). v0.48.0 fixed the same shape for map and `bytes` parameters (`markTailArrLeaves`, `IF-TERM` batch B4); lists were not in that change. Workaround: `(list-reverse (list-reverse xs))` gives the length fact at a run-time cost.
+
+#### Next action
+
+**PLAN:** Pin a list parameter at a tail position to `result` under its own path condition, as v0.48.0 does for map and `bytes` parameters, and make the fallback label name the refused leaf. Acceptance: both witnesses above verify; each has a twin with a false length post that is refuted, exit 1; census run, because the change moves verdicts; check whether `checker_soundness_version` increases.
 
 ### RESULT-LET-SCRUT-LEN-1
 
@@ -660,7 +744,7 @@
 
 **NOPOST-BODY-VC-1** (a function with no `post` gets no body VC, so its callee pres, its `decreases` and its core admission are all lost) `[CT][SPEC]`
 
-**Group:** G1 (P1) — The verdict: soundness and disclosure · **Marker:** DECIDE · **Filed:** 2026-12-02
+**Group:** G1 (P1) — The verdict: soundness and disclosure · **Marker:** PLAN · **Filed:** 2026-12-02
 
 #### Status
 
@@ -668,7 +752,7 @@
 
 #### Next action
 
-**DECIDE:** language-team. Whether a lambda-free function with no `post` gets a body VC with post `true`, so that call-site pres and the descent condition are checked, and how `--strict-verified-core` then treats it.
+**PLAN:** Decided by the user on 2026-12-20: a function with no `post` gets a body VC with `post true`, so its calls and its descent condition are checked. The plan must also settle the report format (the sidecar needs a body-proof flag, `ProgramGraph.hs`) and the census change, because programs that pass today can be refuted. Original question: whether a lambda-free function with no `post` gets a body VC with post `true`, so that call-site pres and the descent condition are checked, and how `--strict-verified-core` then treats it.
 
 ### ABSTRACTION-CTRL-DEP-1
 
@@ -711,6 +795,8 @@
 #### Status
 
 **OPEN.** Filed 2026-12-02 from an external Advent of Code 2026 report on v0.43.1 (items A6), reproduced on a stack build of `562c5c7b` with liquid-fixpoint 0.9.6.3.7. With `Pos` a refinement alias, a callee returning `(Pos, int)` gives its caller `callee-post fallback: use (post-unassumed:app:step)` and `SAFE partial`; the same code returning `(int, int)` or a bare `Pos` is ✅. A wrong caller post (`>= 1` where the result can be 0) exits 0 under `--strict-verify`.
+
+**Evidence 2026-12-19** (measured on v0.49.0). The same fallback occurs with a nullary sum type in the pair. With `(type St (| Open) (| Closed))`, a callee that returns the unnamed type `(int, St)` gives its caller `Refused by: post-unassumed:app:op`. With `(type P (int, St))` or a refined alias of the pair as the return type, the same code is ✅ (8 of 8 combinations of constructor order, return type and parameter type; 4 of 4 fall back without a name). `(int, int)` and `(int, bool)` are ✅ without a name. Workaround: give the pair type a name.
 
 #### Next action
 
@@ -771,6 +857,20 @@
 #### Next action
 
 **DECIDE:** whether the parity is worth the cost. Measure first: post evaluation cost per call on the same census, and whether caching a callee's pre/post per argument tuple recovers the step-2 slowdown.
+
+### PBT-REFINE-ARG-1
+
+**PBT-REFINE-ARG-1** (`llmll test` passes and records evidence when a call breaks a refined parameter or return type) `[CT][SPEC]`
+
+**Group:** G1 (P1) — The verdict: soundness and disclosure · **Marker:** DECIDE · **Filed:** 2026-12-19
+
+#### Status
+
+**OPEN.** Filed 2026-12-19 from the probes of [`design/value-param-types-proposal.md`](../design/value-param-types-proposal.md), measured on a clean build of `ee9f1266` (v0.49.0). With `(type Small (where [i: int] (and (>= i 0) (<= i 9))))`, `(def-shell by-type [i: Small] -> int (post (>= result 0)) i)` and `(def-shell ret-type [i: int] -> Small (post (= result i)) i)`, the properties `(= (by-type 50) 50)` and `(= (ret-type 50) 50)` both pass, and two witnesses are recorded. The twin of `by-type` with the same condition as an explicit `pre` is skipped: `1000 of 1000 samples outside the pre of by-pre`. Refined types are erased at run time (`LLMLL.md` §3.4.5, verify-or-trust), so a built program does not stop either. Related: `REFINED-PARAM-UNCHECKED-1` (the same difference in `verify`), `PBT-CALLEE-POST-1` (explicit posts) and `PBT-CODEGEN-REFINE-1` (generated values only).
+
+#### Next action
+
+**DECIDE:** Whether `llmll test` treats a refined parameter type as a callee `pre` and a refined return type as a callee `post`, or whether the report says that it does not check them. Decide it together with `PBT-CALLEE-POST-1`.
 
 ### PBT-PRE-NESTED-1
 
@@ -1509,6 +1609,48 @@
 #### Next action
 
 **PLAN:** (a) Hold an exclusive flock on the module (the same lock file `checkout` uses) from the staleness check to the end of the write and the `saveLock`, in `patch` and `refine`, as the header says; a patch that waits gets the file as the earlier patch left it. Witness: the two-hole race above fills both holes, or the second patch fails with a stated error, never a lost fill with `PatchSuccess`. (b) Decide whether a token stays valid across a sibling fill: scope the staleness hash to what the hole's obligation reads (its own `def`, the contracts in scope, the imports' sidecars) instead of the whole file, so a swarm can patch sibling holes in turn without re-checkout. (b) is a design question for the language team; (a) does not wait on it.
+
+### HOLE-CONTRACT-RENDER-1
+
+**HOLE-CONTRACT-RENDER-1** (a contract with a `match` reaches the agent in the compiler's internal form, in the `checkout` brief and the obligation report) `[CT]`
+
+**Group:** G3 (P2) — One verdict across `check`, `build` and diagnostics · **Marker:** PLAN · **Filed:** 2026-12-20
+
+#### Status
+
+**OPEN.** Filed 2026-12-20 from [`design/impossible-cases-note.md`](../design/impossible-cases-note.md) §6, measured on v0.49.0. For a `pre` `(match c ((OpenConn s) true) ((ClosedConn) false))`, the `checkout` field `contract_pre` is `EMatch (EVar "c") [(PConstructor "OpenConn" [PVar "s"],ELit (LitBool True)),(PConstructor "ClosedConn" [],ELit (LitBool False))]`. `postcondition_goal` has the same form. `LLMLL.md` §11.2 says both are S-expressions. **Cause:** `exprToSExpr` (`FixpointEmit.hs`) has cases for variables, literals, applications, operators and holes, and ends with `exprToSExpr e = T.pack (show e)`. That line is unchanged in v0.50.0, which was read and not run. `checkout`, the obligation report and the available-function list all use this function. Not a wrong verdict. Witnesses: `c_hole.llmll` and `r_hole.llmll` in `experiments/value-types-1/impossible-cases/`.
+
+#### Next action
+
+**PLAN:** Give `exprToSExpr` a case for every constructor that a contract can hold (`match` and `let` first), and remove the `show` fallback or make it visible. Test: the text of each contract form parses back to the same expression. Obligation ids hash this text (`ObligationAssembly.hs`), so the ids of contracts with a `match` change once; say so in the release notes.
+
+### HOLE-IF-POINTER-1
+
+**HOLE-IF-POINTER-1** (`checkout` of a hole inside an `if` gives no scope, no functions, no type definitions and no type, because two modules spell the branch differently) `[CT]`
+
+**Group:** G3 (P2) — One verdict across `check`, `build` and diagnostics · **Marker:** PLAN · **Filed:** 2026-12-20
+
+#### Status
+
+**OPEN.** Filed 2026-12-20, found while filing `HOLE-BRANCH-TYPE-1`. Measured on v0.49.0 with `(if (> n 0) ?a 0)` in a function that returns `int`. `typecheck --sketch` gives the hole the type `int`, its scope, and the pointer `/statements/1/body/then`. The JSON-AST names that position `/statements/1/body/then_branch` (`AstEmit.hs`, `ParserJSON.hs`, `HoleAnalysis.hs`), and `checkout` is called with that pointer. It finds no sketch entry, so `in_scope`, `available_functions`, `type_definitions` and `expected_return_type` are all absent, with no warning. A hole after a `let` in the same file has its scope. **Cause:** `TypeCheck.hs` uses `withSegment "then"` and `withSegment "else"` in its `if` cases; the v0.50.0 source still does. An agent that fills such a hole works without the names that it may use. Not a wrong verdict.
+
+#### Next action
+
+**PLAN:** Use `then_branch` and `else_branch` in those segments. Test: for a program with a hole in every expression position, each pointer that the sketch reports exists in the JSON-AST, and `checkout` at that pointer returns a scope. Make `checkout` say so when the sketch has no entry for a hole.
+
+### HOLE-BRANCH-TYPE-1
+
+**HOLE-BRANCH-TYPE-1** (`checkout` gives no `expected_return_type` for a hole inside an `if`, after a `let`, or in a `match` whose branches are all holes) `[CT]`
+
+**Group:** G3 (P2) — One verdict across `check`, `build` and diagnostics · **Marker:** PLAN · **Filed:** 2026-12-20
+
+#### Status
+
+**OPEN.** Filed 2026-12-20 from [`design/impossible-cases-note.md`](../design/impossible-cases-note.md) §6, measured on v0.49.0 with nine functions of declared return type `int` or `Conn`. The field is present when the hole is the whole body, and for a `match` branch when another branch is not a hole. It is absent for a `match` whose branches are all holes, for a hole in an `if`, and for a hole after a `let`. The declared return type fixes the answer in each case. **Cause (read, not traced):** `TypeCheck.hs` checks a body against the declared type only when the body itself is a named hole; every other body is inferred, so the declared type does not reach the hole. A hole in an `if` has a second cause, `HOLE-IF-POINTER-1`, which must be fixed too. An agent loses the type in exactly the case where a function is sketched as branches first. Not a wrong verdict.
+
+#### Next action
+
+**PLAN:** Pass the declared return type down through `let`, `if` and `match` to a hole in tail position, for the sketch only, so that inference and its messages do not change for a program without holes. Test: the nine functions of this record each give the declared type, and a hole that is not in tail position gives none that is wrong.
 
 ### CONTRACTS-ENTRY-STRIP-1
 

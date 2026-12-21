@@ -1,0 +1,23 @@
+{
+ "mistake": "M2",
+ "arm": "B",
+ "rule": 3,
+ "answered": true,
+ "found": true,
+ "false_alarms": 0,
+ "named": [
+  3
+ ],
+ "where": [
+  "Grown"
+ ],
+ "right_place": true,
+ "cost": 0.01272769,
+ "out_tokens": 21166,
+ "seconds": 89,
+ "models": [
+  "claude-haiku-5-5"
+ ],
+ "end": "success",
+ "text": "Rule 3 is broken. The other eleven rules hold as written.\n\n**Rule 3 (broken):** The `Grown` type never states that the returned count is at least the count it was given. It has `0 <= first r`, `cap <= second r`, `first r <= second r`, and `(first r - cnt) <= (second r - cap)`, but no `cnt <= first r`. The type therefore allows a loop to return a smaller count. For example, `cnt = 5, cap = 5, r = (0, 5)` satisfies every conjunct. Every loop that returns a count and a limit (`rwalk`, `kwalk`, `kwalk-next`, `r2walk`, `t2walk`, `t2walk-next`, `a2walk`, `a2walk-next`) uses this type. Adding `(<= cnt (first r))` would fix it.\n\n**Rules that hold:**\n- **1:** `corners` returns 1 only when all four cells are trees, and 0 otherwise. Both `Hit` and `c2walk-p` give 0 or 1.\n- **2:** `wwalk` and `wwalk-at` return `(From i n)`, which is between the start and `n`.\n- **4:** `Stride` is `s = w + 1`, and every caller passes `(+ w 1)`.\n- **5:** `Row` is `0 <= o` and `o + w <= n`, which is exactly \"the whole row is inside the input\".\n- **6:** `rwalk` adds `w - k` to the limit for each row pair, which matches the `w - k` positions for side `k`.\n- **7:** `Added` requires `cnt <= r` and `(r - cnt) <= room`. Every column loop returns this type, including the helpers.\n- **8:** `Total` requires `0 <= first` and `first <= second`.\n- **9:** `lwalk` returns `(From last (- n w))`, so it never goes before `last`.\n- **10:** `Grown` requires `(first r - cnt) <= (second r - cap)`.\n- **11:** `skip2` returns `(From i lim)`.\n- **12:** For leg `a` and tilt `t`, the square corners are `P=(r,d)`, `(r+t,d+a)`, `(r+a,d-t)` and `(r+a+t,d+a-t)`. The top corner must satisfy `t <= d <= w-a-1`, which gives `w-a-t` positions. `c2run` returns `Upto (w-a-t)`, and `r2walk` adds the same amount to the limit.\n\n{\"broken\": [{\"rule\": 3, \"where\": [\"Grown\"]}]}"
+}

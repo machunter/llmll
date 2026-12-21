@@ -1,0 +1,24 @@
+{
+ "mistake": "M5",
+ "arm": "A",
+ "rule": 2,
+ "answered": true,
+ "found": true,
+ "false_alarms": 0,
+ "named": [
+  2
+ ],
+ "where": [
+  "wwalk",
+  "wwalk-at"
+ ],
+ "right_place": true,
+ "cost": 0.00671369,
+ "out_tokens": 8760,
+ "seconds": 37,
+ "models": [
+  "claude-haiku-5-5"
+ ],
+ "end": "success",
+ "text": "Only rule 2 is broken. `wwalk` and its helper `wwalk-at` both have a `post` of `(and (<= 0 result) (<= result n))`. Neither states `(<= i result)`, so the proof allows a result before the starting position `i`.\n\nThe other rules hold on checking:\n\n- **1, 6, 12:** `corners`, `c2walk-p`, `rwalk`, `r2walk` and `c2run` use the correct 0/1 gains and the `w - k` / `w - a - t` limit growth.\n- **3, 8, 10:** Every pair-returning loop has `tot`/`cnt <= first result` and `(first - tot) <= (second - cap)`. `Total` requires `0 <= first <= second`.\n- **4:** Every row-advancing call uses `stride = w + 1`, and the preconditions enforce it.\n- **5, 9:** `lwalk` and `lwalk-at` keep `last + w <= n` and return `last <= result`.\n- **7:** `cwalk`, `cwalk-at`, `c2walk` and `c2walk-p` all have `cnt <= result`.\n- **11:** `skip2` has `i <= result <= lim`, and the call from `c2walk` passes `i <= lim`.\n\n{\"broken\": [{\"rule\": 2, \"where\": [\"wwalk\", \"wwalk-at\"]}]}"
+}

@@ -1,0 +1,26 @@
+{
+ "mistake": "M4",
+ "arm": "A",
+ "rule": 7,
+ "answered": true,
+ "found": true,
+ "false_alarms": 0,
+ "named": [
+  7
+ ],
+ "where": [
+  "cwalk",
+  "cwalk-at",
+  "c2walk",
+  "c2walk-p"
+ ],
+ "right_place": true,
+ "cost": 0.0679749,
+ "out_tokens": 2467,
+ "seconds": 18,
+ "models": [
+  "claude-sonnet-5-5"
+ ],
+ "end": "success",
+ "text": "Only rule 7 is broken. I read the program by hand and ran no tools.\n\n**Rule 7 is broken.** The column loops `cwalk`, `cwalk-at`, `c2walk` and `c2walk-p` state `(post (and (<= 0 result) (<= (- result cnt) ...)))`. That gives a lower bound of 0 and an upper bound on how much the count grows. It does not say `(<= cnt result)`, so the proof allows a result smaller than the `cnt` it was given.\n\nThe other rules hold:\n- **Rule 1:** `Hit` limits a candidate to 0 or 1, and `corners` is specified against it. The `h` in `c2walk-p` is a plain `if` returning 1 or 0.\n- **Rule 2:** `wwalk` and `wwalk-at` have `(<= i result)` and `(<= result n)`.\n- **Rule 3:** `rwalk`, `kwalk`, `r2walk`, `t2walk` and `a2walk` all state `(<= cnt (first result))` or its `tot` equivalent. `rwalk` adds `got` of type `Count`, which cannot be negative.\n- **Rule 4:** every function that walks rows requires `stride = w + 1`, and `grid-run` and `grid2-run` pass `w + 1`.\n- **Rule 5:** `lwalk` and `lwalk-at` both state `(<= (+ result w) n)`.\n- **Rule 6:** `cwalk` called with `c = 0` gives growth of at most `w - k`, and `rwalk` adds `(- w k)` to the limit.\n- **Rule 8:** the `Total` type requires `0 <= first <= second`.\n- **Rule 9:** `lwalk` and `lwalk-at` state `(<= last result)`.\n- **Rule 10:** the posts of `rwalk`, `kwalk`, `r2walk`, `t2walk` and `a2walk` include `(<= (- (first result) cnt) (- (second result) cap))`, or the `tot` equivalent.\n- **Rule 11:** `skip2` has `(<= i result)` and `(<= result lim)`.\n- **Rule 12:** `c2walk` called with `c = t` gives growth of at most `w - a - t`, `c2run` states this, and `r2walk` adds `(- (- w a) t)` to the limit.\n\n{\"broken\": [{\"rule\": 7, \"where\": [\"cwalk\", \"cwalk-at\", \"c2walk\", \"c2walk-p\"]}]}"
+}

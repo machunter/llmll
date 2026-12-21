@@ -1,0 +1,13 @@
+(module m
+(def-shell app [a: list[int] b: list[int]] -> list[int]
+  (post (= (list-length result) (+ (list-length a) (list-length b))))
+  (decreases (list-length a))
+  (match (list-head a)
+    ((Error e) (list-reverse b))
+    ((Success h) (match (list-tail a)
+      ((Error e) (list-reverse b))
+      ((Success t) (let [[r (app t b)]] (list-prepend h r)))))))
+(def-shell three [a: list[int] b: list[int]] -> list[int]
+  (pre (and (= (list-length a) 1) (= (list-length b) 2)))
+  (post (= (list-length result) 3))
+  (app b a)))

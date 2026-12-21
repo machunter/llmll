@@ -1,0 +1,23 @@
+{
+ "mistake": "M1",
+ "arm": "B",
+ "rule": 10,
+ "answered": true,
+ "found": true,
+ "false_alarms": 0,
+ "named": [
+  10
+ ],
+ "where": [
+  "Grown"
+ ],
+ "right_place": true,
+ "cost": 0.0062521899999999995,
+ "out_tokens": 8243,
+ "seconds": 34,
+ "models": [
+  "claude-haiku-5-5"
+ ],
+ "end": "success",
+ "text": "Only rule 10 is broken. The `Grown` type checks that the count and limit do not go down and that the final count is at most the final limit. It does not check that the count grows by no more than the limit grows. It should require `(- (first r) cnt) <= (- (second r) cap)`. As written, a loop can add more to the count than to the limit and still satisfy `Grown`. Every pair-returning loop (`rwalk`, `kwalk`, `kwalk-next`, `r2walk`, `t2walk`, `t2walk-next`, `a2walk`, `a2walk-next`) returns `Grown`, so the fault is in the type.\n\nThe other rules check out:\n- **1:** `corners` returns 0 or 1.\n- **2:** `wwalk` returns `(From i n)`.\n- **3:** `Added` and `Grown` both enforce that the count does not decrease.\n- **4:** `Stride` is `w + 1`, and every call passes `(+ w 1)`.\n- **5:** `Row` is `0 <= o` and `o + w <= n`.\n- **6:** `rwalk` adds `w - k`, the number of columns from 0 to `w - k - 1`.\n- **7:** `cwalk` returns `Added`, which does not decrease the count.\n- **8:** `Total` is `0 <= first <= second`.\n- **9:** `lwalk` returns `(From last ...)`.\n- **11:** `skip2` returns `(From i lim)`.\n- **12:** `c2run` returns `Upto (w - a - t)`, and `r2walk` adds the same amount to the limit.\n\n{\"broken\": [{\"rule\": 10, \"where\": [\"Grown\"]}]}"
+}

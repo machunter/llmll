@@ -1,0 +1,16 @@
+(module m
+(type Nat0 (where [x: int] (>= x 0)))
+(def-shell cell [i: int] -> int (pre (>= i 0)) (post (= result i)) i)
+(def-shell app :type-params [e] [a: list[e] b: list[e]] -> list[e]
+  (post (= (list-length result) (+ (list-length a) (list-length b))))
+  (decreases (list-length a))
+  (match (list-head a)
+    ((Error x) (list-reverse b))
+    ((Success h) (match (list-tail a)
+      ((Error x) (list-reverse b))
+      ((Success t) (let [[r (app t b)]] (list-prepend h r)))))))
+(def-shell hd :type-params [e] [a: list[e] d: e] -> e
+  (pre (>= (- (list-length a) 1) 0)) (post true)
+  (match (list-head a) ((Success h) h) ((Error x) d)))
+(def-shell u1 [a: list[Nat0]] -> list[Nat0] (post (= (list-length result) (+ (list-length a) (list-length a)))) (app a a))
+(def-shell u2 [a: list[Nat0] d: Nat0] -> int (pre (>= (- (list-length a) 1) 0)) (post true) (hd a d)))

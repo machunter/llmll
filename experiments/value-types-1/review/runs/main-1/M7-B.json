@@ -1,0 +1,24 @@
+{
+ "mistake": "M7",
+ "arm": "B",
+ "rule": 12,
+ "answered": true,
+ "found": true,
+ "false_alarms": 0,
+ "named": [
+  12
+ ],
+ "where": [
+  "c2run",
+  "r2walk"
+ ],
+ "right_place": true,
+ "cost": 0.01015929,
+ "out_tokens": 16050,
+ "seconds": 68,
+ "models": [
+  "claude-haiku-5-5"
+ ],
+ "end": "success",
+ "text": "Rule 12 is the only broken rule. The other eleven state what the rules require.\n\n- **Rule 12 (`c2run`, `r2walk`):** For leg `a` and tilt `t`, columns `d` run from `t` to `w-a-1`, so one top row gives at most `w-a-t` squares. `c2run` declares `(Upto (- w a))`, which allows up to `w-a`. `r2walk` then grows the limit by `(- w a)` instead of `(- (- w a) t)`. The proof still passes because these are looser bounds, but they do not match the rule.\n\n{\"broken\": [{\"rule\": 12, \"where\": [\"c2run\", \"r2walk\"]}]}"
+}

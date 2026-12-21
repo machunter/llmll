@@ -1,0 +1,24 @@
+{
+ "mistake": "M7",
+ "arm": "B",
+ "rule": 12,
+ "answered": true,
+ "found": true,
+ "false_alarms": 0,
+ "named": [
+  12
+ ],
+ "where": [
+  "c2run",
+  "r2walk"
+ ],
+ "right_place": true,
+ "cost": 0.00735559,
+ "out_tokens": 10441,
+ "seconds": 43,
+ "models": [
+  "claude-haiku-5-5"
+ ],
+ "end": "success",
+ "text": "Rules 1 through 11 hold. Rule 12 is broken in two places.\n\n- **Rule 12 (`c2run`):** `c2run` returns `(Upto (- w a))`, so its type allows up to `w-a` squares from one top row. The rule requires at most `w-a-t`. The `c2walk` chain already gives `Added 0 (w-a-t)`, but `c2run`'s declared return type does not state it.\n- **Rule 12 (`r2walk`):** each top row adds `(- w a)` to the limit: `(+ cap (- w a))`. The rule requires the limit to grow by the same `w-a-t` that the row gives. The growth is too large by `t`. The proof still passes because the looser bound is consistent with it.\n\nI checked the other rules against the types and their recursive calls and found no mistakes:\n- Rule 1: `corners` and `Hit` give 0 or 1.\n- Rule 2: `wwalk` and `wwalk-at` return `From i n`.\n- Rule 3: all pair-returning loops use `Grown`, which keeps the count from decreasing.\n- Rule 4: `Stride` is `w+1`, and every row step uses it.\n- Rule 5: `Row` is `0 \u2264 o` and `o + w \u2264 n`.\n- Rule 6: `rwalk` adds `(- w k)`.\n- Rule 7: `cwalk`, `c2walk` and their helpers return `Added` with the count they were given.\n- Rule 8: `Total` is `0 \u2264 first \u2264 second`.\n- Rule 9: `lwalk` returns `From last (- n w)`.\n- Rule 10: `Grown` bounds the count growth by the limit growth.\n- Rule 11: `skip2` returns `From i lim`.\n\n{\"broken\": [{\"rule\": 12, \"where\": [\"c2run\", \"r2walk\"]}]}"
+}

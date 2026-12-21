@@ -1,0 +1,26 @@
+{
+ "mistake": "M4",
+ "arm": "A",
+ "rule": 7,
+ "answered": true,
+ "found": true,
+ "false_alarms": 0,
+ "named": [
+  7
+ ],
+ "where": [
+  "cwalk",
+  "cwalk-at",
+  "c2walk",
+  "c2walk-p"
+ ],
+ "right_place": true,
+ "cost": 0.00547289,
+ "out_tokens": 6280,
+ "seconds": 27,
+ "models": [
+  "claude-haiku-5-5"
+ ],
+ "end": "success",
+ "text": "Only rule 7 is broken. I checked each rule against the types, pre/post conditions and limit arithmetic.\n\n- **Rule 7 (broken):** The column loops `cwalk`, `cwalk-at`, `c2walk` and `c2walk-p` have posts `(<= 0 result)` and `(<= (- result cnt) (- (- w k) c))` (or the `a`/`c` form). Neither states `(<= cnt result)`, so a call such as `cwalk` with `cnt=5` could return `0`. The rule forbids this.\n- **Rules 1\u20136, 8\u201312 (not broken):** Each is stated correctly:\n  - Rule 1: `Hit` is 0 or 1, and `corners` and `c2walk-p` produce only 0 or 1.\n  - Rule 2: `wwalk` and `wwalk-at` have `i <= result <= n`.\n  - Rule 3: every pair-returning loop has `cnt <= (first result)`.\n  - Rule 4: `stride` is `w + 1` at every call site.\n  - Rule 5: `lwalk` and `lwalk-at` have `(+ result w) <= n`.\n  - Rule 6: `rwalk` grows `cap` by `(- w k)`.\n  - Rule 8: `Total` requires `0 <= first <= second`, and `answer1` and `answer2` return `first` of it.\n  - Rule 9: `lwalk` and `lwalk-at` have `last <= result`.\n  - Rule 10: every pair-returning loop has `(first - cnt) <= (second - cap)`.\n  - Rule 11: `skip2` has `i <= result <= lim`.\n  - Rule 12: `c2run` has `result <= (w - a) - t`, and `r2walk` grows `cap` by `(- (- w a) t)`.\n\n{\"broken\": [{\"rule\": 7, \"where\": [\"cwalk\", \"cwalk-at\", \"c2walk\", \"c2walk-p\"]}]}"
+}

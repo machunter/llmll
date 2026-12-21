@@ -1,0 +1,6 @@
+(module m
+(def-shell cell [n: int i: int] -> int (pre (and (>= i 0) (< i n))) (post (= result i)) i)
+(def-shell ensure [i: int] -> int (post (and (and (>= i 0) (< i 10)) (= result i))) (if (and (>= i 0) (< i 10)) i (ensure i)))
+(def-shell ensureb [i: int] -> bool (post (and (and (>= i 0) (< i 10)) result)) (if (and (>= i 0) (< i 10)) true (ensureb i)))
+(def-shell id2 [a: int b: int] -> int (post (= result b)) b)
+(def-shell f [k: int] -> int (post true) (id2 (if (> k 100) 0 (ensure k)) (cell 10 k))))

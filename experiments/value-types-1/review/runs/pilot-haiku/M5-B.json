@@ -1,0 +1,24 @@
+{
+ "mistake": "M5",
+ "arm": "B",
+ "rule": 2,
+ "answered": true,
+ "found": true,
+ "false_alarms": 0,
+ "named": [
+  2
+ ],
+ "where": [
+  "wwalk",
+  "wwalk-at"
+ ],
+ "right_place": true,
+ "cost": 0.008719189999999998,
+ "out_tokens": 13165,
+ "seconds": 56,
+ "models": [
+  "claude-haiku-5-5"
+ ],
+ "end": "success",
+ "text": "**Rule 2 is broken.** `wwalk` and `wwalk-at` both return `(Upto n)`, which only says `0 \u2264 result \u2264 n`. That type allows a result before the start position, such as 0 when `i` is 5. The body returns a position at or after `i`, but the types don't state it, and the rule requires it. Compare `skip2` and `lwalk`, which return `(From i lim)` and `(From last ...)`.\n\nThe other rules hold:\n\n1. `corners` and the `h` values in `c2walk-p` are 0 or 1, and `Hit` and `cwalk-at` carry that.\n3. `Grown` and `Added` both state `cnt \u2264 result count`.\n4. `Stride w` is `w + 1`, and every row step uses `stride` (`aS` and `tS` advance by `stride`).\n5. `Row n w` gives `o \u2265 0` and `o + w \u2264 n`, which matches the whole-row condition.\n6. `rwalk` adds `(- w k)` to the limit for each row pair, which is the number of columns `0..w-k-1`.\n7. `cwalk`, `cwalk-at`, `c2walk`, and `c2walk-p` all return `Added cnt ...`.\n8. `Total` requires `0 \u2264 first` and `first \u2264 second`.\n9. `lwalk` and `lwalk-at` return `(From last ...)`.\n10. `Grown` includes `(first \u2212 cnt) \u2264 (second \u2212 cap)`.\n11. `skip2` returns `(From i lim)`.\n12. `c2run` returns at most `w \u2212 a \u2212 t`, and `r2walk` adds the same amount to the limit.\n\n{\"broken\": [{\"rule\": 2, \"where\": [\"wwalk\", \"wwalk-at\"]}]}"
+}

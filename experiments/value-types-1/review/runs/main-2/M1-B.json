@@ -1,0 +1,23 @@
+{
+ "mistake": "M1",
+ "arm": "B",
+ "rule": 10,
+ "answered": true,
+ "found": true,
+ "false_alarms": 0,
+ "named": [
+  10
+ ],
+ "where": [
+  "Grown"
+ ],
+ "right_place": true,
+ "cost": 0.01056559,
+ "out_tokens": 16869,
+ "seconds": 71,
+ "models": [
+  "claude-haiku-5-5"
+ ],
+ "end": "success",
+ "text": "Rule 10 is the only broken rule.\n\n**Rule 10 (broken, `Grown`):** `Grown` requires `cnt <= first`, `cap <= second`, and `first <= second`. It never ties the count's growth to the limit's growth, so it does not forbid `(first - cnt) > (second - cap)`. For example, with `cnt = 0` and `cap = 3`, the result `(3, 3)` satisfies `Grown` but adds 3 to the count while the limit grows by 0. The fix is a clause `(<= (- (first r) cnt) (- (second r) cap))`. Every loop that returns `Grown` inherits the mistake: `rwalk`, `kwalk`, `kwalk-next`, `r2walk`, `t2walk`, `t2walk-next`, `a2walk`, and `a2walk-next`.\n\nThe other rules hold as stated:\n1. `corners` returns `Hit` (0 or 1), and the `c2walk-p` increment is `1` or `0`.\n2. `wwalk` and `wwalk-at` return `From i n`, which matches the start and the bound `n`.\n3. `Grown` and `Added` both keep the returned count at least the input count.\n4. `Stride w` is `w + 1`, and every row step uses it.\n5. `Row n w` means `o + w <= n`, and `lwalk` returns only values in `[last, n - w]`.\n6. `rwalk` adds `w - k` to the limit per row pair, and `cwalk` returns room `w - k`.\n7. `cwalk`, `cwalk-at`, `c2walk`, and `c2walk-p` all return `Added`, so the count never shrinks.\n8. `Total` requires `0 <= first <= second`, which the `Grown` chain supplies.\n9. `lwalk` and `lwalk-at` return `From last (- n w)`, so they never go before `last`.\n11. `skip2` returns `From i lim`.\n12. `c2walk` runs over columns `t` to `w - a - 1`, which is `w - a - t` squares, and `r2walk` adds exactly that to the limit.\n\n{\"broken\": [{\"rule\": 10, \"where\": [\"Grown\"]}]}"
+}

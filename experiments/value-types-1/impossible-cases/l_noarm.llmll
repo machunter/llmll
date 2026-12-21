@@ -1,0 +1,4 @@
+(module m
+(def-shell top [xs: list[int]] -> int
+  (pre (> (list-length xs) 0))
+  (match (list-head xs) ((Success v) ?use))))

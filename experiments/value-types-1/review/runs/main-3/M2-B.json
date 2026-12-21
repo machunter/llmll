@@ -1,0 +1,23 @@
+{
+ "mistake": "M2",
+ "arm": "B",
+ "rule": 3,
+ "answered": true,
+ "found": true,
+ "false_alarms": 0,
+ "named": [
+  3
+ ],
+ "where": [
+  "Grown"
+ ],
+ "right_place": true,
+ "cost": 0.01015139,
+ "out_tokens": 16031,
+ "seconds": 65,
+ "models": [
+  "claude-haiku-5-5"
+ ],
+ "end": "success",
+ "text": "Only rule 3 is broken. The other eleven rules are stated correctly by the types and limit computations.\n\n- **Rule 3 (broken, `Grown`):** `Grown` constrains `(first r)` to be at least 0, at most `(second r)`, and to grow no faster than the limit. It never requires `(<= cnt (first r))`, so a loop returning `Grown` may return a smaller count than it was given. The loops affected are `rwalk`, `kwalk`, `kwalk-next`, `r2walk`, `t2walk`, `t2walk-next`, `a2walk` and `a2walk-next`. The fix is to add `(<= cnt (first r))` to the `Grown` condition. `Added` already has this bound.\n- **Rule 1:** `corners` returns 1 only when all four corners are `Tree`, and `Hit` is 0..1.\n- **Rule 2:** `wwalk` returns `(From i n)`, which matches.\n- **Rule 4:** `Stride` is `w + 1`, and every use passes `(+ w 1)`.\n- **Rule 5:** `Row` is `o >= 0` and `o + w <= n`, which is \"whole row inside the input.\"\n- **Rule 6:** `rwalk` adds `(- w k)` to the limit for each pair of rows and side `k`.\n- **Rule 7:** `cwalk`, `cwalk-at`, `c2walk` and `c2walk-p` all return `Added`, which requires `cnt <= r`.\n- **Rule 8:** `Total` requires `0 <= first` and `first <= second`.\n- **Rule 9:** `lwalk` returns `(From last (- n w))`, so it never goes before `last`.\n- **Rule 10:** `Grown` and `Added` both bound the count's growth by the limit's growth.\n- **Rule 11:** `skip2` returns `(From i lim)`.\n- **Rule 12:** `c2walk` runs from `t` to `w - a - 1`, which is `w - a - t` candidates. `c2run` returns `Upto (w - a - t)`, and `r2walk` adds the same amount to the limit.\n\n{\"broken\": [{\"rule\": 3, \"where\": [\"Grown\"]}]}"
+}

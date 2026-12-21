@@ -1,0 +1,23 @@
+{
+ "mistake": "M1",
+ "arm": "B",
+ "rule": 10,
+ "answered": true,
+ "found": true,
+ "false_alarms": 0,
+ "named": [
+  10
+ ],
+ "where": [
+  "Grown"
+ ],
+ "right_place": true,
+ "cost": 0.00784639,
+ "out_tokens": 11433,
+ "seconds": 47,
+ "models": [
+  "claude-haiku-5-5"
+ ],
+ "end": "success",
+ "text": "Rule 10 is the only one I found broken. I checked the other eleven by reading the types and limit computations, and they match the rules.\n\n**Rule 10:** `Grown` requires `cnt <= first r`, `cap <= second r`, and `first r <= second r`. None of these bounds how much the count can grow relative to the limit. For example, `cnt=0, cap=2` with `r=(3,4)` satisfies `Grown`, but the count grew by 3 while the limit grew by 2. Every loop that returns `Grown` (`rwalk`, `kwalk`, `kwalk-next`, `r2walk`, `t2walk`, `t2walk-next`, `a2walk`, `a2walk-next`) therefore has a return type that allows the forbidden growth. The code happens to respect the bound, because `Added` caps each `got` at the room left, but the stated types do not require it.\n\n{\"broken\": [{\"rule\": 10, \"where\": [\"Grown\"]}]}"
+}

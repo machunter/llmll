@@ -1,0 +1,24 @@
+{
+ "mistake": "M5",
+ "arm": "B",
+ "rule": 2,
+ "answered": true,
+ "found": true,
+ "false_alarms": 0,
+ "named": [
+  2
+ ],
+ "where": [
+  "wwalk",
+  "wwalk-at"
+ ],
+ "right_place": true,
+ "cost": 0.058224899999999996,
+ "out_tokens": 1886,
+ "seconds": 14,
+ "models": [
+  "claude-sonnet-5-5"
+ ],
+ "end": "success",
+ "text": "Rule 2 is the only one the program states wrongly. The other eleven rules match their types and conditions.\n\n**Rule 2 is broken.** The rule says `wwalk` returns a position at or after its start `i`, and not after `n`. Both `wwalk` and `wwalk-at` return `(Upto n)`, which only says the result is between 0 and `n`. Nothing says the result is at least `i`. A version that returned a position before `i` would still pass the proof. The return type should be `(From i n)`.\n\nFor the other rules:\n- **Rule 1:** `corners` returns `Hit` (0 or 1), and `c2walk-p` computes its `h` as `1` or `0`.\n- **Rule 3:** `Grown` requires `cnt <= first r` and `cap <= second r`.\n- **Rule 4:** `Stride` requires `s = w + 1`, and the row loops step by it.\n- **Rule 5:** `Row n w` requires `o >= 0` and `o + w <= n`.\n- **Rule 6:** `cwalk` returns `Added cnt (w - k - c)` and is called with `c = 0`. `rwalk` then grows `cap` by `w - k`.\n- **Rule 7:** `Added` requires `cnt <= r`.\n- **Rule 8:** `Total` requires `0 <= first r <= second r`.\n- **Rule 9:** `lwalk` returns `From last (n - w)`.\n- **Rule 10:** `Grown` requires `first r - cnt <= second r - cap`, and `Added` requires `r - cnt <= room`.\n- **Rule 11:** `skip2` returns `From i lim`.\n- **Rule 12:** `c2run` returns `Upto (w - a - t)`, and `r2walk` grows `cap` by `w - a - t`.\n\n{\"broken\": [{\"rule\": 2, \"where\": [\"wwalk\", \"wwalk-at\"]}]}"
+}

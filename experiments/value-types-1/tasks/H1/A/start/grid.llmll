@@ -1,0 +1,66 @@
+;; The cells and the shape of the grid.
+(module grid
+
+;; ─── Domain types ────────────────────────────────────────────────────────────
+
+;; One grid cell.
+(type Cell (| Tree) (| Ground))
+;; Side length of a square (k >= 1).
+(type Side (where [k: int] (>= k 1)))
+;; Column index / non-negative byte offset into the input.
+(type Ix (where [i: int] (>= i 0)))
+;; Non-negative count.
+(type Count (where [x: int] (>= x 0)))
+;; 0/1 indicator: does one candidate square have four tree corners?
+(type Hit (where [h: int] (and (>= h 0) (<= h 1))))
+
+;; A count and an upper limit for it.
+(type Total (where [r: (int, int)] (and (<= 0 (first r)) (<= (first r) (second r)))))
+
+;; ─── Cell decoding ───────────────────────────────────────────────────────────
+
+(def cell-of [code: int] -> Cell
+  (post (and (=> (= code 35) (= result Tree)) (=> (not (= code 35)) (= result Ground))))
+  (if (= code 35) Tree Ground))
+
+;; The square counts iff all four corners are trees.
+(def corners [a: Cell b: Cell c: Cell d: Cell] -> Hit
+  (post (and (=> (and (= a Tree) (and (= b Tree) (and (= c Tree) (= d Tree)))) (= result 1))
+             (=> (not (and (= a Tree) (and (= b Tree) (and (= c Tree) (= d Tree))))) (= result 0))))
+  (if (and (= a Tree) (and (= b Tree) (and (= c Tree) (= d Tree)))) 1 0))
+
+;; ─── Grid shape ──────────────────────────────────────────────────────────────
+;; Width = index of the first newline (or n). Read/update split: *-walk reads, *-at updates.
+
+(def-shell wwalk [b: bytes n: int i: Ix] -> Ix
+  (pre (and (<= i n) (= n (bytes-length b))))
+  (post (and (<= i result) (<= result n)))
+  (decreases (* 2 (- n i)))
+  (if (>= i n)
+      i
+      (let [[code (bytes-get b i)]]
+        (wwalk-at b n i code))))
+
+(def-shell wwalk-at [b: bytes n: int i: Ix code: int] -> Ix
+  (pre (and (< i n) (= n (bytes-length b))))
+  (post (and (<= i result) (<= result n)))
+  (decreases (- (* 2 (- n i)) 1))
+  (if (= code 10) i (wwalk b n (+ i 1))))
+
+;; Offset of the last row: rows start at multiples of stride = w+1; a row at `off` exists if
+;; off + w <= n and it is not a blank line. Post: the returned row fits in the string.
+(def-shell lwalk [b: bytes n: int w: int stride: int off: Ix last: Ix] -> Ix
+  (pre (and (= n (bytes-length b)) (and (<= 1 w) (and (= stride (+ w 1)) (and (<= (+ last w) n) (and (<= last off) (<= off (+ n stride))))))))
+  (post (and (<= last result) (<= (+ result w) n)))
+  (decreases (* 2 (- (+ n stride) off)))
+  (if (> (+ off w) n)
+      last
+      (let [[code (bytes-get b off)]]
+        (lwalk-at b n w stride off last code))))
+
+(def-shell lwalk-at [b: bytes n: int w: int stride: int off: Ix last: Ix code: int] -> Ix
+  (pre (and (= n (bytes-length b)) (and (<= 1 w) (and (= (- stride w) 1) (and (<= (+ last w) n) (and (<= last off) (<= (+ off w) n)))))))
+  (post (and (<= last result) (<= (+ result w) n)))
+  (decreases (- (* 2 (- (+ n stride) off)) 1))
+  (if (= code 10) last (lwalk b n w stride (+ off stride) off)))
+)

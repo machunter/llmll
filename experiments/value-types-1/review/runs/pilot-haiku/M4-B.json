@@ -1,0 +1,23 @@
+{
+ "mistake": "M4",
+ "arm": "B",
+ "rule": 7,
+ "answered": true,
+ "found": true,
+ "false_alarms": 0,
+ "named": [
+  7
+ ],
+ "where": [
+  "Added"
+ ],
+ "right_place": true,
+ "cost": 0.00660909,
+ "out_tokens": 8950,
+ "seconds": 37,
+ "models": [
+  "claude-haiku-5-5"
+ ],
+ "end": "success",
+ "text": "Rule 7 is broken. The other eleven rules are stated correctly.\n\n**Rule 7 (broken):** `Added` gives `cwalk`, `cwalk-at`, `c2walk` and `c2walk-p` only `r >= 0` and `r - cnt <= room`. Nothing stops the returned count from being smaller than the `cnt` it was given. `Grown` has the lower bound `cnt <= (first r)`, but the column loops use `Added`, not `Grown`. Adding `(<= cnt r)` to `Added` would state the rule.\n\n**Other rules, checked:**\n1. `corners` returns 0 or 1 as `Hit`, and `c2walk-p` adds only the literal values 1 or 0.\n2. `wwalk` returns `(From i n)`, so it is at or after `i` and not after `n`.\n3. Every loop that returns a count and a limit (`rwalk`, `kwalk`, `kwalk-next`, `t2walk`, `t2walk-next`, `a2walk`, `a2walk-next`, `r2walk`) uses `Grown`, which has `cnt <= (first r)`.\n4. `Stride` is `s = w + 1`, and every row start is advanced by that stride.\n5. `Row` is `o >= 0` and `o + w <= n`, which keeps the whole row inside the input.\n6. `rwalk` grows the limit by `w - k` for each pair of rows.\n8. `Total` is `0 <= first <= second`.\n9. `lwalk` and `lwalk-at` return `(From last (- n w))`, so they never return a row before `last`.\n10. `Grown` requires `(first r) - cnt <= (second r) - cap`, so the count grows by no more than the limit.\n11. `skip2` returns `(From i lim)`.\n12. `c2run` returns `(Upto (- (- w a) t))`, and `r2walk` grows the limit by `(- (- w a) t)`.\n\n{\"broken\": [{\"rule\": 7, \"where\": [\"Added\"]}]}"
+}

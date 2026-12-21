@@ -1,0 +1,74 @@
+(module core
+(type Nat (where [v: int] (>= v 0)))
+(type Pos (where [v: int] (>= v 1)))
+
+;; Row stride: index of the first newline plus one, or n+1 when none; scan from i.
+(def-shell stride [b: bytes n: int i: Nat] -> Pos
+  (pre (and (= n (bytes-length b)) (<= i n)))
+  (post (>= result (+ i 1)))
+  (decreases (- n i))
+  (if (>= i n)
+      (+ i 1)
+      (if (= (bytes-get b i) 10)
+          (+ i 1)
+          (stride b n (+ i 1)))))
+
+(def-shell plus-at [b: bytes n: int s: Pos i: Nat] -> Nat
+  (pre (and (= n (bytes-length b)) (< i n)))
+  (post (<= result 1))
+  (if (and (>= i s) (and (>= i 1) (and (< (+ i s) n) (< (+ i 1) n))))
+      (if (= (bytes-get b i) 35)
+          (if (= (bytes-get b (- i 1)) 35)
+              (if (= (bytes-get b (+ i 1)) 35)
+                  (if (= (bytes-get b (- i s)) 35)
+                      (if (= (bytes-get b (+ i s)) 35) 1 0)
+                      0)
+                  0)
+              0)
+          0)
+      0))
+
+(def-shell plus-count [b: bytes n: int s: Pos i: Nat acc: Nat] -> Nat
+  (pre (and (= n (bytes-length b)) (<= i n)))
+  (post (>= result acc))
+  (decreases (- n i))
+  (if (>= i n)
+      acc
+      (let [[p (plus-at b n s i)]]
+        (plus-count b n s (+ i 1) (+ acc p)))))
+
+;; Number of # in the column that holds position i, from i downwards in steps of s.
+(def-shell col-count [b: bytes n: int s: Pos i: Nat acc: Nat] -> Nat
+  (pre (and (= n (bytes-length b)) (< i (+ n s))))
+  (post (>= result acc))
+  (decreases (- (+ n s) i))
+  (if (>= i n)
+      acc
+      (if (= (bytes-get b i) 35)
+          (col-count b n s (+ i s) (+ acc 1))
+          (col-count b n s (+ i s) acc))))
+
+(def-shell col-max [b: bytes n: int s: Pos c: Nat best: Nat] -> Nat
+  (pre (and (= n (bytes-length b)) (<= c s)))
+  (post (>= result best))
+  (decreases (- s c))
+  (if (>= c s)
+      best
+      (let [[k (col-count b n s c 0)]]
+        (if (> k best)
+            (col-max b n s (+ c 1) k)
+            (col-max b n s (+ c 1) best)))))
+
+(def-shell answer1 [b: bytes] -> int
+  (post (>= result 0))
+  (let [[n (bytes-length b)]]
+    (let [[s (stride b n 0)]]
+      (plus-count b n s 0 0))))
+
+(def-shell answer2 [b: bytes] -> int
+  (post (>= result 0))
+  (let [[n (bytes-length b)]]
+    (let [[s (stride b n 0)]]
+      (col-max b n s 0 0))))
+
+(export answer1 answer2))

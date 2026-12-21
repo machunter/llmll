@@ -1,0 +1,12 @@
+(module m
+                                                                    
+(def-shell app [x: int y: int a: list [int] b: list [int]] -> list [int] (pre (and (= (list-length a) x) (= (list-length b) y))) (post (= (list-length result) (+ x y)))
+  (decreases x)
+  (match (list-head a)
+    ((Error e) (list-reverse b))
+    ((Success h) (match (list-tail a)
+      ((Error e) (list-reverse b))
+      ((Success t) (let [[r (app (- x 1) y t b)]] (list-prepend h r)))))))
+(def-shell swap [x: int y: int a: list [int] b: list [int]] -> list [int] (pre (and (= (list-length a) x) (= (list-length b) y))) (post (= (list-length result) (+ y (+ x 1))))
+  (app x y a b)))
+

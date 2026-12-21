@@ -1,0 +1,3 @@
+(module p1
+(def-shell cell [n: int i: int] -> int (pre (and (>= i 0) (< i n))) (post (= result i)) i)
+(check "cells" (for-all [k: int] (= (cell 10 k) k))))

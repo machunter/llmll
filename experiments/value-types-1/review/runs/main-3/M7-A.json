@@ -1,0 +1,24 @@
+{
+ "mistake": "M7",
+ "arm": "A",
+ "rule": 12,
+ "answered": true,
+ "found": true,
+ "false_alarms": 0,
+ "named": [
+  12
+ ],
+ "where": [
+  "c2run",
+  "r2walk"
+ ],
+ "right_place": true,
+ "cost": 0.005767090000000001,
+ "out_tokens": 6870,
+ "seconds": 31,
+ "models": [
+  "claude-haiku-5-5"
+ ],
+ "end": "success",
+ "text": "Rule 12 is the only one the program states incorrectly.\n\n**Rule 12:** For leg `a` and tilt `t`, one top row gives at most `w - a - t` squares, and the limit grows by that same amount.\n\n- `c2walk` starts its column scan at `c = t`, so the squares from one top row number at most `w - a - t`. Its post-condition states this correctly.\n- `c2run` only states `result <= (- w a)`. That is weaker than the rule's bound of `w - a - t`.\n- `r2walk` grows the limit by `(+ cap (- w a))`. It should grow by `(- w a t)`, which is the number of squares one top row can hold.\n\nThe other rules hold:\n\n- **Rules 1, 2, 3, 7, 10:** Every count-and-limit loop and column loop has a post-condition that keeps the count non-decreasing and the count growth within the limit growth. `corners`, `c2walk-p` and the `h` values are 0 or 1.\n- **Rules 4, 5, 9:** Every row step adds `stride = w + 1`, which `pre` enforces. `lwalk` and `lwalk-at` keep `last + w <= n` and never return a row before `last`.\n- **Rule 6:** `rwalk` grows the limit by `(- w k)`.\n- **Rule 8:** `Total` requires `0 <= first <= second`.\n- **Rule 11:** `skip2` returns a position between `i` and `lim`.\n\n{\"broken\": [{\"rule\": 12, \"where\": [\"c2run\", \"r2walk\"]}]}"
+}

@@ -1,0 +1,30 @@
+{
+ "mistake": "M2",
+ "arm": "A",
+ "rule": 3,
+ "answered": true,
+ "found": true,
+ "false_alarms": 0,
+ "named": [
+  3
+ ],
+ "where": [
+  "rwalk",
+  "kwalk",
+  "kwalk-next",
+  "r2walk",
+  "t2walk",
+  "t2walk-next",
+  "a2walk",
+  "a2walk-next"
+ ],
+ "right_place": true,
+ "cost": 0.00847799,
+ "out_tokens": 12287,
+ "seconds": 53,
+ "models": [
+  "claude-haiku-5-5"
+ ],
+ "end": "success",
+ "text": "Rule 3 is the only one I found broken. The other eleven are stated correctly.\n\n**Rule 3 (broken).** Every loop that returns a count and a limit has the same post-condition: `0 <= first`, `cap <= second`, `first <= second`, and `(first - tot) <= (second - cap)`. None of them states `tot <= first`, so the post-condition allows a loop to return a count smaller than the one it was given. For example, `(rwalk ... cnt=5 cap=0)` could return `(0, 10)` and still satisfy every stated condition. The bodies happen to return the count they were given, but the stated post-condition does not forbid a smaller count. The affected loops are `rwalk`, `kwalk`, `kwalk-next`, `r2walk`, `t2walk`, `t2walk-next`, `a2walk` and `a2walk-next`.\n\n**Checked and correct:**\n- **Rule 1:** `corners` and the `Hit` type limit each candidate to 0 or 1, and `c2walk-p` adds only 0 or 1.\n- **Rule 2:** `wwalk` and `wwalk-at` have `i <= result <= n`.\n- **Rule 4:** every row stride is `w + 1`, including the `grid-run`, `grid2-run`, `rwalk`, `kwalk` and `a2walk` paths.\n- **Rule 5:** `lwalk` and `lwalk-at` guarantee `result + w <= n`.\n- **Rule 6:** `rwalk` adds `w - k` to the limit for each pair of rows.\n- **Rule 7:** `cwalk`, `cwalk-at`, `c2walk` and `c2walk-p` never decrease the count.\n- **Rule 8:** the `Total` type gives `0 <= count <= limit`, and `solve` and `solve2` return that type.\n- **Rule 9:** `lwalk` and `lwalk-at` return `last <= result`.\n- **Rule 10:** every pair-returning loop has `(first - tot) <= (second - cap)`.\n- **Rule 11:** `skip2` has `i <= result <= lim`.\n- **Rule 12:** `r2walk` adds `w - a - t` to the limit, and `c2run` gives at most `w - a - t`.\n\n{\"broken\": [{\"rule\": 3, \"where\": [\"rwalk\", \"kwalk\", \"kwalk-next\", \"r2walk\", \"t2walk\", \"t2walk-next\", \"a2walk\", \"a2walk-next\"]}]}"
+}

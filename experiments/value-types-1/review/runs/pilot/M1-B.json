@@ -1,0 +1,23 @@
+{
+ "mistake": "M1",
+ "arm": "B",
+ "rule": 10,
+ "answered": true,
+ "found": true,
+ "false_alarms": 0,
+ "named": [
+  10
+ ],
+ "where": [
+  "Grown"
+ ],
+ "right_place": true,
+ "cost": 0.056862899999999994,
+ "out_tokens": 1761,
+ "seconds": 13,
+ "models": [
+  "claude-sonnet-5-5"
+ ],
+ "end": "success",
+ "text": "Rule 10 is the only broken rule. I read the types and limit computations against each rule by hand, and ran no tools.\n\n- **Rule 10 (broken):** `Grown` states `cnt <= first r`, `cap <= second r` and `first r <= second r`. It never says that the count grows by no more than the limit grows, which is `first r - cnt <= second r - cap`. A function returning `Grown` could add 5 to the count while adding 0 to the limit. The `Grown` return type of `rwalk`, `kwalk`, `kwalk-next`, `r2walk`, `t2walk`, `t2walk-next`, `a2walk` and `a2walk-next` therefore does not enforce the rule. `Added` does state the matching bound, `r - cnt <= room`, for the column loops.\n- **Rule 1:** `Hit` is limited to 0..1, and `corners` and the `if` in `c2walk-p` both return 0 or 1.\n- **Rule 2:** `wwalk` and `wwalk-at` return `(From i n)`, which is `i <= result <= n`.\n- **Rule 3:** `Grown` requires `cnt <= first r` and `cap <= second r`.\n- **Rule 4:** `Stride` is `s = w + 1`, and the row loops advance by `stride`.\n- **Rule 5:** `Row n w` requires `o >= 0` and `o + w <= n`.\n- **Rule 6:** `cwalk` returns `Added cnt (w - k - c)`. It is called with `c = 0` and `cnt = 0`, and `rwalk` adds `w - k` to the limit.\n- **Rule 7:** `Added` requires `cnt <= r`.\n- **Rule 8:** `Total` requires `0 <= first r <= second r`.\n- **Rule 9:** `lwalk` and `lwalk-at` return `(From last (n - w))`.\n- **Rule 11:** `skip2` returns `(From i lim)`.\n- **Rule 12:** `c2run` returns `Upto (w - a - t)`, and `r2walk` adds `w - a - t` to the limit.\n\n{\"broken\": [{\"rule\": 10, \"where\": [\"Grown\"]}]}"
+}

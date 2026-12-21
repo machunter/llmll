@@ -1,0 +1,24 @@
+{
+ "mistake": "M6",
+ "arm": "A",
+ "rule": 9,
+ "answered": true,
+ "found": true,
+ "false_alarms": 0,
+ "named": [
+  9
+ ],
+ "where": [
+  "lwalk",
+  "lwalk-at"
+ ],
+ "right_place": true,
+ "cost": 0.004829390000000001,
+ "out_tokens": 4989,
+ "seconds": 22,
+ "models": [
+  "claude-haiku-5-5"
+ ],
+ "end": "success",
+ "text": "Rule 9 is the only broken rule. The other eleven hold as stated.\n\n**Rule 9 is broken.** `lwalk` and `lwalk-at` both have posts of `(and (<= 0 result) (<= (+ result w) n))`. Neither says `last <= result`, so the verifier would accept a result of 0 even when `last` is larger. The code happens to return only `last` or a later offset, but the stated post does not forbid an earlier row.\n\nThe other rules check out:\n- **1:** `corners` returns 0 or 1, and `c2walk-p` gives `h` as 0 or 1.\n- **2:** `wwalk` has `i <= result <= n`.\n- **3:** Every pair-returning loop (`rwalk`, `kwalk`, `kwalk-next`, `r2walk`, `t2walk`, `t2walk-next`, `a2walk`, `a2walk-next`) has `tot/cnt <= first result`, and `cap <= second result`.\n- **4:** `stride` is `w + 1` everywhere it is set.\n- **5:** `lwalk` gives `result + w <= n`.\n- **6:** `rwalk` grows the limit by `w - k`.\n- **7:** `cwalk`, `cwalk-at`, `c2walk` and `c2walk-p` never decrease the count.\n- **8:** `Total` requires `0 <= first <= second`, and `solve`, `solve2` and their callees return `Total`.\n- **10:** Every pair-returning loop has `(first result - cnt) <= (second result - cap)`.\n- **11:** `skip2` gives `i <= result <= lim`.\n- **12:** `c2run` gives `result <= (w - a) - t`, and `r2walk` grows the limit by `(w - a) - t`.\n\n{\"broken\": [{\"rule\": 9, \"where\": [\"lwalk\", \"lwalk-at\"]}]}"
+}

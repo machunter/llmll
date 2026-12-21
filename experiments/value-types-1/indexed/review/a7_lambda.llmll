@@ -1,0 +1,12 @@
+(module m
+(type Nat (where [i: int] (>= i 0)))
+(def-shell cell [n: int i: int] -> int
+  (pre (and (>= i 0) (< i n)))
+  (post (= result i))
+  i)
+(def-shell use [n: int k: int] -> int
+  (post true)
+  (let [[ys (list-map [k] (fn [i: Nat] (if (< i n) (cell n i) 0)))]] 1))
+(def-shell use3 [n: int k: int] -> int
+  (post true)
+  (let [[f (fn [i: Nat] (if (< i n) (cell n i) 0))]] (f k))))

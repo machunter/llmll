@@ -1,0 +1,3 @@
+(module m
+(def sq [i: int] -> int (pre (and (>= i 0) (<= i 7))) (post (and (>= result 0) (<= result 255))) (* i 3))
+(def-shell use [] -> bytes (post (= (bytes-length result) 8)) (bytes-tabulate 8 sq)))

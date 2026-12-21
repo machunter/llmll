@@ -1,0 +1,34 @@
+{
+ "mistake": "M3",
+ "arm": "A",
+ "rule": 4,
+ "answered": true,
+ "found": true,
+ "false_alarms": 0,
+ "named": [
+  4
+ ],
+ "where": [
+  "lwalk",
+  "lwalk-at",
+  "rwalk",
+  "kwalk",
+  "kwalk-next",
+  "r2walk",
+  "r2run",
+  "t2walk",
+  "t2walk-next",
+  "t2run",
+  "a2walk",
+  "a2walk-next"
+ ],
+ "right_place": true,
+ "cost": 0.013911489999999999,
+ "out_tokens": 23134,
+ "seconds": 96,
+ "models": [
+  "claude-haiku-5-5"
+ ],
+ "end": "success",
+ "text": "Rules 1, 2, 3, 5, 6, 7, 8, 9, 10, 11 and 12 hold as stated. Each post, type and limit increment matches its rule, and the call sites pass the parameters in the order the signatures declare.\n\nRule 4 does not hold. The rule says the row distance is exactly `w + 1`, but every stride parameter is constrained only by `(>= stride (+ w 1))`. That condition admits a stride of `w + 2` or larger, which the rule forbids. The top-level callers (`grid-run`, `grid2-run`) always pass exactly `(+ w 1)`, so the program behaves correctly today, but the stated conditions are weaker than the rule.\n\n{\"broken\": [{\"rule\": 4, \"where\": [\"lwalk\", \"lwalk-at\", \"rwalk\", \"kwalk\", \"kwalk-next\", \"r2walk\", \"r2run\", \"t2walk\", \"t2walk-next\", \"t2run\", \"a2walk\", \"a2walk-next\"]}]}"
+}

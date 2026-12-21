@@ -1,0 +1,33 @@
+#!/usr/bin/env python3
+"""The `llmll` command that an agent sees. Arm B rewrites types with values first; arm A only copies."""
+import os, re, shutil, subprocess, sys
+here = os.path.dirname(os.path.realpath(__file__)); sys.path.insert(0, here); sys.dont_write_bytecode = True
+import vt
+arm = os.environ.get('VT_ARM', 'A'); real = os.path.join(here, 'llmll-real'); cwd = os.getcwd(); w = os.path.join(cwd, '.vt')
+os.makedirs(w, exist_ok=True); info = {}; args = sys.argv[1:]
+for f in sorted(os.listdir(cwd)):
+    if f.endswith('.llmll') and os.path.isfile(f):
+        s = open(f).read()
+        if arm == 'B':
+            try: s, i, _ = vt.expand(s, lambda m: open(m + '.llmll').read() if os.path.isfile(m + '.llmll') else None); info.update(i)
+            except vt.VTError as e:
+                if f in args or f == 'core.llmll':
+                    l = s.count('\n', 0, e.pos) + 1; c = e.pos - s.rfind('\n', 0, e.pos)
+                    print(f'error: {f}:{l}:{c}: {e.msg}'); sys.exit(1)
+        p = os.path.join(w, f)
+        if not os.path.exists(p) or open(p).read() != s: open(p, 'w').write(s)
+for i, a in enumerate(args):
+    if a in ('-o', '--output') and i + 1 < len(args): args[i + 1] = os.path.abspath(args[i + 1])
+r = subprocess.run([real] + args, cwd=w, capture_output=True, text=True); o = r.stdout + r.stderr
+o = '\n'.join(l for l in o.split('\n') if not re.search(r'\.fq written|Running liquid-fixpoint|verified\.json written', l)).replace(w + '/', '')
+if arm == 'B':
+    seen = []
+    for l in o.split('\n'):
+        if l.startswith('error'):
+            for n in re.findall(r"(?:precondition of|verification of|condition of) '([\w?!.*-]+)'", l):
+                n = n.split('.')[-1]
+                if n in info and n not in seen: seen.append(n)
+    if seen: o = o.rstrip('\n') + '\n' + '\n'.join(f"types with values in the signature of '{n}':\n   " + '\n   '.join(info[n]) for n in seen) + '\n'
+sys.stdout.write(o); sys.stdout.flush()
+with open(os.path.join(cwd, '.calls.log'), 'a') as h: h.write(f"{__import__('time').time():.0f}\t{r.returncode}\t{' '.join(args)}\n")
+sys.exit(r.returncode)

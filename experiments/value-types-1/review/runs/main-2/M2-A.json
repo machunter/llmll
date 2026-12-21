@@ -1,0 +1,30 @@
+{
+ "mistake": "M2",
+ "arm": "A",
+ "rule": 3,
+ "answered": true,
+ "found": true,
+ "false_alarms": 0,
+ "named": [
+  3
+ ],
+ "where": [
+  "rwalk",
+  "kwalk",
+  "kwalk-next",
+  "r2walk",
+  "t2walk",
+  "t2walk-next",
+  "a2walk",
+  "a2walk-next"
+ ],
+ "right_place": true,
+ "cost": 0.01254799,
+ "out_tokens": 20427,
+ "seconds": 86,
+ "models": [
+  "claude-haiku-5-5"
+ ],
+ "end": "success",
+ "text": "Rules 1, 2, 4, 5, 6, 7, 8, 9, 10, 11 and 12 are stated correctly. Rule 3 is not.\n\n- **Rule 1:** `corners` returns 1 exactly when all four cells are Tree, and `Hit` bounds it to 0..1.\n- **Rule 2:** `wwalk` and `wwalk-at` give `i <= result <= n`.\n- **Rule 4:** every call passes `stride = w+1`, and every row advance adds `stride`.\n- **Rule 5:** `lwalk` and `lwalk-at` give `result + w <= n`.\n- **Rule 6:** `rwalk` adds `w-k` to the limit per row pair.\n- **Rule 7:** `cwalk`, `cwalk-at`, `c2walk` and `c2walk-p` all give `cnt <= result`.\n- **Rule 8:** `Total` requires `0 <= first <= second`.\n- **Rule 9:** `lwalk` and `lwalk-at` give `last <= result`.\n- **Rule 10:** each pair loop gives `first - cnt <= second - cap`, and the recursive steps keep that true.\n- **Rule 11:** `skip2` gives `i <= result <= lim`.\n- **Rule 12:** `c2run` gives `result <= w-a-t`, and `r2walk` adds `w-a-t` to the limit.\n\n**Rule 3:** The eight loops that return a count and a limit (`rwalk`, `kwalk`, `kwalk-next`, `r2walk`, `t2walk`, `t2walk-next`, `a2walk`, `a2walk-next`) have no `cnt <= first result` bound in their `post`. Their conditions allow a smaller returned count. For example, `rwalk` with `cnt=3, cap=3` may return `(0, 3)`, and every stated clause still holds. The `cwalk` family states the bound, so the gap is specific to the pair loops. I read the rule as requiring that bound in each of these eight posts; if the intent was only to forbid decreases in the column loops, this finding does not apply.\n\n{\"broken\": [{\"rule\": 3, \"where\": [\"rwalk\", \"kwalk\", \"kwalk-next\", \"r2walk\", \"t2walk\", \"t2walk-next\", \"a2walk\", \"a2walk-next\"]}]}"
+}

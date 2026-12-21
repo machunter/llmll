@@ -1,0 +1,4 @@
+(module m
+(def-shell cell [n: int i: int] -> int (pre (and (>= i 0) (< i n))) (post (= result i)) i)
+(def-shell g [i: int] -> int (pre (>= i 0)) (post (and (>= result 0) (>= i 0))) i)
+(def-shell f [k: int] -> int (pre (< k 10)) (post true) (let [[y (if (>= k 0) (g k) 0)]] (cell 10 k))))

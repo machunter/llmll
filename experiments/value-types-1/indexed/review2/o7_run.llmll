@@ -1,0 +1,12 @@
+(module m
+(import wasi.io (capability stdout))
+(def-shell cell [n: int i: int] -> int (pre (and (>= i 0) (< i n))) (post (= result i)) i)
+(def-shell ensure [i: int] -> int (post (and (and (>= i 0) (< i 10)) (= result i))) (if (and (>= i 0) (< i 10)) i (ensure i)))
+(def-shell snd2 [a: int b: int] -> int (post (= result b)) b)
+(def-shell f [k: int] -> int (post true) (snd2 (ensure k) (cell 10 k)))
+(def-shell g [k: int] -> int (post true) (+ (ensure k) (cell 10 k)))
+(def-shell out [] -> string (int-to-string (f -5)))
+(def-shell init0 [] -> (int, Command) (pair 0 (wasi.io.stdout "start\n")))
+(def-shell step0 [s: int inp: string r: Response] -> (int, Command) (pair 1 (wasi.io.stdout (string-concat (out) "\n"))))
+(def-shell done0 [s: int] -> bool (= s 1))
+(def-main :mode console :init (init0) :step step0 :done? done0))

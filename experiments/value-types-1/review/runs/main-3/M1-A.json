@@ -1,0 +1,30 @@
+{
+ "mistake": "M1",
+ "arm": "A",
+ "rule": 10,
+ "answered": true,
+ "found": true,
+ "false_alarms": 0,
+ "named": [
+  10
+ ],
+ "where": [
+  "rwalk",
+  "kwalk",
+  "kwalk-next",
+  "r2walk",
+  "t2walk",
+  "t2walk-next",
+  "a2walk",
+  "a2walk-next"
+ ],
+ "right_place": true,
+ "cost": 0.01287859,
+ "out_tokens": 21169,
+ "seconds": 91,
+ "models": [
+  "claude-haiku-5-5"
+ ],
+ "end": "success",
+ "text": "Rule 10 is the only rule the program fails. The other eleven hold, as far as I can tell by reading.\n\n**Rule 10 (broken):** Every pair-returning loop has the same post: `cnt <= first result`, `cap <= second result`, and `first result <= second result`. None of them bounds the count's growth by the limit's growth, i.e. `(first result - cnt) <= (second result - cap)`. So the spec allows a call such as `rwalk` with `cnt=0, cap=3` to return `(3, 3)`: the count grows by 3 while the limit grows by 0. The bodies do keep the growth bounded, but the stated conditions do not require it. The affected loops are `rwalk`, `kwalk`, `kwalk-next`, `r2walk`, `t2walk`, `t2walk-next`, `a2walk`, and `a2walk-next`.\n\n**Rules checked and found correct:**\n- **1:** `corners` and the `c2walk-p` tree test both produce 0 or 1.\n- **2:** `wwalk` and `wwalk-at` satisfy `i <= result <= n`.\n- **3:** Every pair-loop post has `tot <= first result` (or `cnt`).\n- **4:** Every `stride` is `w+1`, and the calls pass it through unchanged.\n- **5:** `lwalk` and `lwalk-at` ensure `result + w <= n`.\n- **6:** `rwalk` adds `w - k` to the limit.\n- **7:** `cwalk`, `cwalk-at`, `c2walk`, and `c2walk-p` all keep `cnt <= result`.\n- **8:** `Total` gives `0 <= count <= limit`.\n- **9:** `lwalk` and `lwalk-at` keep `last <= result`.\n- **11:** `skip2` keeps `i <= result <= lim`.\n- **12:** `c2run` and `r2walk` both use `w - a - t`. I also checked that the tilted-square geometry counts each square once.\n\n{\"broken\": [{\"rule\": 10, \"where\": [\"rwalk\", \"kwalk\", \"kwalk-next\", \"r2walk\", \"t2walk\", \"t2walk-next\", \"a2walk\", \"a2walk-next\"]}]}"
+}

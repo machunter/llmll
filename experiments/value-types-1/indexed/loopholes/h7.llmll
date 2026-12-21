@@ -1,0 +1,5 @@
+(module m
+(type Open (| OpenConn int))
+(type Shut (| ClosedConn int))
+(def-shell send [c: Open] -> int (match c ((OpenConn s) s)))
+(def-shell bad [r: Result[Shut,string]] -> int (match r ((Success c) (send c)) ((Error e) 0))))

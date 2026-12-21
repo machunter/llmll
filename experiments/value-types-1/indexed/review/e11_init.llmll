@@ -1,0 +1,8 @@
+(module m
+(import wasi.io (capability stdout))
+(def-shell cell [n: int i: int] -> int
+  (pre (and (>= i 0) (< i n)))
+  (post (= result i))
+  i)
+(def-shell step [s: int line: string r: Response] -> (int, Command) (pair s (wasi.io.stdout "x")))
+(def-main :mode console :init (pair (cell 3 9) (wasi.io.stdout "hi")) :step step))

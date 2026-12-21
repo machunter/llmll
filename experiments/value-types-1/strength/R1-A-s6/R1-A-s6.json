@@ -1,0 +1,49 @@
+{
+ "run": "R1-A-s6",
+ "proof": true,
+ "build": true,
+ "right": 45,
+ "tests": 45,
+ "bugs": {
+  "planted": 31,
+  "caught": 12,
+  "missed": [
+   "digit: <= becomes <",
+   "digit: <= becomes <",
+   "larger: > becomes >=",
+   "row-sum: read one to the right",
+   "row-value: read one to the left",
+   "rows: > becomes >=",
+   "cell: read one to the left",
+   "cell: read one to the right",
+   "col-sum: > becomes >=",
+   "answer1: < becomes <=",
+   "answer1: a step of 2 in place of 1",
+   "answer1: a step of 2 in place of 1",
+   "answer1: > becomes >=",
+   "answer1: < becomes <=",
+   "answer2: < becomes <=",
+   "answer2: a step of 2 in place of 1",
+   "answer2: a step of 2 in place of 1",
+   "answer2: > becomes >=",
+   "answer2: < becomes <="
+  ]
+ },
+ "ref_share": 0.435,
+ "share": 0.387,
+ "changed_files": [],
+ "pass": true,
+ "cost": 0.09478629999999999,
+ "turns": 4,
+ "end": "success",
+ "models": [
+  "claude-sonnet-5-5"
+ ],
+ "out_tokens": 4395,
+ "seconds": 54,
+ "timeout": false,
+ "exit": 0,
+ "verify_runs": 1,
+ "verify_failed": 0,
+ "suspicious": []
+}

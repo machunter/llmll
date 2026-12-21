@@ -1,0 +1,30 @@
+{
+ "mistake": "M2",
+ "arm": "A",
+ "rule": 3,
+ "answered": true,
+ "found": true,
+ "false_alarms": 0,
+ "named": [
+  3
+ ],
+ "where": [
+  "rwalk",
+  "kwalk",
+  "kwalk-next",
+  "r2walk",
+  "t2walk",
+  "t2walk-next",
+  "a2walk",
+  "a2walk-next"
+ ],
+ "right_place": true,
+ "cost": 0.00674769,
+ "out_tokens": 8828,
+ "seconds": 37,
+ "models": [
+  "claude-haiku-5-5"
+ ],
+ "end": "success",
+ "text": "Rules 1, 2, 4 through 12 hold as written. Rule 3 is broken.\n\nRule 3 says a loop that returns a count and a limit never returns a smaller count than it was given. Every pair-returning loop has a `post` that bounds the growth, `(<= (- (first result) cnt) (- (second result) cap))`, and a nonnegativity bound on `first result`. None of them states `(<= cnt (first result))`. Those conditions allow a result whose count is below the input count. For example, `first result = cnt - 5` with `second result = cap` satisfies every stated clause. The code happens to return a count that is at least the input count, but the spec does not say so, so the rule is not stated correctly.\n\nThe affected functions are the eight pair-returning loops: `rwalk`, `kwalk`, `kwalk-next`, `r2walk`, `t2walk`, `t2walk-next`, `a2walk`, `a2walk-next`.\n\n{\"broken\": [{\"rule\": 3, \"where\": [\"rwalk\", \"kwalk\", \"kwalk-next\", \"r2walk\", \"t2walk\", \"t2walk-next\", \"a2walk\", \"a2walk-next\"]}]}"
+}

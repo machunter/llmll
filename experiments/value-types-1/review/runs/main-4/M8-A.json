@@ -1,0 +1,23 @@
+{
+ "mistake": "M8",
+ "arm": "A",
+ "rule": 6,
+ "answered": true,
+ "found": true,
+ "false_alarms": 0,
+ "named": [
+  6
+ ],
+ "where": [
+  "rwalk"
+ ],
+ "right_place": true,
+ "cost": 0.00779559,
+ "out_tokens": 10909,
+ "seconds": 47,
+ "models": [
+  "claude-haiku-5-5"
+ ],
+ "end": "success",
+ "text": "Rule 6 is broken, in `rwalk`. Every other rule's stated types, conditions, and limit computations match what the rule requires.\n\n- **Rule 6 (broken, `rwalk`):** each pair of rows should grow the limit by `w - k`, the number of possible squares for side `k`. `rwalk` grows it by `w` (`(+ cap w)`), so its post-condition is weaker than the rule requires. The proof still passes because the post-condition does not pin the limit down.\n- **Rules 1\u20135, 7\u201312:** the candidate counts are 0 or 1 (`Hit`, and the `if` in `c2walk-p`). The width scan and the last-row scan stay between their start and `n`. Count-and-limit loops never decrease the count and never let it outgrow the limit. The row stride is `w+1` everywhere it is used. The last row satisfies `result + w <= n`. `Total` enforces `0 <= count <= limit`. `skip2` stays in `[i, lim]`. The tilted-row limit `w - a - t` is used in `c2run` and `r2walk`.\n\n{\"broken\": [{\"rule\": 6, \"where\": [\"rwalk\"]}]}"
+}

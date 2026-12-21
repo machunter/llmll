@@ -1,0 +1,5 @@
+(module m
+(type Open (| OpenConn int))
+(type Shut (| ClosedConn int))
+(def-shell send [c: Open] -> int (match c ((OpenConn s) s)))
+(def-shell bad [xs: list[Shut]] -> int (match (list-head (list-append (list-empty) (unwrap-or (list-nth xs 0) (ClosedConn 1)))) ((Success c) (send c)) ((Error e) 0))))

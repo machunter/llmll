@@ -1,0 +1,26 @@
+{
+ "mistake": "M4",
+ "arm": "A",
+ "rule": 7,
+ "answered": true,
+ "found": true,
+ "false_alarms": 0,
+ "named": [
+  7
+ ],
+ "where": [
+  "cwalk",
+  "cwalk-at",
+  "c2walk",
+  "c2walk-p"
+ ],
+ "right_place": true,
+ "cost": 0.01009529,
+ "out_tokens": 15524,
+ "seconds": 64,
+ "models": [
+  "claude-haiku-5-5"
+ ],
+ "end": "success",
+ "text": "Rules 1\u20136 and 8\u201312 hold. Rule 7 does not.\n\n- **Rule 7 is broken.** The column loops promise only `(<= 0 result)` and an upper bound on growth, `(- result cnt) <= (- (- w k) c)` (or `(- (- w a) c)` for the `c2walk` family). Neither condition stops the count from dropping below the count it was given. For example, `cnt = 1` and `result = 0` satisfies both. The body always adds `h >= 0`, so the code is correct, but the stated conditions allow what the rule forbids. The four functions with this gap are `cwalk`, `cwalk-at`, `c2walk` and `c2walk-p`.\n- **Rules 3 and 10 hold.** Every pair-returning loop (`rwalk`, `kwalk`, `kwalk-next`, `r2walk`, `t2walk`, `t2walk-next`, `a2walk`, `a2walk-next`) has `cnt <= (first result)` and `(first result) - cnt <= (second result) - cap`.\n- **Rules 4 and 5 hold.** `stride` is `w+1` at every entry point, and `lwalk` returns a row with `result + w <= n`.\n- **Rule 6 holds.** `rwalk` grows the limit by `(- w k)`.\n- **Rule 12 holds.** `c2walk-p` checks the four vertices at `(d,0)`, `(t,d+a)`, `(a+t,d+a-t)` and `(a,d-t)`, which form a square. The counting range `d \u2208 [t, w-a)` gives `w-a-t` positions, and `r2walk` grows the limit by the same amount.\n\n{\"broken\": [{\"rule\": 7, \"where\": [\"cwalk\", \"cwalk-at\", \"c2walk\", \"c2walk-p\"]}]}"
+}

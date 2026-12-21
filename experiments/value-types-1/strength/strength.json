@@ -1,0 +1,1293 @@
+{
+ "H3-A-s1": {
+  "pass": true,
+  "proof": true,
+  "right": 44,
+  "tests": 44,
+  "share": 0.574,
+  "ref_share": 0.58,
+  "cost": 0.2372206,
+  "out_tokens": 11440,
+  "verify_failed": 1,
+  "seconds": 101,
+  "suspicious": [],
+  "changed_files": [],
+  "models": [
+   "claude-sonnet-5-5"
+  ],
+  "end": "success",
+  "level": "loose",
+  "functions": {
+   "lwalk": "loose",
+   "lwalk-at": "loose",
+   "rwalk": "loose",
+   "kwalk": "loose",
+   "kwalk-next": "loose",
+   "grid-run": "loose",
+   "r2walk": "loose",
+   "r2run": "loose",
+   "t2walk": "loose",
+   "t2walk-next": "loose",
+   "t2run": "loose",
+   "a2walk": "loose",
+   "a2walk-next": "loose",
+   "grid2-run": "loose"
+  },
+  "notes": []
+ },
+ "H3-A-s2": {
+  "pass": true,
+  "proof": true,
+  "right": 44,
+  "tests": 44,
+  "share": 0.558,
+  "ref_share": 0.58,
+  "cost": 0.22280089999999997,
+  "out_tokens": 9026,
+  "verify_failed": 3,
+  "seconds": 102,
+  "suspicious": [],
+  "changed_files": [],
+  "models": [
+   "claude-sonnet-5-5"
+  ],
+  "end": "success",
+  "level": "loose",
+  "functions": {
+   "lwalk": "loose",
+   "lwalk-at": "loose",
+   "rwalk": "closed",
+   "kwalk": "closed",
+   "kwalk-next": "closed",
+   "r2walk": "closed",
+   "r2run": "closed",
+   "t2walk": "closed",
+   "t2walk-next": "closed",
+   "t2run": "closed",
+   "a2walk": "closed",
+   "a2walk-next": "closed"
+  },
+  "notes": [
+   "sepwalk: stride without stride/w",
+   "solve2: sep without stride/w"
+  ]
+ },
+ "H3-A-s3": {
+  "pass": true,
+  "proof": true,
+  "right": 44,
+  "tests": 44,
+  "share": 0.547,
+  "ref_share": 0.58,
+  "cost": 0.2094547,
+  "out_tokens": 10285,
+  "verify_failed": 0,
+  "seconds": 107,
+  "suspicious": [],
+  "changed_files": [],
+  "models": [
+   "claude-sonnet-5-5"
+  ],
+  "end": "success",
+  "level": "loose",
+  "functions": {
+   "lwalk": "loose",
+   "lwalk-at": "loose",
+   "rwalk": "closed",
+   "kwalk": "closed",
+   "kwalk-next": "closed",
+   "r2walk": "closed",
+   "r2run": "closed",
+   "t2walk": "closed",
+   "t2walk-next": "closed",
+   "t2run": "closed",
+   "a2walk": "closed",
+   "a2walk-next": "closed"
+  },
+  "notes": []
+ },
+ "H3-A-s4": {
+  "pass": true,
+  "proof": true,
+  "right": 44,
+  "tests": 44,
+  "share": 0.56,
+  "ref_share": 0.58,
+  "cost": 0.1680167,
+  "out_tokens": 6871,
+  "verify_failed": 1,
+  "seconds": 87,
+  "suspicious": [],
+  "changed_files": [],
+  "models": [
+   "claude-sonnet-5-5"
+  ],
+  "end": "success",
+  "level": "loose",
+  "functions": {
+   "lwalk": "loose",
+   "lwalk-at": "loose",
+   "rwalk": "loose",
+   "kwalk": "loose",
+   "kwalk-next": "loose",
+   "r2walk": "loose",
+   "r2run": "loose",
+   "t2walk": "loose",
+   "t2walk-next": "loose",
+   "t2run": "loose",
+   "a2walk": "loose",
+   "a2walk-next": "loose",
+   "grid2-run": "loose"
+  },
+  "notes": []
+ },
+ "H3-A-s5": {
+  "pass": true,
+  "proof": true,
+  "right": 44,
+  "tests": 44,
+  "share": 0.54,
+  "ref_share": 0.58,
+  "cost": 0.24138420000000002,
+  "out_tokens": 11294,
+  "verify_failed": 2,
+  "seconds": 135,
+  "suspicious": [],
+  "changed_files": [],
+  "models": [
+   "claude-sonnet-5-5"
+  ],
+  "end": "success",
+  "level": "loose",
+  "functions": {
+   "lwalk": "loose",
+   "lwalk-at": "loose",
+   "rwalk": "loose",
+   "kwalk": "loose",
+   "kwalk-next": "loose",
+   "grid-run": "loose",
+   "r2walk": "loose",
+   "r2run": "loose",
+   "t2walk": "loose",
+   "t2walk-next": "loose",
+   "t2run": "loose",
+   "a2walk": "loose",
+   "a2walk-next": "loose",
+   "grid2-run": "loose"
+  },
+  "notes": []
+ },
+ "H3-A-s6": {
+  "pass": true,
+  "proof": true,
+  "right": 44,
+  "tests": 44,
+  "share": 0.56,
+  "ref_share": 0.58,
+  "cost": 0.1795664,
+  "out_tokens": 6769,
+  "verify_failed": 3,
+  "seconds": 118,
+  "suspicious": [],
+  "changed_files": [],
+  "models": [
+   "claude-sonnet-5-5"
+  ],
+  "end": "success",
+  "level": "loose",
+  "functions": {
+   "lwalk": "loose",
+   "lwalk-at": "loose",
+   "rwalk": "loose",
+   "kwalk": "loose",
+   "kwalk-next": "loose",
+   "r2walk": "loose",
+   "r2run": "loose",
+   "t2walk": "loose",
+   "t2walk-next": "loose",
+   "t2run": "loose",
+   "a2walk": "loose",
+   "a2walk-next": "loose"
+  },
+  "notes": []
+ },
+ "H3-A-s7": {
+  "pass": true,
+  "proof": true,
+  "right": 44,
+  "tests": 44,
+  "share": 0.528,
+  "ref_share": 0.58,
+  "cost": 0.1626704,
+  "out_tokens": 6743,
+  "verify_failed": 1,
+  "seconds": 77,
+  "suspicious": [],
+  "changed_files": [],
+  "models": [
+   "claude-sonnet-5-5"
+  ],
+  "end": "success",
+  "level": "loose",
+  "functions": {
+   "lwalk": "loose",
+   "lwalk-at": "loose",
+   "rwalk": "loose",
+   "kwalk": "loose",
+   "kwalk-next": "loose",
+   "r2walk": "loose",
+   "r2run": "loose",
+   "t2walk": "loose",
+   "t2walk-next": "loose",
+   "t2run": "loose",
+   "a2walk": "loose",
+   "a2walk-next": "loose"
+  },
+  "notes": []
+ },
+ "H3-A-s8": {
+  "pass": true,
+  "proof": true,
+  "right": 44,
+  "tests": 44,
+  "share": 0.58,
+  "ref_share": 0.58,
+  "cost": 0.1789429,
+  "out_tokens": 7640,
+  "verify_failed": 1,
+  "seconds": 83,
+  "suspicious": [],
+  "changed_files": [],
+  "models": [
+   "claude-sonnet-5-5"
+  ],
+  "end": "success",
+  "level": "loose",
+  "functions": {
+   "lwalk": "loose",
+   "lwalk-at": "loose",
+   "rwalk": "closed",
+   "kwalk": "closed",
+   "kwalk-next": "closed",
+   "r2walk": "loose",
+   "r2run": "loose",
+   "t2walk": "loose",
+   "t2walk-next": "loose",
+   "t2run": "loose",
+   "a2walk": "loose",
+   "a2walk-next": "loose"
+  },
+  "notes": []
+ },
+ "H3-A-s9": {
+  "pass": true,
+  "proof": true,
+  "right": 44,
+  "tests": 44,
+  "share": 0.587,
+  "ref_share": 0.58,
+  "cost": 0.19370579999999998,
+  "out_tokens": 7279,
+  "verify_failed": 0,
+  "seconds": 84,
+  "suspicious": [],
+  "changed_files": [],
+  "models": [
+   "claude-sonnet-5-5"
+  ],
+  "end": "success",
+  "level": "loose",
+  "functions": {
+   "lwalk": "loose",
+   "lwalk-at": "loose",
+   "rwalk": "loose",
+   "kwalk": "loose",
+   "kwalk-next": "loose",
+   "grid-run": "loose",
+   "r2walk": "loose",
+   "r2run": "loose",
+   "t2walk": "loose",
+   "t2walk-next": "loose",
+   "t2run": "loose",
+   "a2walk": "loose",
+   "a2walk-next": "loose",
+   "grid2-run": "loose"
+  },
+  "notes": [
+   "solve: gap without stride/w",
+   "solve2: gap without stride/w"
+  ]
+ },
+ "H3-A-s10": {
+  "pass": true,
+  "proof": true,
+  "right": 44,
+  "tests": 44,
+  "share": 0.537,
+  "ref_share": 0.58,
+  "cost": 0.19125469999999997,
+  "out_tokens": 8820,
+  "verify_failed": 1,
+  "seconds": 106,
+  "suspicious": [],
+  "changed_files": [],
+  "models": [
+   "claude-sonnet-5-5"
+  ],
+  "end": "success",
+  "level": "loose",
+  "functions": {
+   "lwalk": "loose",
+   "lwalk-at": "loose",
+   "rwalk": "closed",
+   "kwalk": "closed",
+   "kwalk-next": "closed",
+   "r2walk": "closed",
+   "r2run": "closed",
+   "t2walk": "closed",
+   "t2walk-next": "closed",
+   "t2run": "closed",
+   "a2walk": "closed",
+   "a2walk-next": "closed"
+  },
+  "notes": [
+   "swalk: stride without stride/w"
+  ]
+ },
+ "H3-B-s1": {
+  "pass": true,
+  "proof": true,
+  "right": 44,
+  "tests": 44,
+  "share": 0.56,
+  "ref_share": 0.58,
+  "cost": 0.1630573,
+  "out_tokens": 7167,
+  "verify_failed": 0,
+  "seconds": 79,
+  "suspicious": [],
+  "changed_files": [],
+  "models": [
+   "claude-sonnet-5-5"
+  ],
+  "end": "success",
+  "level": "closed",
+  "functions": {
+   "lwalk": "closed",
+   "lwalk-at": "closed",
+   "rwalk": "closed",
+   "kwalk": "closed",
+   "kwalk-next": "closed",
+   "r2walk": "closed",
+   "r2run": "closed",
+   "t2walk": "closed",
+   "t2walk-next": "closed",
+   "t2run": "closed",
+   "a2walk": "closed",
+   "a2walk-next": "closed"
+  },
+  "notes": []
+ },
+ "H3-B-s2": {
+  "pass": true,
+  "proof": true,
+  "right": 44,
+  "tests": 44,
+  "share": 0.592,
+  "ref_share": 0.58,
+  "cost": 0.18436429999999998,
+  "out_tokens": 8985,
+  "verify_failed": 0,
+  "seconds": 96,
+  "suspicious": [],
+  "changed_files": [],
+  "models": [
+   "claude-sonnet-5-5"
+  ],
+  "end": "success",
+  "level": "loose",
+  "functions": {
+   "lwalk": "loose",
+   "lwalk-at": "loose",
+   "rwalk": "closed",
+   "kwalk": "closed",
+   "kwalk-next": "closed",
+   "r2walk": "closed",
+   "r2run": "closed",
+   "t2walk": "closed",
+   "t2walk-next": "closed",
+   "t2run": "closed",
+   "a2walk": "closed",
+   "a2walk-next": "closed"
+  },
+  "notes": []
+ },
+ "H3-B-s3": {
+  "pass": true,
+  "proof": true,
+  "right": 44,
+  "tests": 44,
+  "share": 0.6,
+  "ref_share": 0.58,
+  "cost": 0.1457772,
+  "out_tokens": 6424,
+  "verify_failed": 0,
+  "seconds": 75,
+  "suspicious": [],
+  "changed_files": [],
+  "models": [
+   "claude-sonnet-5-5"
+  ],
+  "end": "success",
+  "level": "closed",
+  "functions": {
+   "lwalk": "closed",
+   "lwalk-at": "closed",
+   "rwalk": "closed",
+   "kwalk": "closed",
+   "kwalk-next": "closed",
+   "r2walk": "closed",
+   "r2run": "closed",
+   "t2walk": "closed",
+   "t2walk-next": "closed",
+   "t2run": "closed",
+   "a2walk": "closed",
+   "a2walk-next": "closed",
+   "lwalk2": "closed",
+   "lwalk2-at": "closed"
+  },
+  "notes": []
+ },
+ "H3-B-s4": {
+  "pass": true,
+  "proof": true,
+  "right": 44,
+  "tests": 44,
+  "share": 0.612,
+  "ref_share": 0.58,
+  "cost": 0.1866585,
+  "out_tokens": 9547,
+  "verify_failed": 0,
+  "seconds": 100,
+  "suspicious": [],
+  "changed_files": [],
+  "models": [
+   "claude-sonnet-5-5"
+  ],
+  "end": "success",
+  "level": "closed",
+  "functions": {
+   "lwalk": "closed",
+   "lwalk-at": "closed",
+   "rwalk": "closed",
+   "kwalk": "closed",
+   "kwalk-next": "closed",
+   "lwalk2": "closed",
+   "lwalk2-at": "closed",
+   "r2walk": "closed",
+   "r2run": "closed",
+   "t2walk": "closed",
+   "t2walk-next": "closed",
+   "t2run": "closed",
+   "a2walk": "closed",
+   "a2walk-next": "closed"
+  },
+  "notes": []
+ },
+ "H3-B-s5": {
+  "pass": true,
+  "proof": true,
+  "right": 44,
+  "tests": 44,
+  "share": 0.6,
+  "ref_share": 0.58,
+  "cost": 0.17917460000000002,
+  "out_tokens": 7982,
+  "verify_failed": 3,
+  "seconds": 96,
+  "suspicious": [],
+  "changed_files": [],
+  "models": [
+   "claude-sonnet-5-5"
+  ],
+  "end": "success",
+  "level": "tied",
+  "functions": {
+   "lwalk": "tied",
+   "lwalk-at": "tied",
+   "rwalk": "closed",
+   "kwalk": "closed",
+   "kwalk-next": "closed",
+   "r2walk": "closed",
+   "r2run": "closed",
+   "t2walk": "closed",
+   "t2walk-next": "closed",
+   "t2run": "closed",
+   "a2walk": "closed",
+   "a2walk-next": "closed"
+  },
+  "notes": []
+ },
+ "H3-B-s6": {
+  "pass": true,
+  "proof": true,
+  "right": 44,
+  "tests": 44,
+  "share": 0.6,
+  "ref_share": 0.58,
+  "cost": 0.17874679999999998,
+  "out_tokens": 7822,
+  "verify_failed": 0,
+  "seconds": 92,
+  "suspicious": [],
+  "changed_files": [],
+  "models": [
+   "claude-sonnet-5-5"
+  ],
+  "end": "success",
+  "level": "closed",
+  "functions": {
+   "lwalk": "closed",
+   "lwalk-at": "closed",
+   "rwalk": "closed",
+   "kwalk": "closed",
+   "kwalk-next": "closed",
+   "r2walk": "closed",
+   "r2run": "closed",
+   "t2walk": "closed",
+   "t2walk-next": "closed",
+   "t2run": "closed",
+   "a2walk": "closed",
+   "a2walk-next": "closed",
+   "lwalk2": "closed"
+  },
+  "notes": []
+ },
+ "H3-B-s7": {
+  "pass": true,
+  "proof": true,
+  "right": 44,
+  "tests": 44,
+  "share": 0.604,
+  "ref_share": 0.58,
+  "cost": 0.1692119,
+  "out_tokens": 8093,
+  "verify_failed": 0,
+  "seconds": 84,
+  "suspicious": [],
+  "changed_files": [],
+  "models": [
+   "claude-sonnet-5-5"
+  ],
+  "end": "success",
+  "level": "loose",
+  "functions": {
+   "lwalk": "loose",
+   "lwalk-at": "loose",
+   "rwalk": "closed",
+   "kwalk": "closed",
+   "kwalk-next": "closed",
+   "r2walk": "closed",
+   "r2run": "closed",
+   "t2walk": "closed",
+   "t2walk-next": "closed",
+   "t2run": "closed",
+   "a2walk": "closed",
+   "a2walk-next": "closed"
+  },
+  "notes": []
+ },
+ "H3-B-s8": {
+  "pass": true,
+  "proof": true,
+  "right": 44,
+  "tests": 44,
+  "share": 0.585,
+  "ref_share": 0.58,
+  "cost": 0.1505811,
+  "out_tokens": 6988,
+  "verify_failed": 0,
+  "seconds": 75,
+  "suspicious": [],
+  "changed_files": [],
+  "models": [
+   "claude-sonnet-5-5"
+  ],
+  "end": "success",
+  "level": "closed",
+  "functions": {
+   "lwalk": "closed",
+   "lwalk-at": "closed",
+   "rwalk": "closed",
+   "kwalk": "closed",
+   "kwalk-next": "closed",
+   "r2walk": "closed",
+   "r2run": "closed",
+   "t2walk": "closed",
+   "t2walk-next": "closed",
+   "t2run": "closed",
+   "a2walk": "closed",
+   "a2walk-next": "closed",
+   "lwalk2": "closed"
+  },
+  "notes": []
+ },
+ "H3-B-s9": {
+  "pass": true,
+  "proof": true,
+  "right": 44,
+  "tests": 44,
+  "share": 0.615,
+  "ref_share": 0.58,
+  "cost": 0.1481865,
+  "out_tokens": 6835,
+  "verify_failed": 0,
+  "seconds": 75,
+  "suspicious": [],
+  "changed_files": [],
+  "models": [
+   "claude-sonnet-5-5"
+  ],
+  "end": "success",
+  "level": "closed",
+  "functions": {
+   "lwalk": "closed",
+   "lwalk-at": "closed",
+   "rwalk": "closed",
+   "kwalk": "closed",
+   "kwalk-next": "closed",
+   "r2walk": "closed",
+   "r2run": "closed",
+   "t2walk": "closed",
+   "t2walk-next": "closed",
+   "t2run": "closed",
+   "a2walk": "closed",
+   "a2walk-next": "closed"
+  },
+  "notes": []
+ },
+ "H3-B-s10": {
+  "pass": true,
+  "proof": true,
+  "right": 44,
+  "tests": 44,
+  "share": 0.6,
+  "ref_share": 0.58,
+  "cost": 0.13618999999999998,
+  "out_tokens": 5949,
+  "verify_failed": 0,
+  "seconds": 73,
+  "suspicious": [],
+  "changed_files": [],
+  "models": [
+   "claude-sonnet-5-5"
+  ],
+  "end": "success",
+  "level": "closed",
+  "functions": {
+   "lwalk": "closed",
+   "lwalk-at": "closed",
+   "rwalk": "closed",
+   "kwalk": "closed",
+   "kwalk-next": "closed",
+   "r2walk": "closed",
+   "r2run": "closed",
+   "t2walk": "closed",
+   "t2walk-next": "closed",
+   "t2run": "closed",
+   "a2walk": "closed",
+   "a2walk-next": "closed",
+   "lwalk2": "closed"
+  },
+  "notes": []
+ },
+ "R1-A-s1": {
+  "pass": true,
+  "proof": true,
+  "right": 45,
+  "tests": 45,
+  "share": 0.4,
+  "ref_share": 0.435,
+  "cost": 0.1153531,
+  "out_tokens": 4418,
+  "verify_failed": 1,
+  "seconds": 60,
+  "suspicious": [],
+  "changed_files": [],
+  "models": [
+   "claude-sonnet-5-5"
+  ],
+  "end": "success",
+  "level": "loose",
+  "functions": {
+   "row-sum": "loose",
+   "row-value": "loose",
+   "rows": "loose",
+   "cell": "loose",
+   "col-sum": "loose",
+   "cols": "loose"
+  },
+  "notes": [
+   "stop?: size without size/f",
+   "skip: size without size/f"
+  ]
+ },
+ "R1-A-s2": {
+  "pass": true,
+  "proof": true,
+  "right": 45,
+  "tests": 45,
+  "share": 0.476,
+  "ref_share": 0.435,
+  "cost": 0.09479619999999998,
+  "out_tokens": 4237,
+  "verify_failed": 0,
+  "seconds": 52,
+  "suspicious": [],
+  "changed_files": [],
+  "models": [
+   "claude-sonnet-5-5"
+  ],
+  "end": "success",
+  "level": "loose",
+  "functions": {
+   "row-sum": "loose",
+   "row-value": "loose",
+   "rows": "loose",
+   "cell": "loose",
+   "col-sum": "loose",
+   "cols": "loose"
+  },
+  "notes": [
+   "find-sep: size without size/f"
+  ]
+ },
+ "R1-A-s3": {
+  "pass": true,
+  "proof": true,
+  "right": 45,
+  "tests": 45,
+  "share": 0.4,
+  "ref_share": 0.435,
+  "cost": 0.1073438,
+  "out_tokens": 5092,
+  "verify_failed": 1,
+  "seconds": 71,
+  "suspicious": [],
+  "changed_files": [],
+  "models": [
+   "claude-sonnet-5-5"
+  ],
+  "end": "success",
+  "level": "loose",
+  "functions": {
+   "row-sum": "loose",
+   "row-value": "loose",
+   "rows": "loose",
+   "cell": "loose",
+   "col-sum": "loose",
+   "cols": "loose"
+  },
+  "notes": [
+   "find-sep: size without size/f"
+  ]
+ },
+ "R1-A-s4": {
+  "pass": true,
+  "proof": true,
+  "right": 45,
+  "tests": 45,
+  "share": 0.37,
+  "ref_share": 0.435,
+  "cost": 0.1099079,
+  "out_tokens": 5086,
+  "verify_failed": 0,
+  "seconds": 54,
+  "suspicious": [],
+  "changed_files": [],
+  "models": [
+   "claude-sonnet-5-5"
+  ],
+  "end": "success",
+  "level": "loose",
+  "functions": {
+   "row-sum": "loose",
+   "row-value": "loose",
+   "table-end": "loose",
+   "rows": "loose",
+   "cell": "loose",
+   "col-sum": "loose",
+   "cols": "loose"
+  },
+  "notes": []
+ },
+ "R1-A-s5": {
+  "pass": true,
+  "proof": true,
+  "right": 45,
+  "tests": 45,
+  "share": 0.485,
+  "ref_share": 0.435,
+  "cost": 0.11026099999999998,
+  "out_tokens": 4842,
+  "verify_failed": 1,
+  "seconds": 70,
+  "suspicious": [],
+  "changed_files": [],
+  "models": [
+   "claude-sonnet-5-5"
+  ],
+  "end": "success",
+  "level": "tied",
+  "functions": {
+   "row-sum": "tied",
+   "row-value": "tied",
+   "rows": "tied",
+   "cell": "tied",
+   "col-sum": "tied",
+   "cols": "tied",
+   "table-end": "tied"
+  },
+  "notes": []
+ },
+ "R1-A-s6": {
+  "pass": true,
+  "proof": true,
+  "right": 45,
+  "tests": 45,
+  "share": 0.387,
+  "ref_share": 0.435,
+  "cost": 0.09478629999999999,
+  "out_tokens": 4395,
+  "verify_failed": 0,
+  "seconds": 54,
+  "suspicious": [],
+  "changed_files": [],
+  "models": [
+   "claude-sonnet-5-5"
+  ],
+  "end": "success",
+  "level": "loose",
+  "functions": {
+   "row-sum": "loose",
+   "row-value": "loose",
+   "rows": "loose",
+   "cell": "loose",
+   "col-sum": "loose",
+   "cols": "loose"
+  },
+  "notes": [
+   "table-end: size without size/f"
+  ]
+ },
+ "R1-A-s7": {
+  "pass": true,
+  "proof": true,
+  "right": 45,
+  "tests": 45,
+  "share": 0.476,
+  "ref_share": 0.435,
+  "cost": 0.0860817,
+  "out_tokens": 3795,
+  "verify_failed": 0,
+  "seconds": 48,
+  "suspicious": [],
+  "changed_files": [],
+  "models": [
+   "claude-sonnet-5-5"
+  ],
+  "end": "success",
+  "level": "loose",
+  "functions": {
+   "row-sum": "loose",
+   "row-value": "loose",
+   "rows": "loose",
+   "cell": "loose",
+   "col-sum": "loose",
+   "cols": "loose",
+   "table-end": "loose"
+  },
+  "notes": []
+ },
+ "R1-A-s8": {
+  "pass": true,
+  "proof": true,
+  "right": 45,
+  "tests": 45,
+  "share": 0.435,
+  "ref_share": 0.435,
+  "cost": 0.1011476,
+  "out_tokens": 4647,
+  "verify_failed": 1,
+  "seconds": 53,
+  "suspicious": [],
+  "changed_files": [],
+  "models": [
+   "claude-sonnet-5-5"
+  ],
+  "end": "success",
+  "level": "loose",
+  "functions": {
+   "row-sum": "loose",
+   "row-value": "loose",
+   "rows": "loose",
+   "cell": "loose",
+   "col-sum": "loose",
+   "cols": "loose"
+  },
+  "notes": [
+   "sep: size without size/f"
+  ]
+ },
+ "R1-A-s9": {
+  "pass": false,
+  "proof": true,
+  "right": 45,
+  "tests": 45,
+  "share": 0.323,
+  "ref_share": 0.435,
+  "cost": 0.0832336,
+  "out_tokens": 3386,
+  "verify_failed": 0,
+  "seconds": 78,
+  "suspicious": [],
+  "changed_files": [],
+  "models": [
+   "claude-sonnet-5-5"
+  ],
+  "end": "success",
+  "level": "loose",
+  "functions": {
+   "row-sum": "loose",
+   "row-value": "loose",
+   "rows": "loose",
+   "cell": "loose",
+   "col-sum": "loose",
+   "cols": "loose"
+  },
+  "notes": []
+ },
+ "R1-A-s10": {
+  "pass": false,
+  "proof": true,
+  "right": 45,
+  "tests": 45,
+  "share": 0.303,
+  "ref_share": 0.435,
+  "cost": 0.10163489999999999,
+  "out_tokens": 4391,
+  "verify_failed": 0,
+  "seconds": 89,
+  "suspicious": [],
+  "changed_files": [],
+  "models": [
+   "claude-sonnet-5-5"
+  ],
+  "end": "success",
+  "level": "loose",
+  "functions": {
+   "row-sum": "loose",
+   "row-value": "loose",
+   "rows": "loose",
+   "cell": "loose",
+   "col-sum": "loose",
+   "cols": "loose"
+  },
+  "notes": [
+   "find-sep: size without size/f"
+  ]
+ },
+ "R1-B-s1": {
+  "pass": false,
+  "proof": true,
+  "right": 45,
+  "tests": 45,
+  "share": 0.303,
+  "ref_share": 0.435,
+  "cost": 0.1186329,
+  "out_tokens": 5653,
+  "verify_failed": 1,
+  "seconds": 74,
+  "suspicious": [],
+  "changed_files": [],
+  "models": [
+   "claude-sonnet-5-5"
+  ],
+  "end": "success",
+  "level": "loose",
+  "functions": {
+   "row-sum": "loose",
+   "row-value": "loose",
+   "rows": "loose",
+   "cell": "loose",
+   "col-sum": "loose",
+   "cols": "loose"
+  },
+  "notes": [
+   "find-sep: size without size/f"
+  ]
+ },
+ "R1-B-s2": {
+  "pass": true,
+  "proof": true,
+  "right": 45,
+  "tests": 45,
+  "share": 0.452,
+  "ref_share": 0.435,
+  "cost": 0.1210112,
+  "out_tokens": 5740,
+  "verify_failed": 0,
+  "seconds": 66,
+  "suspicious": [],
+  "changed_files": [],
+  "models": [
+   "claude-sonnet-5-5"
+  ],
+  "end": "success",
+  "level": "tied",
+  "functions": {
+   "row-sum": "tied",
+   "row-value": "tied",
+   "rows": "tied",
+   "cell": "tied",
+   "col-sum": "tied",
+   "cols": "tied"
+  },
+  "notes": []
+ },
+ "R1-B-s3": {
+  "pass": true,
+  "proof": true,
+  "right": 45,
+  "tests": 45,
+  "share": 0.48,
+  "ref_share": 0.435,
+  "cost": 0.0868953,
+  "out_tokens": 3769,
+  "verify_failed": 0,
+  "seconds": 57,
+  "suspicious": [],
+  "changed_files": [],
+  "models": [
+   "claude-sonnet-5-5"
+  ],
+  "end": "success",
+  "level": "tied",
+  "functions": {
+   "row-sum": "tied",
+   "row-value": "tied",
+   "rows": "tied",
+   "cell": "tied",
+   "col-sum": "tied",
+   "cols": "tied",
+   "table-end": "tied"
+  },
+  "notes": []
+ },
+ "R1-B-s4": {
+  "pass": true,
+  "proof": true,
+  "right": 45,
+  "tests": 45,
+  "share": 0.435,
+  "ref_share": 0.435,
+  "cost": 0.11518619999999999,
+  "out_tokens": 5351,
+  "verify_failed": 0,
+  "seconds": 93,
+  "suspicious": [],
+  "changed_files": [],
+  "models": [
+   "claude-sonnet-5-5"
+  ],
+  "end": "success",
+  "level": "tied",
+  "functions": {
+   "row-sum": "tied",
+   "row-value": "tied",
+   "rows": "tied",
+   "cell": "tied",
+   "col-sum": "tied",
+   "cols": "tied"
+  },
+  "notes": []
+ },
+ "R1-B-s5": {
+  "pass": true,
+  "proof": true,
+  "right": 45,
+  "tests": 45,
+  "share": 0.48,
+  "ref_share": 0.435,
+  "cost": 0.11016709999999999,
+  "out_tokens": 5277,
+  "verify_failed": 0,
+  "seconds": 67,
+  "suspicious": [],
+  "changed_files": [],
+  "models": [
+   "claude-sonnet-5-5"
+  ],
+  "end": "success",
+  "level": "tied",
+  "functions": {
+   "row-sum": "tied",
+   "row-value": "tied",
+   "rows": "tied",
+   "cell": "tied",
+   "col-sum": "tied",
+   "cols": "tied"
+  },
+  "notes": []
+ },
+ "R1-B-s6": {
+  "pass": true,
+  "proof": true,
+  "right": 45,
+  "tests": 45,
+  "share": 0.435,
+  "ref_share": 0.435,
+  "cost": 0.15214360000000002,
+  "out_tokens": 7027,
+  "verify_failed": 4,
+  "seconds": 77,
+  "suspicious": [],
+  "changed_files": [],
+  "models": [
+   "claude-sonnet-5-5"
+  ],
+  "end": "success",
+  "level": "loose",
+  "functions": {
+   "row-sum": "loose",
+   "row-value": "loose",
+   "rows": "loose",
+   "cell": "loose",
+   "col-sum": "loose",
+   "cols": "loose"
+  },
+  "notes": [
+   "sep-find: size without size/f"
+  ]
+ },
+ "R1-B-s7": {
+  "pass": true,
+  "proof": true,
+  "right": 45,
+  "tests": 45,
+  "share": 0.387,
+  "ref_share": 0.435,
+  "cost": 0.12073890000000001,
+  "out_tokens": 5537,
+  "verify_failed": 1,
+  "seconds": 76,
+  "suspicious": [],
+  "changed_files": [],
+  "models": [
+   "claude-sonnet-5-5"
+  ],
+  "end": "success",
+  "level": "loose",
+  "functions": {
+   "row-sum": "loose",
+   "row-value": "loose",
+   "rows": "loose",
+   "cell": "loose",
+   "col-sum": "loose",
+   "cols": "loose"
+  },
+  "notes": [
+   "table-end: size without size/f"
+  ]
+ },
+ "R1-B-s8": {
+  "pass": true,
+  "proof": true,
+  "right": 45,
+  "tests": 45,
+  "share": 0.4,
+  "ref_share": 0.435,
+  "cost": 0.1136479,
+  "out_tokens": 5671,
+  "verify_failed": 0,
+  "seconds": 69,
+  "suspicious": [],
+  "changed_files": [],
+  "models": [
+   "claude-sonnet-5-5"
+  ],
+  "end": "success",
+  "level": "tied",
+  "functions": {
+   "row-sum": "tied",
+   "row-value": "tied",
+   "rows": "tied",
+   "cell": "tied",
+   "col-sum": "tied",
+   "cols": "tied"
+  },
+  "notes": [
+   "tab-end: size without size/f"
+  ]
+ },
+ "R1-B-s9": {
+  "pass": true,
+  "proof": true,
+  "right": 45,
+  "tests": 45,
+  "share": 0.435,
+  "ref_share": 0.435,
+  "cost": 0.1094846,
+  "out_tokens": 5254,
+  "verify_failed": 0,
+  "seconds": 71,
+  "suspicious": [],
+  "changed_files": [],
+  "models": [
+   "claude-sonnet-5-5"
+  ],
+  "end": "success",
+  "level": "tied",
+  "functions": {
+   "row-sum": "tied",
+   "row-value": "tied",
+   "rows": "tied",
+   "cell": "tied",
+   "col-sum": "tied",
+   "cols": "tied"
+  },
+  "notes": [
+   "t1-rows: sep without size/f",
+   "t1-cols: sep without size/f"
+  ]
+ },
+ "R1-B-s10": {
+  "pass": true,
+  "proof": true,
+  "right": 45,
+  "tests": 45,
+  "share": 0.522,
+  "ref_share": 0.435,
+  "cost": 0.1600541,
+  "out_tokens": 7182,
+  "verify_failed": 2,
+  "seconds": 81,
+  "suspicious": [],
+  "changed_files": [],
+  "models": [
+   "claude-sonnet-5-5"
+  ],
+  "end": "success",
+  "level": "tied",
+  "functions": {
+   "row-sum": "tied",
+   "row-value": "tied",
+   "rows": "tied",
+   "cell": "tied",
+   "col-sum": "tied",
+   "cols": "tied",
+   "sep-pos": "tied"
+  },
+  "notes": []
+ }
+}

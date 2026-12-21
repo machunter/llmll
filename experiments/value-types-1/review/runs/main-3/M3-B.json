@@ -1,0 +1,23 @@
+{
+ "mistake": "M3",
+ "arm": "B",
+ "rule": 4,
+ "answered": true,
+ "found": true,
+ "false_alarms": 0,
+ "named": [
+  4
+ ],
+ "where": [
+  "Stride"
+ ],
+ "right_place": true,
+ "cost": 0.01032209,
+ "out_tokens": 16372,
+ "seconds": 66,
+ "models": [
+  "claude-haiku-5-5"
+ ],
+ "end": "success",
+ "text": "Only rule 4 is broken. The other eleven rules are stated correctly by the types, conditions and limit computations.\n\n**Rule 4 is broken.** `Stride` is defined as `(>= s (+ w 1))`, which allows any stride at least `w + 1`. The rule requires the distance between row starts to be exactly `w + 1`. The callers always pass `(+ w 1)`, so the proof passes, but the type does not forbid a larger stride. It should be `(= s (+ w 1))`.\n\nThe other rules check out:\n- **1:** `corners` and the `c2walk-p` hit term both yield 0 or 1.\n- **2:** `wwalk` and `wwalk-at` return `From i n`, with `i \u2264 n`.\n- **3, 7, 10:** `Added` and `Grown` both enforce `cnt \u2264 result`.\n- **5:** `Row` enforces `o \u2265 0` and `o + w \u2264 n`.\n- **6:** `rwalk` grows the limit by `w - k`.\n- **8:** `Total` enforces `0 \u2264 first \u2264 second`.\n- **9:** `lwalk` and `lwalk-at` return `From last ...`.\n- **11:** `skip2` returns `From i lim`.\n- **12:** `c2run` is bounded by `w - a - t`, and `r2walk` grows the limit by `(- w a) - t`.\n\n{\"broken\": [{\"rule\": 4, \"where\": [\"Stride\"]}]}"
+}

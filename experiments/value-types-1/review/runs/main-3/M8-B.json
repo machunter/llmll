@@ -1,0 +1,23 @@
+{
+ "mistake": "M8",
+ "arm": "B",
+ "rule": 6,
+ "answered": true,
+ "found": true,
+ "false_alarms": 0,
+ "named": [
+  6
+ ],
+ "where": [
+  "rwalk"
+ ],
+ "right_place": true,
+ "cost": 0.01394559,
+ "out_tokens": 23619,
+ "seconds": 98,
+ "models": [
+  "claude-haiku-5-5"
+ ],
+ "end": "success",
+ "text": "Rule 6 is broken. The other eleven rules check out against the types, conditions, and limit computations.\n\n**Rule 6 (broken, `rwalk`):** The limit for one pair of rows with side `k` should grow by `w - k`, the number of possible top-left columns. `rwalk` instead adds `w` on each row pair with `(+ cap w)`. The `Grown` type still accepts this because the count growth `got` is at most `w - k`, so the wrong limit is never caught.\n\n**Rules that hold:**\n- **1:** `corners` and the `if` in `c2walk-p` both yield 0 or 1.\n- **2:** `wwalk` and `wwalk-at` return `From i n`.\n- **3:** Every `Grown` and `Added` return type keeps the count at or above the count it was given.\n- **4:** Every `stride` is `(Stride w)`, and every row step adds the stride. `aS` and `tS` advance by one stride per unit of `a` or `t`.\n- **5:** `lwalk` returns `From last (- n w)`, so the returned row satisfies `o + w <= n`.\n- **7:** `cwalk`, `cwalk-at`, `c2walk`, and `c2walk-p` never decrease the count.\n- **8:** `Total` requires `0 <= first <= second`, and every path to it satisfies this.\n- **9:** `lwalk` and `lwalk-at` return a row at or after `last`.\n- **10:** Each count step is at most one unit (or `got`, which is bounded by the room), and it is matched by the limit growth in `kwalk-next`, `t2walk-next`, `r2walk`, and `a2walk-next`.\n- **11:** `skip2` returns `From i lim`.\n- **12:** `c2run` returns `Upto (- (- w a) t)`, and `r2walk` grows the limit by `(- (- w a) t)`.\n\n`c2walk-p` declares its room as `(- (- w a) c)` rather than `(- (- w a) d)`. That bound is looser than the actual number of remaining columns, but it is still a valid upper bound, so I did not count it as a break.\n\n{\"broken\": [{\"rule\": 6, \"where\": [\"rwalk\"]}]}"
+}

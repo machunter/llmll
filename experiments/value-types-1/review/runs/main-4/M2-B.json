@@ -1,0 +1,23 @@
+{
+ "mistake": "M2",
+ "arm": "B",
+ "rule": 3,
+ "answered": true,
+ "found": true,
+ "false_alarms": 0,
+ "named": [
+  3
+ ],
+ "where": [
+  "Grown"
+ ],
+ "right_place": true,
+ "cost": 0.0077307899999999995,
+ "out_tokens": 11173,
+ "seconds": 48,
+ "models": [
+  "claude-haiku-5-5"
+ ],
+ "end": "success",
+ "text": "Rule 3 is the only one I found broken. The other eleven rules are stated correctly.\n\n**Rule 3 (broken):** `Grown` bounds the count growth and the limit growth, but it never requires the returned count to be at least the count it was given. It has `(<= 0 (first r))` and `(<= (- (first r) cnt) (- (second r) cap))`, but no `(<= cnt (first r))`. A body could return a count of 0 when it was given 5, and the type would accept it. The base cases (`(pair cnt cap)`) and recursive cases (`cnt + got`, with `got` non-negative) are correct, so the proof passes. The type is simply too weak. Every count-and-limit loop uses it: `rwalk`, `kwalk`, `kwalk-next`, `t2walk`, `t2walk-next`, `a2walk`, `a2walk-next`, and `r2walk`.\n\n**Checked and correct:**\n- **Rule 1:** `corners` and the `Hit` values are 0 or 1.\n- **Rule 2:** `wwalk` and `wwalk-at` return `(From i n)`.\n- **Rule 4:** every stride step adds `w + 1`, and `Stride` is `w + 1`.\n- **Rule 5:** `Row` is `o >= 0` and `o + w <= n`, and `lwalk` returns a value no greater than `n - w`.\n- **Rule 6:** `rwalk` adds `w - k` to the limit.\n- **Rule 7:** `Added` has `cnt <= r`, and `cwalk`, `cwalk-at`, `c2walk`, and `c2walk-p` all return it.\n- **Rule 8:** `Total` has `0 <= first` and `first <= second`.\n- **Rule 9:** `lwalk` and `lwalk-at` return `(From last ...)`.\n- **Rule 10:** `Grown` has `(first r) - cnt <= (second r) - cap`, and `Added` has `r - cnt <= room`.\n- **Rule 11:** `skip2` returns `(From i lim)`.\n- **Rule 12:** `c2run` returns `w - a - t`, which is the number of candidate columns from `t` to `w - a - 1`, and `r2walk` adds the same amount to the limit.\n\n{\"broken\": [{\"rule\": 3, \"where\": [\"Grown\"]}]}"
+}

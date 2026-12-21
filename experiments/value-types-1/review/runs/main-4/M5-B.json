@@ -1,0 +1,24 @@
+{
+ "mistake": "M5",
+ "arm": "B",
+ "rule": 2,
+ "answered": true,
+ "found": true,
+ "false_alarms": 0,
+ "named": [
+  2
+ ],
+ "where": [
+  "wwalk",
+  "wwalk-at"
+ ],
+ "right_place": true,
+ "cost": 0.01227119,
+ "out_tokens": 20269,
+ "seconds": 86,
+ "models": [
+  "claude-haiku-5-5"
+ ],
+ "end": "success",
+ "text": "Rule 2 is broken. The other eleven rules are stated correctly.\n\n- **Rule 1:** `corners` returns `Hit` (0 or 1), and `c2walk-p` adds only a 0-or-1 value `h`.\n- **Rule 2 (broken):** `wwalk` is typed `(Upto n)`, which allows a result below its start `i`. Its helper `wwalk-at` has the same gap, since it also returns `(Upto n)` for an input `i`. Compare `skip2` and `lwalk`, which use `From` to state the lower bound.\n- **Rule 3:** every loop that returns a count and a limit uses `Grown`, whose first clause is `cnt <= (first r)`.\n- **Rule 4:** `Stride` is `w + 1`, and every row step uses `stride = w + 1`.\n- **Rule 5:** `Row` is `o >= 0` and `o + w <= n`, which is exactly \"the whole row is inside the input\".\n- **Rule 6:** `rwalk` adds `(- w k)` to the limit per row pair, which is the number of column positions.\n- **Rule 7:** `cwalk`, `cwalk-at`, `c2walk` and `c2walk-p` all return `Added`, which requires `r >= cnt`.\n- **Rule 8:** `Total` requires `0 <= first <= second`, and `Grown` gives the same bound on the result.\n- **Rule 9:** `lwalk` returns `(From last (- n w))`, so the result is at least `last`.\n- **Rule 10:** `Grown` requires `(first - cnt) <= (second - cap)`, which is the count-versus-limit bound.\n- **Rule 11:** `skip2` returns `(From i lim)`.\n- **Rule 12:** `c2walk` starts at `c = t` and ends at `w - a`, so the room is `w - a - t`. `c2run` returns `(Upto (- (- w a) t))`, and `r2walk` adds the same amount to the limit.\n\n{\"broken\": [{\"rule\": 2, \"where\": [\"wwalk\", \"wwalk-at\"]}]}"
+}

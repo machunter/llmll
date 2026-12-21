@@ -1,0 +1,23 @@
+{
+ "mistake": "M8",
+ "arm": "B",
+ "rule": 6,
+ "answered": true,
+ "found": true,
+ "false_alarms": 0,
+ "named": [
+  6
+ ],
+ "where": [
+  "rwalk"
+ ],
+ "right_place": true,
+ "cost": 0.010797590000000001,
+ "out_tokens": 17323,
+ "seconds": 71,
+ "models": [
+  "claude-haiku-5-5"
+ ],
+ "end": "success",
+ "text": "Rule 6 is broken in `rwalk`. Every other rule holds.\n\n**Rule 6 (broken, `rwalk`):** For one pair of rows and side `k`, the limit should grow by `w - k`, the number of possible squares. `rwalk` grows the limit by `w` on each row pair: `(+ cap w)`. Each pair's `cwalk` call already has room `w - k`, so the limit is overstated by `k` per pair. The proof still passes because a larger limit only weakens the bound.\n\n**Rules that hold:**\n- **1:** `corners` and the `c2walk-p` candidate both give 0 or 1.\n- **2:** `wwalk` and `wwalk-at` return `From i n`.\n- **3, 7, 10:** `Added` and `Grown` never let the count drop, and the count never grows faster than the limit.\n- **4:** Every stride is `w + 1`, and the initial offsets (`w + 1` for the second row, `k * stride` for the vertical distance) match.\n- **5:** `Row` requires `o + w <= n`.\n- **8:** `Total` requires `0 <= first <= second`, and the grid results satisfy it.\n- **9:** `lwalk` and `lwalk-at` return `From last (- n w)`.\n- **11:** `skip2` returns `From i lim`.\n- **12:** `c2walk` counts columns `t .. w-a-1`, which is `w - a - t` positions, and `r2walk` grows the limit by the same amount.\n\n{\"broken\": [{\"rule\": 6, \"where\": [\"rwalk\"]}]}"
+}

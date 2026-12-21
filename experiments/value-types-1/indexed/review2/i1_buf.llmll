@@ -1,0 +1,4 @@
+(module m
+(def-shell f [b: bytes] -> int (pre (= (bytes-length b) 32)) (post true) 1)
+(def-shell z [] -> bytes[32] (bytes-zero))
+(def-shell h [] -> int (post true) (f (z))))

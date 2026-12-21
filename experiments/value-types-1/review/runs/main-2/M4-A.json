@@ -1,0 +1,26 @@
+{
+ "mistake": "M4",
+ "arm": "A",
+ "rule": 7,
+ "answered": true,
+ "found": true,
+ "false_alarms": 0,
+ "named": [
+  7
+ ],
+ "where": [
+  "cwalk",
+  "cwalk-at",
+  "c2walk",
+  "c2walk-p"
+ ],
+ "right_place": true,
+ "cost": 0.00583209,
+ "out_tokens": 6996,
+ "seconds": 31,
+ "models": [
+  "claude-haiku-5-5"
+ ],
+ "end": "success",
+ "text": "Rule 7 is the only broken rule. The column loops `cwalk`, `cwalk-at`, `c2walk` and `c2walk-p` give a post-condition that bounds the result from above and bounds `(- result cnt)`, but never states `cnt <= result`. So the spec allows a column loop to return a smaller count than it was given, e.g. `0` when `cnt` is 5. The other rules hold: every `(int, int)` loop has `cnt <= first result` and the count-versus-limit bound (rules 3 and 10), and the stride, limit increments, row bounds, `skip2` range and final `Total` bounds match their rules.\n\n{\"broken\": [{\"rule\": 7, \"where\": [\"cwalk\", \"cwalk-at\", \"c2walk\", \"c2walk-p\"]}]}"
+}

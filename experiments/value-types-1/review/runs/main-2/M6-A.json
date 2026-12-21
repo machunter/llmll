@@ -1,0 +1,24 @@
+{
+ "mistake": "M6",
+ "arm": "A",
+ "rule": 9,
+ "answered": true,
+ "found": true,
+ "false_alarms": 0,
+ "named": [
+  9
+ ],
+ "where": [
+  "lwalk",
+  "lwalk-at"
+ ],
+ "right_place": true,
+ "cost": 0.007311089999999999,
+ "out_tokens": 9954,
+ "seconds": 42,
+ "models": [
+  "claude-haiku-5-5"
+ ],
+ "end": "success",
+ "text": "Rules 1\u20138 and 10\u201312 are stated correctly. Rule 9 is not.\n\n**Rule 9 is broken.** The post-conditions of `lwalk` and `lwalk-at` are `(<= 0 result)` and `(<= (+ result w) n)`. Neither says `(<= last result)`, so as written they allow a result before the `last` that was passed in. The code does return `last` or a later offset, but the stated contract does not forbid an earlier one.\n\n{\"broken\": [{\"rule\": 9, \"where\": [\"lwalk\", \"lwalk-at\"]}]}"
+}

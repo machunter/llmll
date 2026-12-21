@@ -1,0 +1,23 @@
+{
+ "mistake": "M8",
+ "arm": "A",
+ "rule": 6,
+ "answered": true,
+ "found": true,
+ "false_alarms": 0,
+ "named": [
+  6
+ ],
+ "where": [
+  "rwalk"
+ ],
+ "right_place": true,
+ "cost": 0.007063689999999999,
+ "out_tokens": 9462,
+ "seconds": 40,
+ "models": [
+  "claude-haiku-5-5"
+ ],
+ "end": "success",
+ "text": "Only rule 6 is broken. `rwalk` grows the limit by `w` per pair of rows, but the rule says it must grow by `w - k`. Its recursive call passes `(+ cap w)`, while its post-condition still allows the count to grow by up to the limit's growth. The other pair-returning functions use the correct growth: `r2walk` grows by `(w - a) - t`, and the `cwalk` bound is `(w - k) - c`.\n\nThe other rules check out against the types, pre- and post-conditions, and call sites:\n- **Rules 1, 2, 3, 5, 7, 8, 9, 11:** the stated conditions match the rule.\n- **Rule 4:** every row step uses `stride = w + 1`.\n- **Rule 10:** every pair-returning function states that the count grows by no more than the limit.\n- **Rule 12:** `c2run` bounds one top row by `(w - a) - t`, and `r2walk` grows the limit by the same amount.\n\n{\"broken\": [{\"rule\": 6, \"where\": [\"rwalk\"]}]}"
+}

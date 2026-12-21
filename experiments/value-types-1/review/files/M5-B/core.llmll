@@ -1,0 +1,169 @@
+(module core
+(type Cell (| Tree) (| Ground))
+(type Side (where [k: int] (>= k 1)))
+(type Ix (where [i: int] (>= i 0)))
+(type Count (where [x: int] (>= x 0)))
+(type Hit (where [h: int] (and (>= h 0) (<= h 1))))
+(type (Buf [n: int]) (where [b: bytes] (= n (bytes-length b))))
+(type (Upto [hi: int]) (where [i: int] (and (>= i 0) (<= i hi))))
+(type (From [lo: int hi: int]) (where [i: int] (and (<= lo i) (<= i hi))))
+(type (Row [n: int w: int]) (where [o: int] (and (>= o 0) (<= (+ o w) n))))
+(type (Stride [w: int]) (where [s: int] (= s (+ w 1))))
+(type (AtLeast [lo: int]) (where [x: int] (and (>= x 0) (<= lo x))))
+(type (Added [cnt: int room: int]) (where [r: int] (and (>= r 0) (and (<= cnt r) (<= (- r cnt) room)))))
+(type Total (where [r: (int, int)] (and (<= 0 (first r)) (<= (first r) (second r)))))
+(type (Grown [cnt: int cap: int]) (where [r: (int, int)] (and (<= cnt (first r)) (and (<= cap (second r)) (and (<= (first r) (second r)) (<= (- (first r) cnt) (- (second r) cap)))))))
+
+(def cell-of [code: int] -> Cell
+  (post (and (=> (= code 35) (= result Tree)) (=> (not (= code 35)) (= result Ground))))
+  (if (= code 35) Tree Ground))
+(def corners [a: Cell b: Cell c: Cell d: Cell] -> Hit
+  (post (and (=> (and (= a Tree) (and (= b Tree) (and (= c Tree) (= d Tree)))) (= result 1))
+             (=> (not (and (= a Tree) (and (= b Tree) (and (= c Tree) (= d Tree))))) (= result 0))))
+  (if (and (= a Tree) (and (= b Tree) (and (= c Tree) (= d Tree)))) 1 0))
+
+(def-shell wwalk [b: (Buf n) n: int i: (Upto n)] -> (Upto n)
+  (decreases (* 2 (- n i)))
+  (if (>= i n)
+      i
+      (let [[code (bytes-get b i)]]
+        (wwalk-at b n i code))))
+
+(def-shell wwalk-at [b: (Buf n) n: int i: (Upto (- n 1)) code: int] -> (Upto n)
+  (decreases (- (* 2 (- n i)) 1))
+  (if (= code 10) i (wwalk b n (+ i 1))))
+(def-shell lwalk [b: (Buf n) n: int w: Side stride: (Stride w) off: (From last (+ n stride)) last: (Row n w)] -> (From last (- n w))
+  (decreases (* 2 (- (+ n stride) off)))
+  (if (> (+ off w) n)
+      last
+      (let [[code (bytes-get b off)]]
+        (lwalk-at b n w stride off last code))))
+
+(def-shell lwalk-at [b: (Buf n) n: int w: Side stride: (Stride w) off: (From last (- n w)) last: (Row n w) code: int] -> (From last (- n w))
+  (decreases (- (* 2 (- (+ n stride) off)) 1))
+  (if (= code 10) last (lwalk b n w stride (+ off stride) off)))
+
+(def-shell cwalk [b: (Buf n) n: int w: int k: Side offA: (Row n w) offB: (Row n w) c: (Upto (- w k)) cnt: Count] -> (Added cnt (- (- w k) c))
+  (decreases (* 2 (- w c)))
+  (if (>= (+ c k) w)
+      cnt
+      (let [[a (cell-of (bytes-get b (+ offA c)))]]
+        (let [[bb (cell-of (bytes-get b (+ (+ offA c) k)))]]
+          (let [[x (cell-of (bytes-get b (+ offB c)))]]
+            (let [[y (cell-of (bytes-get b (+ (+ offB c) k)))]]
+              (let [[h (corners a bb x y)]]
+                (cwalk-at b n w k offA offB c cnt h))))))))
+
+(def-shell cwalk-at [b: (Buf n) n: int w: int k: Side offA: (Row n w) offB: (Row n w) c: (Upto (- (- w k) 1)) cnt: Count h: Hit] -> (Added cnt (- (- w k) c))
+  (decreases (- (* 2 (- w c)) 1))
+  (cwalk b n w k offA offB (+ c 1) (+ cnt h)))
+
+(def-shell rwalk [b: (Buf n) n: int w: int stride: (Stride w) last: (Row n w) k: (From 1 (- w 1)) offA: (Upto offB) offB: (Upto (+ last stride)) cnt: Count cap: (AtLeast cnt)] -> (Grown cnt cap)
+  (decreases (+ (- (+ last stride) offB) (+ (* 2 w) 1)))
+  (if (> offB last)
+      (pair cnt cap)
+      (let [[got (cwalk b n w k offA offB 0 0)]]
+        (rwalk b n w stride last k (+ offA stride) (+ offB stride) (+ cnt got) (+ cap (- w k))))))
+
+(def-shell kwalk [b: (Buf n) n: int w: int stride: (Stride w) last: (Row n w) k: (From 1 w) kOff: (Upto (+ last stride)) tot: Count cap: (AtLeast tot)] -> (Grown tot cap)
+  (decreases (+ (* 2 (- (+ last stride) kOff)) (+ (* 2 w) 4)))
+  (if (or (>= k w) (> kOff last))
+      (pair tot cap)
+      (let [[res (rwalk b n w stride last k 0 kOff 0 0)]]
+        (kwalk-next b n w stride last k kOff tot cap (first res) (second res)))))
+
+(def-shell kwalk-next [b: (Buf n) n: int w: int stride: (Stride w) last: (Row n w) k: (From 1 (- w 1)) kOff: (Upto last) tot: Count cap: (AtLeast tot) got: Count gcap: (AtLeast got)] -> (Grown tot cap)
+  (decreases (+ (* 2 (- (+ last stride) kOff)) (+ (* 2 w) 3)))
+  (kwalk b n w stride last (+ k 1) (+ kOff stride) (+ tot got) (+ cap gcap)))
+
+(def-shell grid-run [b: (Buf n) n: int w: (From 1 n)] -> Total
+  (let [[last (lwalk b n w (+ w 1) (+ w 1) 0)]]
+    (kwalk b n w (+ w 1) last 1 (+ w 1) 0 0)))
+(def-shell solve [b: bytes] -> Total
+  (let [[n (bytes-length b)]]
+    (let [[w (wwalk b n 0)]]
+      (if (< w 1)
+          (pair 0 0)
+          (grid-run b n w)))))
+
+(def-shell answer1 [b: bytes] -> Count
+  (first (solve b)))
+
+(type Leg (where [a: int] (>= a 1)))
+(type Tilt (where [t: int] (>= t 0)))
+(def-shell skip2 [buf: (Buf n) n: int lim: (Upto n) i: (Upto lim)] -> (From i lim)
+  (decreases (- lim i))
+  (if (>= i lim)
+      i
+      (if (= (bytes-get buf i) 35)
+          i
+          (skip2 buf n lim (+ i 1)))))
+(def-shell c2walk [buf: (Buf n) n: int w: int a: Leg t: Tilt off: Ix tS: Ix aS: Ix c: (From t (- w a)) cnt: Count] -> (Added cnt (- (- w a) c))
+  (pre (<= (+ (+ off (+ aS tS)) w) n))
+  (decreases (* 2 (- w c)))
+  (if (>= (+ c a) w)
+      cnt
+      (if (= (bytes-get buf (+ off c)) 35)
+          (c2walk-p buf n w a t off tS aS c cnt c)
+          (let [[j (skip2 buf n (+ off (- w a)) (+ off c))]]
+            (c2walk-p buf n w a t off tS aS c cnt (- j off))))))
+(def-shell c2walk-p [buf: (Buf n) n: int w: int a: Leg t: Tilt off: Ix tS: Ix aS: Ix c: (From t d) cnt: Count d: (Upto (- w a))] -> (Added cnt (- (- w a) c))
+  (pre (<= (+ (+ off (+ aS tS)) w) n))
+  (decreases (- (* 2 (- w c)) 1))
+  (if (>= (+ d a) w)
+      cnt
+      (let [[q (bytes-get buf (+ (+ off tS) (+ d a)))]]
+        (let [[x (bytes-get buf (+ (+ off (+ aS tS)) (- (+ d a) t)))]]
+          (let [[y (bytes-get buf (+ (+ off aS) (- d t)))]]
+            (let [[h (if (and (= q 35) (and (= x 35) (= y 35))) 1 0)]]
+              (c2walk buf n w a t off tS aS (+ d 1) (+ cnt h))))))))
+(def-shell c2run [buf: (Buf n) n: int w: int a: Leg t: (Upto (- (- w a) 1)) off: Ix tS: Ix aS: Ix] -> (Upto (- (- w a) t))
+  (pre (<= (+ (+ off (+ aS tS)) w) n))
+  (c2walk buf n w a t off tS aS t 0))
+(def-shell r2walk [buf: (Buf n) n: int w: int stride: (Stride w) last: (Row n w) a: Leg t: (Upto (- (- w a) 1)) aS: Ix tS: Ix off: (Upto (+ last stride)) cnt: Count cap: (AtLeast cnt)] -> (Grown cnt cap)
+  (decreases (- (+ last stride) off))
+  (if (> (+ off (+ aS tS)) last)
+      (pair cnt cap)
+      (let [[got (c2run buf n w a t off tS aS)]]
+        (r2walk buf n w stride last a t aS tS (+ off stride) (+ cnt got) (+ cap (- (- w a) t))))))
+
+(def-shell r2run [buf: (Buf n) n: int w: int stride: (Stride w) last: (Row n w) a: Leg t: (Upto (- (- w a) 1)) aS: Ix tS: Ix] -> Total
+  (r2walk buf n w stride last a t aS tS 0 0 0))
+(def-shell t2walk [buf: (Buf n) n: int w: int stride: (Stride w) last: (Row n w) a: Leg aS: Ix t: (Upto w) tS: Ix tot: Count cap: (AtLeast tot)] -> (Grown tot cap)
+  (decreases (* 2 (- w t)))
+  (if (or (>= (+ a t) w) (> (+ aS tS) last))
+      (pair tot cap)
+      (let [[res (r2run buf n w stride last a t aS tS)]]
+        (t2walk-next buf n w stride last a aS t tS tot cap (first res) (second res)))))
+
+(def-shell t2walk-next [buf: (Buf n) n: int w: int stride: (Stride w) last: (Row n w) a: Leg aS: Ix t: (Upto (- (- w a) 1)) tS: Ix tot: Count cap: (AtLeast tot) got: Count gcap: (AtLeast got)] -> (Grown tot cap)
+  (decreases (- (* 2 (- w t)) 1))
+  (t2walk buf n w stride last a aS (+ t 1) (+ tS stride) (+ tot got) (+ cap gcap)))
+
+(def-shell t2run [buf: (Buf n) n: int w: int stride: (Stride w) last: (Row n w) a: (From 1 (- w 1)) aS: Ix] -> Total
+  (t2walk buf n w stride last a aS 0 0 0 0))
+(def-shell a2walk [buf: (Buf n) n: int w: int stride: (Stride w) last: (Row n w) a: (From 1 w) aS: Ix tot: Count cap: (AtLeast tot)] -> (Grown tot cap)
+  (decreases (* 2 (- w a)))
+  (if (or (>= a w) (> aS last))
+      (pair tot cap)
+      (let [[res (t2run buf n w stride last a aS)]]
+        (a2walk-next buf n w stride last a aS tot cap (first res) (second res)))))
+
+(def-shell a2walk-next [buf: (Buf n) n: int w: int stride: (Stride w) last: (Row n w) a: (From 1 (- w 1)) aS: Ix tot: Count cap: (AtLeast tot) got: Count gcap: (AtLeast got)] -> (Grown tot cap)
+  (decreases (- (* 2 (- w a)) 1))
+  (a2walk buf n w stride last (+ a 1) (+ aS stride) (+ tot got) (+ cap gcap)))
+
+(def-shell grid2-run [buf: (Buf n) n: int w: (From 1 n)] -> Total
+  (let [[last (lwalk buf n w (+ w 1) (+ w 1) 0)]]
+    (a2walk buf n w (+ w 1) last 1 (+ w 1) 0 0)))
+(def-shell solve2 [buf: bytes] -> Total
+  (let [[n (bytes-length buf)]]
+    (let [[w (wwalk buf n 0)]]
+      (if (< w 1)
+          (pair 0 0)
+          (grid2-run buf n w)))))
+
+(def-shell answer2 [b: bytes] -> Count
+  (first (solve2 b)))
+
+(export answer1 answer2))

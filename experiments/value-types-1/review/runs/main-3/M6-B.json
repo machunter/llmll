@@ -1,0 +1,23 @@
+{
+ "mistake": "M6",
+ "arm": "B",
+ "rule": 9,
+ "answered": true,
+ "found": true,
+ "false_alarms": 0,
+ "named": [
+  9
+ ],
+ "where": [
+  "lwalk"
+ ],
+ "right_place": true,
+ "cost": 0.007618089999999999,
+ "out_tokens": 10962,
+ "seconds": 45,
+ "models": [
+  "claude-haiku-5-5"
+ ],
+ "end": "success",
+ "text": "Rule 9 is the only one I find broken. The other eleven rules are stated correctly by their types and conditions.\n\n**Rule 9 (broken, `lwalk`):** `lwalk` is declared to return `(Upto (- n w))`, which only bounds the result to `[0, n-w]`. Nothing in that type stops it from returning a row before `last`. The recursion keeps every returned row at or after `last`, since each new `last` is an `off` that is at least the previous `last`. The return type should be `(From last (- n w))`, which states the rule directly. `lwalk-at` has the same weak return type, but rule 9 names only `lwalk`.\n\n**Checked and correct:**\n- **Rule 1:** `corners` and the `h` values in `c2walk-p` are 0 or 1.\n- **Rule 2:** `wwalk` returns `(From i n)`.\n- **Rule 3:** every count-and-limit loop returns a type whose first component is at least the count it was given.\n- **Rule 4:** `Stride` is `w+1`, and both `grid-run` and `grid2-run` pass `(+ w 1)`.\n- **Rule 5:** `Row` requires `o >= 0` and `o + w <= n`, and `lwalk` returns `Upto (n-w)`.\n- **Rule 6:** `rwalk` adds `(- w k)` to the limit for each row pair.\n- **Rule 7:** `cwalk`, `cwalk-at`, `c2walk` and `c2walk-p` all return `Added` with the count they were given.\n- **Rule 8:** `Total` requires `0 <= first <= second`, and every grid result is built from `Grown`, whose count starts at a `Count` (non-negative).\n- **Rule 10:** `Grown` includes `(first - cnt) <= (second - cap)`.\n- **Rule 11:** `skip2` returns `(From i lim)`. Its parameters are in the order `buf, n, lim, i`, which the call sites respect.\n- **Rule 12:** `c2run` returns `Upto (w-a-t)`, and `r2walk` adds the same amount to the limit.\n\n{\"broken\": [{\"rule\": 9, \"where\": [\"lwalk\"]}]}"
+}

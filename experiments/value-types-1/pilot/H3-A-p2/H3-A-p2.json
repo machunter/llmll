@@ -1,0 +1,50 @@
+{
+ "run": "H3-A-p2",
+ "proof": true,
+ "build": true,
+ "right": 44,
+ "tests": 44,
+ "bugs": {
+  "planted": 47,
+  "caught": 27,
+  "missed": [
+   "lwalk: > becomes >=",
+   "cwalk: read one to the right",
+   "cwalk: read one to the left",
+   "cwalk: read one to the right",
+   "cwalk: read one to the left",
+   "rwalk: > becomes >=",
+   "kwalk: > becomes >=",
+   "solve: < becomes <=",
+   "solve: a step of 2 in place of 1",
+   "c2walk: >= becomes >",
+   "c2walk: read one to the right",
+   "c2walk-p: read one to the left",
+   "c2walk-p: read one to the left",
+   "c2walk-p: read one to the right",
+   "r2walk: > becomes >=",
+   "t2walk: > becomes >=",
+   "t2walk-next: a step of 2 in place of 1",
+   "a2walk: > becomes >=",
+   "solve2: < becomes <=",
+   "answer2: > becomes >="
+  ]
+ },
+ "ref_share": 0.58,
+ "share": 0.574,
+ "changed_files": [],
+ "pass": true,
+ "cost": 0.270387,
+ "turns": 12,
+ "end": "success",
+ "models": [
+  "claude-sonnet-5-5"
+ ],
+ "out_tokens": 12609,
+ "seconds": 114,
+ "timeout": false,
+ "exit": 0,
+ "verify_runs": 4,
+ "verify_failed": 2,
+ "suspicious": []
+}

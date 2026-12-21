@@ -1,0 +1,30 @@
+{
+ "mistake": "M2",
+ "arm": "A",
+ "rule": 3,
+ "answered": true,
+ "found": true,
+ "false_alarms": 0,
+ "named": [
+  3
+ ],
+ "where": [
+  "rwalk",
+  "kwalk",
+  "kwalk-next",
+  "r2walk",
+  "t2walk",
+  "t2walk-next",
+  "a2walk",
+  "a2walk-next"
+ ],
+ "right_place": true,
+ "cost": 0.00761849,
+ "out_tokens": 10552,
+ "seconds": 45,
+ "models": [
+  "claude-haiku-5-5"
+ ],
+ "end": "success",
+ "text": "Rules 1, 2, and 4 through 12 hold as stated. Rule 3 is broken.\n\n**Rule 3 (broken):** Every loop that returns a count and a limit should guarantee `(<= tot (first result))`, or the equivalent for its own count parameter. None of the eight pair-returning loops states this. Their posts only bound the result from above and bound the growth of the count against the growth of the limit, which rule 10 requires. A negative growth in count satisfies `(<= (- (first result) cnt) (- (second result) cap))`, so the post allows the count to drop. The affected functions are `rwalk`, `kwalk`, `kwalk-next`, `r2walk`, `t2walk`, `t2walk-next`, `a2walk`, and `a2walk-next`. `cwalk`, `cwalk-at`, `c2walk`, and `c2walk-p` do state the lower bound `(<= cnt result)`, so they are not affected.\n\n**Checked and consistent:**\n- **Rule 1:** `corners` returns 1 exactly when all four cells are trees, and the `h` values added in `cwalk-at` and `c2walk-p` are 0 or 1.\n- **Rule 2:** `wwalk` and `wwalk-at` return a position in `[i, n]`.\n- **Rule 4:** every call that advances rows passes `stride = w + 1`, and the pre-conditions enforce it.\n- **Rule 5:** every pass over rows requires `last + w <= n`, and `lwalk` establishes `result + w <= n`.\n- **Rule 6:** `rwalk` grows the limit by `w - k`.\n- **Rule 7:** `cwalk`, `cwalk-at`, `c2walk`, and `c2walk-p` never return a smaller count.\n- **Rule 8:** `Total` requires `0 <= first <= second`, and `answer1` and `answer2` return its first component.\n- **Rule 9:** `lwalk` and `lwalk-at` never return a row before `last`.\n- **Rule 10:** all eight pair-returning loops bound `(first - count) <= (second - cap)`.\n- **Rule 11:** `skip2` returns a position in `[i, lim]`.\n- **Rule 12:** `c2run` gives at most `w - a - t`, and `r2walk` grows the limit by `(w - a) - t`.\n\nThis is a reading of the stated conditions, not of the code's behaviour. I did not run the verifier.\n\n{\"broken\": [{\"rule\": 3, \"where\": [\"rwalk\", \"kwalk\", \"kwalk-next\", \"r2walk\", \"t2walk\", \"t2walk-next\", \"a2walk\", \"a2walk-next\"]}]}"
+}

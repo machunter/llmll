@@ -2,6 +2,55 @@
 
 ---
 
+## Unreleased: an untyped lambda parameter no longer carries a `bytes[n]` of the wrong length to a proved call; a `bytes[n]` parameter's length is an implicit `pre`; `checker_soundness_version` 22 (merged 2026-12-21)
+
+**Merged to `main` as `f774a609`; not released. `checker_soundness_version` 20 → 22: every sidecar
+written by v0.50.0 or earlier is rechecked once. `trust_report_version`, `verify_json_version`,
+`proof_artifact_version`, `codegen_semantics_version` and the JSON-AST schema are unchanged; the
+`requires` and `caller_obligations` text of every function with a sized `bytes[n]` parameter
+changes. No CLI or builtin change.**
+
+### Soundness fix: a false proof present in v0.49.0 and v0.50.0
+
+- **An untyped lambda parameter carried a `bytes[n]` of the wrong length into a proved call**
+  (`LAMBDA-BYTES-LEN-1`). With `mid [b: bytes[32]]` calling `(cell (bytes-length b) 31)`,
+  `(list-map xs (fn [x] (mid x)))` over `xs: list[bytes[16]]` was `✅ SAFE`, also under
+  `--strict-verified-core`, and the built program stopped with `Precondition violated in cell`.
+  The type checker let the untyped parameter `_` meet `bytes[32]`, and the verifier proves no call
+  inside a lambda body. The same held through a `let`, an `if`, `first`, `unwrap-or`, a second
+  lambda, `list-filter`, `list-fold` and `list-sort-by`. Four changes close it:
+  - **A lambda at a builtin or non-generic call is checked against the expected parameter types
+    when they are known** after the earlier arguments, as at a generic call: `x` above is a
+    `bytes[16]`, and `(mid x)` is `type mismatch in 'mid': expected bytes[32], got bytes[16]`.
+    Some programs refused before only because a lambda parameter had no type now check, such as
+    `(list-map xs (fn [x] (bytes-length x)))`. `422b8598`.
+  - **A value with no declared type does not satisfy a `bytes[n]` or `map[k,bool]` position**, at an
+    argument or a return: `… got a value with no declared type (an unannotated parameter). …
+    annotate the parameter, for example [x: bytes[32]].` `ade224a3`.
+  - **A sized `bytes[n]` parameter's length is an implicit `pre`**, as a refined parameter became in
+    v0.50.0: a call inside a lambda, through a function value, from a caller with no body VC or
+    through an import is listed `call-pre unchecked`, the headline is `⚠️`, and
+    `--strict-verified-core` fails. This covers the shapes the type checker still cannot type (an
+    element type with a free type variable, a list from a function with no return type). The run
+    time does not check the length (`BYTES-PARAM-RT-LEN-1`). `acf81e0c`.
+  - **A lambda parameter that its body does not use takes any argument**, so
+    `(let [(f (fn [x] 0))] (list-map xs f))` checks; one that its body uses keeps `_` and must be
+    annotated where a sized value reaches it, because its body is not checked again against the
+    argument type. A warning in the body does not change this. `7bcfe379`.
+- **Measured effect** (`loop-runs/lbl-rev1/noise/summary.md`): over the 77 tracked sources with a
+  sized `bytes[n]`, one program outside this row's fixtures gains an edge,
+  `examples/totp_rfc6238/totp_filled.ast.json`: `generate-totp -> hmac-sha1-wrap`; no `verify` exit
+  changes. The 24 AoC cores still pass `--strict-verified-core`; the fallback census and the `check`
+  result of every tracked `.llmll` file are unchanged.
+- **Behaviour change in a test:** `G1-S3-12` pinned that a lambda at a non-generic call keeps an
+  untyped parameter; it now pins `type mismatch in 'string-length': expected string, got int`.
+- **Filed:** `BYTES-PARAM-RT-LEN-1` (no run-time length check), `LAMBDA-BODY-UNTYPED-1` (a
+  `let`-bound lambda used at another type fails in GHC, not in `check`).
+- **Tests:** hspec 3915 → 3958, 0 failures; pytest 2953 → 3012 passed, 39 skipped. New:
+  `test_lambda_bytes_len_1.py` (pinned in CI), `test_lbl_recheck_warning_inert.py`.
+
+---
+
 <a id="Latest"></a>
 
 ## v0.50.0: false proofs through names and refined parameters closed; a binder that is a function may not take a builtin's name (breaking); `checker_soundness_version` 20 (2026-12-20)

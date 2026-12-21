@@ -1,0 +1,23 @@
+{
+ "mistake": "M4",
+ "arm": "B",
+ "rule": 7,
+ "answered": true,
+ "found": true,
+ "false_alarms": 0,
+ "named": [
+  7
+ ],
+ "where": [
+  "Added"
+ ],
+ "right_place": true,
+ "cost": 0.00555749,
+ "out_tokens": 6846,
+ "seconds": 30,
+ "models": [
+  "claude-haiku-5-5"
+ ],
+ "end": "success",
+ "text": "Rule 7 is broken. The `Added` type gives an upper bound on the count but no lower bound, so `cwalk`, `cwalk-at`, `c2walk` and `c2walk-p` can return a count smaller than the one they were given. Its definition is `(and (>= r 0) (<= (- r cnt) room))`. The rule-10 part of it, `(- r cnt) <= room`, is correct. The missing piece is `(<= cnt r)`.\n\nThe other rules hold:\n\n1. `corners` and `Hit` give 0 or 1.\n2. `wwalk` and `wwalk-at` return `From i n`, so the position is at or after the start and not past `n`.\n3. The pair-returning loops all use `Grown`, which includes `cnt <= (first r)`.\n4. `Stride` is `w + 1`, and every row step uses it.\n5. `Row` requires `o + w <= n`, which is the whole row inside the input.\n6. `rwalk` adds `w - k` to the limit for each row pair.\n8. `Total` is `0 <= first <= second`.\n9. `lwalk` and `lwalk-at` return `From last (- n w)`, so never before `last`.\n10. `Grown` and `Added` both bound growth of the count by growth of the limit.\n11. `skip2` returns `From i lim`.\n12. `c2run` and `c2walk` give `(w - a) - t`, and `r2walk` adds the same amount to the limit.\n\n{\"broken\": [{\"rule\": 7, \"where\": [\"Added\"]}]}"
+}

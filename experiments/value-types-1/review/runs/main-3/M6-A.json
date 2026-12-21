@@ -1,0 +1,24 @@
+{
+ "mistake": "M6",
+ "arm": "A",
+ "rule": 9,
+ "answered": true,
+ "found": true,
+ "false_alarms": 0,
+ "named": [
+  9
+ ],
+ "where": [
+  "lwalk",
+  "lwalk-at"
+ ],
+ "right_place": true,
+ "cost": 0.009979489999999999,
+ "out_tokens": 15290,
+ "seconds": 62,
+ "models": [
+  "claude-haiku-5-5"
+ ],
+ "end": "success",
+ "text": "Rule 9 is broken. The other eleven rules are stated correctly.\n\n**Rule 9 (broken).** `lwalk` and `lwalk-at` have postconditions `(<= 0 result)` and `(<= (+ result w) n)`. Neither says `(<= last result)`, so the stated contract allows a result before the `last` it was given, which the rule forbids. The body only returns `last` or a later offset, so the proof still passes. The missing clause is in the stated conditions.\n\n**Checked and correct:**\n- **Rule 1:** `corners` and the `h` in `c2walk-p` are 0 or 1.\n- **Rule 2:** `wwalk` and `wwalk-at` have `i <= result <= n`.\n- **Rule 3:** Every count-and-limit loop (`rwalk`, `kwalk`, `kwalk-next`, `r2walk`, `t2walk`, `t2walk-next`, `a2walk`, `a2walk-next`) has `cnt <= first result`. The column loops (`cwalk`, `cwalk-at`, `c2walk`, `c2walk-p`) have `cnt <= result`.\n- **Rule 4:** Every row function requires `stride = w + 1`, and every call site passes `w + 1`.\n- **Rule 5:** `lwalk`, `lwalk-at`, and the callers require `last + w <= n`.\n- **Rule 6:** `rwalk` grows the limit by `(- w k)`, and the column loop covers `w - k` positions.\n- **Rule 7:** The column loops never return less than the count they were given.\n- **Rule 8:** `Total` requires `0 <= first <= second`, and `answer1` and `answer2` return counts that are non-negative and within their limits.\n- **Rule 10:** Every count-and-limit loop has `(first result) - cnt <= (second result) - cap`.\n- **Rule 11:** `skip2` returns a position with `i <= result <= lim`.\n- **Rule 12:** `r2walk` grows the limit by `(- (- w a) t)`, and `c2run` returns at most `(- (- w a) t)`.\n\n{\"broken\": [{\"rule\": 9, \"where\": [\"lwalk\", \"lwalk-at\"]}]}"
+}

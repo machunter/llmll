@@ -1,0 +1,15 @@
+(module m
+(def-shell absurd-int [] -> int (pre false) (post true) 0)
+(def-shell absurd-list [] -> list[int] (pre false) (post true) (list-empty))
+(def-shell head1 [a: list[int]] -> int
+  (pre (>= (- (list-length a) 1) 0))
+  (post true)
+  (match (list-head a) ((Success h) h) ((Error e) (absurd-int))))
+(def-shell tail1 [a: list[int]] -> list[int]
+  (pre (>= (- (list-length a) 1) 0))
+  (post (= (list-length result) (- (list-length a) 1)))
+  (match (list-tail a) ((Success t) (list-reverse t)) ((Error e) (absurd-list))))
+(def-shell snd-of [a: list[int]] -> int
+  (pre (>= (- (list-length a) 1) 0))
+  (post true)
+  (head1 (tail1 a))))

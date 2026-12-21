@@ -1,0 +1,23 @@
+{
+ "mistake": "M8",
+ "arm": "A",
+ "rule": 6,
+ "answered": true,
+ "found": true,
+ "false_alarms": 0,
+ "named": [
+  6
+ ],
+ "where": [
+  "rwalk"
+ ],
+ "right_place": true,
+ "cost": 0.006862589999999999,
+ "out_tokens": 9059,
+ "seconds": 39,
+ "models": [
+  "claude-haiku-5-5"
+ ],
+ "end": "success",
+ "text": "Rule 6 is broken. The other eleven rules are stated correctly.\n\n**Rule 6 (broken, `rwalk`):** For one pair of rows and side `k`, there are `w - k` possible squares, and the limit should grow by that amount. `rwalk` instead grows `cap` by `w` on each row pair (`(+ cap w)`). The `cwalk` postcondition with `c = 0` shows the correct per-pair bound is `w - k`, so the recursion should add `(- w k)`. The overstated limit still passes the verifier, because the postconditions only require the count to grow no faster than the limit.\n\n**Checked and correct:**\n- **Rule 1:** `corners` and the `h` in `c2walk-p` both return 0 or 1.\n- **Rule 2:** `wwalk` and `wwalk-at` return a position in `[i, n]`.\n- **Rule 3:** every counting loop has `cnt <= result`.\n- **Rule 4:** every caller and recursive step uses `stride = w + 1`.\n- **Rule 5:** `lwalk` and `lwalk-at` keep `last + w <= n`.\n- **Rule 7:** `cwalk`, `cwalk-at`, `c2walk` and `c2walk-p` never decrease the count.\n- **Rule 8:** `Total` enforces `0 <= first <= second`, and the walks start from `(0, 0)`.\n- **Rule 9:** `lwalk` and `lwalk-at` never return a row before `last`.\n- **Rule 10:** the count grows by at most the limit in every pair-returning loop.\n- **Rule 11:** `skip2` returns a position in `[i, lim]`.\n- **Rule 12:** `c2run` gives `w - a - t`, and `r2walk` grows `cap` by the same amount.\n\n{\"broken\": [{\"rule\": 6, \"where\": [\"rwalk\"]}]}"
+}

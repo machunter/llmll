@@ -1,7 +1,7 @@
 ---
 name: contract-call-proposal
 title: "Contract calls: a pre or post may name a user function (POST-CALL-XMOD-1)"
-status: "Rev 1, SETTLED 2026-12-09 (user-approved) — professor amendments folded. Batch B12 of aoc-batching-proposal.md (Rev 0a, order 3, usability first). Review: docs/design/aoc-designs-review.md, folded in the appendix."
+status: "Rev 2, SETTLED 2026-12-19 (user-approved) — condition U6 added; Rev 1 was settled 2026-12-09 with the professor amendments folded. Batch B12 of aoc-batching-proposal.md (Rev 0a, order 3, usability first). Review: docs/design/aoc-designs-review.md, folded in the appendix."
 date: 2026-12-08
 author: language-team
 rows: "POST-CALL-XMOD-1 (G1, DECIDE). Touches CLAUSE-WELLDEF-1 (shipped v0.37.0), CALL-CONGRUENCE-1, HASH-PRE-ASYM (EvidenceKey), and B4 (if as a term, separate proposal)."
@@ -12,6 +12,8 @@ consumers: [user, professor, compiler-engineer, documentation-lead]
 
 
 # Contract calls: a `pre` or `post` may name a user function
+
+> **Rev 2 (2026-12-19, user-approved).** Adds condition U6, attack A10 and edge case 9. An attack on a later design ([`reflection-attack-2.md`](reflection-attack-2.md), F1) found a false `verified` that U1 to U5 admit. A callee's proof assumes a refinement inside a payload type, such as `Result[Nat, string]`. That refinement is not in the callee's effective `pre`, so a contract call owed nothing for it. Nothing had shipped.
 
 > **Rev 1 (2026-12-08).** Folds the professor review [`aoc-designs-review.md`](aoc-designs-review.md) (H2, H8; recommendations B12-1 to B12-4) and the user decision of 2026-12-08. Changes from Rev 0: (1) the E2 defining term is the term `f`'s own body VC used, taken from the body emission, not a second translation by `exprToPred` (H2a); (2) E2 is framed as the Liquid Haskell `inline`, with two more side conditions: names bind at the definition site, and `let` binders are substituted away (H8); (3) the evidence meet attaches to the function record, and contract-reference edges join the trust meet, the strict-core closure, the evidence key and the importer's sidecar read (H2b); (4) a new must-fail witness, `inc`/`g`/`h` (attack A9); (5) a contract cycle is a `check` error everywhere in the text (user decision; review B12-4). Both Rev 0 professor questions are answered. The full mapping is in the appendix.
 
@@ -62,7 +64,7 @@ E2 removes the friction that E1 leaves. With E1 alone, the agent must still writ
 
 ### 3. Unfoldable
 
-`f` is unfoldable at a call site when all of these hold. Each condition is decided before the solver runs, from source, so `check` and `verify` give the same answer.
+`f` is unfoldable at a call site when all of these hold. Each condition is decided before the solver runs, from source, so `check` and `verify` give the same answer. U6 is new in Rev 2.
 
 | # | Condition | Why |
 |---|---|---|
@@ -71,6 +73,7 @@ E2 removes the friction that E1 leaves. With E1 alone, the agent must still writ
 | U3 | The defining term translates at the clause position. An E1 term is a clause term already and translates with `exprToPred`. An E2 term is the body-VC term of `f` (section 2) and must be closed after `let` substitution. Without B4, an `if` in the term does not translate, so `f` is not unfoldable. | The unfolded term must stay inside the fragment. |
 | U4 | The **contract-reference graph** is acyclic. Its nodes are functions. It has an edge `g → f` when `g`'s clauses or `g`'s defining term name `f`. A cycle is a `check` error that names it (user decision 2026-12-08), so no function on a cycle reaches the verifier. | Unfolding must terminate. At run time, a cycle of contract checks would also not terminate (edge case 4). |
 | U5 | `f` is total. A non-recursive `f` whose body calls only total functions is total. A recursive `f` is total only when its SCC is descent-discharged (`erTerminationVerified`). | An equation post holds only on runs that end. A defining term of a function that may not end describes no value (edge case 3). |
+| U6 | After aliases are expanded, no parameter type of `f` has a refinement or a `bytes[n]` length below its top level. This covers a `Result` or pair component, a list element, a map value, and a constructor payload. | The proof of `f` may assume such a refinement. `augmentContractPre` folds only top-level refinements and lengths into the effective `pre`, so the `wd` obligation of the call would not check it (A10). |
 
 U5 has a same-run case. The descent result of a same-module recursive `f` is known only after the solver runs. The verifier unfolds `f` (E1), and the caller's evidence is met with `f`'s termination evidence (section 5). So a caller can be `verified` only if `f` is proved total in the same run. A call to an imported recursive `f` reads `erTerminationVerified` from `f`'s sidecar, as strict-core admission does today (`TypeCheck.hs:1398-1440`).
 
@@ -124,6 +127,7 @@ Substitution is capture-avoiding. Arguments are translated once and bound to fre
 | A7 | An E2 body that calls an opaque function, so its translation adds a fresh variable that a later step equates with something. | E2 requires an exact translation (no fresh variable). Such an `f` needs E1. |
 | A8 | An overflow-tainted or abstracted-product body under E2. | Exactness excludes abstracted products and divisions. The `int-unbounded-1` semantics already applies to every body. |
 | A9 | **A refuted E1 source reached through a caller's `pre` (Rev 1, review H2b).** `(def-shell inc [x: int] -> int (post (= result (+ x 1))) (+ x 2))` is refuted. `(def-shell g [a: int] -> int (pre (= (inc a) (+ a 1))) a)`. `(def-shell h [] -> int (post (= result 5)) (g 5))`. After unfolding, the call-site obligation of `h` is `5 + 1 = 5 + 1`, which is valid. At run time `inc 5 = 7`, so the `pre` of `g` fails. | `h`'s level meets `g`'s, and `g`'s meets `inc`'s through the contract edge, so `h` is not `verified` and `--strict-verified-core` fails it. The same holds when `g` and `inc` are imported: the importer's sidecar read follows the contract edge. Must-fail cell for the soundness adversary, in one module and across modules. |
+| A10 | **A refinement inside a payload (Rev 2).** With `(type Nat (where [x: int] (>= x 0)))`: `(def-shell k [r: Result[Nat, string]] -> bool (post (= result true)) (match r ((Success n) (>= n 0)) ((Error e) true)))` is `verified`. `(def-shell g [r: Result[int, string]] -> bool (post (= result (k r))) true)` then unfolds to `result = true`. For `r = (ok -5)`, `g` returns true and `(k r)` is false. | U6 makes `k` not unfoldable, so `g` falls back with `app:k (parameter r has a refinement inside its type)`. A body call is already refused today, as `payload-sub`. Must-fail cell for the soundness adversary, in one module and across modules. |
 
 ### 8. Considered and not chosen for Rev 0
 
@@ -141,6 +145,8 @@ Substitution is capture-avoiding. Arguments are translated once and bound to fre
 7. **Refinement alias naming a user function.** `(type Small (where [x: int] (lt x 10)))`. Expected: unchanged. W-Catalog still excludes it (`LLMLL.md §3.4.4`), and `ALIAS-WF-1` is still the row that makes `check` say so. Spec is silent (intentional): aliases erase at codegen with no residue, and a user call there would need a run-time story that this proposal does not give.
 8. **`if` in the defining term.** `(def clamp0 [x: int] -> int (if (< x 0) 0 x))` named in a post. Expected before B4: not unfoldable (U3), message names B4. After B4: unfolds to an `FQIte` term. Channel: contract.
 
+9. **A refinement inside a parameter's type (Rev 2).** The `k` and `g` of A10. Expected: `g` falls back and is not `verified`. A caller whose own parameter is also `Result[Nat, string]` falls back too. That loses a true proof, and it is accepted: a later design may put payload refinements into the effective `pre` at every depth. Channel: type (U6).
+
 ## Verification mapping
 
 | Obligation | Channel | Fragment | Cite |
@@ -148,7 +154,7 @@ Substitution is capture-avoiding. Arguments are translated once and bound to fre
 | The caller's clause after unfolding | contract | QF-LIA, or `Σ_auto` as the defining term is; unfolding adds no symbol | `LLMLL.md §5.3.3` solver-completeness statement; `FixpointEmit.hs:4705` |
 | `pre(f)` at each unfolded call (`wd`) | contract | same fragment as `pre(f)`; a `pre(f)` outside it makes `f` not unfoldable (U3 applies to the pre too) | CLAUSE-WELLDEF-1, `clause-welldef-proposal.md` Rev 3 §4.2 |
 | Totality of a recursive E1 source | contract (descent VC) | QF-LIA, existing descent emission | `LLMLL.md §5.3.3` Termination row |
-| Unfoldability U1-U5 | type | structural, decidable; no SMT | this proposal, section 3 |
+| Unfoldability U1-U6 | type | structural, decidable; no SMT | this proposal, section 3 |
 | Caller evidence after the meet | trust | none | `Syntax.hs:681` (`evidenceMeet`) |
 
 No obligation escapes to Lean.

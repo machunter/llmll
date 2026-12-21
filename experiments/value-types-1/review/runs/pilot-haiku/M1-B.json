@@ -1,0 +1,23 @@
+{
+ "mistake": "M1",
+ "arm": "B",
+ "rule": 10,
+ "answered": true,
+ "found": true,
+ "false_alarms": 0,
+ "named": [
+  10
+ ],
+ "where": [
+  "Grown"
+ ],
+ "right_place": true,
+ "cost": 0.009309989999999999,
+ "out_tokens": 14357,
+ "seconds": 59,
+ "models": [
+  "claude-haiku-5-5"
+ ],
+ "end": "success",
+ "text": "Rule 10 is broken. The other eleven rules check out against the types and limit computations.\n\n**Rule 10:** `Grown` requires `cnt <= first r`, `cap <= second r`, and `first r <= second r`. None of these limits how much the count grows relative to the limit. The type allows the count to rise by more than the limit rises, for example `r = (5, 5)` from `cnt = 0, cap = 0`. The `Added` type has the right form, since it bounds `r - cnt` by `room`. `Grown` needs the same bound, `(first r) - cnt <= (second r) - cap`. Every pair-returning loop uses `Grown`: `rwalk`, `kwalk`, `kwalk-next`, `r2walk`, `t2walk`, `t2walk-next`, `a2walk`, and `a2walk-next`.\n\nThe other rules hold:\n- **Rules 1, 2, 3, 7, 8, 9, 11:** `Hit`, the `wwalk` and `lwalk` return ranges, `Added`, and `Total` are correct, and the `cwalk`, `c2walk` and helper bounds are consistent.\n- **Rule 4:** `Stride w` is `w + 1` and every row step uses it.\n- **Rule 5:** `Row` correctly means `0 <= o` and `o + w <= n`.\n- **Rules 6 and 12:** `rwalk` adds `w - k` and `r2walk` adds `(w - a) - t`, matching the number of possible squares. `c2run` returns `Upto (w - a - t)`.\n\n{\"broken\": [{\"rule\": 10, \"where\": [\"Grown\"]}]}"
+}

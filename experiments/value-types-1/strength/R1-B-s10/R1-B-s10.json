@@ -1,0 +1,41 @@
+{
+ "run": "R1-B-s10",
+ "proof": true,
+ "build": true,
+ "right": 45,
+ "tests": 45,
+ "bugs": {
+  "planted": 23,
+  "caught": 12,
+  "missed": [
+   "digit: <= becomes <",
+   "digit: <= becomes <",
+   "larger: > becomes >=",
+   "row-sum: read one to the right",
+   "row-value: read one to the left",
+   "rows: > becomes >=",
+   "cell: read one to the left",
+   "cell: read one to the right",
+   "col-sum: > becomes >=",
+   "answer1: > becomes >=",
+   "answer2: > becomes >="
+  ]
+ },
+ "ref_share": 0.435,
+ "share": 0.522,
+ "changed_files": [],
+ "pass": true,
+ "cost": 0.1600541,
+ "turns": 12,
+ "end": "success",
+ "models": [
+  "claude-sonnet-5-5"
+ ],
+ "out_tokens": 7182,
+ "seconds": 81,
+ "timeout": false,
+ "exit": 0,
+ "verify_runs": 3,
+ "verify_failed": 2,
+ "suspicious": []
+}

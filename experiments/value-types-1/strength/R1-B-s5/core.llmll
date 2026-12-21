@@ -1,0 +1,124 @@
+;; A table of records. Each record has f digits, a flag (A for active), and one newline.
+;; answer1: the greatest sum of the digits of one active record.
+;; answer2: the greatest total of one column, where only active records count.
+;; The input is read in place. Record offsets are carried from record to record, so index arithmetic is linear.
+(module core
+
+;; A position in the input.
+(type Ix (where [i: int] (>= i 0)))
+;; The number of digits in a record.
+(type Width (where [f: int] (>= f 1)))
+;; A sum of digits.
+(type Sum (where [s: int] (>= s 0)))
+;; The value of one character.
+(type Digit (where [d: int] (and (>= d 0) (<= d 9))))
+;; The input, with n characters.
+(type (Buf [n: int]) (where [b: bytes] (= n (bytes-length b))))
+;; A number from 0 to hi.
+(type (Upto [hi: int]) (where [i: int] (and (>= i 0) (<= i hi))))
+;; A number from lo to hi.
+(type (From [lo: int hi: int]) (where [i: int] (and (<= lo i) (<= i hi))))
+;; The size of a record with f digits and k characters after the digits: the flag, the newline, and the site if there is one.
+(type (Size [f: int k: int]) (where [s: int] (and (>= k 2) (= s (+ f k)))))
+;; The offset of a record that is inside the input.
+(type (Rec [n: int size: int]) (where [o: int] (and (>= o 0) (<= (+ o size) n))))
+;; A number that is not negative and not less than lo.
+(type (AtLeast [lo: int]) (where [x: int] (and (>= x 0) (<= lo x))))
+
+(def-shell digit [code: int] -> Digit
+  (if (and (<= 48 code) (<= code 57)) (- code 48) 0))
+
+(def-shell larger [a: Sum best: Sum] -> (AtLeast best)
+  (if (> a best) a best))
+
+;; The first newline from i on, or n if there is none.
+(def-shell line-end [b: (Buf n) n: int i: (Upto n)] -> (From i n)
+  (decreases (- n i))
+  (if (>= i n)
+      i
+      (if (= (bytes-get b i) 10) i (line-end b n (+ i 1)))))
+
+;; The first separator character (=) from i on, or n if there is none.
+(def-shell find-sep [b: (Buf n) n: int i: (Upto n)] -> (From i n)
+  (decreases (- n i))
+  (if (>= i n)
+      i
+      (if (= (bytes-get b i) 61) i (find-sep b n (+ i 1)))))
+
+;; The sum of the digits c, c+1, ... of the record at off.
+(def-shell row-sum [b: (Buf n) n: int lim: (Upto n) f: Width k: int size: (Size f k) off: (Rec lim size) c: (Upto f) sum: Sum] -> Sum
+  (decreases (- f c))
+  (if (>= c f)
+      sum
+      (row-sum b n lim f k size off (+ c 1) (+ sum (digit (bytes-get b (+ off c)))))))
+
+;; The sum for an active record, and 0 for another record.
+(def-shell row-value [b: (Buf n) n: int lim: (Upto n) f: Width k: int size: (Size f k) off: (Rec lim size)] -> Sum
+  (if (= (bytes-get b (+ off f)) 65) (row-sum b n lim f k size off 0 0) 0))
+
+;; The greatest record sum from the record at off to lim.
+(def-shell rows [b: (Buf n) n: int lim: (Upto n) f: Width k: int size: (Size f k) off: (Upto lim) best: Sum] -> (AtLeast best)
+  (decreases (- lim off))
+  (if (> (+ off size) lim)
+      best
+      (let [[v (row-value b n lim f k size off)]]
+        (let [[m (larger v best)]]
+          (rows b n lim f k size (+ off size) m)))))
+
+;; The digit c of the record at off if the record is active, and 0 if it is not.
+(def-shell cell [b: (Buf n) n: int lim: (Upto n) f: Width k: int size: (Size f k) off: (Rec lim size) c: (Upto (- f 1))] -> Digit
+  (if (= (bytes-get b (+ off f)) 65) (digit (bytes-get b (+ off c))) 0))
+
+;; The total of column c from the record at off to lim.
+(def-shell col-sum [b: (Buf n) n: int lim: (Upto n) f: Width k: int size: (Size f k) off: (Upto lim) c: (Upto (- f 1)) sum: Sum] -> Sum
+  (decreases (- lim off))
+  (if (> (+ off size) lim)
+      sum
+      (let [[v (cell b n lim f k size off c)]]
+        (col-sum b n lim f k size (+ off size) c (+ sum v)))))
+
+;; The greatest total of the columns c, c+1, ... of the table from start to lim.
+(def-shell cols [b: (Buf n) n: int lim: (Upto n) f: Width k: int size: (Size f k) start: (Upto lim) c: (Upto f) best: Sum] -> (AtLeast best)
+  (decreases (- f c))
+  (if (>= c f)
+      best
+      (let [[v (col-sum b n lim f k size start c 0)]]
+        (let [[m (larger v best)]]
+          (cols b n lim f k size start (+ c 1) m)))))
+
+;; Table 2 starts at s+2 (after the separator line) and ends at n.
+(def-shell rows2 [b: (Buf n) n: int s: (Upto n) best: Sum] -> (AtLeast best)
+  (if (> (+ s 2) n)
+      best
+      (let [[e (line-end b n (+ s 2))]]
+        (if (< e (+ s 6))
+            best
+            (rows b n n (- e (+ s 5)) 4 (- e (+ s 1)) (+ s 2) best)))))
+
+(def-shell cols2 [b: (Buf n) n: int s: (Upto n) best: Sum] -> (AtLeast best)
+  (if (> (+ s 2) n)
+      best
+      (let [[e (line-end b n (+ s 2))]]
+        (if (< e (+ s 6))
+            best
+            (cols b n n (- e (+ s 5)) 4 (- e (+ s 1)) (+ s 2) 0 best)))))
+
+(def-shell answer1 [b: bytes] -> Sum
+  (let [[n (bytes-length b)]]
+    (let [[e (line-end b n 0)]]
+      (let [[s (find-sep b n 0)]]
+        (if (< e 2)
+            0
+            (let [[r (rows b n s (- e 1) 2 (+ e 1) 0 0)]]
+              (rows2 b n s r)))))))
+
+(def-shell answer2 [b: bytes] -> Sum
+  (let [[n (bytes-length b)]]
+    (let [[e (line-end b n 0)]]
+      (let [[s (find-sep b n 0)]]
+        (if (< e 2)
+            0
+            (let [[r (cols b n s (- e 1) 2 (+ e 1) 0 0 0)]]
+              (cols2 b n s r)))))))
+
+(export answer1 answer2))

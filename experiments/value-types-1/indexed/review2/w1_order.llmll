@@ -1,0 +1,2 @@
+(module m
+(def-shell f [b: bytes] -> int (pre (and (= (bytes-get b 0) 1) (>= (- (bytes-length b) 1) 0))) (post true) 1))

@@ -1,0 +1,24 @@
+{
+ "mistake": "M7",
+ "arm": "A",
+ "rule": 12,
+ "answered": true,
+ "found": true,
+ "false_alarms": 0,
+ "named": [
+  12
+ ],
+ "where": [
+  "c2run",
+  "r2walk"
+ ],
+ "right_place": true,
+ "cost": 0.00505159,
+ "out_tokens": 5439,
+ "seconds": 24,
+ "models": [
+  "claude-haiku-5-5"
+ ],
+ "end": "success",
+ "text": "Rule 12 is broken. The other eleven rules hold as stated.\n\n**Rule 12 (broken):** For one top row with leg `a` and tilt `t`, the number of squares is at most `w - a - t`, and the limit should grow by that same amount. Two places state it wrongly:\n\n- `c2run` (its `post`) states `(<= result (- w a))`. The `c2walk` it calls starts at `c = t`, so its own post gives `result <= (w - a) - t`. The stated post is weaker than the rule, so it allows up to `w - a` squares for one row.\n- `r2walk` grows the limit by `(- w a)` per row (`(+ cap (- w a))`). It should grow by `(- (- w a) t)`, the same amount the rule gives for one top row.\n\nBoth are consistent with the proof because the wrong statements are weaker, not contradictory.\n\nFor reference, the rules I checked that hold:\n- **1:** `Hit` restricts `corners`, and the `c2walk-p` `if` yields 0 or 1.\n- **2:** `wwalk` and `wwalk-at` have correct bounds.\n- **3:** Every pair-returning loop keeps its count at or above the input count.\n- **4:** Every row stride is `w + 1`.\n- **5:** `lwalk` returns a row with `result + w <= n`.\n- **6:** `rwalk` grows the limit by `w - k` per row pair.\n- **7:** `cwalk` and its helpers never decrease the count.\n- **8:** `Total` bounds the count between 0 and the limit.\n- **9:** `lwalk` and `lwalk-at` return at least `last`.\n- **10:** Every pair-returning post bounds the count growth by the limit growth.\n- **11:** `skip2` returns a position in `[i, lim]`.\n\n{\"broken\": [{\"rule\": 12, \"where\": [\"c2run\", \"r2walk\"]}]}"
+}

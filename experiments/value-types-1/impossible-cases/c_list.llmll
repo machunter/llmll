@@ -1,0 +1,6 @@
+(module m
+(type Conn (| OpenConn int) (| ClosedConn))
+(type Op (where [c: Conn] (match c ((OpenConn s) true) ((ClosedConn) false))))
+(def-shell one [c: Op] -> int (post (= result 1)) (match c ((OpenConn s) 1) ((ClosedConn) 0)))
+(def-shell firstc [cs: list[Op]] -> int (post (>= result 0))
+  (match (list-head cs) ((Success c) (one c)) ((Error e) 0))))

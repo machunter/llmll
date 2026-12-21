@@ -1,0 +1,24 @@
+{
+ "mistake": "M7",
+ "arm": "B",
+ "rule": 12,
+ "answered": true,
+ "found": true,
+ "false_alarms": 0,
+ "named": [
+  12
+ ],
+ "where": [
+  "r2walk",
+  "c2run"
+ ],
+ "right_place": true,
+ "cost": 0.00762319,
+ "out_tokens": 10977,
+ "seconds": 45,
+ "models": [
+  "claude-haiku-5-5"
+ ],
+ "end": "success",
+ "text": "Rules 1 through 11 check out against the types and limit computations. Rule 12 does not.\n\n**Rule 12 is broken.** For a leg `a` and tilt `t`, one top row should give at most `w - a - t` squares, and the limit should grow by that same amount:\n\n- `c2run` runs `c2walk` from `c = t`, so its true bound is `w - a - t`. Its return type `(Upto (- w a))` only states `w - a`, which is weaker than the rule.\n- `r2walk` grows the limit by `(- w a)` (`(+ cap (- w a))`) instead of `(- (- w a) t)`. The count still satisfies rule 10, so the verifier accepts it, but the limit is overstated by `t` on every row.\n\nThe other rules hold:\n1. `corners` and the `h` terms in `c2walk-p` are 0 or 1.\n2. `wwalk` and `wwalk-at` return `(From i n)`.\n3. The `Added` and `Grown` results never drop below the count they were given.\n4. Every stride is `w + 1`, enforced by `Stride`.\n5. `Row` requires `o + w <= n`, and `lwalk` only returns rows of that form.\n6. `rwalk` grows the limit by `w - k`.\n7. `cwalk`, `cwalk-at`, `c2walk` and `c2walk-p` never return a smaller count.\n8. `Total` requires `0 <= first <= second`.\n9. `lwalk` returns `(From last (- n w))`, so it never goes before `last`.\n10. `Grown` and `Added` both bound the count growth by the limit growth.\n11. `skip2` returns `(From i lim)`.\n\n{\"broken\": [{\"rule\": 12, \"where\": [\"r2walk\", \"c2run\"]}]}"
+}

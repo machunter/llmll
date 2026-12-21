@@ -1,0 +1,24 @@
+{
+ "mistake": "M5",
+ "arm": "A",
+ "rule": 2,
+ "answered": true,
+ "found": true,
+ "false_alarms": 0,
+ "named": [
+  2
+ ],
+ "where": [
+  "wwalk",
+  "wwalk-at"
+ ],
+ "right_place": true,
+ "cost": 0.0055610899999999994,
+ "out_tokens": 6454,
+ "seconds": 27,
+ "models": [
+  "claude-haiku-5-5"
+ ],
+ "end": "success",
+ "text": "Only rule 2 is broken. The other eleven rules are stated correctly.\n\n**Rule 2 (broken):** `wwalk` and `wwalk-at` have posts of `(and (<= 0 result) (<= result n))`. That enforces the upper bound but not the lower one. Nothing says the result is at or after the starting position `i`. `wwalk-at` returns `i` in one branch, and its other branch returns `wwalk(i+1)`, so both functions need `(<= i result)` added to their posts.\n\nThe other rules hold:\n- **1:** `corners` returns `Hit`, and `c2walk-p` adds only 0 or 1.\n- **3, 7, 10:** Every count-and-limit loop has `tot <= first result`, `cap <= second result`, and `(first - tot) <= (second - cap)`. `cwalk`, `cwalk-at`, `c2walk`, and `c2walk-p` keep the count from shrinking.\n- **4:** Every row step adds `stride`, and `stride` is `w + 1` at each entry point.\n- **5:** `lwalk` returns `last` with `last + w <= n`, and this is preserved by its callers.\n- **6:** `rwalk` adds `w - k` to the limit.\n- **8:** `Total` requires `0 <= first <= second`, and `answer1` and `answer2` return it.\n- **9:** `lwalk` and `lwalk-at` both have `last <= result`.\n- **11:** `skip2` has `i <= result <= lim`.\n- **12:** `c2run` bounds one row by `(w - a) - t`, and `r2walk` adds that same amount to the limit.\n\n{\"broken\": [{\"rule\": 2, \"where\": [\"wwalk\", \"wwalk-at\"]}]}"
+}

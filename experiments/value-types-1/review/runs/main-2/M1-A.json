@@ -1,0 +1,19 @@
+{
+ "mistake": "M1",
+ "arm": "A",
+ "rule": 10,
+ "answered": true,
+ "found": false,
+ "false_alarms": 0,
+ "named": [],
+ "where": [],
+ "right_place": false,
+ "cost": 0.01310979,
+ "out_tokens": 21629,
+ "seconds": 90,
+ "models": [
+  "claude-haiku-5-5"
+ ],
+ "end": "success",
+ "text": "I checked each rule against the conditions, posts, and limit arithmetic in the file. I found no statement that allows what a rule forbids.\n\n- **Rule 1:** `corners` returns 1 only when all four cells are trees and 0 otherwise. The `Hit` type bounds it to 0..1. `c2walk-p` adds a 0/1 value.\n- **Rule 2:** `wwalk` has `i <= result` and `result <= n`.\n- **Rule 3:** Every count-and-limit loop (`rwalk`, `kwalk`, `kwalk-next`, `r2walk`, `t2walk`, `t2walk-next`, `a2walk`, `a2walk-next`) has `cnt <= (first result)`.\n- **Rule 4:** Every row step uses `stride = w + 1`, and the `pre` of each function requires that. `aS` and `tS` advance by `stride`, which keeps them as row offsets.\n- **Rule 5:** `lwalk` and `lwalk-at` both have `(+ result w) <= n`.\n- **Rule 6:** `rwalk` grows `cap` by `(- w k)`, which is the number of column positions for side `k`.\n- **Rule 7:** `cwalk`, `cwalk-at`, `c2walk` and `c2walk-p` all have `cnt <= result`.\n- **Rule 8:** `Total` requires `0 <= first` and `first <= second`, and `grid-run`, `grid2-run` and `solve` return it.\n- **Rule 9:** `lwalk` and `lwalk-at` have `last <= result`.\n- **Rule 10:** Each count increment is at most the matching limit increment. `got <= gcap` is carried by the `pre` of the `-next` functions, and `cwalk` gives `got <= w - k`.\n- **Rule 11:** `skip2` has `i <= result <= lim`.\n- **Rule 12:** `c2run` gives `result <= (w - a) - t`. The top-row candidates are `d` from `t` to `w - a - 1`, which is `w - a - t` of them. `r2walk` grows `cap` by `(- (- w a) t)`.\n\nNo rule is broken.\n\n{\"broken\": []}"
+}

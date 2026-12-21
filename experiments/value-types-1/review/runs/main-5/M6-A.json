@@ -1,0 +1,24 @@
+{
+ "mistake": "M6",
+ "arm": "A",
+ "rule": 9,
+ "answered": true,
+ "found": true,
+ "false_alarms": 0,
+ "named": [
+  9
+ ],
+ "where": [
+  "lwalk",
+  "lwalk-at"
+ ],
+ "right_place": true,
+ "cost": 0.00539359,
+ "out_tokens": 6119,
+ "seconds": 26,
+ "models": [
+  "claude-haiku-5-5"
+ ],
+ "end": "success",
+ "text": "Rule 9 is the only one the program states incorrectly. The other eleven are stated as the rules require.\n\n- **Rule 9 (broken):** `lwalk` and its helper `lwalk-at` return a row, but neither post-condition says the result is not before `last`. `lwalk`'s post is only `0 <= result` and `result + w <= n`, and `lwalk-at`'s post is the same. Neither has `(<= last result)`, so the spec allows a row before `last`.\n- **Rule 1:** `corners` and the `(if ... 1 0)` in `c2walk-p` both give 0 or 1.\n- **Rule 2:** `wwalk` and `wwalk-at` both give `i <= result <= n`.\n- **Rule 3:** Every pair-returning loop (`rwalk`, `kwalk`, `kwalk-next`, `r2walk`, `t2walk`, `t2walk-next`, `a2walk`, `a2walk-next`) has `tot <= (first result)` or `cnt <= (first result)`.\n- **Rule 4:** Every `stride` parameter is `w + 1` and every recursive step adds `stride`.\n- **Rule 5:** `lwalk` and `lwalk-at` both ensure `result + w <= n`.\n- **Rule 6:** `rwalk` adds `(- w k)` to the limit.\n- **Rule 7:** The posts of `cwalk`, `cwalk-at`, `c2walk` and `c2walk-p` all have `cnt <= result`.\n- **Rule 8:** `Total` requires `0 <= first <= second`, and `grid-run` and `grid2-run` return it.\n- **Rule 10:** Every pair-returning loop has `(first result) - cnt <= (second result) - cap`.\n- **Rule 11:** `skip2` has `i <= result <= lim`.\n- **Rule 12:** `r2walk` adds `(w - a) - t` to the limit, and `c2run` has `result <= (w - a) - t`.\n\n{\"broken\": [{\"rule\": 9, \"where\": [\"lwalk\", \"lwalk-at\"]}]}"
+}

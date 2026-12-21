@@ -1,0 +1,4 @@
+(module m
+(def-shell top [xs: list[int]] -> int
+  (post (= result 1))
+  (match (list-head xs) ((Success v) 1) ((Error e) 0))))

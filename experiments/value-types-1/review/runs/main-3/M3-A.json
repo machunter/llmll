@@ -1,0 +1,34 @@
+{
+ "mistake": "M3",
+ "arm": "A",
+ "rule": 4,
+ "answered": true,
+ "found": true,
+ "false_alarms": 1,
+ "named": [
+  4,
+  5
+ ],
+ "where": [
+  "lwalk",
+  "lwalk-at",
+  "rwalk",
+  "kwalk",
+  "kwalk-next",
+  "r2walk",
+  "r2run",
+  "t2walk",
+  "t2walk-next",
+  "a2walk",
+  "a2walk-next"
+ ],
+ "right_place": true,
+ "cost": 0.01181209,
+ "out_tokens": 18952,
+ "seconds": 80,
+ "models": [
+  "claude-haiku-5-5"
+ ],
+ "end": "success",
+ "text": "I checked each rule against the types, pre/post conditions, and limit arithmetic. Rules 1, 2, 3, 6, 7, 8, 9, 10, 11, and 12 hold: the limit terms are `w - k` and `w - a - t`, every count-returning loop has `cnt <= result`, the difference inequality appears in every pair-returning loop, and `skip2`'s range is correct. Two rules are broken as written:\n\n- **Rule 4** says the row distance is exactly `w + 1`. Every stride precondition uses `>=`, so the types accept a stride like `w + 2`, which the rule forbids. The callers always pass `w + 1`, so the program is safe today, but the stated condition is too weak.\n- **Rule 5** says the whole row is inside the input. Each row has `w` cells plus a newline, so the last row needs `last + w + 1 <= n`. `lwalk`'s post and loop guard use `last + w <= n`, which accepts a last row whose newline falls outside the input.\n\nBoth readings depend on how strictly the rules are meant, so treat these as my best judgment rather than certainties.\n\n{\"broken\": [{\"rule\": 4, \"where\": [\"lwalk\", \"lwalk-at\", \"rwalk\", \"kwalk\", \"kwalk-next\", \"r2walk\", \"r2run\", \"t2walk\", \"t2walk-next\", \"a2walk\", \"a2walk-next\"]}, {\"rule\": 5, \"where\": [\"lwalk\", \"lwalk-at\"]}]}"
+}

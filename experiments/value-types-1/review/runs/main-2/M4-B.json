@@ -1,0 +1,23 @@
+{
+ "mistake": "M4",
+ "arm": "B",
+ "rule": 7,
+ "answered": true,
+ "found": true,
+ "false_alarms": 0,
+ "named": [
+  7
+ ],
+ "where": [
+  "Added"
+ ],
+ "right_place": true,
+ "cost": 0.011211490000000001,
+ "out_tokens": 18154,
+ "seconds": 74,
+ "models": [
+  "claude-haiku-5-5"
+ ],
+ "end": "success",
+ "text": "Rule 7 is broken. The other rules check out.\n\n**Rule 7 (broken):** The loop type `Added` only bounds the result from above: `r >= 0` and `r - cnt <= room`. It never requires `cnt <= r`, so `cwalk`, `cwalk-at`, `c2walk` and `c2walk-p` could return a count below the one they were given. The fix is to add `(<= cnt r)` to `Added`.\n\nRules 1\u20136, 8\u201312 hold as written:\n- **1:** `Hit` bounds the square candidates to 0 or 1.\n- **2:** `From i n` gives `i <= result <= n`.\n- **3, 10:** `Grown` requires `cnt <= first`, `cap <= second`, and `first - cnt <= second - cap`.\n- **4:** `Stride` is `w + 1`, and every caller passes `w + 1`.\n- **5:** `Row` is `0 <= o` and `o + w <= n`.\n- **6:** `rwalk` adds `w - k` to the limit per row pair.\n- **8:** `Total` is `0 <= first <= second`.\n- **9:** `lwalk` returns `From last (- n w)`, so it never goes before `last`.\n- **11:** `skip2` returns `From i lim`.\n- **12:** `c2run` returns at most `w - a - t`, and `r2walk` grows the limit by the same amount.\n\n{\"broken\": [{\"rule\": 7, \"where\": [\"Added\"]}]}"
+}

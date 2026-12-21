@@ -1,0 +1,1328 @@
+constant bytesLen : (func(0 , [(Map_t int int); int]))
+data Pair2 2 = [ | pair2 { pair2_0 : @(0), pair2_1 : @(1) }]
+data Cell 0 = [ | ctor_tree { } | ctor_ground { }]
+qualif True(v : int) { (true) }
+qualif GEZ(v : int) { (v >= 0) }
+qualif GTZ(v : int) { (v > 0) }
+qualif EqZ(v : int) { (v = 0) }
+qualif Eq(v : int, w : int) { (v = w) }
+qualif GE(v : int, w : int) { (v >= w) }
+qualif GT(v : int, w : int) { (v > w) }
+qualif Q_cell_of_post_41(v : int, result : int) { (result = 0) }
+qualif Q_cell_of_post_41(v : int, result : int) { (result = 1) }
+qualif Q_corners_post_41(v : int, result : int) { (result = 1) }
+qualif Q_corners_post_41(v : int, result : int) { (result = 0) }
+qualif Q_corners_post_41(v : int, result : int) { (result >= 0) }
+qualif Q_corners_post_41(v : int, result : int) { (result <= 1) }
+qualif Q_wwalk_post_43(v : int, i : int, result : int) { (i <= result) }
+qualif Q_wwalk_post_43(v : int, result : int, n : int) { (result <= n) }
+qualif Q_wwalk_at_post_43(v : int, i : int, result : int) { (i <= result) }
+qualif Q_wwalk_at_post_43(v : int, result : int, n : int) { (result <= n) }
+qualif Q_lwalk_post_46(v : int, last : int, result : int) { (last <= result) }
+qualif Q_lwalk_post_74(v : int, result : int, n : int, w : int) { (result <= (n - w)) }
+qualif Q_lwalk_at_post_46(v : int, last : int, result : int) { (last <= result) }
+qualif Q_lwalk_at_post_74(v : int, result : int, n : int, w : int) { (result <= (n - w)) }
+qualif Q_cwalk_post_41(v : int, result : int) { (result >= 0) }
+qualif Q_cwalk_post_45(v : int, cnt : int, result : int) { (cnt <= result) }
+qualif Q_cwalk_post_138(v : int, result : int, cnt : int, w : int, k : int, c : int) { ((result - cnt) <= (w - k - c)) }
+qualif Q_cwalk_at_post_41(v : int, result : int) { (result >= 0) }
+qualif Q_cwalk_at_post_45(v : int, cnt : int, result : int) { (cnt <= result) }
+qualif Q_cwalk_at_post_138(v : int, result : int, cnt : int, w : int, k : int, c : int) { ((result - cnt) <= (w - k - c)) }
+qualif Q_answer1_post_41(v : int, result : int) { (result >= 0) }
+qualif Q_skip2_post_43(v : int, i : int, result : int) { (i <= result) }
+qualif Q_skip2_post_45(v : int, result : int, lim : int) { (result <= lim) }
+qualif Q_c2walk_post_41(v : int, result : int) { (result >= 0) }
+qualif Q_c2walk_post_45(v : int, cnt : int, result : int) { (cnt <= result) }
+qualif Q_c2walk_post_138(v : int, result : int, cnt : int, w : int, a : int, c : int) { ((result - cnt) <= (w - a - c)) }
+qualif Q_c2walk_p_post_41(v : int, result : int) { (result >= 0) }
+qualif Q_c2walk_p_post_45(v : int, cnt : int, result : int) { (cnt <= result) }
+qualif Q_c2walk_p_post_138(v : int, result : int, cnt : int, w : int, a : int, c : int) { ((result - cnt) <= (w - a - c)) }
+qualif Q_c2run_post_41(v : int, result : int) { (result >= 0) }
+qualif Q_c2run_post_105(v : int, result : int, w : int, a : int, t : int) { (result <= (w - a - t)) }
+qualif Q_answer2_post_41(v : int, result : int) { (result >= 0) }
+constant isStride : (func(0, [int; int; bool]))
+define isStride (w : int, s : int) : bool = { (s = w + 1) }
+bind 0 code : { v : int | true }
+bind 1 result : { v : int | true }
+bind 2 result : { v : int | true }
+bind 3 a : { v : int | v >= 0 && v <= 1 }
+bind 4 b : { v : int | v >= 0 && v <= 1 }
+bind 5 c : { v : int | v >= 0 && v <= 1 }
+bind 6 d : { v : int | v >= 0 && v <= 1 }
+bind 7 result : { v : int | true }
+bind 8 result : { v : int | true }
+bind 9 n : { v : int | true }
+bind 10 i : { v : int | true }
+bind 11 b : { v : (Map_t int int) | true }
+bind 12 result : { v : int | true }
+bind 13 _bv_call_bytes_get_0 : { v : int | v = _bv_call_bytes_get_0 }
+bind 14 _bv_call_wwalk_at_1 : { v : int | v = _bv_call_wwalk_at_1 }
+bind 15 result : { v : int | true }
+bind 16 _bv_call_bytes_get_0 : { v : int | true }
+bind 17 _bv_call_bytes_get_0 : { v : int | true }
+bind 18 n : { v : int | true }
+bind 19 i : { v : int | true }
+bind 20 code : { v : int | true }
+bind 21 b : { v : (Map_t int int) | true }
+bind 22 result : { v : int | true }
+bind 23 _bv_call_wwalk_2 : { v : int | v = _bv_call_wwalk_2 }
+bind 24 result : { v : int | true }
+bind 25 n : { v : int | true }
+bind 26 w : { v : int | true }
+bind 27 stride : { v : int | true }
+bind 28 off : { v : int | true }
+bind 29 last : { v : int | true }
+bind 30 b : { v : (Map_t int int) | true }
+bind 31 result : { v : int | true }
+bind 32 _bv_call_bytes_get_3 : { v : int | v = _bv_call_bytes_get_3 }
+bind 33 _bv_call_lwalk_at_4 : { v : int | v = _bv_call_lwalk_at_4 }
+bind 34 result : { v : int | true }
+bind 35 _bv_call_bytes_get_3 : { v : int | true }
+bind 36 _bv_call_bytes_get_3 : { v : int | true }
+bind 37 n : { v : int | true }
+bind 38 w : { v : int | true }
+bind 39 stride : { v : int | true }
+bind 40 off : { v : int | true }
+bind 41 last : { v : int | true }
+bind 42 code : { v : int | true }
+bind 43 b : { v : (Map_t int int) | true }
+bind 44 result : { v : int | true }
+bind 45 _bv_call_lwalk_5 : { v : int | v = _bv_call_lwalk_5 }
+bind 46 result : { v : int | true }
+bind 47 n : { v : int | true }
+bind 48 w : { v : int | true }
+bind 49 k : { v : int | true }
+bind 50 offA : { v : int | true }
+bind 51 offB : { v : int | true }
+bind 52 c : { v : int | true }
+bind 53 cnt : { v : int | true }
+bind 54 b : { v : (Map_t int int) | true }
+bind 55 result : { v : int | true }
+bind 56 _bv_call_bytes_get_10 : { v : int | v = _bv_call_bytes_get_10 }
+bind 57 _bv_call_cell_of_11 : { v : int | v = _bv_call_cell_of_11 }
+bind 58 _bv_call_bytes_get_13 : { v : int | v = _bv_call_bytes_get_13 }
+bind 59 _bv_call_cell_of_14 : { v : int | v = _bv_call_cell_of_14 }
+bind 60 _bv_call_bytes_get_16 : { v : int | v = _bv_call_bytes_get_16 }
+bind 61 _bv_call_cell_of_17 : { v : int | v = _bv_call_cell_of_17 }
+bind 62 _bv_call_bytes_get_19 : { v : int | v = _bv_call_bytes_get_19 }
+bind 63 _bv_call_cell_of_20 : { v : int | v = _bv_call_cell_of_20 }
+bind 64 _bv_call_corners_22 : { v : int | v = _bv_call_corners_22 }
+bind 65 _bv_call_cwalk_at_23 : { v : int | v = _bv_call_cwalk_at_23 }
+bind 66 _bv_a_12 : { v : int | v = _bv_call_cell_of_11 }
+bind 67 _bv_bb_15 : { v : int | v = _bv_call_cell_of_14 }
+bind 68 _bv_x_18 : { v : int | v = _bv_call_cell_of_17 }
+bind 69 _bv_y_21 : { v : int | v = _bv_call_cell_of_20 }
+bind 70 result : { v : int | true }
+bind 71 _bv_call_bytes_get_10 : { v : int | true }
+bind 72 _bv_call_cell_of_11 : { v : int | true }
+bind 73 _bv_a_12 : { v : int | v = _bv_call_cell_of_11 }
+bind 74 _bv_call_bytes_get_10 : { v : int | true }
+bind 75 _bv_call_cell_of_11 : { v : int | true }
+bind 76 _bv_call_bytes_get_13 : { v : int | true }
+bind 77 _bv_call_cell_of_14 : { v : int | true }
+bind 78 _bv_a_12 : { v : int | v = _bv_call_cell_of_11 }
+bind 79 _bv_bb_15 : { v : int | v = _bv_call_cell_of_14 }
+bind 80 _bv_call_bytes_get_10 : { v : int | true }
+bind 81 _bv_call_cell_of_11 : { v : int | true }
+bind 82 _bv_call_bytes_get_13 : { v : int | true }
+bind 83 _bv_call_cell_of_14 : { v : int | true }
+bind 84 _bv_call_bytes_get_16 : { v : int | true }
+bind 85 _bv_call_cell_of_17 : { v : int | true }
+bind 86 _bv_a_12 : { v : int | v = _bv_call_cell_of_11 }
+bind 87 _bv_bb_15 : { v : int | v = _bv_call_cell_of_14 }
+bind 88 _bv_x_18 : { v : int | v = _bv_call_cell_of_17 }
+bind 89 _bv_call_bytes_get_10 : { v : int | true }
+bind 90 _bv_call_cell_of_11 : { v : int | true }
+bind 91 _bv_call_bytes_get_13 : { v : int | true }
+bind 92 _bv_call_cell_of_14 : { v : int | true }
+bind 93 _bv_call_bytes_get_16 : { v : int | true }
+bind 94 _bv_call_cell_of_17 : { v : int | true }
+bind 95 _bv_call_bytes_get_19 : { v : int | true }
+bind 96 _bv_call_cell_of_20 : { v : int | true }
+bind 97 _bv_call_corners_22 : { v : int | true }
+bind 98 _bv_a_12 : { v : int | v = _bv_call_cell_of_11 }
+bind 99 _bv_bb_15 : { v : int | v = _bv_call_cell_of_14 }
+bind 100 _bv_x_18 : { v : int | v = _bv_call_cell_of_17 }
+bind 101 _bv_y_21 : { v : int | v = _bv_call_cell_of_20 }
+bind 102 _bv_call_bytes_get_10 : { v : int | true }
+bind 103 _bv_call_cell_of_11 : { v : int | true }
+bind 104 _bv_call_bytes_get_13 : { v : int | true }
+bind 105 _bv_call_cell_of_14 : { v : int | true }
+bind 106 _bv_call_bytes_get_16 : { v : int | true }
+bind 107 _bv_call_cell_of_17 : { v : int | true }
+bind 108 _bv_call_bytes_get_19 : { v : int | true }
+bind 109 _bv_call_cell_of_20 : { v : int | true }
+bind 110 _bv_call_corners_22 : { v : int | true }
+bind 111 _bv_a_12 : { v : int | v = _bv_call_cell_of_11 }
+bind 112 _bv_bb_15 : { v : int | v = _bv_call_cell_of_14 }
+bind 113 _bv_x_18 : { v : int | v = _bv_call_cell_of_17 }
+bind 114 _bv_y_21 : { v : int | v = _bv_call_cell_of_20 }
+bind 115 n : { v : int | true }
+bind 116 w : { v : int | true }
+bind 117 k : { v : int | true }
+bind 118 offA : { v : int | true }
+bind 119 offB : { v : int | true }
+bind 120 c : { v : int | true }
+bind 121 cnt : { v : int | true }
+bind 122 h : { v : int | true }
+bind 123 b : { v : (Map_t int int) | true }
+bind 124 _bv_call_cwalk_24 : { v : int | v = _bv_call_cwalk_24 }
+bind 125 result : { v : int | true }
+bind 126 n : { v : int | true }
+bind 127 w : { v : int | true }
+bind 128 stride : { v : int | true }
+bind 129 last : { v : int | true }
+bind 130 k : { v : int | true }
+bind 131 offA : { v : int | true }
+bind 132 offB : { v : int | true }
+bind 133 cnt : { v : int | true }
+bind 134 cap : { v : int | true }
+bind 135 b : { v : (Map_t int int) | true }
+bind 136 result : { v : (Pair2 int int) | true }
+bind 137 _bv_call_cwalk_25 : { v : int | v = _bv_call_cwalk_25 }
+bind 138 _bv_call_rwalk_26 : { v : (Pair2 int int) | v = _bv_call_rwalk_26 }
+bind 139 result : { v : (Pair2 int int) | true }
+bind 140 _bv_call_cwalk_25 : { v : int | true }
+bind 141 _bv_call_cwalk_25 : { v : int | true }
+bind 142 n : { v : int | true }
+bind 143 w : { v : int | true }
+bind 144 stride : { v : int | true }
+bind 145 last : { v : int | true }
+bind 146 k : { v : int | true }
+bind 147 kOff : { v : int | true }
+bind 148 tot : { v : int | true }
+bind 149 cap : { v : int | true }
+bind 150 b : { v : (Map_t int int) | true }
+bind 151 result : { v : (Pair2 int int) | true }
+bind 152 _bv_call_rwalk_27 : { v : (Pair2 int int) | v = _bv_call_rwalk_27 }
+bind 153 _bv_call_kwalk_next_28 : { v : (Pair2 int int) | v = _bv_call_kwalk_next_28 }
+bind 154 result : { v : (Pair2 int int) | true }
+bind 155 _bv_call_rwalk_27 : { v : (Pair2 int int) | true }
+bind 156 _bv_call_rwalk_27 : { v : (Pair2 int int) | true }
+bind 157 n : { v : int | true }
+bind 158 w : { v : int | true }
+bind 159 stride : { v : int | true }
+bind 160 last : { v : int | true }
+bind 161 k : { v : int | true }
+bind 162 kOff : { v : int | true }
+bind 163 tot : { v : int | true }
+bind 164 cap : { v : int | true }
+bind 165 got : { v : int | true }
+bind 166 gcap : { v : int | true }
+bind 167 b : { v : (Map_t int int) | true }
+bind 168 _bv_call_kwalk_29 : { v : (Pair2 int int) | v = _bv_call_kwalk_29 }
+bind 169 result : { v : (Pair2 int int) | true }
+bind 170 n : { v : int | true }
+bind 171 w : { v : int | true }
+bind 172 b : { v : (Map_t int int) | true }
+bind 173 _bv_call_lwalk_30 : { v : int | v = _bv_call_lwalk_30 }
+bind 174 _bv_call_kwalk_31 : { v : (Pair2 int int) | v = _bv_call_kwalk_31 }
+bind 175 result : { v : (Pair2 int int) | true }
+bind 176 _bv_call_lwalk_30 : { v : int | true }
+bind 177 b : { v : (Map_t int int) | true }
+bind 178 _bv_call_wwalk_33 : { v : int | v = _bv_call_wwalk_33 }
+bind 179 _bv_n_32 : { v : int | v = (bytesLen b) }
+bind 180 result : { v : (Pair2 int int) | true }
+bind 181 _bv_call_wwalk_33 : { v : int | v = _bv_call_wwalk_33 }
+bind 182 _bv_call_grid_run_34 : { v : (Pair2 int int) | v = _bv_call_grid_run_34 }
+bind 183 _bv_n_32 : { v : int | v = (bytesLen b) }
+bind 184 result : { v : (Pair2 int int) | true }
+bind 185 _bv_n_32 : { v : int | v = (bytesLen b) }
+bind 186 _bv_call_wwalk_33 : { v : int | true }
+bind 187 _bv_n_32 : { v : int | v = (bytesLen b) }
+bind 188 b : { v : (Map_t int int) | true }
+bind 189 _bv_call_solve_36 : { v : (Pair2 int int) | v = _bv_call_solve_36 }
+bind 190 result : { v : int | true }
+bind 191 n : { v : int | true }
+bind 192 lim : { v : int | true }
+bind 193 i : { v : int | true }
+bind 194 buf : { v : (Map_t int int) | true }
+bind 195 result : { v : int | true }
+bind 196 _bv_call_bytes_get_38 : { v : int | v = _bv_call_bytes_get_38 }
+bind 197 result : { v : int | true }
+bind 198 _bv_call_bytes_get_38 : { v : int | v = _bv_call_bytes_get_38 }
+bind 199 _bv_call_skip2_39 : { v : int | v = _bv_call_skip2_39 }
+bind 200 result : { v : int | true }
+bind 201 _bv_call_bytes_get_38 : { v : int | true }
+bind 202 _bv_call_bytes_get_38 : { v : int | true }
+bind 203 n : { v : int | true }
+bind 204 w : { v : int | true }
+bind 205 a : { v : int | true }
+bind 206 t : { v : int | true }
+bind 207 off : { v : int | true }
+bind 208 tS : { v : int | true }
+bind 209 aS : { v : int | true }
+bind 210 c : { v : int | true }
+bind 211 cnt : { v : int | true }
+bind 212 buf : { v : (Map_t int int) | true }
+bind 213 result : { v : int | true }
+bind 214 _bv_call_bytes_get_41 : { v : int | v = _bv_call_bytes_get_41 }
+bind 215 _bv_call_c2walk_p_42 : { v : int | v = _bv_call_c2walk_p_42 }
+bind 216 result : { v : int | true }
+bind 217 _bv_call_bytes_get_41 : { v : int | v = _bv_call_bytes_get_41 }
+bind 218 _bv_call_skip2_43 : { v : int | v = _bv_call_skip2_43 }
+bind 219 _bv_call_c2walk_p_44 : { v : int | v = _bv_call_c2walk_p_44 }
+bind 220 result : { v : int | true }
+bind 221 _bv_call_bytes_get_41 : { v : int | true }
+bind 222 _bv_call_bytes_get_41 : { v : int | true }
+bind 223 _bv_call_bytes_get_41 : { v : int | true }
+bind 224 _bv_call_skip2_43 : { v : int | true }
+bind 225 _bv_call_bytes_get_41 : { v : int | true }
+bind 226 _bv_call_bytes_get_41 : { v : int | true }
+bind 227 _bv_call_skip2_43 : { v : int | true }
+bind 228 n : { v : int | true }
+bind 229 w : { v : int | true }
+bind 230 a : { v : int | true }
+bind 231 t : { v : int | true }
+bind 232 off : { v : int | true }
+bind 233 tS : { v : int | true }
+bind 234 aS : { v : int | true }
+bind 235 c : { v : int | true }
+bind 236 cnt : { v : int | true }
+bind 237 d : { v : int | true }
+bind 238 buf : { v : (Map_t int int) | true }
+bind 239 result : { v : int | true }
+bind 240 _bv_call_bytes_get_45 : { v : int | v = _bv_call_bytes_get_45 }
+bind 241 _bv_call_bytes_get_46 : { v : int | v = _bv_call_bytes_get_46 }
+bind 242 _bv_call_bytes_get_47 : { v : int | v = _bv_call_bytes_get_47 }
+bind 243 _bv_call_c2walk_49 : { v : int | v = _bv_call_c2walk_49 }
+bind 244 _bv_h_48 : { v : int | v = (if (_bv_call_bytes_get_45 = 35 && _bv_call_bytes_get_46 = 35 && _bv_call_bytes_get_47 = 35) then 1 else 0) }
+bind 245 result : { v : int | true }
+bind 246 _bv_call_bytes_get_45 : { v : int | true }
+bind 247 _bv_call_bytes_get_45 : { v : int | true }
+bind 248 _bv_call_bytes_get_46 : { v : int | true }
+bind 249 _bv_call_bytes_get_45 : { v : int | true }
+bind 250 _bv_call_bytes_get_46 : { v : int | true }
+bind 251 _bv_call_bytes_get_47 : { v : int | true }
+bind 252 _bv_h_48 : { v : int | v = (if (_bv_call_bytes_get_45 = 35 && _bv_call_bytes_get_46 = 35 && _bv_call_bytes_get_47 = 35) then 1 else 0) }
+bind 253 _bv_call_bytes_get_45 : { v : int | true }
+bind 254 _bv_call_bytes_get_46 : { v : int | true }
+bind 255 _bv_call_bytes_get_47 : { v : int | true }
+bind 256 _bv_h_48 : { v : int | v = (if (_bv_call_bytes_get_45 = 35 && _bv_call_bytes_get_46 = 35 && _bv_call_bytes_get_47 = 35) then 1 else 0) }
+bind 257 n : { v : int | true }
+bind 258 w : { v : int | true }
+bind 259 a : { v : int | true }
+bind 260 t : { v : int | true }
+bind 261 off : { v : int | true }
+bind 262 tS : { v : int | true }
+bind 263 aS : { v : int | true }
+bind 264 buf : { v : (Map_t int int) | true }
+bind 265 _bv_call_c2walk_50 : { v : int | v = _bv_call_c2walk_50 }
+bind 266 result : { v : int | true }
+bind 267 n : { v : int | true }
+bind 268 w : { v : int | true }
+bind 269 stride : { v : int | true }
+bind 270 last : { v : int | true }
+bind 271 a : { v : int | true }
+bind 272 t : { v : int | true }
+bind 273 aS : { v : int | true }
+bind 274 tS : { v : int | true }
+bind 275 off : { v : int | true }
+bind 276 cnt : { v : int | true }
+bind 277 cap : { v : int | true }
+bind 278 buf : { v : (Map_t int int) | true }
+bind 279 result : { v : (Pair2 int int) | true }
+bind 280 _bv_call_c2run_51 : { v : int | v = _bv_call_c2run_51 }
+bind 281 _bv_call_r2walk_52 : { v : (Pair2 int int) | v = _bv_call_r2walk_52 }
+bind 282 result : { v : (Pair2 int int) | true }
+bind 283 _bv_call_c2run_51 : { v : int | true }
+bind 284 _bv_call_c2run_51 : { v : int | true }
+bind 285 n : { v : int | true }
+bind 286 w : { v : int | true }
+bind 287 stride : { v : int | true }
+bind 288 last : { v : int | true }
+bind 289 a : { v : int | true }
+bind 290 t : { v : int | true }
+bind 291 aS : { v : int | true }
+bind 292 tS : { v : int | true }
+bind 293 buf : { v : (Map_t int int) | true }
+bind 294 _bv_call_r2walk_53 : { v : (Pair2 int int) | v = _bv_call_r2walk_53 }
+bind 295 result : { v : (Pair2 int int) | true }
+bind 296 n : { v : int | true }
+bind 297 w : { v : int | true }
+bind 298 stride : { v : int | true }
+bind 299 last : { v : int | true }
+bind 300 a : { v : int | true }
+bind 301 aS : { v : int | true }
+bind 302 t : { v : int | true }
+bind 303 tS : { v : int | true }
+bind 304 tot : { v : int | true }
+bind 305 cap : { v : int | true }
+bind 306 buf : { v : (Map_t int int) | true }
+bind 307 result : { v : (Pair2 int int) | true }
+bind 308 _bv_call_r2run_54 : { v : (Pair2 int int) | v = _bv_call_r2run_54 }
+bind 309 _bv_call_t2walk_next_55 : { v : (Pair2 int int) | v = _bv_call_t2walk_next_55 }
+bind 310 result : { v : (Pair2 int int) | true }
+bind 311 _bv_call_r2run_54 : { v : (Pair2 int int) | true }
+bind 312 _bv_call_r2run_54 : { v : (Pair2 int int) | true }
+bind 313 n : { v : int | true }
+bind 314 w : { v : int | true }
+bind 315 stride : { v : int | true }
+bind 316 last : { v : int | true }
+bind 317 a : { v : int | true }
+bind 318 aS : { v : int | true }
+bind 319 t : { v : int | true }
+bind 320 tS : { v : int | true }
+bind 321 tot : { v : int | true }
+bind 322 cap : { v : int | true }
+bind 323 got : { v : int | true }
+bind 324 gcap : { v : int | true }
+bind 325 buf : { v : (Map_t int int) | true }
+bind 326 _bv_call_t2walk_56 : { v : (Pair2 int int) | v = _bv_call_t2walk_56 }
+bind 327 result : { v : (Pair2 int int) | true }
+bind 328 n : { v : int | true }
+bind 329 w : { v : int | true }
+bind 330 stride : { v : int | true }
+bind 331 last : { v : int | true }
+bind 332 a : { v : int | true }
+bind 333 aS : { v : int | true }
+bind 334 buf : { v : (Map_t int int) | true }
+bind 335 _bv_call_t2walk_57 : { v : (Pair2 int int) | v = _bv_call_t2walk_57 }
+bind 336 result : { v : (Pair2 int int) | true }
+bind 337 n : { v : int | true }
+bind 338 w : { v : int | true }
+bind 339 stride : { v : int | true }
+bind 340 last : { v : int | true }
+bind 341 a : { v : int | true }
+bind 342 aS : { v : int | true }
+bind 343 tot : { v : int | true }
+bind 344 cap : { v : int | true }
+bind 345 buf : { v : (Map_t int int) | true }
+bind 346 result : { v : (Pair2 int int) | true }
+bind 347 _bv_call_t2run_58 : { v : (Pair2 int int) | v = _bv_call_t2run_58 }
+bind 348 _bv_call_a2walk_next_59 : { v : (Pair2 int int) | v = _bv_call_a2walk_next_59 }
+bind 349 result : { v : (Pair2 int int) | true }
+bind 350 _bv_call_t2run_58 : { v : (Pair2 int int) | true }
+bind 351 _bv_call_t2run_58 : { v : (Pair2 int int) | true }
+bind 352 n : { v : int | true }
+bind 353 w : { v : int | true }
+bind 354 stride : { v : int | true }
+bind 355 last : { v : int | true }
+bind 356 a : { v : int | true }
+bind 357 aS : { v : int | true }
+bind 358 tot : { v : int | true }
+bind 359 cap : { v : int | true }
+bind 360 got : { v : int | true }
+bind 361 gcap : { v : int | true }
+bind 362 buf : { v : (Map_t int int) | true }
+bind 363 _bv_call_a2walk_60 : { v : (Pair2 int int) | v = _bv_call_a2walk_60 }
+bind 364 result : { v : (Pair2 int int) | true }
+bind 365 n : { v : int | true }
+bind 366 w : { v : int | true }
+bind 367 buf : { v : (Map_t int int) | true }
+bind 368 _bv_call_lwalk_61 : { v : int | v = _bv_call_lwalk_61 }
+bind 369 _bv_call_a2walk_62 : { v : (Pair2 int int) | v = _bv_call_a2walk_62 }
+bind 370 result : { v : (Pair2 int int) | true }
+bind 371 _bv_call_lwalk_61 : { v : int | true }
+bind 372 buf : { v : (Map_t int int) | true }
+bind 373 _bv_call_wwalk_64 : { v : int | v = _bv_call_wwalk_64 }
+bind 374 _bv_n_63 : { v : int | v = (bytesLen buf) }
+bind 375 result : { v : (Pair2 int int) | true }
+bind 376 _bv_call_wwalk_64 : { v : int | v = _bv_call_wwalk_64 }
+bind 377 _bv_call_grid2_run_65 : { v : (Pair2 int int) | v = _bv_call_grid2_run_65 }
+bind 378 _bv_n_63 : { v : int | v = (bytesLen buf) }
+bind 379 result : { v : (Pair2 int int) | true }
+bind 380 _bv_n_63 : { v : int | v = (bytesLen buf) }
+bind 381 _bv_call_wwalk_64 : { v : int | true }
+bind 382 _bv_n_63 : { v : int | v = (bytesLen buf) }
+bind 383 b : { v : (Map_t int int) | true }
+bind 384 _bv_call_solve2_67 : { v : (Pair2 int int) | v = _bv_call_solve2_67 }
+bind 385 result : { v : int | true }
+constraint:
+  env [0; 1]
+  lhs { result : int | code = 35 && result = 0 && result >= 0 && result <= 1 }
+  rhs { result : int | ((not (code = 35)) || result = 0) && ((not (not (code = 35))) || result = 1) }
+  id 0
+  tag [0]
+
+constraint:
+  env [0; 2]
+  lhs { result : int | (not (code = 35)) && result = 1 && result >= 0 && result <= 1 }
+  rhs { result : int | ((not (code = 35)) || result = 0) && ((not (not (code = 35))) || result = 1) }
+  id 1
+  tag [1]
+
+constraint:
+  env [3; 4; 5; 6; 7]
+  lhs { result : int | a = 0 && b = 0 && c = 0 && d = 0 && result = 1 }
+  rhs { result : int | ((not (a = 0 && b = 0 && c = 0 && d = 0)) || result = 1) && ((not (not (a = 0 && b = 0 && c = 0 && d = 0))) || result = 0) && result >= 0 && result <= 1 }
+  id 2
+  tag [2]
+
+constraint:
+  env [3; 4; 5; 6; 8]
+  lhs { result : int | (not (a = 0 && b = 0 && c = 0 && d = 0)) && result = 0 }
+  rhs { result : int | ((not (a = 0 && b = 0 && c = 0 && d = 0)) || result = 1) && ((not (not (a = 0 && b = 0 && c = 0 && d = 0))) || result = 0) && result >= 0 && result <= 1 }
+  id 3
+  tag [3]
+
+constraint:
+  env [9; 10; 11]
+  lhs { v : int | (bytesLen b) >= 0 && n = (bytesLen b) && i >= 0 && i <= n }
+  rhs { v : int | (2 * (n - i)) >= 0 }
+  id 4
+  tag [4]
+
+constraint:
+  env [9; 10; 11; 12]
+  lhs { result : int | (bytesLen b) >= 0 && i >= n && n = (bytesLen b) && i >= 0 && i <= n && result = i }
+  rhs { result : int | i <= result && result <= n }
+  id 5
+  tag [5]
+
+constraint:
+  env [9; 10; 11; 13; 14; 15]
+  lhs { result : int | (Map_select b i) >= 0 && (Map_select b i) <= 255 && (bytesLen b) >= 0 && (not (i >= n)) && i <= _bv_call_wwalk_at_1 && _bv_call_wwalk_at_1 <= n && _bv_call_bytes_get_0 = (Map_select b i) && n = (bytesLen b) && i >= 0 && i <= n && result = _bv_call_wwalk_at_1 }
+  rhs { result : int | i <= result && result <= n }
+  id 6
+  tag [6]
+
+constraint:
+  env [9; 10; 11]
+  lhs { v : int | (bytesLen b) >= 0 && (not (i >= n)) && n = (bytesLen b) && i >= 0 && i <= n }
+  rhs { v : int | 0 <= i && i < (bytesLen b) }
+  id 7
+  tag [7]
+
+constraint:
+  env [9; 10; 11; 16]
+  lhs { v : int | (bytesLen b) >= 0 && (Map_select b i) >= 0 && (Map_select b i) <= 255 && (not (i >= n)) && n = (bytesLen b) && i >= 0 && i <= n && _bv_call_bytes_get_0 = (Map_select b i) }
+  rhs { v : int | n = (bytesLen b) && i >= 0 && i <= (n - 1) }
+  id 8
+  tag [8]
+
+constraint:
+  env [9; 10; 11; 17]
+  lhs { v : int | (bytesLen b) >= 0 && (Map_select b i) >= 0 && (Map_select b i) <= 255 && (not (i >= n)) && n = (bytesLen b) && i >= 0 && i <= n && _bv_call_bytes_get_0 = (Map_select b i) }
+  rhs { v : int | (2 * (n - i) - 1) < (2 * (n - i)) }
+  id 9
+  tag [9]
+
+constraint:
+  env [18; 19; 20; 21]
+  lhs { v : int | (bytesLen b) >= 0 && n = (bytesLen b) && i >= 0 && i <= (n - 1) }
+  rhs { v : int | (2 * (n - i) - 1) >= 0 }
+  id 10
+  tag [10]
+
+constraint:
+  env [18; 19; 20; 21; 22]
+  lhs { result : int | (bytesLen b) >= 0 && code = 10 && n = (bytesLen b) && i >= 0 && i <= (n - 1) && result = i }
+  rhs { result : int | i <= result && result <= n }
+  id 11
+  tag [11]
+
+constraint:
+  env [18; 19; 20; 21; 23; 24]
+  lhs { result : int | (bytesLen b) >= 0 && (not (code = 10)) && (i + 1) <= _bv_call_wwalk_2 && _bv_call_wwalk_2 <= n && n = (bytesLen b) && i >= 0 && i <= (n - 1) && result = _bv_call_wwalk_2 }
+  rhs { result : int | i <= result && result <= n }
+  id 12
+  tag [12]
+
+constraint:
+  env [18; 19; 20; 21]
+  lhs { v : int | (bytesLen b) >= 0 && (not (code = 10)) && n = (bytesLen b) && i >= 0 && i <= (n - 1) }
+  rhs { v : int | n = (bytesLen b) && (i + 1) >= 0 && (i + 1) <= n }
+  id 13
+  tag [13]
+
+constraint:
+  env [18; 19; 20; 21]
+  lhs { v : int | (bytesLen b) >= 0 && (not (code = 10)) && n = (bytesLen b) && i >= 0 && i <= (n - 1) }
+  rhs { v : int | (2 * (n - (i + 1))) < (2 * (n - i) - 1) }
+  id 14
+  tag [14]
+
+constraint:
+  env [25; 26; 27; 28; 29; 30]
+  lhs { v : int | (bytesLen b) >= 0 && n = (bytesLen b) && (isStride w stride) && last <= off && off <= (n + stride) && last >= 0 && (last + w) <= n && w >= 1 }
+  rhs { v : int | (2 * (n + stride - off)) >= 0 }
+  id 15
+  tag [15]
+
+constraint:
+  env [25; 26; 27; 28; 29; 30; 31]
+  lhs { result : int | (bytesLen b) >= 0 && (off + w) > n && n = (bytesLen b) && (isStride w stride) && last <= off && off <= (n + stride) && last >= 0 && (last + w) <= n && w >= 1 && result = last }
+  rhs { result : int | last <= result && result <= (n - w) }
+  id 16
+  tag [16]
+
+constraint:
+  env [25; 26; 27; 28; 29; 30; 32; 33; 34]
+  lhs { result : int | (Map_select b off) >= 0 && (Map_select b off) <= 255 && (bytesLen b) >= 0 && (not ((off + w) > n)) && last <= _bv_call_lwalk_at_4 && _bv_call_lwalk_at_4 <= (n - w) && _bv_call_bytes_get_3 = (Map_select b off) && n = (bytesLen b) && (isStride w stride) && last <= off && off <= (n + stride) && last >= 0 && (last + w) <= n && w >= 1 && result = _bv_call_lwalk_at_4 }
+  rhs { result : int | last <= result && result <= (n - w) }
+  id 17
+  tag [17]
+
+constraint:
+  env [25; 26; 27; 28; 29; 30]
+  lhs { v : int | (bytesLen b) >= 0 && (not ((off + w) > n)) && n = (bytesLen b) && (isStride w stride) && last <= off && off <= (n + stride) && last >= 0 && (last + w) <= n && w >= 1 }
+  rhs { v : int | 0 <= off && off < (bytesLen b) }
+  id 18
+  tag [18]
+
+constraint:
+  env [25; 26; 27; 28; 29; 30; 35]
+  lhs { v : int | (bytesLen b) >= 0 && (Map_select b off) >= 0 && (Map_select b off) <= 255 && (not ((off + w) > n)) && n = (bytesLen b) && (isStride w stride) && last <= off && off <= (n + stride) && last >= 0 && (last + w) <= n && w >= 1 && _bv_call_bytes_get_3 = (Map_select b off) }
+  rhs { v : int | n = (bytesLen b) && (isStride w stride) && last <= off && off <= (n - w) && last >= 0 && (last + w) <= n && w >= 1 }
+  id 19
+  tag [19]
+
+constraint:
+  env [25; 26; 27; 28; 29; 30; 36]
+  lhs { v : int | (bytesLen b) >= 0 && (Map_select b off) >= 0 && (Map_select b off) <= 255 && (not ((off + w) > n)) && n = (bytesLen b) && (isStride w stride) && last <= off && off <= (n + stride) && last >= 0 && (last + w) <= n && w >= 1 && _bv_call_bytes_get_3 = (Map_select b off) }
+  rhs { v : int | (2 * (n + stride - off) - 1) < (2 * (n + stride - off)) }
+  id 20
+  tag [20]
+
+constraint:
+  env [37; 38; 39; 40; 41; 42; 43]
+  lhs { v : int | (bytesLen b) >= 0 && n = (bytesLen b) && (isStride w stride) && last <= off && off <= (n - w) && last >= 0 && (last + w) <= n && w >= 1 }
+  rhs { v : int | (2 * (n + stride - off) - 1) >= 0 }
+  id 21
+  tag [21]
+
+constraint:
+  env [37; 38; 39; 40; 41; 42; 43; 44]
+  lhs { result : int | (bytesLen b) >= 0 && code = 10 && n = (bytesLen b) && (isStride w stride) && last <= off && off <= (n - w) && last >= 0 && (last + w) <= n && w >= 1 && result = last }
+  rhs { result : int | last <= result && result <= (n - w) }
+  id 22
+  tag [22]
+
+constraint:
+  env [37; 38; 39; 40; 41; 42; 43; 45; 46]
+  lhs { result : int | (bytesLen b) >= 0 && (not (code = 10)) && off <= _bv_call_lwalk_5 && _bv_call_lwalk_5 <= (n - w) && n = (bytesLen b) && (isStride w stride) && last <= off && off <= (n - w) && last >= 0 && (last + w) <= n && w >= 1 && result = _bv_call_lwalk_5 }
+  rhs { result : int | last <= result && result <= (n - w) }
+  id 23
+  tag [23]
+
+constraint:
+  env [37; 38; 39; 40; 41; 42; 43]
+  lhs { v : int | (bytesLen b) >= 0 && (not (code = 10)) && n = (bytesLen b) && (isStride w stride) && last <= off && off <= (n - w) && last >= 0 && (last + w) <= n && w >= 1 }
+  rhs { v : int | n = (bytesLen b) && (isStride w stride) && off <= (off + stride) && (off + stride) <= (n + stride) && off >= 0 && (off + w) <= n && w >= 1 }
+  id 24
+  tag [24]
+
+constraint:
+  env [37; 38; 39; 40; 41; 42; 43]
+  lhs { v : int | (bytesLen b) >= 0 && (not (code = 10)) && n = (bytesLen b) && (isStride w stride) && last <= off && off <= (n - w) && last >= 0 && (last + w) <= n && w >= 1 }
+  rhs { v : int | (2 * (n + stride - (off + stride))) < (2 * (n + stride - off) - 1) }
+  id 25
+  tag [25]
+
+constraint:
+  env [47; 48; 49; 50; 51; 52; 53; 54]
+  lhs { v : int | (bytesLen b) >= 0 && n = (bytesLen b) && offA >= 0 && (offA + w) <= n && offB >= 0 && (offB + w) <= n && c >= 0 && c <= (w - k) && k >= 1 && cnt >= 0 }
+  rhs { v : int | (2 * (w - c)) >= 0 }
+  id 26
+  tag [26]
+
+constraint:
+  env [47; 48; 49; 50; 51; 52; 53; 54; 55]
+  lhs { result : int | (bytesLen b) >= 0 && (c + k) >= w && n = (bytesLen b) && offA >= 0 && (offA + w) <= n && offB >= 0 && (offB + w) <= n && c >= 0 && c <= (w - k) && k >= 1 && cnt >= 0 && result = cnt }
+  rhs { result : int | result >= 0 && cnt <= result && (result - cnt) <= (w - k - c) }
+  id 27
+  tag [27]
+
+constraint:
+  env [47; 48; 49; 50; 51; 52; 53; 54; 56; 57; 58; 59; 60; 61; 62; 63; 64; 65; 66; 67; 68; 69; 70]
+  lhs { result : int | (Map_select b (offB + c + k)) >= 0 && (Map_select b (offB + c + k)) <= 255 && (Map_select b (offB + c)) >= 0 && (Map_select b (offB + c)) <= 255 && (Map_select b (offA + c + k)) >= 0 && (Map_select b (offA + c + k)) <= 255 && (Map_select b (offA + c)) >= 0 && (Map_select b (offA + c)) <= 255 && (bytesLen b) >= 0 && (not ((c + k) >= w)) && _bv_call_cwalk_at_23 >= 0 && cnt <= _bv_call_cwalk_at_23 && (_bv_call_cwalk_at_23 - cnt) <= (w - k - c) && ((not (_bv_a_12 = 0 && _bv_bb_15 = 0 && _bv_x_18 = 0 && _bv_y_21 = 0)) || _bv_call_corners_22 = 1) && ((not (not (_bv_a_12 = 0 && _bv_bb_15 = 0 && _bv_x_18 = 0 && _bv_y_21 = 0))) || _bv_call_corners_22 = 0) && _bv_call_corners_22 >= 0 && _bv_call_corners_22 <= 1 && ((not (_bv_call_bytes_get_19 = 35)) || _bv_call_cell_of_20 = 0) && ((not (not (_bv_call_bytes_get_19 = 35))) || _bv_call_cell_of_20 = 1) && _bv_call_cell_of_20 >= 0 && _bv_call_cell_of_20 <= 1 && _bv_call_bytes_get_19 = (Map_select b (offB + c + k)) && ((not (_bv_call_bytes_get_16 = 35)) || _bv_call_cell_of_17 = 0) && ((not (not (_bv_call_bytes_get_16 = 35))) || _bv_call_cell_of_17 = 1) && _bv_call_cell_of_17 >= 0 && _bv_call_cell_of_17 <= 1 && _bv_call_bytes_get_16 = (Map_select b (offB + c)) && ((not (_bv_call_bytes_get_13 = 35)) || _bv_call_cell_of_14 = 0) && ((not (not (_bv_call_bytes_get_13 = 35))) || _bv_call_cell_of_14 = 1) && _bv_call_cell_of_14 >= 0 && _bv_call_cell_of_14 <= 1 && _bv_call_bytes_get_13 = (Map_select b (offA + c + k)) && ((not (_bv_call_bytes_get_10 = 35)) || _bv_call_cell_of_11 = 0) && ((not (not (_bv_call_bytes_get_10 = 35))) || _bv_call_cell_of_11 = 1) && _bv_call_cell_of_11 >= 0 && _bv_call_cell_of_11 <= 1 && _bv_call_bytes_get_10 = (Map_select b (offA + c)) && n = (bytesLen b) && offA >= 0 && (offA + w) <= n && offB >= 0 && (offB + w) <= n && c >= 0 && c <= (w - k) && k >= 1 && cnt >= 0 && result = _bv_call_cwalk_at_23 }
+  rhs { result : int | result >= 0 && cnt <= result && (result - cnt) <= (w - k - c) }
+  id 28
+  tag [28]
+
+constraint:
+  env [47; 48; 49; 50; 51; 52; 53; 54]
+  lhs { v : int | (bytesLen b) >= 0 && (not ((c + k) >= w)) && n = (bytesLen b) && offA >= 0 && (offA + w) <= n && offB >= 0 && (offB + w) <= n && c >= 0 && c <= (w - k) && k >= 1 && cnt >= 0 }
+  rhs { v : int | 0 <= (offA + c) && (offA + c) < (bytesLen b) }
+  id 29
+  tag [29]
+
+constraint:
+  env [47; 48; 49; 50; 51; 52; 53; 54; 71; 72; 73]
+  lhs { v : int | (bytesLen b) >= 0 && (Map_select b (offA + c)) >= 0 && (Map_select b (offA + c)) <= 255 && (not ((c + k) >= w)) && n = (bytesLen b) && offA >= 0 && (offA + w) <= n && offB >= 0 && (offB + w) <= n && c >= 0 && c <= (w - k) && k >= 1 && cnt >= 0 && _bv_call_bytes_get_10 = (Map_select b (offA + c)) && ((not (_bv_call_bytes_get_10 = 35)) || _bv_call_cell_of_11 = 0) && ((not (not (_bv_call_bytes_get_10 = 35))) || _bv_call_cell_of_11 = 1) && _bv_call_cell_of_11 >= 0 && _bv_call_cell_of_11 <= 1 }
+  rhs { v : int | 0 <= (offA + c + k) && (offA + c + k) < (bytesLen b) }
+  id 30
+  tag [30]
+
+constraint:
+  env [47; 48; 49; 50; 51; 52; 53; 54; 74; 75; 76; 77; 78; 79]
+  lhs { v : int | (bytesLen b) >= 0 && (Map_select b (offA + c)) >= 0 && (Map_select b (offA + c)) <= 255 && (Map_select b (offA + c + k)) >= 0 && (Map_select b (offA + c + k)) <= 255 && (not ((c + k) >= w)) && n = (bytesLen b) && offA >= 0 && (offA + w) <= n && offB >= 0 && (offB + w) <= n && c >= 0 && c <= (w - k) && k >= 1 && cnt >= 0 && _bv_call_bytes_get_10 = (Map_select b (offA + c)) && ((not (_bv_call_bytes_get_10 = 35)) || _bv_call_cell_of_11 = 0) && ((not (not (_bv_call_bytes_get_10 = 35))) || _bv_call_cell_of_11 = 1) && _bv_call_cell_of_11 >= 0 && _bv_call_cell_of_11 <= 1 && _bv_call_bytes_get_13 = (Map_select b (offA + c + k)) && ((not (_bv_call_bytes_get_13 = 35)) || _bv_call_cell_of_14 = 0) && ((not (not (_bv_call_bytes_get_13 = 35))) || _bv_call_cell_of_14 = 1) && _bv_call_cell_of_14 >= 0 && _bv_call_cell_of_14 <= 1 }
+  rhs { v : int | 0 <= (offB + c) && (offB + c) < (bytesLen b) }
+  id 31
+  tag [31]
+
+constraint:
+  env [47; 48; 49; 50; 51; 52; 53; 54; 80; 81; 82; 83; 84; 85; 86; 87; 88]
+  lhs { v : int | (bytesLen b) >= 0 && (Map_select b (offA + c)) >= 0 && (Map_select b (offA + c)) <= 255 && (Map_select b (offA + c + k)) >= 0 && (Map_select b (offA + c + k)) <= 255 && (Map_select b (offB + c)) >= 0 && (Map_select b (offB + c)) <= 255 && (not ((c + k) >= w)) && n = (bytesLen b) && offA >= 0 && (offA + w) <= n && offB >= 0 && (offB + w) <= n && c >= 0 && c <= (w - k) && k >= 1 && cnt >= 0 && _bv_call_bytes_get_10 = (Map_select b (offA + c)) && ((not (_bv_call_bytes_get_10 = 35)) || _bv_call_cell_of_11 = 0) && ((not (not (_bv_call_bytes_get_10 = 35))) || _bv_call_cell_of_11 = 1) && _bv_call_cell_of_11 >= 0 && _bv_call_cell_of_11 <= 1 && _bv_call_bytes_get_13 = (Map_select b (offA + c + k)) && ((not (_bv_call_bytes_get_13 = 35)) || _bv_call_cell_of_14 = 0) && ((not (not (_bv_call_bytes_get_13 = 35))) || _bv_call_cell_of_14 = 1) && _bv_call_cell_of_14 >= 0 && _bv_call_cell_of_14 <= 1 && _bv_call_bytes_get_16 = (Map_select b (offB + c)) && ((not (_bv_call_bytes_get_16 = 35)) || _bv_call_cell_of_17 = 0) && ((not (not (_bv_call_bytes_get_16 = 35))) || _bv_call_cell_of_17 = 1) && _bv_call_cell_of_17 >= 0 && _bv_call_cell_of_17 <= 1 }
+  rhs { v : int | 0 <= (offB + c + k) && (offB + c + k) < (bytesLen b) }
+  id 32
+  tag [32]
+
+constraint:
+  env [47; 48; 49; 50; 51; 52; 53; 54; 89; 90; 91; 92; 93; 94; 95; 96; 97; 98; 99; 100; 101]
+  lhs { v : int | (bytesLen b) >= 0 && (Map_select b (offA + c)) >= 0 && (Map_select b (offA + c)) <= 255 && (Map_select b (offA + c + k)) >= 0 && (Map_select b (offA + c + k)) <= 255 && (Map_select b (offB + c)) >= 0 && (Map_select b (offB + c)) <= 255 && (Map_select b (offB + c + k)) >= 0 && (Map_select b (offB + c + k)) <= 255 && (not ((c + k) >= w)) && n = (bytesLen b) && offA >= 0 && (offA + w) <= n && offB >= 0 && (offB + w) <= n && c >= 0 && c <= (w - k) && k >= 1 && cnt >= 0 && _bv_call_bytes_get_10 = (Map_select b (offA + c)) && ((not (_bv_call_bytes_get_10 = 35)) || _bv_call_cell_of_11 = 0) && ((not (not (_bv_call_bytes_get_10 = 35))) || _bv_call_cell_of_11 = 1) && _bv_call_cell_of_11 >= 0 && _bv_call_cell_of_11 <= 1 && _bv_call_bytes_get_13 = (Map_select b (offA + c + k)) && ((not (_bv_call_bytes_get_13 = 35)) || _bv_call_cell_of_14 = 0) && ((not (not (_bv_call_bytes_get_13 = 35))) || _bv_call_cell_of_14 = 1) && _bv_call_cell_of_14 >= 0 && _bv_call_cell_of_14 <= 1 && _bv_call_bytes_get_16 = (Map_select b (offB + c)) && ((not (_bv_call_bytes_get_16 = 35)) || _bv_call_cell_of_17 = 0) && ((not (not (_bv_call_bytes_get_16 = 35))) || _bv_call_cell_of_17 = 1) && _bv_call_cell_of_17 >= 0 && _bv_call_cell_of_17 <= 1 && _bv_call_bytes_get_19 = (Map_select b (offB + c + k)) && ((not (_bv_call_bytes_get_19 = 35)) || _bv_call_cell_of_20 = 0) && ((not (not (_bv_call_bytes_get_19 = 35))) || _bv_call_cell_of_20 = 1) && _bv_call_cell_of_20 >= 0 && _bv_call_cell_of_20 <= 1 && ((not (_bv_a_12 = 0 && _bv_bb_15 = 0 && _bv_x_18 = 0 && _bv_y_21 = 0)) || _bv_call_corners_22 = 1) && ((not (not (_bv_a_12 = 0 && _bv_bb_15 = 0 && _bv_x_18 = 0 && _bv_y_21 = 0))) || _bv_call_corners_22 = 0) && _bv_call_corners_22 >= 0 && _bv_call_corners_22 <= 1 }
+  rhs { v : int | n = (bytesLen b) && offA >= 0 && (offA + w) <= n && offB >= 0 && (offB + w) <= n && c >= 0 && c <= (w - k - 1) && k >= 1 && cnt >= 0 && _bv_call_corners_22 >= 0 && _bv_call_corners_22 <= 1 }
+  id 33
+  tag [33]
+
+constraint:
+  env [47; 48; 49; 50; 51; 52; 53; 54; 102; 103; 104; 105; 106; 107; 108; 109; 110; 111; 112; 113; 114]
+  lhs { v : int | (bytesLen b) >= 0 && (Map_select b (offA + c)) >= 0 && (Map_select b (offA + c)) <= 255 && (Map_select b (offA + c + k)) >= 0 && (Map_select b (offA + c + k)) <= 255 && (Map_select b (offB + c)) >= 0 && (Map_select b (offB + c)) <= 255 && (Map_select b (offB + c + k)) >= 0 && (Map_select b (offB + c + k)) <= 255 && (not ((c + k) >= w)) && n = (bytesLen b) && offA >= 0 && (offA + w) <= n && offB >= 0 && (offB + w) <= n && c >= 0 && c <= (w - k) && k >= 1 && cnt >= 0 && _bv_call_bytes_get_10 = (Map_select b (offA + c)) && ((not (_bv_call_bytes_get_10 = 35)) || _bv_call_cell_of_11 = 0) && ((not (not (_bv_call_bytes_get_10 = 35))) || _bv_call_cell_of_11 = 1) && _bv_call_cell_of_11 >= 0 && _bv_call_cell_of_11 <= 1 && _bv_call_bytes_get_13 = (Map_select b (offA + c + k)) && ((not (_bv_call_bytes_get_13 = 35)) || _bv_call_cell_of_14 = 0) && ((not (not (_bv_call_bytes_get_13 = 35))) || _bv_call_cell_of_14 = 1) && _bv_call_cell_of_14 >= 0 && _bv_call_cell_of_14 <= 1 && _bv_call_bytes_get_16 = (Map_select b (offB + c)) && ((not (_bv_call_bytes_get_16 = 35)) || _bv_call_cell_of_17 = 0) && ((not (not (_bv_call_bytes_get_16 = 35))) || _bv_call_cell_of_17 = 1) && _bv_call_cell_of_17 >= 0 && _bv_call_cell_of_17 <= 1 && _bv_call_bytes_get_19 = (Map_select b (offB + c + k)) && ((not (_bv_call_bytes_get_19 = 35)) || _bv_call_cell_of_20 = 0) && ((not (not (_bv_call_bytes_get_19 = 35))) || _bv_call_cell_of_20 = 1) && _bv_call_cell_of_20 >= 0 && _bv_call_cell_of_20 <= 1 && ((not (_bv_a_12 = 0 && _bv_bb_15 = 0 && _bv_x_18 = 0 && _bv_y_21 = 0)) || _bv_call_corners_22 = 1) && ((not (not (_bv_a_12 = 0 && _bv_bb_15 = 0 && _bv_x_18 = 0 && _bv_y_21 = 0))) || _bv_call_corners_22 = 0) && _bv_call_corners_22 >= 0 && _bv_call_corners_22 <= 1 }
+  rhs { v : int | (2 * (w - c) - 1) < (2 * (w - c)) }
+  id 34
+  tag [34]
+
+constraint:
+  env [115; 116; 117; 118; 119; 120; 121; 122; 123]
+  lhs { v : int | (bytesLen b) >= 0 && n = (bytesLen b) && offA >= 0 && (offA + w) <= n && offB >= 0 && (offB + w) <= n && c >= 0 && c <= (w - k - 1) && k >= 1 && cnt >= 0 && h >= 0 && h <= 1 }
+  rhs { v : int | (2 * (w - c) - 1) >= 0 }
+  id 35
+  tag [35]
+
+constraint:
+  env [115; 116; 117; 118; 119; 120; 121; 122; 123; 124; 125]
+  lhs { result : int | (bytesLen b) >= 0 && _bv_call_cwalk_24 >= 0 && (cnt + h) <= _bv_call_cwalk_24 && (_bv_call_cwalk_24 - (cnt + h)) <= (w - k - (c + 1)) && n = (bytesLen b) && offA >= 0 && (offA + w) <= n && offB >= 0 && (offB + w) <= n && c >= 0 && c <= (w - k - 1) && k >= 1 && cnt >= 0 && h >= 0 && h <= 1 && result = _bv_call_cwalk_24 }
+  rhs { result : int | result >= 0 && cnt <= result && (result - cnt) <= (w - k - c) }
+  id 36
+  tag [36]
+
+constraint:
+  env [115; 116; 117; 118; 119; 120; 121; 122; 123]
+  lhs { v : int | (bytesLen b) >= 0 && n = (bytesLen b) && offA >= 0 && (offA + w) <= n && offB >= 0 && (offB + w) <= n && c >= 0 && c <= (w - k - 1) && k >= 1 && cnt >= 0 && h >= 0 && h <= 1 }
+  rhs { v : int | n = (bytesLen b) && offA >= 0 && (offA + w) <= n && offB >= 0 && (offB + w) <= n && (c + 1) >= 0 && (c + 1) <= (w - k) && k >= 1 && (cnt + h) >= 0 }
+  id 37
+  tag [37]
+
+constraint:
+  env [115; 116; 117; 118; 119; 120; 121; 122; 123]
+  lhs { v : int | (bytesLen b) >= 0 && n = (bytesLen b) && offA >= 0 && (offA + w) <= n && offB >= 0 && (offB + w) <= n && c >= 0 && c <= (w - k - 1) && k >= 1 && cnt >= 0 && h >= 0 && h <= 1 }
+  rhs { v : int | (2 * (w - (c + 1))) < (2 * (w - c) - 1) }
+  id 38
+  tag [38]
+
+constraint:
+  env [126; 127; 128; 129; 130; 131; 132; 133; 134; 135]
+  lhs { v : int | (bytesLen b) >= 0 && n = (bytesLen b) && (isStride w stride) && last >= 0 && (last + w) <= n && 1 <= k && k <= (w - 1) && offA >= 0 && offA <= offB && offB >= 0 && offB <= (last + stride) && cap >= 0 && cnt <= cap && cnt >= 0 }
+  rhs { v : int | (last + stride - offB + 2 * w + 1) >= 0 }
+  id 39
+  tag [39]
+
+constraint:
+  env [126; 127; 128; 129; 130; 131; 132; 133; 134; 135; 136]
+  lhs { result : (Pair2 int int) | (bytesLen b) >= 0 && offB > last && n = (bytesLen b) && (isStride w stride) && last >= 0 && (last + w) <= n && 1 <= k && k <= (w - 1) && offA >= 0 && offA <= offB && offB >= 0 && offB <= (last + stride) && cap >= 0 && cnt <= cap && cnt >= 0 && result = (pair2 cnt cap) }
+  rhs { result : (Pair2 int int) | cnt <= (pair2_0 result) && cap <= (pair2_1 result) && (pair2_0 result) <= (pair2_1 result) && ((pair2_0 result) - cnt) <= ((pair2_1 result) - cap) }
+  id 40
+  tag [40]
+
+constraint:
+  env [126; 127; 128; 129; 130; 131; 132; 133; 134; 135; 137; 138; 139]
+  lhs { result : (Pair2 int int) | (bytesLen b) >= 0 && (not (offB > last)) && (cnt + _bv_call_cwalk_25) <= (pair2_0 _bv_call_rwalk_26) && (cap + (w - k)) <= (pair2_1 _bv_call_rwalk_26) && (pair2_0 _bv_call_rwalk_26) <= (pair2_1 _bv_call_rwalk_26) && ((pair2_0 _bv_call_rwalk_26) - (cnt + _bv_call_cwalk_25)) <= ((pair2_1 _bv_call_rwalk_26) - (cap + (w - k))) && _bv_call_cwalk_25 >= 0 && 0 <= _bv_call_cwalk_25 && (_bv_call_cwalk_25 - 0) <= (w - k - 0) && n = (bytesLen b) && (isStride w stride) && last >= 0 && (last + w) <= n && 1 <= k && k <= (w - 1) && offA >= 0 && offA <= offB && offB >= 0 && offB <= (last + stride) && cap >= 0 && cnt <= cap && cnt >= 0 && result = _bv_call_rwalk_26 }
+  rhs { result : (Pair2 int int) | cnt <= (pair2_0 result) && cap <= (pair2_1 result) && (pair2_0 result) <= (pair2_1 result) && ((pair2_0 result) - cnt) <= ((pair2_1 result) - cap) }
+  id 41
+  tag [41]
+
+constraint:
+  env [126; 127; 128; 129; 130; 131; 132; 133; 134; 135]
+  lhs { v : int | (bytesLen b) >= 0 && (not (offB > last)) && n = (bytesLen b) && (isStride w stride) && last >= 0 && (last + w) <= n && 1 <= k && k <= (w - 1) && offA >= 0 && offA <= offB && offB >= 0 && offB <= (last + stride) && cap >= 0 && cnt <= cap && cnt >= 0 }
+  rhs { v : int | n = (bytesLen b) && offA >= 0 && (offA + w) <= n && offB >= 0 && (offB + w) <= n && 0 >= 0 && 0 <= (w - k) && k >= 1 && 0 >= 0 }
+  id 42
+  tag [42]
+
+constraint:
+  env [126; 127; 128; 129; 130; 131; 132; 133; 134; 135; 140]
+  lhs { v : int | (bytesLen b) >= 0 && (not (offB > last)) && n = (bytesLen b) && (isStride w stride) && last >= 0 && (last + w) <= n && 1 <= k && k <= (w - 1) && offA >= 0 && offA <= offB && offB >= 0 && offB <= (last + stride) && cap >= 0 && cnt <= cap && cnt >= 0 && _bv_call_cwalk_25 >= 0 && 0 <= _bv_call_cwalk_25 && (_bv_call_cwalk_25 - 0) <= (w - k - 0) }
+  rhs { v : int | n = (bytesLen b) && (isStride w stride) && last >= 0 && (last + w) <= n && 1 <= k && k <= (w - 1) && (offA + stride) >= 0 && (offA + stride) <= (offB + stride) && (offB + stride) >= 0 && (offB + stride) <= (last + stride) && (cap + (w - k)) >= 0 && (cnt + _bv_call_cwalk_25) <= (cap + (w - k)) && (cnt + _bv_call_cwalk_25) >= 0 }
+  id 43
+  tag [43]
+
+constraint:
+  env [126; 127; 128; 129; 130; 131; 132; 133; 134; 135; 141]
+  lhs { v : int | (bytesLen b) >= 0 && (not (offB > last)) && n = (bytesLen b) && (isStride w stride) && last >= 0 && (last + w) <= n && 1 <= k && k <= (w - 1) && offA >= 0 && offA <= offB && offB >= 0 && offB <= (last + stride) && cap >= 0 && cnt <= cap && cnt >= 0 && _bv_call_cwalk_25 >= 0 && 0 <= _bv_call_cwalk_25 && (_bv_call_cwalk_25 - 0) <= (w - k - 0) }
+  rhs { v : int | (last + stride - (offB + stride) + 2 * w + 1) < (last + stride - offB + 2 * w + 1) }
+  id 44
+  tag [44]
+
+constraint:
+  env [142; 143; 144; 145; 146; 147; 148; 149; 150]
+  lhs { v : int | (bytesLen b) >= 0 && n = (bytesLen b) && (isStride w stride) && last >= 0 && (last + w) <= n && 1 <= k && k <= w && kOff >= 0 && kOff <= (last + stride) && cap >= 0 && tot <= cap && tot >= 0 }
+  rhs { v : int | (2 * (last + stride - kOff) + 2 * w + 4) >= 0 }
+  id 45
+  tag [45]
+
+constraint:
+  env [142; 143; 144; 145; 146; 147; 148; 149; 150; 151]
+  lhs { result : (Pair2 int int) | (bytesLen b) >= 0 && (k >= w || kOff > last) && n = (bytesLen b) && (isStride w stride) && last >= 0 && (last + w) <= n && 1 <= k && k <= w && kOff >= 0 && kOff <= (last + stride) && cap >= 0 && tot <= cap && tot >= 0 && result = (pair2 tot cap) }
+  rhs { result : (Pair2 int int) | tot <= (pair2_0 result) && cap <= (pair2_1 result) && (pair2_0 result) <= (pair2_1 result) && ((pair2_0 result) - tot) <= ((pair2_1 result) - cap) }
+  id 46
+  tag [46]
+
+constraint:
+  env [142; 143; 144; 145; 146; 147; 148; 149; 150; 152; 153; 154]
+  lhs { result : (Pair2 int int) | (bytesLen b) >= 0 && (not (k >= w || kOff > last)) && tot <= (pair2_0 _bv_call_kwalk_next_28) && cap <= (pair2_1 _bv_call_kwalk_next_28) && (pair2_0 _bv_call_kwalk_next_28) <= (pair2_1 _bv_call_kwalk_next_28) && ((pair2_0 _bv_call_kwalk_next_28) - tot) <= ((pair2_1 _bv_call_kwalk_next_28) - cap) && 0 <= (pair2_0 _bv_call_rwalk_27) && 0 <= (pair2_1 _bv_call_rwalk_27) && (pair2_0 _bv_call_rwalk_27) <= (pair2_1 _bv_call_rwalk_27) && ((pair2_0 _bv_call_rwalk_27) - 0) <= ((pair2_1 _bv_call_rwalk_27) - 0) && n = (bytesLen b) && (isStride w stride) && last >= 0 && (last + w) <= n && 1 <= k && k <= w && kOff >= 0 && kOff <= (last + stride) && cap >= 0 && tot <= cap && tot >= 0 && result = _bv_call_kwalk_next_28 }
+  rhs { result : (Pair2 int int) | tot <= (pair2_0 result) && cap <= (pair2_1 result) && (pair2_0 result) <= (pair2_1 result) && ((pair2_0 result) - tot) <= ((pair2_1 result) - cap) }
+  id 47
+  tag [47]
+
+constraint:
+  env [142; 143; 144; 145; 146; 147; 148; 149; 150]
+  lhs { v : int | (bytesLen b) >= 0 && (not (k >= w || kOff > last)) && n = (bytesLen b) && (isStride w stride) && last >= 0 && (last + w) <= n && 1 <= k && k <= w && kOff >= 0 && kOff <= (last + stride) && cap >= 0 && tot <= cap && tot >= 0 }
+  rhs { v : int | n = (bytesLen b) && (isStride w stride) && last >= 0 && (last + w) <= n && 1 <= k && k <= (w - 1) && 0 >= 0 && 0 <= kOff && kOff >= 0 && kOff <= (last + stride) && 0 >= 0 && 0 <= 0 && 0 >= 0 }
+  id 48
+  tag [48]
+
+constraint:
+  env [142; 143; 144; 145; 146; 147; 148; 149; 150; 155]
+  lhs { v : int | (bytesLen b) >= 0 && (not (k >= w || kOff > last)) && n = (bytesLen b) && (isStride w stride) && last >= 0 && (last + w) <= n && 1 <= k && k <= w && kOff >= 0 && kOff <= (last + stride) && cap >= 0 && tot <= cap && tot >= 0 && 0 <= (pair2_0 _bv_call_rwalk_27) && 0 <= (pair2_1 _bv_call_rwalk_27) && (pair2_0 _bv_call_rwalk_27) <= (pair2_1 _bv_call_rwalk_27) && ((pair2_0 _bv_call_rwalk_27) - 0) <= ((pair2_1 _bv_call_rwalk_27) - 0) }
+  rhs { v : int | n = (bytesLen b) && (isStride w stride) && last >= 0 && (last + w) <= n && 1 <= k && k <= (w - 1) && kOff >= 0 && kOff <= last && cap >= 0 && tot <= cap && (pair2_1 _bv_call_rwalk_27) >= 0 && (pair2_0 _bv_call_rwalk_27) <= (pair2_1 _bv_call_rwalk_27) && tot >= 0 && (pair2_0 _bv_call_rwalk_27) >= 0 }
+  id 49
+  tag [49]
+
+constraint:
+  env [142; 143; 144; 145; 146; 147; 148; 149; 150; 156]
+  lhs { v : int | (bytesLen b) >= 0 && (not (k >= w || kOff > last)) && n = (bytesLen b) && (isStride w stride) && last >= 0 && (last + w) <= n && 1 <= k && k <= w && kOff >= 0 && kOff <= (last + stride) && cap >= 0 && tot <= cap && tot >= 0 && 0 <= (pair2_0 _bv_call_rwalk_27) && 0 <= (pair2_1 _bv_call_rwalk_27) && (pair2_0 _bv_call_rwalk_27) <= (pair2_1 _bv_call_rwalk_27) && ((pair2_0 _bv_call_rwalk_27) - 0) <= ((pair2_1 _bv_call_rwalk_27) - 0) }
+  rhs { v : int | (2 * (last + stride - kOff) + 2 * w + 3) < (2 * (last + stride - kOff) + 2 * w + 4) }
+  id 50
+  tag [50]
+
+constraint:
+  env [157; 158; 159; 160; 161; 162; 163; 164; 165; 166; 167]
+  lhs { v : int | (bytesLen b) >= 0 && n = (bytesLen b) && (isStride w stride) && last >= 0 && (last + w) <= n && 1 <= k && k <= (w - 1) && kOff >= 0 && kOff <= last && cap >= 0 && tot <= cap && gcap >= 0 && got <= gcap && tot >= 0 && got >= 0 }
+  rhs { v : int | (2 * (last + stride - kOff) + 2 * w + 3) >= 0 }
+  id 51
+  tag [51]
+
+constraint:
+  env [157; 158; 159; 160; 161; 162; 163; 164; 165; 166; 167; 168; 169]
+  lhs { result : (Pair2 int int) | (bytesLen b) >= 0 && (tot + got) <= (pair2_0 _bv_call_kwalk_29) && (cap + gcap) <= (pair2_1 _bv_call_kwalk_29) && (pair2_0 _bv_call_kwalk_29) <= (pair2_1 _bv_call_kwalk_29) && ((pair2_0 _bv_call_kwalk_29) - (tot + got)) <= ((pair2_1 _bv_call_kwalk_29) - (cap + gcap)) && n = (bytesLen b) && (isStride w stride) && last >= 0 && (last + w) <= n && 1 <= k && k <= (w - 1) && kOff >= 0 && kOff <= last && cap >= 0 && tot <= cap && gcap >= 0 && got <= gcap && tot >= 0 && got >= 0 && result = _bv_call_kwalk_29 }
+  rhs { result : (Pair2 int int) | tot <= (pair2_0 result) && cap <= (pair2_1 result) && (pair2_0 result) <= (pair2_1 result) && ((pair2_0 result) - tot) <= ((pair2_1 result) - cap) }
+  id 52
+  tag [52]
+
+constraint:
+  env [157; 158; 159; 160; 161; 162; 163; 164; 165; 166; 167]
+  lhs { v : int | (bytesLen b) >= 0 && n = (bytesLen b) && (isStride w stride) && last >= 0 && (last + w) <= n && 1 <= k && k <= (w - 1) && kOff >= 0 && kOff <= last && cap >= 0 && tot <= cap && gcap >= 0 && got <= gcap && tot >= 0 && got >= 0 }
+  rhs { v : int | n = (bytesLen b) && (isStride w stride) && last >= 0 && (last + w) <= n && 1 <= (k + 1) && (k + 1) <= w && (kOff + stride) >= 0 && (kOff + stride) <= (last + stride) && (cap + gcap) >= 0 && (tot + got) <= (cap + gcap) && (tot + got) >= 0 }
+  id 53
+  tag [53]
+
+constraint:
+  env [157; 158; 159; 160; 161; 162; 163; 164; 165; 166; 167]
+  lhs { v : int | (bytesLen b) >= 0 && n = (bytesLen b) && (isStride w stride) && last >= 0 && (last + w) <= n && 1 <= k && k <= (w - 1) && kOff >= 0 && kOff <= last && cap >= 0 && tot <= cap && gcap >= 0 && got <= gcap && tot >= 0 && got >= 0 }
+  rhs { v : int | (2 * (last + stride - (kOff + stride)) + 2 * w + 4) < (2 * (last + stride - kOff) + 2 * w + 3) }
+  id 54
+  tag [54]
+
+constraint:
+  env [170; 171; 172; 173; 174; 175]
+  lhs { result : (Pair2 int int) | (bytesLen b) >= 0 && 0 <= (pair2_0 _bv_call_kwalk_31) && 0 <= (pair2_1 _bv_call_kwalk_31) && (pair2_0 _bv_call_kwalk_31) <= (pair2_1 _bv_call_kwalk_31) && ((pair2_0 _bv_call_kwalk_31) - 0) <= ((pair2_1 _bv_call_kwalk_31) - 0) && 0 <= _bv_call_lwalk_30 && _bv_call_lwalk_30 <= (n - w) && n = (bytesLen b) && 1 <= w && w <= n && result = _bv_call_kwalk_31 }
+  rhs { result : (Pair2 int int) | 0 <= (pair2_0 result) && (pair2_0 result) <= (pair2_1 result) }
+  id 55
+  tag [55]
+
+constraint:
+  env [170; 171; 172]
+  lhs { v : int | (bytesLen b) >= 0 && n = (bytesLen b) && 1 <= w && w <= n }
+  rhs { v : int | n = (bytesLen b) && (w + 1) = (w + 1) && 0 <= (w + 1) && (w + 1) <= (n + w + 1) && 0 >= 0 && (0 + w) <= n && w >= 1 }
+  id 56
+  tag [56]
+
+constraint:
+  env [170; 171; 172; 176]
+  lhs { v : int | (bytesLen b) >= 0 && n = (bytesLen b) && 1 <= w && w <= n && 0 <= _bv_call_lwalk_30 && _bv_call_lwalk_30 <= (n - w) }
+  rhs { v : int | n = (bytesLen b) && (w + 1) = (w + 1) && _bv_call_lwalk_30 >= 0 && (_bv_call_lwalk_30 + w) <= n && 1 <= 1 && 1 <= w && (w + 1) >= 0 && (w + 1) <= (_bv_call_lwalk_30 + w + 1) && 0 >= 0 && 0 <= 0 && 0 >= 0 }
+  id 57
+  tag [57]
+
+constraint:
+  env [177; 178; 179; 180]
+  lhs { result : (Pair2 int int) | (bytesLen b) >= 0 && _bv_call_wwalk_33 < 1 && 0 <= _bv_call_wwalk_33 && _bv_call_wwalk_33 <= _bv_n_32 && result = (pair2 0 0) }
+  rhs { result : (Pair2 int int) | 0 <= (pair2_0 result) && (pair2_0 result) <= (pair2_1 result) }
+  id 58
+  tag [58]
+
+constraint:
+  env [177; 181; 182; 183; 184]
+  lhs { result : (Pair2 int int) | (bytesLen b) >= 0 && (not (_bv_call_wwalk_33 < 1)) && 0 <= (pair2_0 _bv_call_grid_run_34) && (pair2_0 _bv_call_grid_run_34) <= (pair2_1 _bv_call_grid_run_34) && 0 <= _bv_call_wwalk_33 && _bv_call_wwalk_33 <= _bv_n_32 && result = _bv_call_grid_run_34 }
+  rhs { result : (Pair2 int int) | 0 <= (pair2_0 result) && (pair2_0 result) <= (pair2_1 result) }
+  id 59
+  tag [59]
+
+constraint:
+  env [177; 185]
+  lhs { v : int | (bytesLen b) >= 0 }
+  rhs { v : int | _bv_n_32 = (bytesLen b) && 0 >= 0 && 0 <= _bv_n_32 }
+  id 60
+  tag [60]
+
+constraint:
+  env [177; 186; 187]
+  lhs { v : int | (bytesLen b) >= 0 && (not (_bv_call_wwalk_33 < 1)) && 0 <= _bv_call_wwalk_33 && _bv_call_wwalk_33 <= _bv_n_32 }
+  rhs { v : int | _bv_n_32 = (bytesLen b) && 1 <= _bv_call_wwalk_33 && _bv_call_wwalk_33 <= _bv_n_32 }
+  id 61
+  tag [61]
+
+constraint:
+  env [188; 189; 190]
+  lhs { result : int | 0 <= (pair2_0 _bv_call_solve_36) && (pair2_0 _bv_call_solve_36) <= (pair2_1 _bv_call_solve_36) && result = (pair2_0 _bv_call_solve_36) }
+  rhs { result : int | result >= 0 }
+  id 62
+  tag [62]
+
+constraint:
+  env [191; 192; 193; 194]
+  lhs { v : int | (bytesLen buf) >= 0 && n = (bytesLen buf) && lim >= 0 && lim <= n && i >= 0 && i <= lim }
+  rhs { v : int | (lim - i) >= 0 }
+  id 63
+  tag [63]
+
+constraint:
+  env [191; 192; 193; 194; 195]
+  lhs { result : int | (bytesLen buf) >= 0 && i >= lim && n = (bytesLen buf) && lim >= 0 && lim <= n && i >= 0 && i <= lim && result = i }
+  rhs { result : int | i <= result && result <= lim }
+  id 64
+  tag [64]
+
+constraint:
+  env [191; 192; 193; 194; 196; 197]
+  lhs { result : int | (Map_select buf i) >= 0 && (Map_select buf i) <= 255 && (bytesLen buf) >= 0 && (not (i >= lim)) && _bv_call_bytes_get_38 = 35 && _bv_call_bytes_get_38 = (Map_select buf i) && n = (bytesLen buf) && lim >= 0 && lim <= n && i >= 0 && i <= lim && result = i }
+  rhs { result : int | i <= result && result <= lim }
+  id 65
+  tag [65]
+
+constraint:
+  env [191; 192; 193; 194; 198; 199; 200]
+  lhs { result : int | (Map_select buf i) >= 0 && (Map_select buf i) <= 255 && (bytesLen buf) >= 0 && (not (i >= lim)) && (not (_bv_call_bytes_get_38 = 35)) && (i + 1) <= _bv_call_skip2_39 && _bv_call_skip2_39 <= lim && _bv_call_bytes_get_38 = (Map_select buf i) && n = (bytesLen buf) && lim >= 0 && lim <= n && i >= 0 && i <= lim && result = _bv_call_skip2_39 }
+  rhs { result : int | i <= result && result <= lim }
+  id 66
+  tag [66]
+
+constraint:
+  env [191; 192; 193; 194]
+  lhs { v : int | (bytesLen buf) >= 0 && (not (i >= lim)) && n = (bytesLen buf) && lim >= 0 && lim <= n && i >= 0 && i <= lim }
+  rhs { v : int | 0 <= i && i < (bytesLen buf) }
+  id 67
+  tag [67]
+
+constraint:
+  env [191; 192; 193; 194; 201]
+  lhs { v : int | (bytesLen buf) >= 0 && (Map_select buf i) >= 0 && (Map_select buf i) <= 255 && (not (i >= lim)) && (not (_bv_call_bytes_get_38 = 35)) && n = (bytesLen buf) && lim >= 0 && lim <= n && i >= 0 && i <= lim && _bv_call_bytes_get_38 = (Map_select buf i) }
+  rhs { v : int | n = (bytesLen buf) && lim >= 0 && lim <= n && (i + 1) >= 0 && (i + 1) <= lim }
+  id 68
+  tag [68]
+
+constraint:
+  env [191; 192; 193; 194; 202]
+  lhs { v : int | (bytesLen buf) >= 0 && (Map_select buf i) >= 0 && (Map_select buf i) <= 255 && (not (i >= lim)) && (not (_bv_call_bytes_get_38 = 35)) && n = (bytesLen buf) && lim >= 0 && lim <= n && i >= 0 && i <= lim && _bv_call_bytes_get_38 = (Map_select buf i) }
+  rhs { v : int | (lim - (i + 1)) < (lim - i) }
+  id 69
+  tag [69]
+
+constraint:
+  env [203; 204; 205; 206; 207; 208; 209; 210; 211; 212]
+  lhs { v : int | (bytesLen buf) >= 0 && n = (bytesLen buf) && t <= c && c <= (w - a) && (off + aS + tS + w) <= n && a >= 1 && t >= 0 && off >= 0 && tS >= 0 && aS >= 0 && cnt >= 0 }
+  rhs { v : int | (2 * (w - c)) >= 0 }
+  id 70
+  tag [70]
+
+constraint:
+  env [203; 204; 205; 206; 207; 208; 209; 210; 211; 212; 213]
+  lhs { result : int | (bytesLen buf) >= 0 && (c + a) >= w && n = (bytesLen buf) && t <= c && c <= (w - a) && (off + aS + tS + w) <= n && a >= 1 && t >= 0 && off >= 0 && tS >= 0 && aS >= 0 && cnt >= 0 && result = cnt }
+  rhs { result : int | result >= 0 && cnt <= result && (result - cnt) <= (w - a - c) }
+  id 71
+  tag [71]
+
+constraint:
+  env [203; 204; 205; 206; 207; 208; 209; 210; 211; 212; 214; 215; 216]
+  lhs { result : int | (Map_select buf (off + c)) >= 0 && (Map_select buf (off + c)) <= 255 && (bytesLen buf) >= 0 && (not ((c + a) >= w)) && _bv_call_bytes_get_41 = 35 && _bv_call_c2walk_p_42 >= 0 && cnt <= _bv_call_c2walk_p_42 && (_bv_call_c2walk_p_42 - cnt) <= (w - a - c) && _bv_call_bytes_get_41 = (Map_select buf (off + c)) && n = (bytesLen buf) && t <= c && c <= (w - a) && (off + aS + tS + w) <= n && a >= 1 && t >= 0 && off >= 0 && tS >= 0 && aS >= 0 && cnt >= 0 && result = _bv_call_c2walk_p_42 }
+  rhs { result : int | result >= 0 && cnt <= result && (result - cnt) <= (w - a - c) }
+  id 72
+  tag [72]
+
+constraint:
+  env [203; 204; 205; 206; 207; 208; 209; 210; 211; 212; 217; 218; 219; 220]
+  lhs { result : int | (Map_select buf (off + c)) >= 0 && (Map_select buf (off + c)) <= 255 && (bytesLen buf) >= 0 && (not ((c + a) >= w)) && (not (_bv_call_bytes_get_41 = 35)) && _bv_call_c2walk_p_44 >= 0 && cnt <= _bv_call_c2walk_p_44 && (_bv_call_c2walk_p_44 - cnt) <= (w - a - c) && (off + c) <= _bv_call_skip2_43 && _bv_call_skip2_43 <= (off + (w - a)) && _bv_call_bytes_get_41 = (Map_select buf (off + c)) && n = (bytesLen buf) && t <= c && c <= (w - a) && (off + aS + tS + w) <= n && a >= 1 && t >= 0 && off >= 0 && tS >= 0 && aS >= 0 && cnt >= 0 && result = _bv_call_c2walk_p_44 }
+  rhs { result : int | result >= 0 && cnt <= result && (result - cnt) <= (w - a - c) }
+  id 73
+  tag [73]
+
+constraint:
+  env [203; 204; 205; 206; 207; 208; 209; 210; 211; 212]
+  lhs { v : int | (bytesLen buf) >= 0 && (not ((c + a) >= w)) && n = (bytesLen buf) && t <= c && c <= (w - a) && (off + aS + tS + w) <= n && a >= 1 && t >= 0 && off >= 0 && tS >= 0 && aS >= 0 && cnt >= 0 }
+  rhs { v : int | 0 <= (off + c) && (off + c) < (bytesLen buf) }
+  id 74
+  tag [74]
+
+constraint:
+  env [203; 204; 205; 206; 207; 208; 209; 210; 211; 212; 221]
+  lhs { v : int | (bytesLen buf) >= 0 && (Map_select buf (off + c)) >= 0 && (Map_select buf (off + c)) <= 255 && (not ((c + a) >= w)) && _bv_call_bytes_get_41 = 35 && n = (bytesLen buf) && t <= c && c <= (w - a) && (off + aS + tS + w) <= n && a >= 1 && t >= 0 && off >= 0 && tS >= 0 && aS >= 0 && cnt >= 0 && _bv_call_bytes_get_41 = (Map_select buf (off + c)) }
+  rhs { v : int | n = (bytesLen buf) && t <= c && c <= c && c >= 0 && c <= (w - a) && (off + aS + tS + w) <= n && a >= 1 && t >= 0 && off >= 0 && tS >= 0 && aS >= 0 && cnt >= 0 }
+  id 75
+  tag [75]
+
+constraint:
+  env [203; 204; 205; 206; 207; 208; 209; 210; 211; 212; 222]
+  lhs { v : int | (bytesLen buf) >= 0 && (Map_select buf (off + c)) >= 0 && (Map_select buf (off + c)) <= 255 && (not ((c + a) >= w)) && (not (_bv_call_bytes_get_41 = 35)) && n = (bytesLen buf) && t <= c && c <= (w - a) && (off + aS + tS + w) <= n && a >= 1 && t >= 0 && off >= 0 && tS >= 0 && aS >= 0 && cnt >= 0 && _bv_call_bytes_get_41 = (Map_select buf (off + c)) }
+  rhs { v : int | n = (bytesLen buf) && (off + (w - a)) >= 0 && (off + (w - a)) <= n && (off + c) >= 0 && (off + c) <= (off + (w - a)) }
+  id 76
+  tag [76]
+
+constraint:
+  env [203; 204; 205; 206; 207; 208; 209; 210; 211; 212; 223; 224]
+  lhs { v : int | (bytesLen buf) >= 0 && (Map_select buf (off + c)) >= 0 && (Map_select buf (off + c)) <= 255 && (not ((c + a) >= w)) && (not (_bv_call_bytes_get_41 = 35)) && n = (bytesLen buf) && t <= c && c <= (w - a) && (off + aS + tS + w) <= n && a >= 1 && t >= 0 && off >= 0 && tS >= 0 && aS >= 0 && cnt >= 0 && _bv_call_bytes_get_41 = (Map_select buf (off + c)) && (off + c) <= _bv_call_skip2_43 && _bv_call_skip2_43 <= (off + (w - a)) }
+  rhs { v : int | n = (bytesLen buf) && t <= c && c <= (_bv_call_skip2_43 - off) && (_bv_call_skip2_43 - off) >= 0 && (_bv_call_skip2_43 - off) <= (w - a) && (off + aS + tS + w) <= n && a >= 1 && t >= 0 && off >= 0 && tS >= 0 && aS >= 0 && cnt >= 0 }
+  id 77
+  tag [77]
+
+constraint:
+  env [203; 204; 205; 206; 207; 208; 209; 210; 211; 212; 225]
+  lhs { v : int | (bytesLen buf) >= 0 && (Map_select buf (off + c)) >= 0 && (Map_select buf (off + c)) <= 255 && (not ((c + a) >= w)) && _bv_call_bytes_get_41 = 35 && n = (bytesLen buf) && t <= c && c <= (w - a) && (off + aS + tS + w) <= n && a >= 1 && t >= 0 && off >= 0 && tS >= 0 && aS >= 0 && cnt >= 0 && _bv_call_bytes_get_41 = (Map_select buf (off + c)) }
+  rhs { v : int | (2 * (w - c) - 1) < (2 * (w - c)) }
+  id 78
+  tag [78]
+
+constraint:
+  env [203; 204; 205; 206; 207; 208; 209; 210; 211; 212; 226; 227]
+  lhs { v : int | (bytesLen buf) >= 0 && (Map_select buf (off + c)) >= 0 && (Map_select buf (off + c)) <= 255 && (not ((c + a) >= w)) && (not (_bv_call_bytes_get_41 = 35)) && n = (bytesLen buf) && t <= c && c <= (w - a) && (off + aS + tS + w) <= n && a >= 1 && t >= 0 && off >= 0 && tS >= 0 && aS >= 0 && cnt >= 0 && _bv_call_bytes_get_41 = (Map_select buf (off + c)) && (off + c) <= _bv_call_skip2_43 && _bv_call_skip2_43 <= (off + (w - a)) }
+  rhs { v : int | (2 * (w - c) - 1) < (2 * (w - c)) }
+  id 79
+  tag [79]
+
+constraint:
+  env [228; 229; 230; 231; 232; 233; 234; 235; 236; 237; 238]
+  lhs { v : int | (bytesLen buf) >= 0 && n = (bytesLen buf) && t <= c && c <= d && d >= 0 && d <= (w - a) && (off + aS + tS + w) <= n && a >= 1 && t >= 0 && off >= 0 && tS >= 0 && aS >= 0 && cnt >= 0 }
+  rhs { v : int | (2 * (w - c) - 1) >= 0 }
+  id 80
+  tag [80]
+
+constraint:
+  env [228; 229; 230; 231; 232; 233; 234; 235; 236; 237; 238; 239]
+  lhs { result : int | (bytesLen buf) >= 0 && (d + a) >= w && n = (bytesLen buf) && t <= c && c <= d && d >= 0 && d <= (w - a) && (off + aS + tS + w) <= n && a >= 1 && t >= 0 && off >= 0 && tS >= 0 && aS >= 0 && cnt >= 0 && result = cnt }
+  rhs { result : int | result >= 0 && cnt <= result && (result - cnt) <= (w - a - c) }
+  id 81
+  tag [81]
+
+constraint:
+  env [228; 229; 230; 231; 232; 233; 234; 235; 236; 237; 238; 240; 241; 242; 243; 244; 245]
+  lhs { result : int | (Map_select buf (off + aS + (d - t))) >= 0 && (Map_select buf (off + aS + (d - t))) <= 255 && (Map_select buf (off + aS + tS + (d + a - t))) >= 0 && (Map_select buf (off + aS + tS + (d + a - t))) <= 255 && (Map_select buf (off + tS + d + a)) >= 0 && (Map_select buf (off + tS + d + a)) <= 255 && (bytesLen buf) >= 0 && (not ((d + a) >= w)) && _bv_call_c2walk_49 >= 0 && (cnt + _bv_h_48) <= _bv_call_c2walk_49 && (_bv_call_c2walk_49 - (cnt + _bv_h_48)) <= (w - a - (d + 1)) && _bv_call_bytes_get_47 = (Map_select buf (off + aS + (d - t))) && _bv_call_bytes_get_46 = (Map_select buf (off + aS + tS + (d + a - t))) && _bv_call_bytes_get_45 = (Map_select buf (off + tS + d + a)) && n = (bytesLen buf) && t <= c && c <= d && d >= 0 && d <= (w - a) && (off + aS + tS + w) <= n && a >= 1 && t >= 0 && off >= 0 && tS >= 0 && aS >= 0 && cnt >= 0 && result = _bv_call_c2walk_49 }
+  rhs { result : int | result >= 0 && cnt <= result && (result - cnt) <= (w - a - c) }
+  id 82
+  tag [82]
+
+constraint:
+  env [228; 229; 230; 231; 232; 233; 234; 235; 236; 237; 238]
+  lhs { v : int | (bytesLen buf) >= 0 && (not ((d + a) >= w)) && n = (bytesLen buf) && t <= c && c <= d && d >= 0 && d <= (w - a) && (off + aS + tS + w) <= n && a >= 1 && t >= 0 && off >= 0 && tS >= 0 && aS >= 0 && cnt >= 0 }
+  rhs { v : int | 0 <= (off + tS + d + a) && (off + tS + d + a) < (bytesLen buf) }
+  id 83
+  tag [83]
+
+constraint:
+  env [228; 229; 230; 231; 232; 233; 234; 235; 236; 237; 238; 246]
+  lhs { v : int | (bytesLen buf) >= 0 && (Map_select buf (off + tS + d + a)) >= 0 && (Map_select buf (off + tS + d + a)) <= 255 && (not ((d + a) >= w)) && n = (bytesLen buf) && t <= c && c <= d && d >= 0 && d <= (w - a) && (off + aS + tS + w) <= n && a >= 1 && t >= 0 && off >= 0 && tS >= 0 && aS >= 0 && cnt >= 0 && _bv_call_bytes_get_45 = (Map_select buf (off + tS + d + a)) }
+  rhs { v : int | 0 <= (off + aS + tS + (d + a - t)) && (off + aS + tS + (d + a - t)) < (bytesLen buf) }
+  id 84
+  tag [84]
+
+constraint:
+  env [228; 229; 230; 231; 232; 233; 234; 235; 236; 237; 238; 247; 248]
+  lhs { v : int | (bytesLen buf) >= 0 && (Map_select buf (off + tS + d + a)) >= 0 && (Map_select buf (off + tS + d + a)) <= 255 && (Map_select buf (off + aS + tS + (d + a - t))) >= 0 && (Map_select buf (off + aS + tS + (d + a - t))) <= 255 && (not ((d + a) >= w)) && n = (bytesLen buf) && t <= c && c <= d && d >= 0 && d <= (w - a) && (off + aS + tS + w) <= n && a >= 1 && t >= 0 && off >= 0 && tS >= 0 && aS >= 0 && cnt >= 0 && _bv_call_bytes_get_45 = (Map_select buf (off + tS + d + a)) && _bv_call_bytes_get_46 = (Map_select buf (off + aS + tS + (d + a - t))) }
+  rhs { v : int | 0 <= (off + aS + (d - t)) && (off + aS + (d - t)) < (bytesLen buf) }
+  id 85
+  tag [85]
+
+constraint:
+  env [228; 229; 230; 231; 232; 233; 234; 235; 236; 237; 238; 249; 250; 251; 252]
+  lhs { v : int | (bytesLen buf) >= 0 && (Map_select buf (off + tS + d + a)) >= 0 && (Map_select buf (off + tS + d + a)) <= 255 && (Map_select buf (off + aS + tS + (d + a - t))) >= 0 && (Map_select buf (off + aS + tS + (d + a - t))) <= 255 && (Map_select buf (off + aS + (d - t))) >= 0 && (Map_select buf (off + aS + (d - t))) <= 255 && (not ((d + a) >= w)) && n = (bytesLen buf) && t <= c && c <= d && d >= 0 && d <= (w - a) && (off + aS + tS + w) <= n && a >= 1 && t >= 0 && off >= 0 && tS >= 0 && aS >= 0 && cnt >= 0 && _bv_call_bytes_get_45 = (Map_select buf (off + tS + d + a)) && _bv_call_bytes_get_46 = (Map_select buf (off + aS + tS + (d + a - t))) && _bv_call_bytes_get_47 = (Map_select buf (off + aS + (d - t))) }
+  rhs { v : int | n = (bytesLen buf) && t <= (d + 1) && (d + 1) <= (w - a) && (off + aS + tS + w) <= n && a >= 1 && t >= 0 && off >= 0 && tS >= 0 && aS >= 0 && (cnt + _bv_h_48) >= 0 }
+  id 86
+  tag [86]
+
+constraint:
+  env [228; 229; 230; 231; 232; 233; 234; 235; 236; 237; 238; 253; 254; 255; 256]
+  lhs { v : int | (bytesLen buf) >= 0 && (Map_select buf (off + tS + d + a)) >= 0 && (Map_select buf (off + tS + d + a)) <= 255 && (Map_select buf (off + aS + tS + (d + a - t))) >= 0 && (Map_select buf (off + aS + tS + (d + a - t))) <= 255 && (Map_select buf (off + aS + (d - t))) >= 0 && (Map_select buf (off + aS + (d - t))) <= 255 && (not ((d + a) >= w)) && n = (bytesLen buf) && t <= c && c <= d && d >= 0 && d <= (w - a) && (off + aS + tS + w) <= n && a >= 1 && t >= 0 && off >= 0 && tS >= 0 && aS >= 0 && cnt >= 0 && _bv_call_bytes_get_45 = (Map_select buf (off + tS + d + a)) && _bv_call_bytes_get_46 = (Map_select buf (off + aS + tS + (d + a - t))) && _bv_call_bytes_get_47 = (Map_select buf (off + aS + (d - t))) }
+  rhs { v : int | (2 * (w - (d + 1))) < (2 * (w - c) - 1) }
+  id 87
+  tag [87]
+
+constraint:
+  env [257; 258; 259; 260; 261; 262; 263; 264; 265; 266]
+  lhs { result : int | (bytesLen buf) >= 0 && _bv_call_c2walk_50 >= 0 && 0 <= _bv_call_c2walk_50 && (_bv_call_c2walk_50 - 0) <= (w - a - t) && n = (bytesLen buf) && t >= 0 && t <= (w - a - 1) && (off + aS + tS + w) <= n && a >= 1 && off >= 0 && tS >= 0 && aS >= 0 && result = _bv_call_c2walk_50 }
+  rhs { result : int | result >= 0 && result <= (w - a - t) }
+  id 88
+  tag [88]
+
+constraint:
+  env [257; 258; 259; 260; 261; 262; 263; 264]
+  lhs { v : int | (bytesLen buf) >= 0 && n = (bytesLen buf) && t >= 0 && t <= (w - a - 1) && (off + aS + tS + w) <= n && a >= 1 && off >= 0 && tS >= 0 && aS >= 0 }
+  rhs { v : int | n = (bytesLen buf) && t <= t && t <= (w - a) && (off + aS + tS + w) <= n && a >= 1 && t >= 0 && off >= 0 && tS >= 0 && aS >= 0 && 0 >= 0 }
+  id 89
+  tag [89]
+
+constraint:
+  env [267; 268; 269; 270; 271; 272; 273; 274; 275; 276; 277; 278]
+  lhs { v : int | (bytesLen buf) >= 0 && n = (bytesLen buf) && (isStride w stride) && last >= 0 && (last + w) <= n && t >= 0 && t <= (w - a - 1) && off >= 0 && off <= (last + stride) && cap >= 0 && cnt <= cap && a >= 1 && aS >= 0 && tS >= 0 && cnt >= 0 }
+  rhs { v : int | (last + stride - off) >= 0 }
+  id 90
+  tag [90]
+
+constraint:
+  env [267; 268; 269; 270; 271; 272; 273; 274; 275; 276; 277; 278; 279]
+  lhs { result : (Pair2 int int) | (bytesLen buf) >= 0 && (off + aS + tS) > last && n = (bytesLen buf) && (isStride w stride) && last >= 0 && (last + w) <= n && t >= 0 && t <= (w - a - 1) && off >= 0 && off <= (last + stride) && cap >= 0 && cnt <= cap && a >= 1 && aS >= 0 && tS >= 0 && cnt >= 0 && result = (pair2 cnt cap) }
+  rhs { result : (Pair2 int int) | cnt <= (pair2_0 result) && cap <= (pair2_1 result) && (pair2_0 result) <= (pair2_1 result) && ((pair2_0 result) - cnt) <= ((pair2_1 result) - cap) }
+  id 91
+  tag [91]
+
+constraint:
+  env [267; 268; 269; 270; 271; 272; 273; 274; 275; 276; 277; 278; 280; 281; 282]
+  lhs { result : (Pair2 int int) | (bytesLen buf) >= 0 && (not ((off + aS + tS) > last)) && (cnt + _bv_call_c2run_51) <= (pair2_0 _bv_call_r2walk_52) && (cap + (w - a - t)) <= (pair2_1 _bv_call_r2walk_52) && (pair2_0 _bv_call_r2walk_52) <= (pair2_1 _bv_call_r2walk_52) && ((pair2_0 _bv_call_r2walk_52) - (cnt + _bv_call_c2run_51)) <= ((pair2_1 _bv_call_r2walk_52) - (cap + (w - a - t))) && _bv_call_c2run_51 >= 0 && _bv_call_c2run_51 <= (w - a - t) && n = (bytesLen buf) && (isStride w stride) && last >= 0 && (last + w) <= n && t >= 0 && t <= (w - a - 1) && off >= 0 && off <= (last + stride) && cap >= 0 && cnt <= cap && a >= 1 && aS >= 0 && tS >= 0 && cnt >= 0 && result = _bv_call_r2walk_52 }
+  rhs { result : (Pair2 int int) | cnt <= (pair2_0 result) && cap <= (pair2_1 result) && (pair2_0 result) <= (pair2_1 result) && ((pair2_0 result) - cnt) <= ((pair2_1 result) - cap) }
+  id 92
+  tag [92]
+
+constraint:
+  env [267; 268; 269; 270; 271; 272; 273; 274; 275; 276; 277; 278]
+  lhs { v : int | (bytesLen buf) >= 0 && (not ((off + aS + tS) > last)) && n = (bytesLen buf) && (isStride w stride) && last >= 0 && (last + w) <= n && t >= 0 && t <= (w - a - 1) && off >= 0 && off <= (last + stride) && cap >= 0 && cnt <= cap && a >= 1 && aS >= 0 && tS >= 0 && cnt >= 0 }
+  rhs { v : int | n = (bytesLen buf) && t >= 0 && t <= (w - a - 1) && (off + aS + tS + w) <= n && a >= 1 && off >= 0 && tS >= 0 && aS >= 0 }
+  id 93
+  tag [93]
+
+constraint:
+  env [267; 268; 269; 270; 271; 272; 273; 274; 275; 276; 277; 278; 283]
+  lhs { v : int | (bytesLen buf) >= 0 && (not ((off + aS + tS) > last)) && n = (bytesLen buf) && (isStride w stride) && last >= 0 && (last + w) <= n && t >= 0 && t <= (w - a - 1) && off >= 0 && off <= (last + stride) && cap >= 0 && cnt <= cap && a >= 1 && aS >= 0 && tS >= 0 && cnt >= 0 && _bv_call_c2run_51 >= 0 && _bv_call_c2run_51 <= (w - a - t) }
+  rhs { v : int | n = (bytesLen buf) && (isStride w stride) && last >= 0 && (last + w) <= n && t >= 0 && t <= (w - a - 1) && (off + stride) >= 0 && (off + stride) <= (last + stride) && (cap + (w - a - t)) >= 0 && (cnt + _bv_call_c2run_51) <= (cap + (w - a - t)) && a >= 1 && aS >= 0 && tS >= 0 && (cnt + _bv_call_c2run_51) >= 0 }
+  id 94
+  tag [94]
+
+constraint:
+  env [267; 268; 269; 270; 271; 272; 273; 274; 275; 276; 277; 278; 284]
+  lhs { v : int | (bytesLen buf) >= 0 && (not ((off + aS + tS) > last)) && n = (bytesLen buf) && (isStride w stride) && last >= 0 && (last + w) <= n && t >= 0 && t <= (w - a - 1) && off >= 0 && off <= (last + stride) && cap >= 0 && cnt <= cap && a >= 1 && aS >= 0 && tS >= 0 && cnt >= 0 && _bv_call_c2run_51 >= 0 && _bv_call_c2run_51 <= (w - a - t) }
+  rhs { v : int | (last + stride - (off + stride)) < (last + stride - off) }
+  id 95
+  tag [95]
+
+constraint:
+  env [285; 286; 287; 288; 289; 290; 291; 292; 293; 294; 295]
+  lhs { result : (Pair2 int int) | (bytesLen buf) >= 0 && 0 <= (pair2_0 _bv_call_r2walk_53) && 0 <= (pair2_1 _bv_call_r2walk_53) && (pair2_0 _bv_call_r2walk_53) <= (pair2_1 _bv_call_r2walk_53) && ((pair2_0 _bv_call_r2walk_53) - 0) <= ((pair2_1 _bv_call_r2walk_53) - 0) && n = (bytesLen buf) && (isStride w stride) && last >= 0 && (last + w) <= n && t >= 0 && t <= (w - a - 1) && a >= 1 && aS >= 0 && tS >= 0 && result = _bv_call_r2walk_53 }
+  rhs { result : (Pair2 int int) | 0 <= (pair2_0 result) && (pair2_0 result) <= (pair2_1 result) }
+  id 96
+  tag [96]
+
+constraint:
+  env [285; 286; 287; 288; 289; 290; 291; 292; 293]
+  lhs { v : int | (bytesLen buf) >= 0 && n = (bytesLen buf) && (isStride w stride) && last >= 0 && (last + w) <= n && t >= 0 && t <= (w - a - 1) && a >= 1 && aS >= 0 && tS >= 0 }
+  rhs { v : int | n = (bytesLen buf) && (isStride w stride) && last >= 0 && (last + w) <= n && t >= 0 && t <= (w - a - 1) && 0 >= 0 && 0 <= (last + stride) && 0 >= 0 && 0 <= 0 && a >= 1 && aS >= 0 && tS >= 0 && 0 >= 0 }
+  id 97
+  tag [97]
+
+constraint:
+  env [296; 297; 298; 299; 300; 301; 302; 303; 304; 305; 306]
+  lhs { v : int | (bytesLen buf) >= 0 && n = (bytesLen buf) && (isStride w stride) && last >= 0 && (last + w) <= n && t >= 0 && t <= w && cap >= 0 && tot <= cap && a >= 1 && aS >= 0 && tS >= 0 && tot >= 0 }
+  rhs { v : int | (2 * (w - t)) >= 0 }
+  id 98
+  tag [98]
+
+constraint:
+  env [296; 297; 298; 299; 300; 301; 302; 303; 304; 305; 306; 307]
+  lhs { result : (Pair2 int int) | (bytesLen buf) >= 0 && ((a + t) >= w || (aS + tS) > last) && n = (bytesLen buf) && (isStride w stride) && last >= 0 && (last + w) <= n && t >= 0 && t <= w && cap >= 0 && tot <= cap && a >= 1 && aS >= 0 && tS >= 0 && tot >= 0 && result = (pair2 tot cap) }
+  rhs { result : (Pair2 int int) | tot <= (pair2_0 result) && cap <= (pair2_1 result) && (pair2_0 result) <= (pair2_1 result) && ((pair2_0 result) - tot) <= ((pair2_1 result) - cap) }
+  id 99
+  tag [99]
+
+constraint:
+  env [296; 297; 298; 299; 300; 301; 302; 303; 304; 305; 306; 308; 309; 310]
+  lhs { result : (Pair2 int int) | (bytesLen buf) >= 0 && (not ((a + t) >= w || (aS + tS) > last)) && tot <= (pair2_0 _bv_call_t2walk_next_55) && cap <= (pair2_1 _bv_call_t2walk_next_55) && (pair2_0 _bv_call_t2walk_next_55) <= (pair2_1 _bv_call_t2walk_next_55) && ((pair2_0 _bv_call_t2walk_next_55) - tot) <= ((pair2_1 _bv_call_t2walk_next_55) - cap) && 0 <= (pair2_0 _bv_call_r2run_54) && (pair2_0 _bv_call_r2run_54) <= (pair2_1 _bv_call_r2run_54) && n = (bytesLen buf) && (isStride w stride) && last >= 0 && (last + w) <= n && t >= 0 && t <= w && cap >= 0 && tot <= cap && a >= 1 && aS >= 0 && tS >= 0 && tot >= 0 && result = _bv_call_t2walk_next_55 }
+  rhs { result : (Pair2 int int) | tot <= (pair2_0 result) && cap <= (pair2_1 result) && (pair2_0 result) <= (pair2_1 result) && ((pair2_0 result) - tot) <= ((pair2_1 result) - cap) }
+  id 100
+  tag [100]
+
+constraint:
+  env [296; 297; 298; 299; 300; 301; 302; 303; 304; 305; 306]
+  lhs { v : int | (bytesLen buf) >= 0 && (not ((a + t) >= w || (aS + tS) > last)) && n = (bytesLen buf) && (isStride w stride) && last >= 0 && (last + w) <= n && t >= 0 && t <= w && cap >= 0 && tot <= cap && a >= 1 && aS >= 0 && tS >= 0 && tot >= 0 }
+  rhs { v : int | n = (bytesLen buf) && (isStride w stride) && last >= 0 && (last + w) <= n && t >= 0 && t <= (w - a - 1) && a >= 1 && aS >= 0 && tS >= 0 }
+  id 101
+  tag [101]
+
+constraint:
+  env [296; 297; 298; 299; 300; 301; 302; 303; 304; 305; 306; 311]
+  lhs { v : int | (bytesLen buf) >= 0 && (not ((a + t) >= w || (aS + tS) > last)) && n = (bytesLen buf) && (isStride w stride) && last >= 0 && (last + w) <= n && t >= 0 && t <= w && cap >= 0 && tot <= cap && a >= 1 && aS >= 0 && tS >= 0 && tot >= 0 && 0 <= (pair2_0 _bv_call_r2run_54) && (pair2_0 _bv_call_r2run_54) <= (pair2_1 _bv_call_r2run_54) }
+  rhs { v : int | n = (bytesLen buf) && (isStride w stride) && last >= 0 && (last + w) <= n && t >= 0 && t <= (w - a - 1) && cap >= 0 && tot <= cap && (pair2_1 _bv_call_r2run_54) >= 0 && (pair2_0 _bv_call_r2run_54) <= (pair2_1 _bv_call_r2run_54) && a >= 1 && aS >= 0 && tS >= 0 && tot >= 0 && (pair2_0 _bv_call_r2run_54) >= 0 }
+  id 102
+  tag [102]
+
+constraint:
+  env [296; 297; 298; 299; 300; 301; 302; 303; 304; 305; 306; 312]
+  lhs { v : int | (bytesLen buf) >= 0 && (not ((a + t) >= w || (aS + tS) > last)) && n = (bytesLen buf) && (isStride w stride) && last >= 0 && (last + w) <= n && t >= 0 && t <= w && cap >= 0 && tot <= cap && a >= 1 && aS >= 0 && tS >= 0 && tot >= 0 && 0 <= (pair2_0 _bv_call_r2run_54) && (pair2_0 _bv_call_r2run_54) <= (pair2_1 _bv_call_r2run_54) }
+  rhs { v : int | (2 * (w - t) - 1) < (2 * (w - t)) }
+  id 103
+  tag [103]
+
+constraint:
+  env [313; 314; 315; 316; 317; 318; 319; 320; 321; 322; 323; 324; 325]
+  lhs { v : int | (bytesLen buf) >= 0 && n = (bytesLen buf) && (isStride w stride) && last >= 0 && (last + w) <= n && t >= 0 && t <= (w - a - 1) && cap >= 0 && tot <= cap && gcap >= 0 && got <= gcap && a >= 1 && aS >= 0 && tS >= 0 && tot >= 0 && got >= 0 }
+  rhs { v : int | (2 * (w - t) - 1) >= 0 }
+  id 104
+  tag [104]
+
+constraint:
+  env [313; 314; 315; 316; 317; 318; 319; 320; 321; 322; 323; 324; 325; 326; 327]
+  lhs { result : (Pair2 int int) | (bytesLen buf) >= 0 && (tot + got) <= (pair2_0 _bv_call_t2walk_56) && (cap + gcap) <= (pair2_1 _bv_call_t2walk_56) && (pair2_0 _bv_call_t2walk_56) <= (pair2_1 _bv_call_t2walk_56) && ((pair2_0 _bv_call_t2walk_56) - (tot + got)) <= ((pair2_1 _bv_call_t2walk_56) - (cap + gcap)) && n = (bytesLen buf) && (isStride w stride) && last >= 0 && (last + w) <= n && t >= 0 && t <= (w - a - 1) && cap >= 0 && tot <= cap && gcap >= 0 && got <= gcap && a >= 1 && aS >= 0 && tS >= 0 && tot >= 0 && got >= 0 && result = _bv_call_t2walk_56 }
+  rhs { result : (Pair2 int int) | tot <= (pair2_0 result) && cap <= (pair2_1 result) && (pair2_0 result) <= (pair2_1 result) && ((pair2_0 result) - tot) <= ((pair2_1 result) - cap) }
+  id 105
+  tag [105]
+
+constraint:
+  env [313; 314; 315; 316; 317; 318; 319; 320; 321; 322; 323; 324; 325]
+  lhs { v : int | (bytesLen buf) >= 0 && n = (bytesLen buf) && (isStride w stride) && last >= 0 && (last + w) <= n && t >= 0 && t <= (w - a - 1) && cap >= 0 && tot <= cap && gcap >= 0 && got <= gcap && a >= 1 && aS >= 0 && tS >= 0 && tot >= 0 && got >= 0 }
+  rhs { v : int | n = (bytesLen buf) && (isStride w stride) && last >= 0 && (last + w) <= n && (t + 1) >= 0 && (t + 1) <= w && (cap + gcap) >= 0 && (tot + got) <= (cap + gcap) && a >= 1 && aS >= 0 && (tS + stride) >= 0 && (tot + got) >= 0 }
+  id 106
+  tag [106]
+
+constraint:
+  env [313; 314; 315; 316; 317; 318; 319; 320; 321; 322; 323; 324; 325]
+  lhs { v : int | (bytesLen buf) >= 0 && n = (bytesLen buf) && (isStride w stride) && last >= 0 && (last + w) <= n && t >= 0 && t <= (w - a - 1) && cap >= 0 && tot <= cap && gcap >= 0 && got <= gcap && a >= 1 && aS >= 0 && tS >= 0 && tot >= 0 && got >= 0 }
+  rhs { v : int | (2 * (w - (t + 1))) < (2 * (w - t) - 1) }
+  id 107
+  tag [107]
+
+constraint:
+  env [328; 329; 330; 331; 332; 333; 334; 335; 336]
+  lhs { result : (Pair2 int int) | (bytesLen buf) >= 0 && 0 <= (pair2_0 _bv_call_t2walk_57) && 0 <= (pair2_1 _bv_call_t2walk_57) && (pair2_0 _bv_call_t2walk_57) <= (pair2_1 _bv_call_t2walk_57) && ((pair2_0 _bv_call_t2walk_57) - 0) <= ((pair2_1 _bv_call_t2walk_57) - 0) && n = (bytesLen buf) && (isStride w stride) && last >= 0 && (last + w) <= n && 1 <= a && a <= (w - 1) && aS >= 0 && result = _bv_call_t2walk_57 }
+  rhs { result : (Pair2 int int) | 0 <= (pair2_0 result) && (pair2_0 result) <= (pair2_1 result) }
+  id 108
+  tag [108]
+
+constraint:
+  env [328; 329; 330; 331; 332; 333; 334]
+  lhs { v : int | (bytesLen buf) >= 0 && n = (bytesLen buf) && (isStride w stride) && last >= 0 && (last + w) <= n && 1 <= a && a <= (w - 1) && aS >= 0 }
+  rhs { v : int | n = (bytesLen buf) && (isStride w stride) && last >= 0 && (last + w) <= n && 0 >= 0 && 0 <= w && 0 >= 0 && 0 <= 0 && a >= 1 && aS >= 0 && 0 >= 0 && 0 >= 0 }
+  id 109
+  tag [109]
+
+constraint:
+  env [337; 338; 339; 340; 341; 342; 343; 344; 345]
+  lhs { v : int | (bytesLen buf) >= 0 && n = (bytesLen buf) && (isStride w stride) && last >= 0 && (last + w) <= n && 1 <= a && a <= w && cap >= 0 && tot <= cap && aS >= 0 && tot >= 0 }
+  rhs { v : int | (2 * (w - a)) >= 0 }
+  id 110
+  tag [110]
+
+constraint:
+  env [337; 338; 339; 340; 341; 342; 343; 344; 345; 346]
+  lhs { result : (Pair2 int int) | (bytesLen buf) >= 0 && (a >= w || aS > last) && n = (bytesLen buf) && (isStride w stride) && last >= 0 && (last + w) <= n && 1 <= a && a <= w && cap >= 0 && tot <= cap && aS >= 0 && tot >= 0 && result = (pair2 tot cap) }
+  rhs { result : (Pair2 int int) | tot <= (pair2_0 result) && cap <= (pair2_1 result) && (pair2_0 result) <= (pair2_1 result) && ((pair2_0 result) - tot) <= ((pair2_1 result) - cap) }
+  id 111
+  tag [111]
+
+constraint:
+  env [337; 338; 339; 340; 341; 342; 343; 344; 345; 347; 348; 349]
+  lhs { result : (Pair2 int int) | (bytesLen buf) >= 0 && (not (a >= w || aS > last)) && tot <= (pair2_0 _bv_call_a2walk_next_59) && cap <= (pair2_1 _bv_call_a2walk_next_59) && (pair2_0 _bv_call_a2walk_next_59) <= (pair2_1 _bv_call_a2walk_next_59) && ((pair2_0 _bv_call_a2walk_next_59) - tot) <= ((pair2_1 _bv_call_a2walk_next_59) - cap) && 0 <= (pair2_0 _bv_call_t2run_58) && (pair2_0 _bv_call_t2run_58) <= (pair2_1 _bv_call_t2run_58) && n = (bytesLen buf) && (isStride w stride) && last >= 0 && (last + w) <= n && 1 <= a && a <= w && cap >= 0 && tot <= cap && aS >= 0 && tot >= 0 && result = _bv_call_a2walk_next_59 }
+  rhs { result : (Pair2 int int) | tot <= (pair2_0 result) && cap <= (pair2_1 result) && (pair2_0 result) <= (pair2_1 result) && ((pair2_0 result) - tot) <= ((pair2_1 result) - cap) }
+  id 112
+  tag [112]
+
+constraint:
+  env [337; 338; 339; 340; 341; 342; 343; 344; 345]
+  lhs { v : int | (bytesLen buf) >= 0 && (not (a >= w || aS > last)) && n = (bytesLen buf) && (isStride w stride) && last >= 0 && (last + w) <= n && 1 <= a && a <= w && cap >= 0 && tot <= cap && aS >= 0 && tot >= 0 }
+  rhs { v : int | n = (bytesLen buf) && (isStride w stride) && last >= 0 && (last + w) <= n && 1 <= a && a <= (w - 1) && aS >= 0 }
+  id 113
+  tag [113]
+
+constraint:
+  env [337; 338; 339; 340; 341; 342; 343; 344; 345; 350]
+  lhs { v : int | (bytesLen buf) >= 0 && (not (a >= w || aS > last)) && n = (bytesLen buf) && (isStride w stride) && last >= 0 && (last + w) <= n && 1 <= a && a <= w && cap >= 0 && tot <= cap && aS >= 0 && tot >= 0 && 0 <= (pair2_0 _bv_call_t2run_58) && (pair2_0 _bv_call_t2run_58) <= (pair2_1 _bv_call_t2run_58) }
+  rhs { v : int | n = (bytesLen buf) && (isStride w stride) && last >= 0 && (last + w) <= n && 1 <= a && a <= (w - 1) && cap >= 0 && tot <= cap && (pair2_1 _bv_call_t2run_58) >= 0 && (pair2_0 _bv_call_t2run_58) <= (pair2_1 _bv_call_t2run_58) && aS >= 0 && tot >= 0 && (pair2_0 _bv_call_t2run_58) >= 0 }
+  id 114
+  tag [114]
+
+constraint:
+  env [337; 338; 339; 340; 341; 342; 343; 344; 345; 351]
+  lhs { v : int | (bytesLen buf) >= 0 && (not (a >= w || aS > last)) && n = (bytesLen buf) && (isStride w stride) && last >= 0 && (last + w) <= n && 1 <= a && a <= w && cap >= 0 && tot <= cap && aS >= 0 && tot >= 0 && 0 <= (pair2_0 _bv_call_t2run_58) && (pair2_0 _bv_call_t2run_58) <= (pair2_1 _bv_call_t2run_58) }
+  rhs { v : int | (2 * (w - a) - 1) < (2 * (w - a)) }
+  id 115
+  tag [115]
+
+constraint:
+  env [352; 353; 354; 355; 356; 357; 358; 359; 360; 361; 362]
+  lhs { v : int | (bytesLen buf) >= 0 && n = (bytesLen buf) && (isStride w stride) && last >= 0 && (last + w) <= n && 1 <= a && a <= (w - 1) && cap >= 0 && tot <= cap && gcap >= 0 && got <= gcap && aS >= 0 && tot >= 0 && got >= 0 }
+  rhs { v : int | (2 * (w - a) - 1) >= 0 }
+  id 116
+  tag [116]
+
+constraint:
+  env [352; 353; 354; 355; 356; 357; 358; 359; 360; 361; 362; 363; 364]
+  lhs { result : (Pair2 int int) | (bytesLen buf) >= 0 && (tot + got) <= (pair2_0 _bv_call_a2walk_60) && (cap + gcap) <= (pair2_1 _bv_call_a2walk_60) && (pair2_0 _bv_call_a2walk_60) <= (pair2_1 _bv_call_a2walk_60) && ((pair2_0 _bv_call_a2walk_60) - (tot + got)) <= ((pair2_1 _bv_call_a2walk_60) - (cap + gcap)) && n = (bytesLen buf) && (isStride w stride) && last >= 0 && (last + w) <= n && 1 <= a && a <= (w - 1) && cap >= 0 && tot <= cap && gcap >= 0 && got <= gcap && aS >= 0 && tot >= 0 && got >= 0 && result = _bv_call_a2walk_60 }
+  rhs { result : (Pair2 int int) | tot <= (pair2_0 result) && cap <= (pair2_1 result) && (pair2_0 result) <= (pair2_1 result) && ((pair2_0 result) - tot) <= ((pair2_1 result) - cap) }
+  id 117
+  tag [117]
+
+constraint:
+  env [352; 353; 354; 355; 356; 357; 358; 359; 360; 361; 362]
+  lhs { v : int | (bytesLen buf) >= 0 && n = (bytesLen buf) && (isStride w stride) && last >= 0 && (last + w) <= n && 1 <= a && a <= (w - 1) && cap >= 0 && tot <= cap && gcap >= 0 && got <= gcap && aS >= 0 && tot >= 0 && got >= 0 }
+  rhs { v : int | n = (bytesLen buf) && (isStride w stride) && last >= 0 && (last + w) <= n && 1 <= (a + 1) && (a + 1) <= w && (cap + gcap) >= 0 && (tot + got) <= (cap + gcap) && (aS + stride) >= 0 && (tot + got) >= 0 }
+  id 118
+  tag [118]
+
+constraint:
+  env [352; 353; 354; 355; 356; 357; 358; 359; 360; 361; 362]
+  lhs { v : int | (bytesLen buf) >= 0 && n = (bytesLen buf) && (isStride w stride) && last >= 0 && (last + w) <= n && 1 <= a && a <= (w - 1) && cap >= 0 && tot <= cap && gcap >= 0 && got <= gcap && aS >= 0 && tot >= 0 && got >= 0 }
+  rhs { v : int | (2 * (w - (a + 1))) < (2 * (w - a) - 1) }
+  id 119
+  tag [119]
+
+constraint:
+  env [365; 366; 367; 368; 369; 370]
+  lhs { result : (Pair2 int int) | (bytesLen buf) >= 0 && 0 <= (pair2_0 _bv_call_a2walk_62) && 0 <= (pair2_1 _bv_call_a2walk_62) && (pair2_0 _bv_call_a2walk_62) <= (pair2_1 _bv_call_a2walk_62) && ((pair2_0 _bv_call_a2walk_62) - 0) <= ((pair2_1 _bv_call_a2walk_62) - 0) && 0 <= _bv_call_lwalk_61 && _bv_call_lwalk_61 <= (n - w) && n = (bytesLen buf) && 1 <= w && w <= n && result = _bv_call_a2walk_62 }
+  rhs { result : (Pair2 int int) | 0 <= (pair2_0 result) && (pair2_0 result) <= (pair2_1 result) }
+  id 120
+  tag [120]
+
+constraint:
+  env [365; 366; 367]
+  lhs { v : int | (bytesLen buf) >= 0 && n = (bytesLen buf) && 1 <= w && w <= n }
+  rhs { v : int | n = (bytesLen buf) && (w + 1) = (w + 1) && 0 <= (w + 1) && (w + 1) <= (n + w + 1) && 0 >= 0 && (0 + w) <= n && w >= 1 }
+  id 121
+  tag [121]
+
+constraint:
+  env [365; 366; 367; 371]
+  lhs { v : int | (bytesLen buf) >= 0 && n = (bytesLen buf) && 1 <= w && w <= n && 0 <= _bv_call_lwalk_61 && _bv_call_lwalk_61 <= (n - w) }
+  rhs { v : int | n = (bytesLen buf) && (w + 1) = (w + 1) && _bv_call_lwalk_61 >= 0 && (_bv_call_lwalk_61 + w) <= n && 1 <= 1 && 1 <= w && 0 >= 0 && 0 <= 0 && (w + 1) >= 0 && 0 >= 0 }
+  id 122
+  tag [122]
+
+constraint:
+  env [372; 373; 374; 375]
+  lhs { result : (Pair2 int int) | (bytesLen buf) >= 0 && _bv_call_wwalk_64 < 1 && 0 <= _bv_call_wwalk_64 && _bv_call_wwalk_64 <= _bv_n_63 && result = (pair2 0 0) }
+  rhs { result : (Pair2 int int) | 0 <= (pair2_0 result) && (pair2_0 result) <= (pair2_1 result) }
+  id 123
+  tag [123]
+
+constraint:
+  env [372; 376; 377; 378; 379]
+  lhs { result : (Pair2 int int) | (bytesLen buf) >= 0 && (not (_bv_call_wwalk_64 < 1)) && 0 <= (pair2_0 _bv_call_grid2_run_65) && (pair2_0 _bv_call_grid2_run_65) <= (pair2_1 _bv_call_grid2_run_65) && 0 <= _bv_call_wwalk_64 && _bv_call_wwalk_64 <= _bv_n_63 && result = _bv_call_grid2_run_65 }
+  rhs { result : (Pair2 int int) | 0 <= (pair2_0 result) && (pair2_0 result) <= (pair2_1 result) }
+  id 124
+  tag [124]
+
+constraint:
+  env [372; 380]
+  lhs { v : int | (bytesLen buf) >= 0 }
+  rhs { v : int | _bv_n_63 = (bytesLen buf) && 0 >= 0 && 0 <= _bv_n_63 }
+  id 125
+  tag [125]
+
+constraint:
+  env [372; 381; 382]
+  lhs { v : int | (bytesLen buf) >= 0 && (not (_bv_call_wwalk_64 < 1)) && 0 <= _bv_call_wwalk_64 && _bv_call_wwalk_64 <= _bv_n_63 }
+  rhs { v : int | _bv_n_63 = (bytesLen buf) && 1 <= _bv_call_wwalk_64 && _bv_call_wwalk_64 <= _bv_n_63 }
+  id 126
+  tag [126]
+
+constraint:
+  env [383; 384; 385]
+  lhs { result : int | 0 <= (pair2_0 _bv_call_solve2_67) && (pair2_0 _bv_call_solve2_67) <= (pair2_1 _bv_call_solve2_67) && result = (pair2_0 _bv_call_solve2_67) }
+  rhs { result : int | result >= 0 }
+  id 127
+  tag [127]
+
+
+expand [0 : True; 1 : True; 2 : True; 3 : True; 4 : True; 5 : True; 6 : True; 7 : True; 8 : True; 9 : True; 10 : True; 11 : True; 12 : True; 13 : True; 14 : True; 15 : True; 16 : True; 17 : True; 18 : True; 19 : True; 20 : True; 21 : True; 22 : True; 23 : True; 24 : True; 25 : True; 26 : True; 27 : True; 28 : True; 29 : True; 30 : True; 31 : True; 32 : True; 33 : True; 34 : True; 35 : True; 36 : True; 37 : True; 38 : True; 39 : True; 40 : True; 41 : True; 42 : True; 43 : True; 44 : True; 45 : True; 46 : True; 47 : True; 48 : True; 49 : True; 50 : True; 51 : True; 52 : True; 53 : True; 54 : True; 55 : True; 56 : True; 57 : True; 58 : True; 59 : True; 60 : True; 61 : True; 62 : True; 63 : True; 64 : True; 65 : True; 66 : True; 67 : True; 68 : True; 69 : True; 70 : True; 71 : True; 72 : True; 73 : True; 74 : True; 75 : True; 76 : True; 77 : True; 78 : True; 79 : True; 80 : True; 81 : True; 82 : True; 83 : True; 84 : True; 85 : True; 86 : True; 87 : True; 88 : True; 89 : True; 90 : True; 91 : True; 92 : True; 93 : True; 94 : True; 95 : True; 96 : True; 97 : True; 98 : True; 99 : True; 100 : True; 101 : True; 102 : True; 103 : True; 104 : True; 105 : True; 106 : True; 107 : True; 108 : True; 109 : True; 110 : True; 111 : True; 112 : True; 113 : True; 114 : True; 115 : True; 116 : True; 117 : True; 118 : True; 119 : True; 120 : True; 121 : True; 122 : True; 123 : True; 124 : True; 125 : True; 126 : True; 127 : True]

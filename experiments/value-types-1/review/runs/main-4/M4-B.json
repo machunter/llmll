@@ -1,0 +1,23 @@
+{
+ "mistake": "M4",
+ "arm": "B",
+ "rule": 7,
+ "answered": true,
+ "found": true,
+ "false_alarms": 0,
+ "named": [
+  7
+ ],
+ "where": [
+  "Added"
+ ],
+ "right_place": true,
+ "cost": 0.009760689999999999,
+ "out_tokens": 15254,
+ "seconds": 62,
+ "models": [
+  "claude-haiku-5-5"
+ ],
+ "end": "success",
+ "text": "Rule 7 is broken. The other eleven rules are stated correctly.\n\n**Rule 7 (broken): `Added`.** `cwalk`, `cwalk-at`, `c2walk` and `c2walk-p` all return `Added`, but `Added` only requires `0 <= r` and `r - cnt <= room`. It never requires `cnt <= r`. So the type allows a column loop to return a count below the one it was given. For example, with `cnt = 5` and `room = 10`, a result of `r = 0` satisfies the type. The code happens to return `cnt + h` with `h >= 0`, so the proof still passes, but the type does not state the rule. The fix is to add `(<= cnt r)` to `Added`.\n\nThe other rules hold:\n\n1. `corners` returns `Hit`, which is limited to 0 or 1. `c2walk-p` adds only `0` or `1`.\n2. `wwalk` and `wwalk-at` return `(From i n)`, so the result is at or after `i` and not after `n`.\n3. Every loop that returns a count and a limit returns `Grown`, and `Grown` includes `cnt <= first r`.\n4. `Stride` is `s = w + 1`, and every row step uses it.\n5. `Row` is `0 <= o` and `o + w <= n`, which keeps the whole row inside the input.\n6. `rwalk` adds `w - k` to the limit. `cwalk` runs `c` over `0..w-k-1`, which is `w-k` positions.\n7. Broken, as above.\n8. `Total` is `0 <= first` and `first <= second`.\n9. `lwalk` and `lwalk-at` return `(From last ...)`.\n10. `Grown` includes `(first r) - cnt <= (second r) - cap`, which is the required bound.\n11. `skip2` returns `(From i lim)`.\n12. `c2run` returns at most `w-a-t`, which is the number of columns `c` in `t..w-a-1`. `r2walk` adds the same amount to the limit.\n\n{\"broken\": [{\"rule\": 7, \"where\": [\"Added\"]}]}"
+}

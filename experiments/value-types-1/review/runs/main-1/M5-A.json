@@ -1,0 +1,24 @@
+{
+ "mistake": "M5",
+ "arm": "A",
+ "rule": 2,
+ "answered": true,
+ "found": true,
+ "false_alarms": 0,
+ "named": [
+  2
+ ],
+ "where": [
+  "wwalk",
+  "wwalk-at"
+ ],
+ "right_place": true,
+ "cost": 0.0061234900000000005,
+ "out_tokens": 7578,
+ "seconds": 33,
+ "models": [
+  "claude-haiku-5-5"
+ ],
+ "end": "success",
+ "text": "Rule 2 is broken. The other eleven rules hold as far as I can check by reading.\n\n**Rule 2 (broken).** `wwalk` promises `0 <= result <= n`, but nothing says the result is at or after its start `i`. Its helper `wwalk-at` has the same gap: its post also omits `i <= result`, and it returns `i` or the result of `wwalk` from `i + 1`. Adding `(<= i result)` to both posts would fix it.\n\n**Rules that hold:**\n- **1:** `corners` and the `1 0` in `c2walk-p` give only 0 or 1, and `Hit` states that range.\n- **3:** Every count-and-limit loop (`rwalk`, `kwalk`, `kwalk-next`, `r2walk`, `t2walk`, `t2walk-next`, `a2walk`, `a2walk-next`) has `cnt <= first result`.\n- **4:** `stride` is `w + 1` at every use, and the row offsets advance by `stride`.\n- **5:** `lwalk` and `lwalk-at` keep `last + w <= n` in their posts and preconditions.\n- **6:** `rwalk` adds `w - k` to the limit for each row pair, and `cwalk`'s bound `(w-k) - c` counts the remaining columns.\n- **7:** `cwalk`, `cwalk-at`, `c2walk` and `c2walk-p` all keep `cnt <= result`.\n- **8:** `Total` states `0 <= first <= second`, and `answer1`/`answer2` return the first component as a `Count`.\n- **9:** `lwalk` and `lwalk-at` keep `last <= result`.\n- **10:** Every pair-returning loop states `(result.count - cnt) <= (result.cap - cap)`.\n- **11:** `skip2` states `i <= result <= lim`.\n- **12:** `c2run` bounds the result by `(w - a) - t`, and `r2walk` adds `(w - a) - t` to the limit.\n\n{\"broken\": [{\"rule\": 2, \"where\": [\"wwalk\", \"wwalk-at\"]}]}"
+}

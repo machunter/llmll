@@ -1,0 +1,27 @@
+{
+ "mistake": "M4",
+ "arm": "B",
+ "rule": 7,
+ "answered": true,
+ "found": true,
+ "false_alarms": 0,
+ "named": [
+  7
+ ],
+ "where": [
+  "Added",
+  "cwalk",
+  "cwalk-at",
+  "c2walk",
+  "c2walk-p"
+ ],
+ "right_place": true,
+ "cost": 0.0559109,
+ "out_tokens": 1643,
+ "seconds": 13,
+ "models": [
+  "claude-sonnet-5-5"
+ ],
+ "end": "success",
+ "text": "Only rule 7 is broken.\n\n**Rule 7:** The type `Added` is `(where [r: int] (and (>= r 0) (<= (- r cnt) room)))`. It bounds the result from above (`r - cnt <= room`) and requires `r >= 0`. It never requires `r >= cnt`. `cwalk`, `cwalk-at`, `c2walk` and `c2walk-p` return `Added`, so a column loop is allowed to return a count smaller than the one it was given. The type needs `(<= cnt r)`, as `Grown` and `AtLeast` have.\n\nThe other rules hold:\n- **1:** `corners` returns a `Hit` (0 or 1), and `h` in `c2walk-p` is 0 or 1.\n- **2:** `wwalk` and `wwalk-at` return `(From i n)`.\n- **3:** `Grown` requires `cnt <= first r`, so `rwalk`, `kwalk`, `t2walk` and `a2walk` never return a smaller count.\n- **4:** `Stride` gives `s = w + 1`, and every row step adds `stride`.\n- **5:** `Row` requires `o >= 0` and `o + w <= n`.\n- **6:** `rwalk` adds `w - k` to the limit.\n- **8:** `Total` requires `0 <= first r <= second r`.\n- **9:** `lwalk` returns `(From last (- n w))`, so it never returns a row before `last`.\n- **10:** `Grown` requires `first r - cnt <= second r - cap`.\n- **11:** `skip2` returns `(From i lim)`.\n- **12:** `c2run` returns `(Upto (- (- w a) t))`, and `r2walk` adds `w - a - t` to the limit.\n\n{\"broken\": [{\"rule\": 7, \"where\": [\"Added\", \"cwalk\", \"cwalk-at\", \"c2walk\", \"c2walk-p\"]}]}"
+}

@@ -1,0 +1,30 @@
+{
+ "mistake": "M1",
+ "arm": "A",
+ "rule": 10,
+ "answered": true,
+ "found": true,
+ "false_alarms": 0,
+ "named": [
+  10
+ ],
+ "where": [
+  "rwalk",
+  "kwalk",
+  "kwalk-next",
+  "r2walk",
+  "t2walk",
+  "t2walk-next",
+  "a2walk",
+  "a2walk-next"
+ ],
+ "right_place": true,
+ "cost": 0.012258090000000001,
+ "out_tokens": 19928,
+ "seconds": 82,
+ "models": [
+  "claude-haiku-5-5"
+ ],
+ "end": "success",
+ "text": "I checked each rule against the pre-, post-, and type conditions and the limit arithmetic. Rules 1 through 9, 11, and 12 are stated correctly. Rule 10 is not stated by any of the loops that return a count and a limit.\n\n- **Rules 1, 2, 3, 7:** `corners` and `cwalk-at`'s `Hit` argument are 0 or 1. The `wwalk` and `lwalk` scans return positions in the stated ranges. Every count-returning loop has `cnt <= result`. `c2walk-p`'s `h` is a literal `if` that yields 0 or 1.\n- **Rule 4:** Every function that walks rows requires `stride = w+1`, and every offset advances by `stride`. The `grid-run`, `grid2-run`, and `r2run` callers pass `w+1`.\n- **Rule 5:** `lwalk` and `lwalk-at` require `last+w <= n`, and `lwalk`'s post gives `result+w <= n`.\n- **Rules 6 and 12:** `rwalk` adds `w-k` to the limit, and `r2walk` adds `(w-a)-t`. `c2run` and the `c2walk` post bound the count by `(w-a)-t`.\n- **Rule 8:** `Total` requires `0 <= first <= second`, and `solve`, `grid-run`, `grid2-run`, and `r2run` all return it.\n- **Rule 9:** `lwalk` and `lwalk-at` both state `last <= result`.\n- **Rule 11:** `skip2` states `i <= result <= lim`.\n- **Rule 10:** The pair-returning loops (`rwalk`, `kwalk`, `kwalk-next`, `r2walk`, `t2walk`, `t2walk-next`, `a2walk`, `a2walk-next`) state only `cnt <= first`, `cap <= second`, and `first <= second`. For example, from `(cnt, cap) = (0, 0)`, a result of `(3, 3)` satisfies these conditions while the count grows by 3 and the limit by 0. The implementation does keep the count growth within the limit growth, because `cwalk` and `c2walk` bound each row's count by `w-k` (or `w-a-t`), which equals the limit increment. But no post exposes that bound to callers, so the condition allows what rule 10 forbids.\n\n{\"broken\": [{\"rule\": 10, \"where\": [\"rwalk\", \"kwalk\", \"kwalk-next\", \"r2walk\", \"t2walk\", \"t2walk-next\", \"a2walk\", \"a2walk-next\"]}]}"
+}

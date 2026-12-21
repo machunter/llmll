@@ -1,0 +1,6 @@
+(module m
+(type Open (| OpenConn int))
+(type Shut (| ClosedConn))
+(type Any (| IsOpen Open) (| IsShut Shut))
+(def-shell code [c: Any] -> int (post (>= result 0))
+  (match c ((IsOpen o) 1) ((IsShut s) 0))))

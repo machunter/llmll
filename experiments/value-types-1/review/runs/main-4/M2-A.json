@@ -1,0 +1,30 @@
+{
+ "mistake": "M2",
+ "arm": "A",
+ "rule": 3,
+ "answered": true,
+ "found": true,
+ "false_alarms": 0,
+ "named": [
+  3
+ ],
+ "where": [
+  "rwalk",
+  "kwalk",
+  "kwalk-next",
+  "r2walk",
+  "t2walk",
+  "t2walk-next",
+  "a2walk",
+  "a2walk-next"
+ ],
+ "right_place": true,
+ "cost": 0.00792499,
+ "out_tokens": 11165,
+ "seconds": 48,
+ "models": [
+  "claude-haiku-5-5"
+ ],
+ "end": "success",
+ "text": "**Rule 3 is broken.** Every loop that returns a (count, limit) pair has a post-condition that bounds the count's growth against the limit's growth (rule 10), but none states that the returned count is at least the count it was given. The post `(<= (- (first result) cnt) (- (second result) cap))` allows `(first result) < cnt` whenever the limit difference is large enough. For example, `cnt = 5` and a returned count of 0 satisfy it. The pair-returning functions are `rwalk`, `kwalk`, `kwalk-next`, `r2walk`, `t2walk`, `t2walk-next`, `a2walk` and `a2walk-next`. The fix is to add `(<= cnt (first result))` to each post. By contrast, the count-only loops `cwalk`, `cwalk-at`, `c2walk` and `c2walk-p` do state `(<= cnt result)`.\n\nThe other rules hold as written:\n\n- **Rule 1:** `corners` returns a `Hit`, and the `if` in `c2walk-p` yields only 0 or 1.\n- **Rule 2:** `wwalk` and `wwalk-at` have `i <= result <= n`.\n- **Rule 4:** every call passes `stride = w + 1`, and `lwalk` and the walks check it in `pre`.\n- **Rule 5:** `lwalk` posts `(+ result w) <= n`.\n- **Rule 6:** `rwalk` grows `cap` by `(- w k)`.\n- **Rule 7:** the count-only column loops post `cnt <= result`.\n- **Rule 8:** `Total` requires `0 <= first <= second`.\n- **Rule 9:** `lwalk` and `lwalk-at` post `last <= result`.\n- **Rule 10:** every pair-returning loop posts `(first - cnt) <= (second - cap)`.\n- **Rule 11:** `skip2` posts `i <= result <= lim`.\n- **Rule 12:** `c2run` posts `result <= (w - a) - t`, and `r2walk` grows `cap` by `(- (- w a) t)`.\n\n{\"broken\": [{\"rule\": 3, \"where\": [\"rwalk\", \"kwalk\", \"kwalk-next\", \"r2walk\", \"t2walk\", \"t2walk-next\", \"a2walk\", \"a2walk-next\"]}]}"
+}

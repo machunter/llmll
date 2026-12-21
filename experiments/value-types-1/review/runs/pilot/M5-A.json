@@ -1,0 +1,24 @@
+{
+ "mistake": "M5",
+ "arm": "A",
+ "rule": 2,
+ "answered": true,
+ "found": true,
+ "false_alarms": 0,
+ "named": [
+  2
+ ],
+ "where": [
+  "wwalk",
+  "wwalk-at"
+ ],
+ "right_place": true,
+ "cost": 0.0567989,
+ "out_tokens": 1331,
+ "seconds": 11,
+ "models": [
+  "claude-sonnet-5-5"
+ ],
+ "end": "success",
+ "text": "Rule 2 is the only rule the program states incorrectly. I read the other eleven against the types and conditions and found each one stated correctly.\n\n**Rule 2 is broken.** `wwalk` and `wwalk-at` promise only `(<= 0 result)` and `(<= result n)`. Neither says that the result is at or after the start position `i`, as the rule requires. The `Ix` return type only guarantees the result is not negative. A scan that returned a position before `i` would still be accepted. The condition `(<= i result)` is missing from the `post` of both functions.\n\n**The other rules hold:**\n- **Rule 1:** `corners` returns `Hit`, which is 0 or 1.\n- **Rules 3, 7, 9 and 11:** the `post` conditions of the count loops, `lwalk` and `skip2` give the required lower bounds.\n- **Rules 4, 5 and 6:** the stride is `w + 1`, `lwalk` ensures `result + w <= n`, and the limit grows by `w - k`.\n- **Rule 8:** `Total` gives `0 <= first <= second`.\n- **Rules 10 and 12:** every pair-returning loop bounds the count growth by the limit growth, and the top-row limit grows by `w - a - t`.\n\n{\"broken\": [{\"rule\": 2, \"where\": [\"wwalk\", \"wwalk-at\"]}]}"
+}

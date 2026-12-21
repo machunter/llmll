@@ -1,0 +1,24 @@
+{
+ "mistake": "M5",
+ "arm": "B",
+ "rule": 2,
+ "answered": true,
+ "found": true,
+ "false_alarms": 0,
+ "named": [
+  2
+ ],
+ "where": [
+  "wwalk",
+  "wwalk-at"
+ ],
+ "right_place": true,
+ "cost": 0.01178779,
+ "out_tokens": 19287,
+ "seconds": 79,
+ "models": [
+  "claude-haiku-5-5"
+ ],
+ "end": "success",
+ "text": "Only rule 2 is broken. I checked the other eleven rules against the types, conditions and limit arithmetic, and they hold.\n\n**Rule 2 (broken):** `wwalk` is declared `-> (Upto n)`, which only says the result lies in `[0, n]`. It does not say the result is at or after the start `i`, so the type allows `(wwalk b n 5)` to return 0. `skip2` states the correct form, `(From i lim)`, so `wwalk` should return `(From i n)`. Its helper `wwalk-at` has the same weak return type and should be `(From i n)` too.\n\nRules 1, 3\u201312 hold as written:\n- **1:** `corners` and the `h` in `c2walk-p` give only 0 or 1, and `Hit` states that.\n- **3, 7, 10:** Every count-and-limit loop returns `Grown` with its own `cnt`/`cap` arguments, and `Grown` and `Added` both require the count not to shrink.\n- **4:** `Stride w` is `w + 1`, and every row step adds `stride`.\n- **5:** `Row n w` is `0 \u2264 o` and `o + w \u2264 n`, which is a whole row inside the input.\n- **6, 12:** `rwalk` adds `w - k` and `r2walk` adds `(w - a) - t`. These match the square counts that `cwalk` and `c2run` return.\n- **8:** `Total` requires `0 \u2264 first \u2264 second`.\n- **9:** `lwalk` returns `From last (- n w)`, so it never returns a row before `last`.\n- **11:** `skip2` returns `(From i lim)`.\n\n{\"broken\": [{\"rule\": 2, \"where\": [\"wwalk\", \"wwalk-at\"]}]}"
+}

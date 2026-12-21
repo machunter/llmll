@@ -1,0 +1,6 @@
+(module m
+(type Req (| Get int) (| Put int))
+(type Resp (| Data int) (| Ack))
+(def-shell serve [r: Req] -> Resp
+  (post (match r ((Get k) (match result ((Data d) true) ((Ack) false))) ((Put k) (match result ((Data d) false) ((Ack) true)))))
+  (match r ((Get k) ?on-get) ((Put k) ?on-put))))
