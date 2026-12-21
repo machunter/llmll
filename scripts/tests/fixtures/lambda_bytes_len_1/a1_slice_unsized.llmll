@@ -1,0 +1,3 @@
+(module m
+(def-shell z16 [] -> bytes[16] (post true) (bytes-zero))
+(def-shell h [xs: list[bytes[16]]] -> list[bytes] (let [(f (fn [x] (bytes-slice x 0 32)))] (list-map xs f))))

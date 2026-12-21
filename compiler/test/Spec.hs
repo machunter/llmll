@@ -2702,16 +2702,18 @@ main = hspec $ do
       (lblPrefix ++ [ "(def-shell z16 [] -> bytes[16] (post true) (bytes-zero))"
                     , "(def-shell bad [c] -> int (post true) (mid c))" ])
       "bytes[32]" "a length the verifier must prove at this position"
-    -- LBL-S2: the return seam is 'compatibleWith', reached through 'unify',
-    -- whose diagnostic router names only the TVar wildcard; so the refusal
-    -- carries the generic mismatch text.
+    -- LBL-S2: the return seam is 'compatibleWith', reached through 'unify';
+    -- since step 4 the router sends the untyped-value rejection to the
+    -- "annotate the parameter" text.
     it "LBL-S2 an untyped parameter cannot meet a bytes[32] return (p25_ret)" $
       case lblTc [ "(def-shell r [c] -> bytes[32] c)"
                  , "(def-shell u [b: bytes[16]] -> int (post true) (bytes-length (r b)))" ] of
         Left e -> expectationFailure e
         Right report -> do
           reportSuccess report `shouldBe` False
-          lblMsgs report `shouldSatisfy` any (T.isInfixOf "type mismatch in 'r': expected bytes[32], got _")
+          lblMsgs report `shouldSatisfy` any (\m ->
+            T.isInfixOf ("type mismatch in 'r': expected bytes[32], " <> untypedText <> ".") m
+            && T.isInfixOf "annotate the parameter, for example [x: bytes[32]]." m)
     untypedRefused "LBL-S3 an untyped parameter cannot meet a map[int,bool] argument (p26_map)"
       [ "(def-shell g [m: map[int,bool]] -> int (post true) (if (map-has m 1) (if (map-get m 1) 1 0) 0))"
       , "(def-shell k [c] -> int (g c))" ]
@@ -2762,6 +2764,86 @@ main = hspec $ do
       Map.member "lw" (collectDeclaredRequires Map.empty
         (lblParse [ "(def-shell lw [xs: list[bytes[32]]] -> int (post true) 0)" ]))
         `shouldBe` False
+
+    -- Step 4 (operator decision 2026-12-21): an unannotated lambda parameter
+    -- its body does not mention is synthesized as an unconstrained TVar, so a
+    -- sized type supplied for it is accepted. A used one stays @TCustom "_"@
+    -- and keeps the step 2 guard at every slot (its body is never re-checked
+    -- against the supplied type). The return slot stays guarded, an unbound
+    -- expected TVar still binds, and a builtin's own argument checks still
+    -- apply inside the lambda body.
+    let lblPre4 = lblPrefix ++ [ "(def-shell z16 [] -> bytes[16] (post true) (bytes-zero))" ]
+        lblUntypedAt fn ty = "type mismatch in '" <> fn <> "': expected " <> ty <> ", " <> untypedText
+        lblRefusedOnce name srcLines needle =
+          it name $ case lblTc srcLines of
+            Left e -> expectationFailure e
+            Right report -> do
+              reportSuccess report `shouldBe` False
+              lblMsgs report `shouldSatisfy` (\ms -> length ms == 1 && all (T.isInfixOf needle) ms)
+    acceptedLbl "LBL-C1 a let-bound (fn [x] 0) meets list-map's bound element type (e1_letconst)"
+      (lblPre4 ++ [ "(def-shell h [xs: list[bytes[16]]] -> list[int] (post true) (let [(f (fn [x] 0))] (list-map xs f)))" ])
+    acceptedLbl "LBL-C2 a let-bound (fn [x] 0) meets a user HOF's concrete fn[bytes[16]] parameter (e5_userhof_let)"
+      (lblPre4 ++ [ "(def-shell app [f: (fn [bytes[16]] -> int) x: bytes[16]] -> int (post true) (f x))"
+                  , "(def-shell h [] -> int (post true) (let [(f (fn [x] 0))] (app f (z16))))" ])
+    acceptedLbl "LBL-C3 (fn [x] 0) meets a declared fn[bytes[16]] -> int return (q1_retfn)"
+      [ "(def-shell mk [] -> (fn [bytes[16]] -> int) (post true) (fn [x] 0))" ]
+    lblRefusedOnce "LBL-C4 the result of an untyped identity at mid stays refused (e2_letid)"
+      (lblPre4 ++ [ "(def-shell z32 [] -> bytes[32] (post true) (bytes-zero))"
+                  , "(def-shell h [] -> int (post true) (let [(f (fn [x] x))] (mid (f (z32)))))" ])
+      (lblUntypedAt "mid" "bytes[32]")
+    it "LBL-C5 (fn [x] x) cannot meet a declared fn[bytes[16]] -> bytes[32] return (q2_retfn_id)" $
+      case lblTc [ "(def-shell mk [] -> (fn [bytes[16]] -> bytes[32]) (post true) (fn [x] x))" ] of
+        Left e -> expectationFailure e
+        Right report -> do
+          reportSuccess report `shouldBe` False
+          lblMsgs report `shouldSatisfy` any (T.isInfixOf "expected fn[1 args] -> bytes[32], got fn[1 args] -> _")
+    lblRefusedOnce "LBL-C6 a let-bound (fn [x] (mid x)) is refused once, at mid (e6_letmid)"
+      (lblPre4 ++ [ "(def-shell h [xs: list[bytes[16]]] -> list[int] (post true) (let [(f (fn [x] (mid x)))] (list-map xs f)))" ])
+      (lblUntypedAt "mid" "bytes[32]")
+    it "LBL-C7 the return seam names the alias and the remedy (h3_ret_refalias)" $
+      case lblTc [ "(type B32 (where [b: bytes[32]] true))", "(def-shell r [c] -> B32 c)" ] of
+        Left e -> expectationFailure e
+        Right report -> do
+          reportSuccess report `shouldBe` False
+          lblMsgs report `shouldSatisfy` any (\m ->
+            T.isInfixOf ("type mismatch in 'r': expected B32, " <> untypedText <> ".") m
+            && T.isInfixOf "annotate the parameter, for example [x: B32]." m)
+    it "LBL-C8 a used untyped parameter and its result stay guarded at a user HOF (s4_app_ret)" $
+      case lblTc (lblPre4 ++ [ "(def-shell z32 [] -> bytes[32] (post true) (bytes-zero))"
+                             , "(def-shell app [f: (fn [bytes[32]] -> bytes[32]) x: bytes[32]] -> bytes[32] (post true) (f x))"
+                             , "(def-shell h [] -> bytes[32] (post true) (let [(f (fn [x] x))] (app f (z32))))" ]) of
+        Left e -> expectationFailure e
+        Right report -> do
+          reportSuccess report `shouldBe` False
+          -- Base behaviour: the parameter pair and the return pair each refuse.
+          lblMsgs report `shouldSatisfy` (\ms -> length ms == 2 && all (T.isInfixOf (lblUntypedAt "app" "bytes[32]")) ms)
+    it "LBL-C9 an unbound expected TVar is still bound by an untyped parameter" $ do
+      let (ds, s) = runTCPure (structuralUnify "t" Map.empty (TFn [TVar "a"] TInt) (TFn [TCustom "_"] TInt))
+      length ds `shouldBe` 0
+      s `shouldBe` Map.fromList [("a", TCustom "_")]
+    it "LBL-C10 a bound expected TVar refuses a (used) untyped parameter, as on the base" $ do
+      let (ds, s) = runTCPure (structuralUnify "t" (Map.fromList [("a", TBytes 16)]) (TFn [TVar "a"] TInt) (TFn [TCustom "_"] TInt))
+      length ds `shouldBe` 1
+      s `shouldBe` Map.fromList [("a", TBytes 16)]
+    lblRefusedOnce "LBL-C11 bytes-get inside a let-bound untyped lambda stays refused, once (n3_letget)"
+      (lblPre4 ++ [ "(def-shell h [xs: list[bytes[16]]] -> list[int] (post true) (let [(f (fn [x] (bytes-get x 31)))] (list-map xs f)))" ])
+      "function 'bytes-get' expects bytes[n] or bytes as argument 1, got _"
+    it "LBL-C12 a let-bound lambda whose body uses its parameter as a list is refused at a user HOF (adversary A1)" $
+      case lblTc (lblPre4 ++ [ "(def-shell app [f: (fn [bytes[16]] -> int) x: bytes[16]] -> int (post true) (f x))"
+                             , "(def-shell h [] -> int (post true) (let [(f (fn [x] (list-length x)))] (app f (z16))))" ]) of
+        Left e -> expectationFailure e
+        Right report -> do
+          reportSuccess report `shouldBe` False
+          lblMsgs report `shouldSatisfy` any (T.isInfixOf (lblUntypedAt "app" "bytes[16]"))
+
+    it "LBL-C13 a warning in the lambda body does not make a used parameter inert (recheck R1)" $
+      case lblTc (lblPre4 ++ [ "(def-shell app [f: (fn [bytes[16]] -> int) x: bytes[16]] -> int (post true) (f x))"
+                             , "(def-shell h [] -> int (post true) (let [(f (fn [x] (let [(u (await 0))] (list-length x))))] (app f (z16))))" ]) of
+        Left e -> expectationFailure e
+        Right report -> do
+          reportSuccess report `shouldBe` False
+          lblMsgs report `shouldSatisfy` any (T.isInfixOf "await applied to non-Promise")
+          lblMsgs report `shouldSatisfy` any (T.isInfixOf (lblUntypedAt "app" "bytes[16]"))
 
   -- -----------------------------------------------------------------------
   -- SAFE-ARG / WILD-ASSUME: a bare inference wildcard may not satisfy a type

@@ -1015,14 +1015,15 @@ tcWildAssumeError ctx labelTy resolvedTy = do
 -- | LAMBDA-BYTES-LEN-1: the refusal of a value with no declared type (an
 -- unannotated parameter, @TCustom "_"@) where a @bytes[n]@ or @map[k,bool]@
 -- is expected ('LLMLL.TypeAdmissibility.untypedRejects'). Same kind and
--- diagnostic triple as 'tcWildAssumeError'.
-tcUntypedParamError :: Text -> Type -> TC ()
-tcUntypedParamError ctx ty = do
+-- diagnostic triple as 'tcWildAssumeError'. Two types, as there: the label
+-- (alias name kept) and the resolved type the noun is read from.
+tcUntypedParamError :: Text -> Type -> Type -> TC ()
+tcUntypedParamError ctx labelTy resolvedTy = do
   am <- gets tcAliasMap
-  let lbl = typeLabel ty
+  let lbl = typeLabel labelTy
       msg = "type mismatch in '" <> ctx <> "': expected " <> lbl
               <> ", got a value with no declared type (an unannotated parameter). A "
-              <> lbl <> " value carries " <> wildAssumeFactNoun am ty
+              <> lbl <> " value carries " <> wildAssumeFactNoun am resolvedTy
               <> ", and inference cannot supply it; annotate the parameter, for example [x: "
               <> lbl <> "]."
   modify $ \s -> s
@@ -3891,9 +3892,44 @@ inferExpr (EAwait expr) = do
       tcWarn $ "await applied to non-Promise type " <> typeLabel other
       pure other  -- Best-effort: unwrap whatever
 
+-- LAMBDA-BYTES-LEN-1 step 4 (operator decision 2026-12-21, replacing plan D3):
+-- an unannotated parameter (@TCustom "_"@) that the body does not mention, or
+-- whose body already failed to type (the program is refused anyway), is
+-- synthesized as an unconstrained type variable, so a sized type supplied for
+-- it (e.g. list-map over list[bytes[16]] with @(fn [x] 0)@) is accepted.
+-- "Failed to type" means an error-severity diagnostic, never a warning. A
+-- used one stays @_@ and keeps the step 2 guard at every slot: its body was
+-- typed with the parameter as @_@, which passes every unguarded position, and
+-- is never re-checked against the supplied type (a1_w8_wrap: a bytes[16] used
+-- as a list compiles to [Word8] and wraps). 'exprContainsVar' ignores
+-- shadowing, so it over-approximates use and errs toward the guard. An actual
+-- TVar is never bound by 'structuralUnify' and is compatible with anything.
 inferExpr (ELambda params body) = do
+  -- Errors only: 'tcWarn' appends warnings to 'tcErrors' too, and a warning
+  -- (a trust gap, await on a non-promise) does not refuse the program, so it
+  -- must not make a used parameter inert (recheck R1).
+  let errCount = length . filter ((== SevError) . diagSeverity) . tcErrors
+  n0 <- gets errCount
   bodyType <- withTaggedEnv SrcParam params (inferExpr body)
-  pure (TFn (map snd params) bodyType)
+  n1 <- gets errCount
+  let inert (x, TCustom "_") | n1 > n0 || not (mentioned x body) = TVar ("_inert$" <> x)
+      inert (_, t) = t
+      -- A use as the callee of an application counts too ('exprContainsVar'
+      -- looks at the arguments only).
+      mentioned x e = exprContainsVar x e || calls x e
+      calls x (EApp f as)     = f == x || any (calls x) as
+      calls x (EOp _ as)      = any (calls x) as
+      calls x (EIf c t e)     = calls x c || calls x t || calls x e
+      calls x (ELet bs e)     = any (\(_, _, r) -> calls x r) bs || calls x e
+      calls x (EMatch e cs)   = calls x e || any (calls x . snd) cs
+      calls x (EPair a b)     = calls x a || calls x b
+      calls x (ELambda _ e)   = calls x e
+      calls x (EAwait e)      = calls x e
+      calls x (EDo ss)        = any (\(DoStep _ e _) -> calls x e) ss
+      calls _ (ELit _)        = False
+      calls _ (EVar _)        = False
+      calls _ (EHole _)       = False
+  pure (TFn (map inert params) bodyType)
 
 inferExpr (EDo steps) = do
   case steps of
@@ -5187,6 +5223,12 @@ structuralUnify func subst expected actual =
       s1 <- structuralUnify func subst k1 k2
       structuralUnify func s1 v1 v2
 
+    -- LAMBDA-BYTES-LEN-1 step 4: no parameter-slot exemption here. A lambda
+    -- parameter its body does not use is already synthesized as an
+    -- unconstrained TVar ('inferExpr' ELambda), which passes the TVar arm; a
+    -- used one stays @TCustom "_"@ and keeps the step 2 guard, because its body
+    -- was typed with the parameter as @_@ and is never re-checked against the
+    -- supplied type (a bytes[16] used as a list would compile to [Word8]).
     (TFn as r, TFn bs s) ->
       if length as == length bs then do
         s1 <- foldM (\st (a, b) -> structuralUnify func st a b) subst (zip as bs)
@@ -5205,7 +5247,7 @@ structuralUnify func subst expected actual =
     (TCustom "_", _) -> pure subst
     (_, TCustom "_") -> do
       am <- gets tcAliasMap
-      when (untypedRejects am expected) $ tcUntypedParamError func expected
+      when (untypedRejects am expected) $ tcUntypedParamError func expected expected
       pure subst
 
     -- GENERICS-1: a rigid type parameter unifies only with itself. An
@@ -5283,6 +5325,8 @@ compatibleWith am (TResult a b) (TResult c d) = compatibleWith am a c && compati
 -- PR 1: TPair structural equality (both components must match)
 compatibleWith am (TPair a b) (TPair c d) = compatibleWith am a c && compatibleWith am b d
 compatibleWith am (TPromise a) (TPromise b) = compatibleWith am a b
+-- LAMBDA-BYTES-LEN-1 step 4: no parameter-slot exemption (see the
+-- structuralUnify TFn arm); an unused lambda parameter arrives as a TVar.
 compatibleWith am (TFn as r) (TFn bs s) =
   length as == length bs && all (uncurry (compatibleWith am)) (zip as bs) && compatibleWith am r s
 compatibleWith _  (TBytes m) (TBytes n) = m == n
@@ -5368,11 +5412,14 @@ unify ctx expected actual = do
     -- This is a diagnostic ROUTER, not a third guard: it must test exactly what
     -- the 'compatibleWith' clause above rejected on, or a rejected program gets
     -- the generic mismatch message. Hence 'wildAssumeRejects', in step with that
-    -- clause (FACT-AG-LEN Stage 3).
+    -- clause (FACT-AG-LEN Stage 3). LAMBDA-BYTES-LEN-1 step 4: likewise the
+    -- untyped-value clause, which rejects on 'untypedRejects'.
     if isBareWildcard actual' && wildAssumeRejects am expected'
       -- Label from the original (alias name preserved, Fix 1b); noun from the
       -- expanded form the guard above actually tested (WR-01).
       then tcWildAssumeError ctx expected expected'
+      else if actual' == TCustom "_" && untypedRejects am expected'
+      then tcUntypedParamError ctx expected expected'
       -- Report originals to preserve alias names in diagnostics (Fix 1b).
       else tcTypeMismatch ctx expected actual
 

@@ -1,0 +1,2 @@
+(module r1_tg_lib
+(def-shell g [n: int] -> int (post (>= result 0)) (string-length "a")))

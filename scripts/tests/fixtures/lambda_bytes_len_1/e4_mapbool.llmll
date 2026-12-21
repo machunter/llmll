@@ -1,0 +1,6 @@
+(module m
+(def-shell cell [n: int i: int] -> int (pre (and (>= i 0) (< i n))) (post (= result i)) i)
+(def-shell mid [b: bytes[32]] -> int (post true) (cell (bytes-length b) 31))
+(def-shell z16 [] -> bytes[16] (post true) (bytes-zero))
+(def-shell g [m: map[int,bool]] -> int (post true) 0)
+(def-shell h [ms: list[map[int,bool]]] -> list[int] (post true) (let [(f (fn [x] 0))] (list-map ms f))))

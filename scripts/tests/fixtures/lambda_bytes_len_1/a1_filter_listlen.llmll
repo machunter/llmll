@@ -1,0 +1,2 @@
+(module m
+(def-shell h [xs: list[bytes[16]]] -> list[bytes[16]] (let [(f (fn [x] (= (list-length x) 16)))] (list-filter xs f))))
