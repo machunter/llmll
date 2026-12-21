@@ -305,13 +305,21 @@ def test_rp_trust_payload_text(tmp_path):
 
 
 def test_rp_bytes_size_control(tmp_path):
+    # LAMBDA-BYTES-LEN-1 step 3 (half b): a sized bytes[n] parameter's length
+    # is now a declared pre. c has no post (no body VC), so its call to k is
+    # unchecked, and both carry the length obligation.
     rc, d = _vj(tmp_path, _w(tmp_path, "bsz.llmll", BSZ), "--trust-report")
     assert rc == 0, d
-    assert d["all_proved"] is True, d
-    assert d["call_pre_unchecked"] == [], d
+    assert d["all_proved"] is False, d
+    assert d["call_pre_unchecked"] == [{"callee": "k", "caller": "c"}], d
     es = _entries(d)
-    assert es["k"]["carries_caller_obligations"] is False, es["k"]
-    assert es["c"]["carries_caller_obligations"] is False, es["c"]
+    assert es["k"]["carries_caller_obligations"] is True, es["k"]
+    assert es["k"]["caller_obligations"] == [
+        {"fn": "k", "requires": "(= (bytes-length b) 4)"}], es["k"]
+    assert es["c"]["carries_caller_obligations"] is True, es["c"]
+    assert es["c"]["caller_obligations"] == [
+        {"fn": "c", "requires": "(= (bytes-length b) 4)"},
+        {"fn": "k", "requires": "(= (bytes-length b) 4)"}], es["c"]
 
 
 # --- B5-ADV-RESIDUE-1 item 5: disclosure rows print source names (step 3) ----
@@ -775,4 +783,4 @@ def test_s1_stamp(tmp_path):
     assert rc == 0, d
     assert d["all_proved"] is True, d
     side = json.loads((tmp_path / "direct_ok.llmll.verified.json").read_text())
-    assert side.get("checker_soundness_version") == "21", side
+    assert side.get("checker_soundness_version") == "22", side

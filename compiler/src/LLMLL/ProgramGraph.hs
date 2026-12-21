@@ -116,7 +116,8 @@ importBodyVCFns cache = Set.unions
 -- ('unprovedEdgesIn'); any other contributes every edge of the call graph,
 -- self-edges included. An edge is kept when its callee declares a pre, a
 -- refined parameter type or a refined payload (REFINED-PARAM-UNCHECKED-1:
--- 'collectDeclaredRequires') and its
+-- 'collectDeclaredRequires'), or a sized bytes[n] parameter
+-- (LAMBDA-BYTES-LEN-1), and its
 -- caller is reachable over 'qualifiedCallGraph' from an entry function or from
 -- a @def-main@ reference ('defMainRefs'). Order: module path, then statement
 -- order, then graph order.

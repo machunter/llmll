@@ -10,7 +10,15 @@ same text as their annotated twin (b15_annot).
 Step 2: a value with no declared type (an unannotated def-shell parameter)
 never satisfies a bytes[n] or map[k,bool] type, at the argument seam
 (`structuralUnify`, the new "no declared type" text) and at the return seam
-(`compatibleWith`, the generic mismatch text). checker_soundness_version "21".
+(`compatibleWith`, the generic mismatch text).
+
+Step 3 (half b): a sized bytes[n] parameter's length is a declared
+precondition of its function, read from the emitter's own list
+(`paramRefinementPieces`). A call that no body VC checks (a lambda body, a
+function value, a fallback caller, `def-main`) is then reported as
+`call-pre unchecked`, so the programs that still verified SAFE through such a
+call (F1-F5) lose the clean headline and fail `--strict-verified-core`.
+checker_soundness_version "22".
 
 Fixtures: scripts/tests/fixtures/lambda_bytes_len_1/. Every cell copies its
 fixture into `tmp_path` and runs there, so no `.verified.json` is written in
@@ -100,7 +108,7 @@ def test_refused_with_todays_text(tmp_path, name):
         assert t in out, (t, out)
 
 
-def test_b10_ctl_verify_unchanged(tmp_path):
+def test_b10_ctl_lambda_edge_disclosed(tmp_path):
     f = _cp(tmp_path, "b10_ctl")
     rc, out = _cli(tmp_path, "check", f)
     assert rc == 0, out
@@ -108,7 +116,8 @@ def test_b10_ctl_verify_unchanged(tmp_path):
     assert rc == 0, out
     hl = _headline(out)
     assert hl and hl[-1] == ("⚠️  b10_ctl.llmll — SAFE (liquid-fixpoint), partial: 4 of 5"
-                             " contracted functions proved; 1 assumed, not proved: out"), out
+                             " contracted functions proved; 1 assumed, not proved: out;"
+                             " 1 call-pre unchecked: h -> mid"), out
 
 
 def test_b10_ctl_runs_without_precondition_failure(tmp_path):
@@ -169,9 +178,113 @@ def test_p24_namedfst_recorded(tmp_path):
     assert hl and "partial" in hl[-1] and "assumed, not proved: bad" in hl[-1], out
 
 
-def test_stamp_21(tmp_path):
+def test_stamp_22(tmp_path):
     f = _cp(tmp_path, "p27_ok")
     rc, out = _cli(tmp_path, "verify", f)
     assert rc == 0, out
     side = json.loads((tmp_path / "p27_ok.llmll.verified.json").read_text())
-    assert side.get("checker_soundness_version") == "21", side
+    assert side.get("checker_soundness_version") == "22", side
+
+
+# --- step 3: a bytes[n] parameter's length is a declared pre -----------------
+
+# F1-F4: a bytes[16] reached mid's bytes[32] parameter inside a lambda body and
+# verified SAFE on the base. c1_unret and r6_wrap_lib also have a body fallback
+# (strict already failed on the base for it). Measured on the step build:
+# strict reports the fallback AND the unchecked edge, one ERROR line each (the
+# plan expected the fallback to stop strict before the edge check).
+EDGE_FALLBACK = {"c1_unret": True, "f2_partial_tvar": False,
+                 "g8_okresult": False, "r6_wrap_lib": True}
+
+
+@pytest.mark.parametrize("name", sorted(EDGE_FALLBACK))
+def test_lambda_edge_disclosed(tmp_path, name):
+    f = _cp(tmp_path, name)
+    rc, out = _cli(tmp_path, "verify", f)
+    assert rc == 0, out
+    hl = _headline(out)
+    assert hl and hl[-1].startswith(f"⚠️  {f} — SAFE (liquid-fixpoint), "), out
+    assert hl[-1].endswith("; 1 call-pre unchecked: h -> mid"), out
+    for p in tmp_path.glob("*.verified.json"):
+        p.unlink()
+    rc, out = _cli(tmp_path, "verify", "--strict-verified-core", f)
+    assert rc == 1, out
+    edge = ("ERROR: --strict-verified-core: 1 call(s) are not checked against"
+            " the callee's pre: h -> mid")
+    assert edge in out, out
+    if EDGE_FALLBACK[name]:
+        assert "fell back from body-faithful verification" in out, out
+
+
+def test_direct_call_no_edge(tmp_path):
+    f = _cp(tmp_path, "w_direct")
+    rc, out = _cli(tmp_path, "verify", f)
+    assert rc == 0, out
+    hl = _headline(out)
+    assert hl and hl[-1] == "✅ w_direct.llmll — SAFE (liquid-fixpoint)", out
+    assert "call-pre unchecked" not in out, out
+    for p in tmp_path.glob("*.verified.json"):
+        p.unlink()
+    rc, out = _cli(tmp_path, "verify", "--strict-verified-core", f)
+    assert rc == 0, out
+
+
+def _trust_entries(tmp_path, f):
+    r = subprocess.run([_bin(), "--json", "verify", "--trust-report", f], cwd=tmp_path,
+                       capture_output=True, text=True, timeout=TIMEOUT_S)
+    data = json.loads(r.stdout)
+    return {e["name"]: e for e in data["trust_report"]["entries"]}, r.stdout + r.stderr
+
+
+def test_requires_carries_length(tmp_path):
+    entries, out = _trust_entries(tmp_path, _cp(tmp_path, "w_direct"))
+    assert entries["mid"]["carries_caller_obligations"] is True, out
+    assert entries["mid"]["caller_obligations"] == [
+        {"fn": "mid", "requires": "(= (bytes-length b) 32)"}], out
+    assert entries["k"]["caller_obligations"] == [
+        {"fn": "k", "requires": "(= (bytes-length z) 32)"}], out
+
+
+def test_fallback_caller_edge(tmp_path):
+    rc, out = _cli(tmp_path, "verify", _cp(tmp_path, "w_fallback"))
+    hl = _headline(out)
+    assert hl and hl[-1].endswith("; 1 call-pre unchecked: k -> mid"), out
+    assert "   call-pre unchecked: k -> mid" in out.splitlines(), out
+
+
+def test_unsized_owes_nothing(tmp_path):
+    f = _cp(tmp_path, "u_unsized")
+    rc, out = _cli(tmp_path, "verify", f)
+    assert "call-pre unchecked" not in out, out
+    for p in tmp_path.glob("*.verified.json"):
+        p.unlink()
+    entries, out = _trust_entries(tmp_path, f)
+    assert entries["un"]["carries_caller_obligations"] is False, out
+
+
+def test_e7_letfirst_disclosed(tmp_path):
+    f = _cp(tmp_path, "e7_letfirst")
+    rc, out = _cli(tmp_path, "check", f)
+    assert rc == 0, out
+    rc, out = _cli(tmp_path, "verify", f)
+    hl = _headline(out)
+    assert hl and hl[-1] == (
+        "⚠️  e7_letfirst.llmll — SAFE (liquid-fixpoint), partial: 3 of 4 contracted"
+        " functions proved; 1 assumed, not proved: h; 1 call-pre unchecked: h -> mid"), out
+
+
+def test_d1_untyped_list_recorded(tmp_path):
+    # F5. GHC refuses its build, so it is not built here.
+    f = _cp(tmp_path, "d1_untyped_list")
+    rc, out = _cli(tmp_path, "check", f)
+    assert rc == 0, out
+    rc, out = _cli(tmp_path, "verify", f)
+    hl = _headline(out)
+    assert hl and hl[-1] == (
+        "⚠️  d1_untyped_list.llmll — SAFE (liquid-fixpoint), 5 of 5 contracted"
+        " functions proved; 1 call-pre unchecked: bad -> mid"), out
+    for p in tmp_path.glob("*.verified.json"):
+        p.unlink()
+    rc, out = _cli(tmp_path, "verify", "--strict-verified-core", f)
+    assert rc == 1, out
+    assert "bad -> mid" in out, out

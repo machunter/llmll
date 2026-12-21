@@ -5155,7 +5155,10 @@ structuralUnify func subst expected actual =
     -- @TCustom "_"@ seam below ('untypedRejects') and lambda checking at the
     -- call are what enforce the length. A type error here also names the
     -- remedy (annotate the callee's return); hence 'wildAssumeRejects' rather
-    -- than 'admits'. The map arm is a soundness gate.
+    -- than 'admits'. The map arm is a soundness gate. Since LAMBDA-BYTES-LEN-1
+    -- step 3, the edge into a bytes[n] callee from a lambda body is also
+    -- disclosed as @call-pre unchecked@, so the type checker is no longer the
+    -- only guard.
     (_, TVar _) | isBareWildcard actual -> do
       -- ADMIT-SHARED: 'wildAssumeRejects' is total on unnormalized input, so this
       -- seam no longer depends on the EApp/EOp call sites having stripped and

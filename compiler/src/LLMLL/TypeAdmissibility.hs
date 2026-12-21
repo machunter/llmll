@@ -721,6 +721,9 @@ admits am t = boolValuedMapTy am t
 --     enforce the length itself, and this seam (with 'untypedRejects' at the
 --     @TCustom "_"@ seam) is a soundness gate, not only a diagnostic. A type
 --     error at the seam also names the remedy (annotate the callee's return).
+--     Since LAMBDA-BYTES-LEN-1 step 3, the edge into a bytes[n] callee from a
+--     lambda body is also disclosed as @call-pre unchecked@, so the type
+--     checker is no longer the only guard.
 --
 -- @'admits' am t ==> 'wildAssumeRejects' am t@ by construction, so the seams
 -- cannot become narrower than the soundness gate by accident.

@@ -58,6 +58,7 @@ module LLMLL.FixpointEmit
   , bytesCallNames                -- BYTES-UNSIZED-1: the step-3 byte operations the ANF pass hoists
   , containerCallNames            -- AoC B5 (D5): the container builtins the ANF pass hoists
   , exactBitBuiltins              -- BITWISE-1: the names with an exact reflection
+  , paramRefinementPieces         -- LAMBDA-BYTES-LEN-1: the trust report's implicit pre reads this list (TrustReport.implicitParamPre)
   , BitExact(..), bitExact, bitExactTerm  -- BITWISE-1: the exact-form recognizer (unit tests)
   , injectRangeFactsLabeled       -- TRUST-AXIOM family C: facts plus the families they belong to
   , envMeasureTerms               -- BUILTIN-PRE-LET-1: measure terms of the env binders a constraint reads

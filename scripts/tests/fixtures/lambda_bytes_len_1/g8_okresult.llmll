@@ -1,0 +1,6 @@
+(module m
+(def-shell cell [n: int i: int] -> int (pre (and (>= i 0) (< i n))) (post (= result i)) i)
+(def-shell mid [b: bytes[32]] -> int (post true) (cell (bytes-length b) 31))
+(def-shell z16 [] -> bytes[16] (post true) (bytes-zero))
+(def-shell z32 [] -> bytes[32] (post true) (bytes-zero))
+(def-shell h [] -> list[int] (post true) (list-map (list-prepend (ok (z16)) (list-empty)) (fn [r] (mid (unwrap-or r (z32)))))))

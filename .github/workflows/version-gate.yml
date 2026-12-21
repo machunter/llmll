@@ -976,8 +976,8 @@ jobs:
           if grep -qE 'SKIPPED|XFAIL|XPASS' "$RUNNER_TEMP/lambda-bytes-len-1.log"; then
             echo "a LAMBDA-BYTES-LEN-1 cell skipped or xfailed; LLMLL_BIN and stack must be set here"; exit 1
           fi
-          grep -q ' 23 passed' "$RUNNER_TEMP/lambda-bytes-len-1.log" \
-            || { echo "LAMBDA-BYTES-LEN-1: expected 23 passed cells"; exit 1; }
+          grep -q ' 33 passed' "$RUNNER_TEMP/lambda-bytes-len-1.log" \
+            || { echo "LAMBDA-BYTES-LEN-1: expected 33 passed cells"; exit 1; }
 
       # AoC S1 step-7 adversary cells (aoc-sound1 step 8, operator amendment 2):
       # F1, a let or match binder named like a builtin is not the builtin, and

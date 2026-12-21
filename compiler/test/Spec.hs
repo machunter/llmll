@@ -2722,6 +2722,47 @@ main = hspec $ do
     acceptedLbl "LBL-S4 an untyped value still meets the unsized bytes (bytes-concat)"
       [ "(def-shell cc [c] -> int (list-length (list-map (list-empty) (fn [x] (bytes-concat x c)))))" ]
 
+    -- Step 3 (half b): a sized bytes[n] parameter's length is a declared pre,
+    -- read from the emitter's own 'paramRefinementPieces'. Parsed only (no
+    -- type check): the trust-report analyses read the source contracts.
+    let lblParse srcLines = case parseStatements GrammarCoreInversion "<lbl-r>" (T.pack (unlines srcLines)) of
+          Left err    -> error (show err)
+          Right stmts -> stmts
+        lblPre = lblPrefix ++ [ "(def-shell z16 [] -> bytes[16] (post true) (bytes-zero))" ]
+    it "LBL-R1 a bytes[32] parameter's length is mid's declared pre" $
+      Map.lookup "mid" (collectDeclaredRequires Map.empty (lblParse lblPre))
+        `shouldBe` Just "(= (bytes-length b) 32)"
+    it "LBL-R2 an unsized bytes parameter owes nothing" $
+      Map.member "un" (collectDeclaredRequires Map.empty
+        (lblParse [ "(def-shell un [b: bytes] -> int (post true) (bytes-length b))" ]))
+        `shouldBe` False
+    it "LBL-R3 an alias of bytes[32] carries the length" $
+      Map.lookup "kf" (collectDeclaredRequires Map.empty
+        (lblParse [ "(type Key bytes[32])", "(def-shell kf [k: Key] -> int (post true) 0)" ]))
+        `shouldBe` Just "(= (bytes-length k) 32)"
+    it "LBL-R4 an explicit pre comes first, then the length" $
+      Map.lookup "ep" (collectDeclaredRequires Map.empty
+        (lblParse [ "(def-shell ep [b: bytes[8] i: int] -> int (pre (>= i 0)) (post true) i)" ]))
+        `shouldBe` Just "(and (>= i 0) (= (bytes-length b) 8))"
+    it "LBL-R5 a refinement comes before the length, as the emitter orders them" $
+      Map.lookup "rb" (collectDeclaredRequires Map.empty
+        (lblParse [ "(type Pos (where [x: int] (> x 0)))"
+                  , "(def-shell rb [n: Pos b: bytes[4]] -> int (post true) n)" ]))
+        `shouldBe` Just "(and (> n 0) (= (bytes-length b) 4))"
+    it "LBL-R6 a call to mid in a lambda body is call-pre unchecked" $
+      uncheckedCallPres Map.empty
+        (lblParse (lblPre ++ [ "(def-shell h [xs: list[bytes[16]]] -> list[int] (post true) (list-map xs (fn [x] (mid x))))" ]))
+        ["cell", "mid", "z16", "h"]
+        `shouldBe` [("h", "mid")]
+    it "LBL-R7 a body-faithful direct call adds no edge; a fallback caller does" $ do
+      let ss = lblParse (lblPre ++ [ "(def-shell k [z: bytes[32]] -> int (post true) (mid z))" ])
+      uncheckedCallPres Map.empty ss ["cell", "mid", "z16", "k"] `shouldBe` []
+      uncheckedCallPres Map.empty ss ["cell", "mid", "z16"] `shouldBe` [("k", "mid")]
+    it "LBL-R8 a list[bytes[32]] parameter owes nothing" $
+      Map.member "lw" (collectDeclaredRequires Map.empty
+        (lblParse [ "(def-shell lw [xs: list[bytes[32]]] -> int (post true) 0)" ]))
+        `shouldBe` False
+
   -- -----------------------------------------------------------------------
   -- SAFE-ARG / WILD-ASSUME: a bare inference wildcard may not satisfy a type
   -- that asserts an undischarged fact (docs/design/finding-arg-position-false-safe.md)
@@ -23766,10 +23807,11 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
       -- DIV-POST-WD-EVIDENCE-1 to "11", DESCENT-SCC-1 step 2b to "12",
       -- SCRUT-SHADOW-TAG-1 / PAYLOAD-REFINE-GUARD-1 to "13", BV-NAME-RESERVE-1
       -- to "14", AoC B2a to "15", AoC B2b to "16", AoC B2c to "17", AoC B4 to
-      -- "18", AoC B5 to "19", AoC S1 to "20", LAMBDA-BYTES-LEN-1 to "21" (pinned
-      -- by T-V24); FS-13 pins "3" as discarded.
-      it "RF-P4 checker_soundness_version is \"21\" (LAMBDA-BYTES-LEN-1): a sidecar stamped \"1\" or \"2\" is discarded" $ do
-        checkerSoundnessVersion `shouldBe` "21"
+      -- "18", AoC B5 to "19", AoC S1 to "20", LAMBDA-BYTES-LEN-1 to "21",
+      -- LAMBDA-BYTES-LEN-1 step 3 to "22" (pinned by T-V24); FS-13 pins "3" as
+      -- discarded.
+      it "RF-P4 checker_soundness_version is \"22\" (LAMBDA-BYTES-LEN-1 step 3): a sidecar stamped \"1\" or \"2\" is discarded" $ do
+        checkerSoundnessVersion `shouldBe` "22"
         sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "2")]) `shouldBe` True
         sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "1")]) `shouldBe` True
 
@@ -30259,7 +30301,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
 
     it "A4 the writer emits the epoch member" $ do
       let js = BLC.unpack (encode liveComposedVersions)
-      js `shouldSatisfy` isInfixOf "\"checker_soundness_version\":\"21\""
+      js `shouldSatisfy` isInfixOf "\"checker_soundness_version\":\"22\""
 
     it "A5 proof_artifact_version is 0.4.0 (BYTES-TABULATE-1)" $
       proofArtifactVersion `shouldBe` "0.4.0"
@@ -32228,8 +32270,8 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "10")]) `shouldBe` True
     it "T-V23 a sidecar stamped \"11\" (v0.44.0) is discarded (DESCENT-SCC-1 step 2b)" $
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "11")]) `shouldBe` True
-    it "T-V24 checker_soundness_version is \"21\" (LAMBDA-BYTES-LEN-1): a sidecar stamped \"12\", \"13\", \"14\", \"15\", \"16\" or \"17\" is discarded" $ do
-      checkerSoundnessVersion `shouldBe` "21"
+    it "T-V24 checker_soundness_version is \"22\" (LAMBDA-BYTES-LEN-1 step 3): a sidecar stamped \"12\", \"13\", \"14\", \"15\", \"16\" or \"17\" is discarded" $ do
+      checkerSoundnessVersion `shouldBe` "22"
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "12")]) `shouldBe` True
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "13")]) `shouldBe` True
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "14")]) `shouldBe` True
@@ -32250,7 +32292,8 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "17")]) `shouldBe` True
     it "T-V29 a sidecar stamped \"19\" is revalidated (AoC S1)" $ sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "19")]) `shouldBe` True
     it "T-V30 a sidecar stamped \"20\" (AoC S1) is revalidated (LAMBDA-BYTES-LEN-1)" $ sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "20")]) `shouldBe` True
-    it "T-V31 a sidecar stamped \"21\" is not revalidated (LAMBDA-BYTES-LEN-1)" $ sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "21")]) `shouldBe` False
+    it "T-V31 a sidecar stamped \"21\" is revalidated (LAMBDA-BYTES-LEN-1 step 3)" $ sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "21")]) `shouldBe` True
+    it "T-V32 a sidecar stamped \"22\" is not revalidated" $ sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "22")]) `shouldBe` False
 
   -- -----------------------------------------------------------------------
   -- BYTE-IO step 3, S6 (BYTES-READ-1): the sixth Response arm, RBytes. It sits
