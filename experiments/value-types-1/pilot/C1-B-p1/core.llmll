@@ -1,3 +1,4 @@
+;; @expect: parse-error (proposed syntax; see docs/design/indexed-types-proposal.md)
 ;; Counts squares of trees in a grid. answer1: squares with horizontal and vertical sides.
 ;; answer2: squares at any rotation.
 ;; The input is the text of the grid. Cells are read in place, at offset row*(w+2)+col.

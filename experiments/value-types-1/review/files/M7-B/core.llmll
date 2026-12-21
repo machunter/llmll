@@ -1,3 +1,4 @@
+;; @expect: parse-error (proposed syntax; see docs/design/indexed-types-proposal.md)
 (module core
 (type Cell (| Tree) (| Ground))
 (type Side (where [k: int] (>= k 1)))

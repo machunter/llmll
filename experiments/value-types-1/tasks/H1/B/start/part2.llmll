@@ -1,3 +1,4 @@
+;; @expect: parse-error (proposed syntax; see docs/design/indexed-types-proposal.md)
 ;; Counts squares of trees in a grid. Cells are read in place, and row offsets are carried from row to row.
 ;; This file: squares at any rotation (answer2).
 (module part2

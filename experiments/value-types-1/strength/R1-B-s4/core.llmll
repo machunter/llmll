@@ -1,3 +1,4 @@
+;; @expect: parse-error (proposed syntax; see docs/design/indexed-types-proposal.md)
 ;; A table of records. Each record has f digits, a flag (A for active), and one newline.
 ;; answer1: the greatest sum of the digits of one active record.
 ;; answer2: the greatest total of one column, where only active records count.

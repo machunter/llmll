@@ -1,3 +1,4 @@
+;; @expect: parse-error (proposed syntax; see docs/design/indexed-types-proposal.md)
 (module m
 (type (Vec [n: int]) (where [xs: list[int]] (= (list-length xs) n)))
 (def-shell app [x: int y: int a: (Vec x) b: (Vec y)] -> (Vec (+ x y))

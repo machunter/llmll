@@ -1,3 +1,4 @@
+;; @expect: parse-error (proposed syntax; see docs/design/indexed-types-proposal.md)
 ;; Counts squares of trees in two grids that share one input.
 ;; The input is: grid 1, a separator line "=\n", grid 2.
 ;; Grid 1 has rows that end with one newline; answer1 counts squares with horizontal and vertical sides in it.
