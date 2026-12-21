@@ -1,0 +1,2 @@
+(module m
+(def-shell t [] -> bytes (post true) (bytes-tabulate 4 (fn [i] (+ i 1)))))

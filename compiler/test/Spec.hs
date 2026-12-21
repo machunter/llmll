@@ -108,7 +108,7 @@ import LLMLL.CDP
   , DecompQuality(..), UnvouchedMeet(..), cdpQuality, dqMeet )
 import LLMLL.SpecCoverage (CoverageReport(..), FunctionClass(..), FunctionEntry(..), CoverageSummary(..), LawEntry(..), runCoverage, runCoverageWithLevels, formatCoverageJson, formatCoverageJsonWith, formatCoverageText)
 import LLMLL.TypeCheck (ScopeSource(..), ScopeBinding(..), structuralUnify, runTC, runTCWithAliases, expandAlias, occursIn, TC, typeCheckStrict)
-import LLMLL.TypeAdmissibility (admits, wildAssumeRejects, normalizeTy, mentionsJson, noOrdWitness, noEqWitness, noKeyWitness)
+import LLMLL.TypeAdmissibility (admits, wildAssumeRejects, untypedRejects, normalizeTy, mentionsJson, noOrdWitness, noEqWitness, noKeyWitness)
 import Test.QuickCheck (Gen, forAll, elements, oneof, listOf1, vectorOf)
 import Data.Time.Clock (UTCTime(..), secondsToDiffTime, addUTCTime, getCurrentTime, diffUTCTime)
 import Data.Time.Calendar (fromGregorian)
@@ -2612,6 +2612,240 @@ main = hspec $ do
           sketchHoles skRes `shouldBe` []
 
   -- -----------------------------------------------------------------------
+  -- LAMBDA-BYTES-LEN-1 (docs/design/lambda-bytes-len-plan.md): an unannotated
+  -- lambda parameter at a builtin or non-generic call takes the expected
+  -- parameter type, so a bytes[16] element cannot reach a bytes[32] parameter
+  -- inside a lambda body (where no length obligation is earned).
+  -- -----------------------------------------------------------------------
+  describe "LAMBDA-BYTES-LEN-1: lambda parameters at builtin and non-generic calls" $ do
+    let lblPrefix =
+          [ "(def-shell cell [n: int i: int] -> int (pre (and (>= i 0) (< i n))) (post (= result i)) i)"
+          , "(def-shell mid [b: bytes[32]] -> int (post true) (cell (bytes-length b) 31))"
+          ]
+        lblTc srcLines = case parseStatements GrammarCoreInversion "<lbl>" (T.pack (unlines srcLines)) of
+          Left err    -> Left (show err)
+          Right stmts -> Right (typeCheck GrammarCoreInversion emptyEnv stmts)
+        lblMsgs report = map diagMessage (reportDiagnostics report)
+        midText = "type mismatch in 'mid': expected bytes[32], got bytes[16]"
+        refusedWithMid name body =
+          it name $ case lblTc (lblPrefix ++ [body]) of
+            Left e -> expectationFailure e
+            Right report -> do
+              reportSuccess report `shouldBe` False
+              lblMsgs report `shouldSatisfy` any (T.isInfixOf midText)
+        acceptedLbl name srcLines =
+          it name $ case lblTc srcLines of
+            Left e -> expectationFailure e
+            Right report -> do
+              lblMsgs report `shouldSatisfy` (\ms -> not (any (T.isInfixOf "mismatch") ms))
+              reportSuccess report `shouldBe` True
+
+    refusedWithMid "LBL-1 list-map: the lambda parameter takes the element type bytes[16] (b4_list)"
+      "(def-shell h [xs: list[bytes[16]]] -> list[int] (post true) (list-map xs (fn [x] (mid x))))"
+    refusedWithMid "LBL-2 through a let binding (p17_let)"
+      "(def-shell h [xs: list[bytes[16]]] -> list[int] (post true) (list-map xs (fn [x] (let [(y x)] (mid y)))))"
+    refusedWithMid "LBL-3 through an if (p18_if)"
+      "(def-shell h [xs: list[bytes[16]] z: bytes[16]] -> list[int] (post true) (list-map xs (fn [x] (mid (if (> 1 0) x z)))))"
+    refusedWithMid "LBL-4 through first of a pair element (p19_fst)"
+      "(def-shell h [ps: list[(bytes[16], int)]] -> list[int] (post true) (list-map ps (fn [p] (mid (first p)))))"
+    refusedWithMid "LBL-5 list-filter (p21_filter)"
+      "(def-shell h [xs: list[bytes[16]]] -> list[bytes[16]] (post true) (list-filter xs (fn [x] (> (mid x) 0))))"
+    refusedWithMid "LBL-6 through unwrap-or of list-head (p22_head)"
+      "(def-shell h [xs: list[bytes[16]]] -> list[int] (post true) (list-map xs (fn [x] (mid (unwrap-or (list-head (list-prepend x (list-empty))) x)))))"
+    refusedWithMid "LBL-7 through a second lambda over pairs the first made (p23_pairlam)"
+      "(def-shell h [xs: list[bytes[16]]] -> list[int] (post true) (list-map (list-map xs (fn [x] (pair x 1))) (fn [p] (mid (first p)))))"
+    refusedWithMid "LBL-8 list-fold: the element parameter is bytes[16] (p28_fold)"
+      "(def-shell h [xs: list[bytes[16]]] -> int (post true) (list-fold xs 0 (fn [acc x] (+ acc (mid x)))))"
+    refusedWithMid "LBL-9 list-sort-by (p29_sortby)"
+      "(def-shell h [xs: list[bytes[16]]] -> list[bytes[16]] (post true) (list-sort-by xs (fn [x] (mid x))))"
+    refusedWithMid "LBL-10 the annotated twin keeps its text (b15_annot)"
+      "(def-shell h [xs: list[bytes[16]]] -> list[int] (post true) (list-map xs (fn [x: bytes[16]] (mid x))))"
+    acceptedLbl "LBL-11 the bytes[32] control is accepted (b10_ctl)"
+      (lblPrefix ++ ["(def-shell h [xs: list[bytes[32]]] -> list[int] (post true) (list-map xs (fn [x] (mid x))))"])
+    acceptedLbl "LBL-12 a typed parameter now reads its length (p27_ok)"
+      ["(def-shell h [xs: list[bytes[16]]] -> list[int] (post true) (list-map xs (fn [x] (bytes-length x))))"]
+    it "LBL-13 a lambda returning its bytes[16] parameter cannot meet bytes[32] (b12_ret)" $
+      case lblTc [ "(def-shell mk [xs: list[bytes[16]] d: bytes[32]] -> bytes[32] (unwrap-or (list-head (list-map xs (fn [x] x))) d))" ] of
+        Left e -> expectationFailure e
+        Right report -> do
+          reportSuccess report `shouldBe` False
+          lblMsgs report `shouldSatisfy` any (T.isInfixOf "type mismatch in 'unwrap-or': expected bytes[16], got bytes[32]")
+    -- LBL-14: bytes-tabulate (inferArrayOp) is out of scope: a lambda
+    -- generator is refused before and after the fix, with the same text.
+    it "LBL-14 a lambda generator of bytes-tabulate keeps its refusal (p30_tab)" $
+      case lblTc [ "(def-shell t [] -> bytes (post true) (bytes-tabulate 4 (fn [i] (+ i 1))))" ] of
+        Left e -> expectationFailure e
+        Right report -> do
+          reportSuccess report `shouldBe` False
+          lblMsgs report `shouldSatisfy` any (T.isInfixOf "a lambda has no name and no post")
+    -- LBL-NR: the expected parameter type still has a free type variable
+    -- (the list is (list-empty)), so the lambda keeps synthesis and its
+    -- parameter stays untyped. Bound to that variable instead, the nested
+    -- list-prepend chain would fail the occurs check (a spurious error).
+    acceptedLbl "LBL-NR a lambda whose expected type has a free type variable is synthesized as before"
+      ["(def-shell h [] -> int (list-length (list-map (list-empty) (fn [x] (list-prepend x (list-prepend (list-prepend x x) x))))))"]
+
+    -- Step 2: a value with no declared type (an unannotated def-shell
+    -- parameter, TCustom "_") never satisfies a bytes[n] or map[k,bool] type.
+    let untypedText = "got a value with no declared type (an unannotated parameter)"
+        untypedRefused name srcLines expectTy noun =
+          it name $ case lblTc srcLines of
+            Left e -> expectationFailure e
+            Right report -> do
+              reportSuccess report `shouldBe` False
+              let ms = lblMsgs report
+              ms `shouldSatisfy` any (\m -> T.isInfixOf untypedText m
+                                          && T.isInfixOf ("expected " <> expectTy) m
+                                          && T.isInfixOf noun m
+                                          && T.isInfixOf ("annotate the parameter, for example [x: " <> expectTy <> "]") m)
+    untypedRefused "LBL-S1 an untyped def-shell parameter cannot meet a bytes[32] argument (b11_named)"
+      (lblPrefix ++ [ "(def-shell z16 [] -> bytes[16] (post true) (bytes-zero))"
+                    , "(def-shell bad [c] -> int (post true) (mid c))" ])
+      "bytes[32]" "a length the verifier must prove at this position"
+    -- LBL-S2: the return seam is 'compatibleWith', reached through 'unify';
+    -- since step 4 the router sends the untyped-value rejection to the
+    -- "annotate the parameter" text.
+    it "LBL-S2 an untyped parameter cannot meet a bytes[32] return (p25_ret)" $
+      case lblTc [ "(def-shell r [c] -> bytes[32] c)"
+                 , "(def-shell u [b: bytes[16]] -> int (post true) (bytes-length (r b)))" ] of
+        Left e -> expectationFailure e
+        Right report -> do
+          reportSuccess report `shouldBe` False
+          lblMsgs report `shouldSatisfy` any (\m ->
+            T.isInfixOf ("type mismatch in 'r': expected bytes[32], " <> untypedText <> ".") m
+            && T.isInfixOf "annotate the parameter, for example [x: bytes[32]]." m)
+    untypedRefused "LBL-S3 an untyped parameter cannot meet a map[int,bool] argument (p26_map)"
+      [ "(def-shell g [m: map[int,bool]] -> int (post true) (if (map-has m 1) (if (map-get m 1) 1 0) 0))"
+      , "(def-shell k [c] -> int (g c))" ]
+      "map[int,bool]" "a per-key value range that the verifier asserts"
+    -- LBL-S4: the unsized bytes is not in the set: an unsized value owes no
+    -- length and earns no fact, so bytes-concat of an untyped lambda
+    -- parameter (synthesized: the list is (list-empty)) is accepted.
+    acceptedLbl "LBL-S4 an untyped value still meets the unsized bytes (bytes-concat)"
+      [ "(def-shell cc [c] -> int (list-length (list-map (list-empty) (fn [x] (bytes-concat x c)))))" ]
+
+    -- Step 3 (half b): a sized bytes[n] parameter's length is a declared pre,
+    -- read from the emitter's own 'paramRefinementPieces'. Parsed only (no
+    -- type check): the trust-report analyses read the source contracts.
+    let lblParse srcLines = case parseStatements GrammarCoreInversion "<lbl-r>" (T.pack (unlines srcLines)) of
+          Left err    -> error (show err)
+          Right stmts -> stmts
+        lblPre = lblPrefix ++ [ "(def-shell z16 [] -> bytes[16] (post true) (bytes-zero))" ]
+    it "LBL-R1 a bytes[32] parameter's length is mid's declared pre" $
+      Map.lookup "mid" (collectDeclaredRequires Map.empty (lblParse lblPre))
+        `shouldBe` Just "(= (bytes-length b) 32)"
+    it "LBL-R2 an unsized bytes parameter owes nothing" $
+      Map.member "un" (collectDeclaredRequires Map.empty
+        (lblParse [ "(def-shell un [b: bytes] -> int (post true) (bytes-length b))" ]))
+        `shouldBe` False
+    it "LBL-R3 an alias of bytes[32] carries the length" $
+      Map.lookup "kf" (collectDeclaredRequires Map.empty
+        (lblParse [ "(type Key bytes[32])", "(def-shell kf [k: Key] -> int (post true) 0)" ]))
+        `shouldBe` Just "(= (bytes-length k) 32)"
+    it "LBL-R4 an explicit pre comes first, then the length" $
+      Map.lookup "ep" (collectDeclaredRequires Map.empty
+        (lblParse [ "(def-shell ep [b: bytes[8] i: int] -> int (pre (>= i 0)) (post true) i)" ]))
+        `shouldBe` Just "(and (>= i 0) (= (bytes-length b) 8))"
+    it "LBL-R5 a refinement comes before the length, as the emitter orders them" $
+      Map.lookup "rb" (collectDeclaredRequires Map.empty
+        (lblParse [ "(type Pos (where [x: int] (> x 0)))"
+                  , "(def-shell rb [n: Pos b: bytes[4]] -> int (post true) n)" ]))
+        `shouldBe` Just "(and (> n 0) (= (bytes-length b) 4))"
+    it "LBL-R6 a call to mid in a lambda body is call-pre unchecked" $
+      uncheckedCallPres Map.empty
+        (lblParse (lblPre ++ [ "(def-shell h [xs: list[bytes[16]]] -> list[int] (post true) (list-map xs (fn [x] (mid x))))" ]))
+        ["cell", "mid", "z16", "h"]
+        `shouldBe` [("h", "mid")]
+    it "LBL-R7 a body-faithful direct call adds no edge; a fallback caller does" $ do
+      let ss = lblParse (lblPre ++ [ "(def-shell k [z: bytes[32]] -> int (post true) (mid z))" ])
+      uncheckedCallPres Map.empty ss ["cell", "mid", "z16", "k"] `shouldBe` []
+      uncheckedCallPres Map.empty ss ["cell", "mid", "z16"] `shouldBe` [("k", "mid")]
+    it "LBL-R8 a list[bytes[32]] parameter owes nothing" $
+      Map.member "lw" (collectDeclaredRequires Map.empty
+        (lblParse [ "(def-shell lw [xs: list[bytes[32]]] -> int (post true) 0)" ]))
+        `shouldBe` False
+
+    -- Step 4 (operator decision 2026-12-21): an unannotated lambda parameter
+    -- its body does not mention is synthesized as an unconstrained TVar, so a
+    -- sized type supplied for it is accepted. A used one stays @TCustom "_"@
+    -- and keeps the step 2 guard at every slot (its body is never re-checked
+    -- against the supplied type). The return slot stays guarded, an unbound
+    -- expected TVar still binds, and a builtin's own argument checks still
+    -- apply inside the lambda body.
+    let lblPre4 = lblPrefix ++ [ "(def-shell z16 [] -> bytes[16] (post true) (bytes-zero))" ]
+        lblUntypedAt fn ty = "type mismatch in '" <> fn <> "': expected " <> ty <> ", " <> untypedText
+        lblRefusedOnce name srcLines needle =
+          it name $ case lblTc srcLines of
+            Left e -> expectationFailure e
+            Right report -> do
+              reportSuccess report `shouldBe` False
+              lblMsgs report `shouldSatisfy` (\ms -> length ms == 1 && all (T.isInfixOf needle) ms)
+    acceptedLbl "LBL-C1 a let-bound (fn [x] 0) meets list-map's bound element type (e1_letconst)"
+      (lblPre4 ++ [ "(def-shell h [xs: list[bytes[16]]] -> list[int] (post true) (let [(f (fn [x] 0))] (list-map xs f)))" ])
+    acceptedLbl "LBL-C2 a let-bound (fn [x] 0) meets a user HOF's concrete fn[bytes[16]] parameter (e5_userhof_let)"
+      (lblPre4 ++ [ "(def-shell app [f: (fn [bytes[16]] -> int) x: bytes[16]] -> int (post true) (f x))"
+                  , "(def-shell h [] -> int (post true) (let [(f (fn [x] 0))] (app f (z16))))" ])
+    acceptedLbl "LBL-C3 (fn [x] 0) meets a declared fn[bytes[16]] -> int return (q1_retfn)"
+      [ "(def-shell mk [] -> (fn [bytes[16]] -> int) (post true) (fn [x] 0))" ]
+    lblRefusedOnce "LBL-C4 the result of an untyped identity at mid stays refused (e2_letid)"
+      (lblPre4 ++ [ "(def-shell z32 [] -> bytes[32] (post true) (bytes-zero))"
+                  , "(def-shell h [] -> int (post true) (let [(f (fn [x] x))] (mid (f (z32)))))" ])
+      (lblUntypedAt "mid" "bytes[32]")
+    it "LBL-C5 (fn [x] x) cannot meet a declared fn[bytes[16]] -> bytes[32] return (q2_retfn_id)" $
+      case lblTc [ "(def-shell mk [] -> (fn [bytes[16]] -> bytes[32]) (post true) (fn [x] x))" ] of
+        Left e -> expectationFailure e
+        Right report -> do
+          reportSuccess report `shouldBe` False
+          lblMsgs report `shouldSatisfy` any (T.isInfixOf "expected fn[1 args] -> bytes[32], got fn[1 args] -> _")
+    lblRefusedOnce "LBL-C6 a let-bound (fn [x] (mid x)) is refused once, at mid (e6_letmid)"
+      (lblPre4 ++ [ "(def-shell h [xs: list[bytes[16]]] -> list[int] (post true) (let [(f (fn [x] (mid x)))] (list-map xs f)))" ])
+      (lblUntypedAt "mid" "bytes[32]")
+    it "LBL-C7 the return seam names the alias and the remedy (h3_ret_refalias)" $
+      case lblTc [ "(type B32 (where [b: bytes[32]] true))", "(def-shell r [c] -> B32 c)" ] of
+        Left e -> expectationFailure e
+        Right report -> do
+          reportSuccess report `shouldBe` False
+          lblMsgs report `shouldSatisfy` any (\m ->
+            T.isInfixOf ("type mismatch in 'r': expected B32, " <> untypedText <> ".") m
+            && T.isInfixOf "annotate the parameter, for example [x: B32]." m)
+    it "LBL-C8 a used untyped parameter and its result stay guarded at a user HOF (s4_app_ret)" $
+      case lblTc (lblPre4 ++ [ "(def-shell z32 [] -> bytes[32] (post true) (bytes-zero))"
+                             , "(def-shell app [f: (fn [bytes[32]] -> bytes[32]) x: bytes[32]] -> bytes[32] (post true) (f x))"
+                             , "(def-shell h [] -> bytes[32] (post true) (let [(f (fn [x] x))] (app f (z32))))" ]) of
+        Left e -> expectationFailure e
+        Right report -> do
+          reportSuccess report `shouldBe` False
+          -- Base behaviour: the parameter pair and the return pair each refuse.
+          lblMsgs report `shouldSatisfy` (\ms -> length ms == 2 && all (T.isInfixOf (lblUntypedAt "app" "bytes[32]")) ms)
+    it "LBL-C9 an unbound expected TVar is still bound by an untyped parameter" $ do
+      let (ds, s) = runTCPure (structuralUnify "t" Map.empty (TFn [TVar "a"] TInt) (TFn [TCustom "_"] TInt))
+      length ds `shouldBe` 0
+      s `shouldBe` Map.fromList [("a", TCustom "_")]
+    it "LBL-C10 a bound expected TVar refuses a (used) untyped parameter, as on the base" $ do
+      let (ds, s) = runTCPure (structuralUnify "t" (Map.fromList [("a", TBytes 16)]) (TFn [TVar "a"] TInt) (TFn [TCustom "_"] TInt))
+      length ds `shouldBe` 1
+      s `shouldBe` Map.fromList [("a", TBytes 16)]
+    lblRefusedOnce "LBL-C11 bytes-get inside a let-bound untyped lambda stays refused, once (n3_letget)"
+      (lblPre4 ++ [ "(def-shell h [xs: list[bytes[16]]] -> list[int] (post true) (let [(f (fn [x] (bytes-get x 31)))] (list-map xs f)))" ])
+      "function 'bytes-get' expects bytes[n] or bytes as argument 1, got _"
+    it "LBL-C12 a let-bound lambda whose body uses its parameter as a list is refused at a user HOF (adversary A1)" $
+      case lblTc (lblPre4 ++ [ "(def-shell app [f: (fn [bytes[16]] -> int) x: bytes[16]] -> int (post true) (f x))"
+                             , "(def-shell h [] -> int (post true) (let [(f (fn [x] (list-length x)))] (app f (z16))))" ]) of
+        Left e -> expectationFailure e
+        Right report -> do
+          reportSuccess report `shouldBe` False
+          lblMsgs report `shouldSatisfy` any (T.isInfixOf (lblUntypedAt "app" "bytes[16]"))
+
+    it "LBL-C13 a warning in the lambda body does not make a used parameter inert (recheck R1)" $
+      case lblTc (lblPre4 ++ [ "(def-shell app [f: (fn [bytes[16]] -> int) x: bytes[16]] -> int (post true) (f x))"
+                             , "(def-shell h [] -> int (post true) (let [(f (fn [x] (let [(u (await 0))] (list-length x))))] (app f (z16))))" ]) of
+        Left e -> expectationFailure e
+        Right report -> do
+          reportSuccess report `shouldBe` False
+          lblMsgs report `shouldSatisfy` any (T.isInfixOf "await applied to non-Promise")
+          lblMsgs report `shouldSatisfy` any (T.isInfixOf (lblUntypedAt "app" "bytes[16]"))
+
+  -- -----------------------------------------------------------------------
   -- SAFE-ARG / WILD-ASSUME: a bare inference wildcard may not satisfy a type
   -- that asserts an undischarged fact (docs/design/finding-arg-position-false-safe.md)
   -- -----------------------------------------------------------------------
@@ -3113,6 +3347,12 @@ main = hspec $ do
     it "ADM-PROP-SUB admits implies wildAssumeRejects (the seams are never narrower)" $
       forAll (genTy 3) $ \t ->
         not (admits admitDelta t) || wildAssumeRejects admitDelta t
+
+    -- LAMBDA-BYTES-LEN-1: the untyped-value seam sits between the two sets.
+    it "ADM-PROP-UNTYPED admits ==> untypedRejects ==> wildAssumeRejects" $
+      forAll (genTy 3) $ \t ->
+        (not (admits admitDelta t) || untypedRejects admitDelta t)
+          && (not (untypedRejects admitDelta t) || wildAssumeRejects admitDelta t)
 
   -- -----------------------------------------------------------------------
   -- SAFE-ARG: checker-soundness stamp drives sidecar revalidation
@@ -23649,9 +23889,11 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
       -- DIV-POST-WD-EVIDENCE-1 to "11", DESCENT-SCC-1 step 2b to "12",
       -- SCRUT-SHADOW-TAG-1 / PAYLOAD-REFINE-GUARD-1 to "13", BV-NAME-RESERVE-1
       -- to "14", AoC B2a to "15", AoC B2b to "16", AoC B2c to "17", AoC B4 to
-      -- "18", AoC B5 to "19", AoC S1 to "20" (pinned by T-V24); FS-13 pins "3" as discarded.
-      it "RF-P4 checker_soundness_version is \"20\" (AoC S1): a sidecar stamped \"1\" or \"2\" is discarded" $ do
-        checkerSoundnessVersion `shouldBe` "20"
+      -- "18", AoC B5 to "19", AoC S1 to "20", LAMBDA-BYTES-LEN-1 to "21",
+      -- LAMBDA-BYTES-LEN-1 step 3 to "22" (pinned by T-V24); FS-13 pins "3" as
+      -- discarded.
+      it "RF-P4 checker_soundness_version is \"22\" (LAMBDA-BYTES-LEN-1 step 3): a sidecar stamped \"1\" or \"2\" is discarded" $ do
+        checkerSoundnessVersion `shouldBe` "22"
         sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "2")]) `shouldBe` True
         sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "1")]) `shouldBe` True
 
@@ -28304,8 +28546,11 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
       kindsG (lib ++ [ "(def-shell amb [u: int] -> int"
                      , "  (let [(x 1)] (let [(y (pick x x))] (let [(x \"s\")] (let [(z (pick x x))] y)))))" ])
         `shouldBe` [Just "generic-site-ambiguous"]
-    it "G1-S3-12 regression pin: a lambda at a non-generic call keeps synthesis (its untyped parameter stays a wildcard)" $
-      errsG ["(def-shell nong [xs: list[int]] -> list[int] (list-map xs (fn [x] (string-length x))))"] `shouldBe` []
+    -- LAMBDA-BYTES-LEN-1 changed this pin: a lambda at a ready non-generic
+    -- call is checked against the expected type, so x is an int here.
+    it "G1-S3-12 regression pin (changed by LAMBDA-BYTES-LEN-1): a lambda at a non-generic call takes the expected parameter type, so its untyped parameter is int" $
+      errsG ["(def-shell nong [xs: list[int]] -> list[int] (list-map xs (fn [x] (string-length x))))"]
+        `shouldBe` [(Just "type-mismatch", "type mismatch in 'string-length': expected string, got int")]
     it "G1-S3-13 a call in a check statement is keyed by the statement's pointer" $
       Map.keys (Map.filterWithKey (\(_, f, _) _ -> f == "pick")
         (sitesG (lib ++ ["(check \"c\" (for-all [n: int] (= (pick n n) n)))"])))
@@ -30138,7 +30383,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
 
     it "A4 the writer emits the epoch member" $ do
       let js = BLC.unpack (encode liveComposedVersions)
-      js `shouldSatisfy` isInfixOf "\"checker_soundness_version\":\"20\""
+      js `shouldSatisfy` isInfixOf "\"checker_soundness_version\":\"22\""
 
     it "A5 proof_artifact_version is 0.4.0 (BYTES-TABULATE-1)" $
       proofArtifactVersion `shouldBe` "0.4.0"
@@ -32107,8 +32352,8 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "10")]) `shouldBe` True
     it "T-V23 a sidecar stamped \"11\" (v0.44.0) is discarded (DESCENT-SCC-1 step 2b)" $
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "11")]) `shouldBe` True
-    it "T-V24 checker_soundness_version is \"20\" (AoC S1): a sidecar stamped \"12\", \"13\", \"14\", \"15\", \"16\" or \"17\" is discarded" $ do
-      checkerSoundnessVersion `shouldBe` "20"
+    it "T-V24 checker_soundness_version is \"22\" (LAMBDA-BYTES-LEN-1 step 3): a sidecar stamped \"12\", \"13\", \"14\", \"15\", \"16\" or \"17\" is discarded" $ do
+      checkerSoundnessVersion `shouldBe` "22"
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "12")]) `shouldBe` True
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "13")]) `shouldBe` True
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "14")]) `shouldBe` True
@@ -32128,7 +32373,9 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "18")]) `shouldBe` True
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "17")]) `shouldBe` True
     it "T-V29 a sidecar stamped \"19\" is revalidated (AoC S1)" $ sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "19")]) `shouldBe` True
-    it "T-V30 a sidecar stamped \"20\" is not revalidated (AoC S1)" $ sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "20")]) `shouldBe` False
+    it "T-V30 a sidecar stamped \"20\" (AoC S1) is revalidated (LAMBDA-BYTES-LEN-1)" $ sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "20")]) `shouldBe` True
+    it "T-V31 a sidecar stamped \"21\" is revalidated (LAMBDA-BYTES-LEN-1 step 3)" $ sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "21")]) `shouldBe` True
+    it "T-V32 a sidecar stamped \"22\" is not revalidated" $ sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "22")]) `shouldBe` False
 
   -- -----------------------------------------------------------------------
   -- BYTE-IO step 3, S6 (BYTES-READ-1): the sixth Response arm, RBytes. It sits

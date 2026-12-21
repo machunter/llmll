@@ -524,8 +524,16 @@ reservedCallerObligationsKey = "caller_obligations"
 -- for a non-bool clause match or a bool map read at a call site; abstraction
 -- fallback -> refuted for a parameter named like a builtin. Every one is
 -- rechecked.
+-- "21" (LAMBDA-BYTES-LEN-1): a "20" sidecar can carry a false all-proved
+-- headline: a bytes[16] reached a bytes[32] parameter through an unannotated
+-- lambda parameter or an untyped def-shell parameter, where no length
+-- obligation is earned. Such a program is now refused at check; every one is
+-- rechecked.
+-- "22" (LAMBDA-BYTES-LEN-1 step 3): a "21" sidecar can carry a false all-proved
+-- headline for a bytes[16] reaching a bytes[32] parameter in a lambda body
+-- (F1-F4), and lacks the length caller obligations. Every one is rechecked.
 checkerSoundnessVersion :: Text
-checkerSoundnessVersion = "20"
+checkerSoundnessVersion = "22"
 
 -- | SAFE-ARG: reserved top-level sidecar key carrying 'checkerSoundnessVersion'.
 reservedCheckerSoundnessKey :: Text

@@ -1,0 +1,1 @@
+(module m (def-shell mk [] -> (fn [bytes[16]] -> bytes[32]) (post true) (fn [x] x)))

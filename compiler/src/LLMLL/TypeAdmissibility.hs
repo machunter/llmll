@@ -218,6 +218,7 @@ module LLMLL.TypeAdmissibility
     -- * The shared admissibility predicate
   , admits
   , wildAssumeRejects
+  , untypedRejects
   ) where
 
 import Data.Map.Strict (Map)
@@ -713,12 +714,16 @@ admits am t = boolValuedMapTy am t
 --     SOUNDNESS question, governed by ADMIT-OVER, and the emitter's injection set
 --     is what it must over-approximate.
 --   * 'wildAssumeRejects' answers /should the checker reject this laundering
---     hop/ — a DIAGNOSTIC question. For @bytes[n]@ the hop is now caught either
---     way (the call-site or body-VC length obligation is undischargeable against
---     an unannotated callee, so the program is REFUTED), but a type error at the
---     seam names the remedy (annotate the callee's return) where a refuted
---     obligation does not. For @bytes[n]@, keeping the arm costs nothing: every
---     such program it rejects would have been refuted downstream.
+--     hop/. For @bytes[n]@ the hop is caught downstream only where a length
+--     obligation is earned: at a call-site or body-VC obligation against an
+--     unannotated callee, the program is REFUTED. A call in a lambda body earns
+--     NO length obligation (LAMBDA-BYTES-LEN-1), so there the type checker must
+--     enforce the length itself, and this seam (with 'untypedRejects' at the
+--     @TCustom "_"@ seam) is a soundness gate, not only a diagnostic. A type
+--     error at the seam also names the remedy (annotate the callee's return).
+--     Since LAMBDA-BYTES-LEN-1 step 3, the edge into a bytes[n] callee from a
+--     lambda body is also disclosed as @call-pre unchecked@, so the type
+--     checker is no longer the only guard.
 --
 -- @'admits' am t ==> 'wildAssumeRejects' am t@ by construction, so the seams
 -- cannot become narrower than the soundness gate by accident.
@@ -734,3 +739,16 @@ admits am t = boolValuedMapTy am t
 -- and names the remedy (annotate the callee's return).
 wildAssumeRejects :: AliasMap -> Type -> Bool
 wildAssumeRejects am t = admits am t || isBytesTy am t
+
+-- | LAMBDA-BYTES-LEN-1: which declared types reject a value with NO declared
+-- type (@TCustom "_"@, an unannotated parameter) at the two 'LLMLL.TypeCheck'
+-- seams. 'admits' (the soundness set) plus a sized @bytes[n]@: a call in a
+-- lambda body, or an unannotated def-shell parameter, earns no length
+-- obligation, so the type checker must enforce the length. The unsized
+-- @bytes@ is left out on purpose: such a value owes no length and earns no
+-- fact, and builtins such as @bytes-slice@ and @bytes-concat@ take it, so
+-- rejecting @_@ there would refuse correct programs for nothing.
+--
+-- @'admits' am t ==> 'untypedRejects' am t ==> 'wildAssumeRejects' am t@.
+untypedRejects :: AliasMap -> Type -> Bool
+untypedRejects am t = admits am t || isJust (bytesLenOf am t)

@@ -1,0 +1,2 @@
+(module m
+(def-shell h [xs: list[int]] -> list[int] (post true) (let [(f (fn [x] (string-length x)))] (list-map xs f))))

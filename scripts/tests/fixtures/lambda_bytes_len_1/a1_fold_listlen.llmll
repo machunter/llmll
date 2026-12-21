@@ -1,0 +1,2 @@
+(module m
+(def-shell h [xs: list[bytes[16]]] -> int (let [(f (fn [acc x] (+ acc (list-length x))))] (list-fold xs 0 f))))

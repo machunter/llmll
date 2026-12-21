@@ -1,0 +1,4 @@
+(module m
+(def-shell z16 [] -> bytes[16] (post true) (bytes-zero))
+(def-shell app [f: (fn [bytes[16]] -> int) x: bytes[16]] -> int (post true) (f x))
+(def-shell h [] -> int (let [(f (fn [x] (list-length x)))] (app f (z16)))))

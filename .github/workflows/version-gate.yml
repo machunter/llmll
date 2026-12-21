@@ -963,6 +963,23 @@ jobs:
           grep -q ' 63 passed' "$RUNNER_TEMP/aoc-sound1.log" \
             || { echo "AoC S1: expected 63 passed cells"; exit 1; }
 
+      # LAMBDA-BYTES-LEN-1: an unannotated lambda parameter takes the expected
+      # parameter type, and an untyped value never meets a bytes[n] or
+      # map[k,bool] type. `llmll run` in one cell needs stack. Needs fixpoint
+      # and stack on PATH. Same skip and count guards.
+      - name: Run LAMBDA-BYTES-LEN-1 cells (pytest, needs the solver and the toolchain)
+        run: |
+          set -euo pipefail
+          SUBJECT="$(cd compiler && stack path --local-install-root)/bin/llmll"
+          LLMLL_BIN="$SUBJECT" python3 -m pytest scripts/tests/test_lambda_bytes_len_1.py \
+            scripts/tests/test_lbl_recheck_warning_inert.py -v -rs \
+            | tee "$RUNNER_TEMP/lambda-bytes-len-1.log"
+          if grep -qE 'SKIPPED|XFAIL|XPASS' "$RUNNER_TEMP/lambda-bytes-len-1.log"; then
+            echo "a LAMBDA-BYTES-LEN-1 cell skipped or xfailed; LLMLL_BIN and stack must be set here"; exit 1
+          fi
+          grep -q ' 59 passed' "$RUNNER_TEMP/lambda-bytes-len-1.log" \
+            || { echo "LAMBDA-BYTES-LEN-1: expected 59 passed cells"; exit 1; }
+
       # AoC S1 step-7 adversary cells (aoc-sound1 step 8, operator amendment 2):
       # F1, a let or match binder named like a builtin is not the builtin, and
       # the refined-pre killers; and (step 9, operator amendment 3) the step-8

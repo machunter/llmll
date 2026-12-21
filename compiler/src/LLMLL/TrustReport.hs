@@ -89,7 +89,7 @@ import LLMLL.Module (mergeCS)
 import LLMLL.PBT (canonicalPropBodyHash)
 import LLMLL.FixpointEmit (augmentContractPost, buildAliasMap, cacheAwareAliasMap, BuiltinAxiom(..), KeyEnv, buildKeyEnv)  -- DEF-RET Unit 2; RESP-FACT-1 merged aliases; TRUST-AXIOM rows
 -- REFINED-PARAM-UNCHECKED-1: a refined parameter or payload type is a declared pre ('implicitParamPre').
-import LLMLL.FixpointEmit (AliasMap, resolveAllRefinements, payloadArms, renameVar)
+import LLMLL.FixpointEmit (AliasMap, resolveAllRefinements, payloadArms, renameVar, paramRefinementPieces)
 -- RESP-FACT-1 (§12): the disclosure rows come from the same pure analysis the
 -- checker and the emitter run, so the three surfaces cannot drift.
 import LLMLL.RespFact (analyzeRespFacts, respFactPlanOrEmpty, RespFactPlan(..), AssumedFact(..))
@@ -1378,7 +1378,8 @@ injectOpenedAliases entryStmts allCS =
 -- | SHELL-CALL-PRE-1 Part 1: the (caller, callee) pairs where an entry-module
 -- function WITHOUT a body VC calls, or passes as a value, a callee that
 -- declares a pre, a refined parameter type or a refined payload
--- (REFINED-PARAM-UNCHECKED-1: 'collectDeclaredRequires'). Call-site pre
+-- (REFINED-PARAM-UNCHECKED-1: 'collectDeclaredRequires'), or a sized bytes[n]
+-- parameter (LAMBDA-BYTES-LEN-1). Call-site pre
 -- obligations come only from a built body VC
 -- ('FixpointEmit.collectCallPreObligations'), so nothing proved the callee's
 -- pre at these sites; the runtime assertion is the only check. 'faithful' is
@@ -1426,16 +1427,23 @@ uncheckedCallPres cache entryStmts faithful =
 -- beside) whose payload type is refined, one
 -- @(match p ((C x0) φ) … (_ true))@ over its refined arms.
 --
--- Excluded: @bytes[n]@ (the type checker enforces the size at every call, so
--- it is not 'paramRefinementPre', which adds the length), and pair components
--- and list elements (the body VC does not assume them).
+-- (c) The length of a sized @bytes[n]@ parameter is included (half b of
+-- LAMBDA-BYTES-LEN-1). It comes from the emitter's own 'paramRefinementPieces'
+-- (refinements first, then 'bytesLenParamPre'), so the two cannot drift. A
+-- call that no body VC checks (a lambda body, a value, a fallback caller,
+-- @def-main@) is then reported as @call-pre unchecked@. The return length
+-- ('bytesLenRetPost') stays out: it is disclosed as assumed (stage 3a of
+-- docs/design/indexed-types-proposal.md).
+--
+-- Excluded: pair components and list elements (the body VC does not assume
+-- them), and the unsized @bytes@ (it owes nothing).
 implicitParamPre :: AliasMap -> [(Name, Type)] -> Maybe Expr
 implicitParamPre am params =
   case direct ++ payloads of
     []    -> Nothing
     preds -> Just (foldr1 (\a b -> EApp "and" [a, b]) preds)
   where
-    direct = [ renameVar x p phi | (p, t) <- params, (x, phi) <- resolveAllRefinements am t ]
+    direct = map snd (paramRefinementPieces am params)
     payloads =
       [ EMatch (EVar p) (arms ++ [(PWildcard, ELit (LitBool True))])
       | (p, t) <- params
@@ -1453,7 +1461,8 @@ implicitParamPre am params =
 -- 'collectAllContractStatus' / 'buildModuleEntries' so it joins against the
 -- entry names. A function contributes iff it declares a pre clause, has a
 -- refined parameter, or a parameter with a refined payload
--- (REFINED-PARAM-UNCHECKED-1). The text is the effective declared pre: the
+-- (REFINED-PARAM-UNCHECKED-1), or a sized bytes[n] parameter
+-- (LAMBDA-BYTES-LEN-1). The text is the effective declared pre: the
 -- explicit pre alone (byte-identical to before), the implicit one
 -- ('implicitParamPre') alone, or @(and <explicit> <implicit>)@, the order the
 -- emitter's 'augmentContractPre' uses. Each statement list resolves aliases
@@ -1960,7 +1969,8 @@ callerObligationJson o = object
 --
 -- 'declaredReqs' maps each (qualified) function name to the rendered 'requires'
 -- of its own pre clause (from the live source contract), a refined parameter
--- type or a refined payload (REFINED-PARAM-UNCHECKED-1: 'collectDeclaredRequires'). 'isVerified' is True
+-- type or a refined payload (REFINED-PARAM-UNCHECKED-1: 'collectDeclaredRequires'),
+-- or a sized bytes[n] parameter (LAMBDA-BYTES-LEN-1). 'isVerified' is True
 -- for a function whose own post is body-faithful 'verified' — the gate for the
 -- (transitive) disjunct: a verified F discharged its callee pres, so it carries
 -- no escaped obligation (the strict-core backstop, see the note above).

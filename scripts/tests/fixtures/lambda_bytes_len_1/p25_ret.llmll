@@ -1,0 +1,3 @@
+(module m
+(def-shell r [c] -> bytes[32] c)
+(def-shell u [b: bytes[16]] -> int (post true) (bytes-length (r b))))
