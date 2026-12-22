@@ -16,6 +16,7 @@ build-type:     Simple
 library
   exposed-modules:
       LLMLL.Builtin
+      LLMLL.Resolve
       LLMLL.Syntax
       LLMLL.Lexer
       LLMLL.Parser

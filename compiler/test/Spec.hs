@@ -163,6 +163,9 @@ import LLMLL.CodegenHs (spellingLoweredNames)
 import LLMLL.FixpointEmit (calleeArmSkips)
 import LLMLL.Contracts (clauseGuardedOps)
 import qualified LLMLL.Builtin as B                         -- NAME-RESOLVE-1 A0
+import qualified LLMLL.Resolve as NRR                       -- NAME-RESOLVE-1 A1 (step 4)
+import LLMLL.PBT (canonicalType, canonicalParam, canonicalHole, canonicalName) -- NAME-RESOLVE-1 A1 (step 4)
+import qualified System.IO.Unsafe as NRU                     -- NAME-RESOLVE-1 A1 (step 4)
 import qualified LLMLL.Parser as NRP (isOperator)            -- NAME-RESOLVE-1 A0 (NR-A0-3)
 import qualified LLMLL.ObligationAssembly as NRO (collectContractedCalls)  -- NAME-RESOLVE-1 A0 (NR-A0-4)
 import qualified LLMLL.FixpointEmit as NRF (codegenBuiltinOp, contractMentionsArrOp)  -- NAME-RESOLVE-1 A0
@@ -26822,16 +26825,18 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
     -- BYTES-UNSIZED-1 (step 3 S4 changed the bytes[n] sample distribution)
     -- moved the tag to gen4; PBT-CALLEE-PRE-1 (callee pres decided at each
     -- call) moved it to gen5, so a `tested` record judged under gen4 is not live.
-    it "T-E9 pbtGeneratorTag is gen5, so a gen4 witness is no longer live" $ do
+    -- NAME-RESOLVE-1 A1 (canonicalType: types in a hash preimage are no
+    -- longer printed with show) moved it to gen6, so a gen5 record is not live.
+    it "T-E9 pbtGeneratorTag is gen6, so a gen5 witness is no longer live" $ do
       let body     = TOp ">=" [EVar "x", ELit (LitInt 0)]
           prop     = Property "p" [("x", TInt)] body []
           hexOf bs = concatMap (\b -> let h = GNNum.showHex b "" in if length h == 1 then '0':h else h) (BSS.unpack bs)
           tagged t = "sha256:" <> T.pack (hexOf (GNSHA.hash (TE.encodeUtf8 (t <> ":" <> canonicalExpr body))))
           live     = liveCheckHashes Map.empty [SCheck prop]
-      pbtGeneratorTag `shouldBe` "gen5"
-      canonicalPropBodyHash body `shouldBe` tagged "gen5"
-      Set.member (tagged "gen4") live `shouldBe` False
-      Set.member (tagged "gen5") live `shouldBe` True
+      pbtGeneratorTag `shouldBe` "gen6"
+      canonicalPropBodyHash body `shouldBe` tagged "gen6"
+      Set.member (tagged "gen5") live `shouldBe` False
+      Set.member (tagged "gen6") live `shouldBe` True
 
   -- -----------------------------------------------------------------------
   -- PBT-CALLEE-PRE-1: in PBT mode a callee pre is decided at each user call.
@@ -34253,3 +34258,269 @@ nameResolveSpec = describe "NAME-RESOLVE-1" $ do
     ifaceErrs (ifaceSrc "absq") `shouldBe` []
     -- a retired spelling is no builtin, so it stays allowed
     ifaceErrs (ifaceSrc "rem") `shouldBe` []
+  -- NAME-RESOLVE-1 A1 part 3 (plan step 4): the resolver (LLMLL.Resolve), the
+  -- legacy round trip over the repository and canonical type printing.
+  let nrE src = either (error . show) id (parseExpr "<test>" src)
+      nrC     = Contract Nothing Nothing Nothing Nothing Nothing [] []
+      nrFv n b = EPrim (PSource b) (PrimSrc FormVar n) []
+      nrFa n b = EPrim (PSource b) (PrimSrc FormApp n)
+      nrL     = ELit . LitInt
+      nrRes   = NRR.unResolved . NRR.resolveProgram
+      nrIn ns = NRR.resolveExprIn (Set.fromList ns)
+      nrLen v = EApp "list-length" [EVar v]
+      nrLenR v = nrFa "list-length" B.BListLength [EVar v]
+      nrShell n ps body = SDefShell n ps (Just TInt) nrC body [] []
+      -- a resolved list-length node somewhere in a statement, and no text one
+      nrHasLenPrim s = "PrimSrc {psForm = FormApp, psSpelling = \"list-length\"}" `isInfixOf` show s
+                       && not ("EApp \"list-length\"" `isInfixOf` show s)
+  it "NR-RT-1 legacy (resolve p) == p over every program in the repository" $ do
+    let bad = [ f | (f, p) <- nrCorpus, legacyProgram (nrRes p) /= p ]
+        moved = length [ () | (_, p) <- nrCorpus, nrRes p /= p ]
+    putStrLn ("      NR-RT-1: " ++ show (length nrCorpus) ++ " programs checked, "
+              ++ show moved ++ " hold a resolved builtin")
+    length nrCorpus `shouldSatisfy` (>= 1000)
+    moved `shouldSatisfy` (>= 500)
+    take 5 bad `shouldBe` []
+  it "NR-RT-2 the hash preimage is the same for p and resolve p" $ do
+    let keys ss = evidenceKeys (buildKeyEnv Map.empty Map.empty ss) False ss
+        badText = [ f | (f, p) <- nrCorpus, concatMap nrHashTexts p /= concatMap nrHashTexts (nrRes p) ]
+        -- evidence keys are read through the unmigrated FixpointEmit
+        -- (RespFact reads application heads), so they are taken on the legacy
+        -- form of the resolved program, as the verifier will see it (plan P4)
+        badKey  = [ f | (f, p) <- nrCorpus, keys p /= keys (legacyProgram (nrRes p)) ]
+    take 5 badText `shouldBe` []
+    take 5 badKey `shouldBe` []
+    -- a refined parameter whose predicate calls a builtin: the resolved and
+    -- the legacy parameter print the same preimage
+    let short = TDependent "s" TString (primOp B.BLt [EApp "string-length" [EVar "s"], nrL 4])
+        p     = [nrShell "g" [("s", short)] (nrL 0)]
+    concatMap nrHashTexts (nrRes p) `shouldBe` concatMap nrHashTexts p
+    keys (nrRes p) `shouldBe` keys p
+  it "NR-RT-3 resolve is idempotent" $ do
+    let bad = [ f | (f, p) <- nrCorpus, let r = NRR.resolveProgram p
+                  , NRR.resolveProgram (NRR.unResolved r) /= r ]
+    take 5 bad `shouldBe` []
+  it "NR-RT-4 a local shadows a builtin value" $ do
+    nrIn [] (nrE "(let [[json-object 3]] (+ json-object 1))")
+      `shouldBe` ELet [(PVar "json-object", Nothing, nrL 3)] (primOp B.BAdd [EVar "json-object", nrL 1])
+    nrIn [] (nrE "(+ json-object 1)")
+      `shouldBe` primOp B.BAdd [nrFv "json-object" B.BJsonObject, nrL 1]
+  it "NR-RT-5 a builtin as an argument is FormVar" $
+    nrIn ["xs"] (nrE "(list-map xs string-length)")
+      `shouldBe` nrFa "list-map" B.BListMap [EVar "xs", nrFv "string-length" B.BStringLength]
+  it "NR-RT-6 clause lists are resolved" $ do
+    let src = T.pack ( "(def-shell f [xs: list[int]] -> int"
+                    ++ " (pre (>= (list-length xs) 0) :source \"a\")"
+                    ++ " (pre (< (list-length xs) 9) :source \"b\") (post true) 0)\n" )
+        sexp = either (error . show) id (parseTopLevel GrammarCoreInversion "<test>" src)
+        json = either (error . show) id (parseJSONAST GrammarCoreInversion "<test>" (emitJsonAST sexp))
+    forM_ [sexp, json] $ \p -> case nrRes p of
+      [SDefShell _ _ _ c _ _ _] -> do
+        map pcExpr (contractPreClauses c) `shouldBe`
+          [ primOp B.BGe [nrLenR "xs", nrL 0], primOp B.BLt [nrLenR "xs", nrL 9] ]
+        contractPre c `shouldBe`
+          Just (primOp B.BAnd [primOp B.BGe [nrLenR "xs", nrL 0], primOp B.BLt [nrLenR "xs", nrL 9]])
+      other -> expectationFailure ("unexpected statements: " ++ show other)
+  it "NR-RT-7 a type predicate is resolved at its declaration" $ do
+    let src = T.pack ( "(type Short (where [s: string] (< (string-length s) 4)))\n"
+                    ++ "(def-shell c [string-length: int] -> int (post true) (+ string-length 1))\n" )
+    case nrRes (either (error . show) id (parseTopLevel GrammarCoreInversion "<test>" src)) of
+      [STypeDef "Short" (TDependent "s" TString pr), SDefShell "c" _ _ _ body _ _] -> do
+        pr `shouldBe` primOp B.BLt [nrFa "string-length" B.BStringLength [EVar "s"], nrL 4]
+        body `shouldBe` primOp B.BAdd [EVar "string-length", nrL 1]
+      other -> expectationFailure ("unexpected statements: " ++ show other)
+  it "NR-RT-8 every binder form shadows" $ do
+    let fp      = EApp "first" [EVar "p"]
+        fpR     = nrFa "first" B.BFirst [EVar "p"]
+        bodyOf s = case s of SDefShell _ _ _ _ b _ _ -> b; _ -> error "not a def-shell"
+        pair    = TPair TInt TInt
+    -- parameter
+    map bodyOf (nrRes [nrShell "f" [("first", TInt)] (EVar "first"), nrShell "g" [("p", pair)] fp])
+      `shouldBe` [EVar "first", fpR]
+    -- let, in sequence: the first right-hand side is outside the binder
+    nrIn ["p"] (ELet [(PVar "first", Nothing, fp), (PVar "y", Nothing, EVar "first")] (EVar "first"))
+      `shouldBe` ELet [(PVar "first", Nothing, fpR), (PVar "y", Nothing, EVar "first")] (EVar "first")
+    -- match
+    nrIn ["p"] (EMatch (EVar "p") [(PConstructor "Success" [PVar "first"], EVar "first"), (PWildcard, fp)])
+      `shouldBe` EMatch (EVar "p") [(PConstructor "Success" [PVar "first"], EVar "first"), (PWildcard, fpR)]
+    -- lambda
+    nrIn ["p"] (EPair (ELambda [("first", TInt)] (EVar "first")) fp)
+      `shouldBe` EPair (ELambda [("first", TInt)] (EVar "first")) fpR
+    -- do: a step's binder is in scope in the later steps only
+    nrIn ["p"] (EDo [DoStep (Just "first") fp False, DoStep Nothing (EVar "first") False])
+      `shouldBe` EDo [DoStep (Just "first") fpR False, DoStep Nothing (EVar "first") False]
+    -- for-all
+    nrRes [ SCheck (Property "a" [("first", TInt)] (EVar "first") [])
+          , SCheck (Property "b" [("p", pair)] fp []) ]
+      `shouldBe` [ SCheck (Property "a" [("first", TInt)] (EVar "first") [])
+                 , SCheck (Property "b" [("p", pair)] fpR []) ]
+    -- inline where binder
+    let w b e = TDependent b pair (primOp B.BGe [e, nrL 0])
+    nrRes [STypeDef "A" (w "first" (EVar "first")), STypeDef "B" (w "p" fp)]
+      `shouldBe` [STypeDef "A" (w "first" (EVar "first")), STypeDef "B" (w "p" fpR)]
+  it "NR-RT-9 every position is visited" $ do
+    let refined v = TDependent v (TList TInt) (primOp B.BGe [nrLen v, nrL 0])
+        dflt      = nrShell "h" [("xs", TList TInt)]
+        rows =
+          [ ("decreases", SDefShell "d" [("xs", TList TInt)] (Just TInt) nrC (nrL 0) [nrLen "xs"] [])
+          , ("interface law", SDefInterface "I" [("m", TFn [TInt] TInt)]
+                [Property "law" [("xs", TList TInt)] (primOp B.BGe [nrLen "xs", nrL 0]) []])
+          , ("interface signature", SDefInterface "J" [("m", TFn [refined "ys"] TInt)] [])
+          , ("delegate on-failure", dflt (EHole (HDelegate (DelegateSpec "a" "d" TInt (Just (nrLen "xs"))))))
+          , ("delegate return type", dflt (EHole (HDelegate (DelegateSpec "a" "d" (refined "ys") Nothing))))
+          , ("pending delegate type", dflt (EHole (HDelegatePending (refined "ys"))))
+          , ("proof-required predicate", dflt (EHole (HProofRequired "r" (Just (nrLen "xs")))))
+          , ("constructor field refinement", STypeDef "Box" (TSumType [("Box", Just (refined "ys"))]))
+          , ("where in a field in an alias", STypeDef "Al" (TList (TSumType [("C", Just (TPair TInt (refined "ys")))])))
+          , ("let annotation", dflt (ELet [(PVar "z", Just (refined "ys"), EVar "xs")] (EVar "z")))
+          , ("lambda parameter type", dflt (ELambda [("ys", refined "ys")] (EVar "ys")))
+          , ("parameter type", nrShell "q" [("ys", refined "ys")] (nrL 0))
+          , ("return type", SDefShell "r" [] (Just (refined "ys")) nrC (EApp "list-empty" []) [] [])
+          , ("check property", SCheck (Property "c" [("xs", TList TInt)] (primOp B.BGe [nrLen "xs", nrL 0]) []))
+          , ("check binder type", SCheck (Property "c" [("ys", refined "ys")] (ELit (LitBool True)) []))
+          , ("FFI signature", SImport (Import "haskell.text" (Just [("hlen", TFn [refined "ys"] TInt)]) Nothing))
+          , ("def-main slot", SDefMain ModeConsole (Just (nrLen "xs")) (EVar "step") Nothing Nothing Nothing)
+          , ("top-level expression", SExpr (nrLen "xs"))
+          , ("pre clause", SDefShell "e" [("xs", TList TInt)] (Just TInt)
+                nrC { contractPre = Just (primOp B.BGe [nrLen "xs", nrL 0]) } (nrL 0) [] [])
+          , ("post clause", SDefShell "e" [("xs", TList TInt)] (Just TInt)
+                nrC { contractPost = Just (primOp B.BEq [EVar "result", nrLen "xs"]) } (nrL 0) [] [])
+          ]
+    [ name | (name, s) <- rows, not (all nrHasLenPrim (nrRes [s])) ] `shouldBe` ([] :: [String])
+  it "NR-RT-10 a top-level name, a constructor and an interface method are not builtins" $ do
+    let p = [ STypeDef "Box" (TSumType [("Box", Just TInt)])
+            , nrShell "rem" [("a", TInt), ("b", TInt)] (nrL 7)
+            , SDefInterface "I" [("absq", TFn [TInt] TInt)] []
+            , nrShell "c" [("x", TInt)]
+                (EPair (EApp "Box" [EVar "x"]) (EPair (EApp "rem" [EVar "x", nrL 2]) (EApp "absq" [EVar "x"]))) ]
+    nrRes p `shouldBe` p
+    -- step 2 before step 3: a hand-built top-level function or interface
+    -- method with a builtin's name (check refuses both) is not the builtin
+    let q = [ nrShell "abs" [("a", TInt)] (EVar "a")
+            , SDefInterface "K" [("first", TFn [TInt] TInt)] []
+            , nrShell "c" [("x", TInt)] (EPair (EApp "abs" [EVar "x"]) (EApp "first" [EVar "x"])) ]
+    nrRes q `shouldBe` q
+    -- a built-in constructor is a top-level name too
+    NRR.topLevelNames [] `shouldBe` Set.fromList B.builtinCtorNames
+  it "NR-RT-11 resolvedViolations lists an unbound builtin name" $ do
+    NRR.resolvedViolations Set.empty (nrLen "xs") `shouldBe` ["list-length"]
+    NRR.resolvedViolations (Set.fromList ["list-length"]) (EApp "list-length" [EVar "xs"]) `shouldBe` []
+    NRR.resolvedViolations Set.empty (ELambda [("list-length", TInt)] (EApp "list-length" [])) `shouldBe` []
+    NRR.resolvedViolations Set.empty (EPair (EVar "string-length") (nrLen "xs"))
+      `shouldBe` ["string-length", "list-length"]
+    NRR.resolvedViolations Set.empty (nrIn [] (EPair (EVar "string-length") (nrLen "xs"))) `shouldBe` []
+    -- resolveApplied resolves heads only
+    NRR.resolveApplied (EPair (EVar "first") (EApp "first" [EVar "p"]))
+      `shouldBe` EPair (EVar "first") (nrFa "first" B.BFirst [EVar "p"])
+    NRR.resolveApplied (ELambda [("first", TInt)] (EApp "first" [])) `shouldBe` ELambda [("first", TInt)] (EApp "first" [])
+  it "NR-RT-12 canonicalType prints TDependent with canonicalExpr" $ do
+    let legacyP   = primOp B.BLt [EApp "string-length" [EVar "s"], nrL 4]
+        resolvedP = nrIn ["s"] legacyP
+        short e   = TDependent "s" TString e
+    resolvedP `shouldNotBe` legacyP
+    canonicalType (short resolvedP) `shouldBe` canonicalType (short legacyP)
+    canonicalType (short legacyP) `shouldBe` "(where s (string) (op < (app string-length (var s)) (int 4)))"
+    canonicalParam ("s", short legacyP) `shouldBe` "(param s (where s (string) (op < (app string-length (var s)) (int 4))))"
+    -- two programs that differ only in a type predicate get different keys
+    let prog :: Integer -> [Statement]
+        prog n = [ STypeDef "Short" (short (primOp B.BLt [EApp "string-length" [EVar "s"], nrL n]))
+                 , nrShell "g" [("s", TCustom "Short")] (nrL 0) ]
+        keyOf ss = Map.lookup "g" (evidenceKeys (buildKeyEnv Map.empty Map.empty ss) False ss)
+    keyOf (prog 4) `shouldNotBe` keyOf (prog 5)
+    keyOf (nrRes (prog 4)) `shouldBe` keyOf (prog 4)
+    -- and two lambdas that differ only in a parameter's predicate hash apart
+    let lam n = ELambda [("s", short (primOp B.BLt [EApp "string-length" [EVar "s"], nrL n]))] (EVar "s")
+    canonicalExpr (lam 4) `shouldNotBe` canonicalExpr (lam 5)
+  -- Amendment 5 (F1): adopted from the step-4 adversary, name kept.
+  it "NR-RT-13 canonicalType and canonicalHole keep names apart (KEY-NAME-QUOTE)" $ do
+    let types =
+          [ ("ctor", TSumType [("A", Nothing), ("B", Nothing)], TSumType [("A _) (ctor B", Nothing)])
+          , ("named", TPair (TCustom "A") (TCustom "B) (named C"), TPair (TCustom "A) (named B") (TCustom "C"))
+          , ("tvar", TPair (TVar "A") (TVar "B) (tvar C"), TPair (TVar "A) (tvar B") (TVar "C"))
+          , ("tparam", TPair (TParam "A" Nothing) (TParam "B _) (tparam C" Nothing)
+                     , TPair (TParam "A _) (tparam B" Nothing) (TParam "C" Nothing)) ]
+        holes =
+          [ ("choose", HChoose ["a", "b"], HChoose ["a b"])
+          , ("scaffold", HScaffold (ScaffoldSpec "t" Nothing ["a", "b"] Nothing Nothing)
+                       , HScaffold (ScaffoldSpec "t" Nothing ["a b"] Nothing Nothing)) ]
+        ps as = map canonicalParam [ (a, TInt) | a <- as ]
+    [ n | (n, a, b) <- types, canonicalType a == canonicalType b ] `shouldBe` ([] :: [String])
+    [ n | (n, a, b) <- holes, canonicalHole a == canonicalHole b ] `shouldBe` ([] :: [String])
+    T.unwords (ps ["a (int)) (param b", "c"]) `shouldNotBe` T.unwords (ps ["a", "b (int)) (param c"])
+  -- Amendment 5 (F3): an inline predicate on a parameter or the return type
+  -- sees the function's parameters, as the verifier reads it (pytest
+  -- test_nr4_where_param_scope.py: the same program is SAFE and body-faithful).
+  it "NR-RT-14 an inline where on a parameter sees the parameters" $ do
+    let src = T.pack ( "(def-shell f [max: int y: (where [v: int] (< v max))] -> int (post (< result max)) y)\n"
+                    ++ "(def-shell g [max: int] -> (where [r: int] (< r max)) (post true) (- max 1))\n"
+                    ++ "(type T (where [v: int] (< v (max 1 2))))\n" )
+        pr b = primOp B.BLt [EVar b, EVar "max"]
+    case nrRes (either (error . show) id (parseTopLevel GrammarCoreInversion "<test>" src)) of
+      [ SDefShell "f" [("max", TInt), ("y", TDependent "v" TInt p1)] _ _ _ _ _
+        , SDefShell "g" [("max", TInt)] (Just (TDependent "r" TInt p2)) _ _ _ _
+        , STypeDef "T" (TDependent "v" TInt p3) ] -> do
+        p1 `shouldBe` pr "v"
+        p2 `shouldBe` pr "r"
+        -- an alias sees the top-level names only: here max is the builtin
+        p3 `shouldBe` primOp B.BLt [EVar "v", nrFa "max" B.BMax [nrL 1, nrL 2]]
+      other -> expectationFailure ("unexpected statements: " ++ show other)
+    -- resolveExprIn and resolvedViolations give a predicate the same scope
+    let lamW = ELambda [("y", TDependent "v" TInt (pr "v"))] (EVar "y")
+    nrIn ["max"] lamW `shouldBe` lamW
+    NRR.resolvedViolations (Set.fromList ["max"]) lamW `shouldBe` []
+    NRR.resolvedViolations Set.empty lamW `shouldBe` ["max"]
+    nrIn [] lamW `shouldNotBe` lamW
+  -- Amendment 5 (F1, F2): canonicalExpr names are quoted when they hold
+  -- printer punctuation; plain names print as themselves. The EvidenceKey
+  -- preimage names (callee, alias, resp, group) go through the same
+  -- canonicalName; pytest test_nr4_evidence_key_names.py runs the end to end
+  -- case.
+  it "NR-RT-15 canonicalExpr and evidence keys keep names apart (KEY-NAME-QUOTE)" $ do
+    map canonicalName ["x", "list-length", "a.b", "f@[int]", "x'"] `shouldBe` ["x", "list-length", "a.b", "f@[int]", "x'"]
+    map canonicalName ["a b", "a(", "a)", "a\"", "a\\", "a\n", ""]
+      `shouldBe` ["\"a b\"", "\"a(\"", "\"a)\"", "\"a\\\"\"", "\"a\\\\\"", "\"a\\n\"", "\"\""]
+    let vars ns = canonicalExpr (EApp "g" (map EVar ns))
+    vars ["x) (var y", "z"] `shouldNotBe` vars ["x", "y) (var z"]
+    canonicalExpr (EMatch (EVar "p") [(PConstructor "A) (pvar b" [], nrL 0)])
+      `shouldNotBe` canonicalExpr (EMatch (EVar "p") [(PConstructor "A" [PVar "b"], nrL 0)])
+    canonicalExpr (EDo [DoStep (Just "a _) (step b") (nrL 0) False])
+      `shouldNotBe` canonicalExpr (EDo [DoStep (Just "a") (nrL 0) False, DoStep (Just "b") (nrL 0) False])
+
+-- | NAME-RESOLVE-1 A1 (NR-RT-1..3): every tracked program of the repository,
+-- parsed in each grammar where it parses. Read once, when an example first
+-- needs it.
+nrCorpus :: [(FilePath, [Statement])]
+nrCorpus = NRU.unsafePerformIO $ do
+  (_, out, _) <- readProcessWithExitCode "git"
+    ["ls-files", "--", "../examples", "../scripts/tests/fixtures", "test/fixtures", "../tools"] ""
+  let files = [ f | f <- lines out, ".llmll" `isSuffixOf` f || ".ast.json" `isSuffixOf` f ]
+      modes = [GrammarLegacy, GrammarCoreInversion]
+  fmap concat $ mapM (\f -> do
+    bs <- BSS.readFile f
+    pure $ if ".ast.json" `isSuffixOf` f
+      then [ (f, ss) | m <- modes, Right ss <- [parseJSONAST m f (BL.fromStrict bs)] ]
+      else case TE.decodeUtf8' bs of
+        Left _  -> []
+        Right t -> [ (f, ss) | m <- modes, Right ss <- [parseTopLevel m f t] ]) files
+{-# NOINLINE nrCorpus #-}
+
+-- | NAME-RESOLVE-1 A1 (NR-RT-2): the text every hash preimage prints from a
+-- statement: 'canonicalParam' of its parameters, 'canonicalType' of its
+-- return and alias types, 'canonicalExpr' of its body, clauses and measures.
+nrHashTexts :: Statement -> [T.Text]
+nrHashTexts s = case s of
+  SDefInterface _ fns laws -> map canonicalParam fns ++ concatMap prop laws
+  STypeDef _ t             -> [canonicalType t]
+  SCheck p                 -> prop p
+  SExpr e                  -> [canonicalExpr e]
+  SLetrec _ ps r c d b     -> def ps r c (d : [b])
+  SDefShell _ ps r c b ds _ -> def ps r c (b : ds)
+  _ -> case normalizeDefStmt s of
+    Just (_, ps, r, c, b) -> def ps r c [b]
+    Nothing               -> []
+  where
+    prop p = map canonicalParam (propBindings p) ++ [canonicalExpr (propBody p)]
+    def ps r c es =
+      map canonicalParam ps ++ maybe [] (pure . canonicalType) r
+      ++ map canonicalExpr (es ++ maybe [] pure (contractPre c) ++ maybe [] pure (contractPost c)
+                            ++ map pcExpr (contractPreClauses c ++ contractPostClauses c))

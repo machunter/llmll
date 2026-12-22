@@ -33,6 +33,8 @@ module LLMLL.BuildScope
   , stripModuleQualifiers
   , sourceBinder
   , longestModulePrefix
+    -- NAME-RESOLVE-1 A1: 'LLMLL.Resolve' walks contracts with it
+  , travContract
   ) where
 
 import Data.Functor.Const (Const(..))

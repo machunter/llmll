@@ -46,7 +46,7 @@ import qualified Data.Text as T
 
 import LLMLL.BuildScope (closureOf)
 import LLMLL.FixpointEmit (KeyEnv(..), augmentContractPost, augmentContractPre, buildKeyEnv)
-import LLMLL.PBT (canonicalDefEvidenceHashWith, canonicalExpr)
+import LLMLL.PBT (canonicalDefEvidenceHashWith, canonicalExpr, canonicalName, canonicalParam, canonicalType)
 import LLMLL.Specialize (copyTypeArgsSuffix)
 import LLMLL.Syntax
 
@@ -102,11 +102,11 @@ depsFragment ke withTerm n params mRet body =
     calleeText f = do
       (ps, cc, mr) <- Map.lookup f cenv
       let tys = typeDeclsText am (map snd ps ++ maybeToList mr)
-      pure $ "(callee " <> f
-          <> " (params " <> tshow ps <> ")"
+      pure $ "(callee " <> canonicalName f
+          <> " (params " <> paramsText ps <> ")"
           <> " (pre " <> clause (contractPre cc) <> ")"
           <> " (post " <> clause (contractPost cc) <> ")"
-          <> " (ret " <> tshow mr <> ")"
+          <> " (ret " <> maybe "(none)" canonicalType mr <> ")"
           <> " (measure " <> measureText f <> ")"
           <> (if T.null tys then "" else " " <> tys)
           <> ")"
@@ -114,13 +114,13 @@ depsFragment ke withTerm n params mRet body =
     resp = case Map.lookup n (keRespRefs ke) of
       Nothing -> ""
       Just m  -> "(resp " <> T.unwords
-                   [ "(" <> k <> " " <> b <> " " <> canonicalExpr e <> ")"
+                   [ "(" <> canonicalName k <> " " <> canonicalName b <> " " <> canonicalExpr e <> ")"
                    | (k, (b, e)) <- Map.toList m ] <> ")"
 
     group
       | not withTerm = ""
       | otherwise = case [ ns | CyclicSCC ns <- sccs, n `elem` ns ] of
-          (ns : _) -> "(group " <> T.unwords [ m <> " " <> measureText m | m <- sort ns ] <> ")"
+          (ns : _) -> "(group " <> T.unwords [ canonicalName m <> " " <> measureText m | m <- sort ns ] <> ")"
           []       -> "(group none)"
     sccs = stronglyConnComp [ (k, k, ds) | (k, ds) <- Map.toList (keCallGraph ke) ]
 
@@ -130,11 +130,18 @@ depsFragment ke withTerm n params mRet body =
 
     clause = maybe "(none)" canonicalExpr
 
+    -- NAME-RESOLVE-1 A1 (plan F8): types are printed with 'canonicalType', not
+    -- @show@, so a resolved and a legacy type predicate give the same key.
+    -- Every name in this preimage goes through 'canonicalName' (Amendment 5,
+    -- KEY-NAME-QUOTE), so a name holding the printer's punctuation cannot move
+    -- a boundary and make two programs share a key.
+    paramsText ps = "(" <> T.unwords (map canonicalParam ps) <> ")"
+
 -- | The declarations of every named type the given types reach, through the
 -- alias map, in name order. A constructor added to a sum changes the text.
 typeDeclsText :: Map Name Type -> [Type] -> Text
 typeDeclsText am tys =
-  T.unwords [ "(type " <> nm <> " " <> tshow t <> ")"
+  T.unwords [ "(type " <> canonicalName nm <> " " <> canonicalType t <> ")"
             | nm <- Set.toAscList (closeOver Set.empty (concatMap typeNames tys))
             , Just t <- [Map.lookup nm am] ]
   where
@@ -172,6 +179,3 @@ exprNames e = case e of
   ELambda _ b    -> exprNames b
   EDo steps      -> Set.unions (map (exprNames . dsExpr) steps)
   _              -> Set.empty
-
-tshow :: Show a => a -> Text
-tshow = T.pack . show
