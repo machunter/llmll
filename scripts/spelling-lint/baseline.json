@@ -52,8 +52,8 @@
     "table": 1
   },
   "compiler/src/LLMLL/FixpointEmit.hs": {
-    "retired": 77,
-    "table": 452
+    "retired": 43,
+    "table": 208
   },
   "compiler/src/LLMLL/FixpointIR.hs": {
     "retired": 1,

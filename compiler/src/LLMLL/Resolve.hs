@@ -43,27 +43,33 @@
 -- function sees the function's parameters too: in
 -- @(def-shell f [max: int y: (where [v: int] (< v max))] ...)@ the @max@ of
 -- the predicate is the parameter, not the builtin (hspec NR-RT-14, pytest
--- test_nr4_where_param_scope.py). A @let@ or lambda annotation, or a type in a
--- hole, sees the locals around it. 'resolveExprIn' and 'resolvedViolations'
+-- test_nr4_where_param_scope.py). The type of a lambda or @for-all@ binder sees
+-- every binder of the same list, as a parameter's does (Amendment 6, hspec
+-- NR-RT-16). A @let@ annotation sees the binders before it, and a type in a
+-- hole sees the locals around it. 'resolveExprIn' and 'resolvedViolations'
 -- give a predicate the same scope: the given set, the enclosing binders and
 -- the predicate's binder.
 --
--- Release 1 calls this pass from no CLI path (plan P3). Step 5 resolves at
--- FixpointEmit's boundary with 'resolveProgram', 'resolveExprIn' and
--- 'resolveApplied', and asserts with 'resolvedViolations' (plan P8).
+-- Release 1 calls this pass only at FixpointEmit's boundary (plan P3), with
+-- 'resolveProgram', 'resolveExprIn' and 'resolveApplied'. FixpointEmit checks
+-- the trees it reads with 'assertResolved' (plan P8).
 module LLMLL.Resolve
   ( Resolved(..)
   , resolveProgram
   , resolveExprIn
   , resolveApplied
   , resolvedViolations
+  , assertResolved
   , topLevelNames
   ) where
 
 import Data.Maybe (fromMaybe)
 import qualified Data.Set as Set
 import Data.Set (Set)
+import Data.Text (Text)
 import qualified Data.Text as T
+import System.Environment (lookupEnv)
+import System.IO.Unsafe (unsafePerformIO)
 
 import LLMLL.Builtin (builtinBySpelling, builtinCtorNames)
 import LLMLL.BuildScope (travContract)
@@ -116,6 +122,24 @@ resolveApplied = snd . exprW (Ctx ResolveHeads Set.empty)
 -- listed once, in walk order.
 resolvedViolations :: Set Name -> Expr -> [Name]
 resolvedViolations scope = fst . exprW (Ctx ResolveAll scope)
+
+-- | Plan P8: the expression itself, checked when the environment variable
+-- @LLMLL_CHECK_RESOLVED@ is @1@ (hspec and CI set it). A builtin name that an
+-- 'EApp' head or an 'EVar' of the expression still uses unbound is an internal
+-- error that names the site: a reader of the resolved node would take it for a
+-- user name and give up a proof in silence.
+assertResolved :: Text -> Set Name -> Expr -> Expr
+assertResolved site scope e
+  | not checkResolved = e
+  | otherwise = case resolvedViolations scope e of
+      []      -> e
+      (n : _) -> error $ "LLMLL internal (NAME-RESOLVE-1 R2-5): unresolved builtin name '"
+                   <> T.unpack n <> "' at " <> T.unpack site
+
+-- | The flag, read once per process.
+checkResolved :: Bool
+checkResolved = unsafePerformIO ((== Just "1") <$> lookupEnv "LLMLL_CHECK_RESOLVED")
+{-# NOINLINE checkResolved #-}
 
 -- | Step 2 of the lookup order: the names a module binds at the top level.
 topLevelNames :: [Statement] -> Set Name
@@ -209,8 +233,11 @@ resultName = "result" -- spelling-ok: the post binder, not a builtin call
 propertyW :: Ctx -> Property -> W Property
 propertyW cx p =
   (\bs b -> p { propBindings = bs, propBody = b })
-    <$> traverse (\(x, t) -> (,) x <$> typeW cx t) (propBindings p)
-    <*> exprW (bindAll (map fst (propBindings p)) cx) (propBody p)
+    <$> traverse (\(x, t) -> (,) x <$> typeW inner t) (propBindings p)
+    <*> exprW inner (propBody p)
+  where
+    -- a binder's type sees every binder of the list, as in 'stmtW' (sigW)
+    inner = bindAll (map fst (propBindings p)) cx
 
 -- ---------------------------------------------------------------------------
 -- Types
@@ -259,8 +286,9 @@ exprW cx e = case e of
     EMatch <$> go sc
            <*> traverse (\(p, a) -> (,) p <$> exprW (bindAll (patVars p) cx) a) arms
   ELambda ps body ->
-    ELambda <$> traverse (\(x, t) -> (,) x <$> typeW cx t) ps
-            <*> exprW (bindAll (map fst ps) cx) body
+    let inner = bindAll (map fst ps) cx  -- the binder types too (Amendment 6)
+    in ELambda <$> traverse (\(x, t) -> (,) x <$> typeW inner t) ps
+               <*> exprW inner body
   EDo steps      -> EDo <$> doW cx steps
   where
     go = exprW cx

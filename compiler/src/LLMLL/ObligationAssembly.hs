@@ -1120,7 +1120,6 @@ collectContractedCalls cenv = go
         && lookupArithOp fname == Nothing
         && lookupPredOp fname == Nothing
         && fname `Set.notMember` spellingsOf calleeArmSkipBuiltins
-        && fname `notElem` ["rem", "^", "**"]  -- spelling-ok: retired, leaves in A4
     go (EApp fname args)
       | isContractedCall fname = (fname, args) : concatMap go args
       | otherwise              = concatMap go args

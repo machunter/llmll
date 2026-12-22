@@ -2386,15 +2386,14 @@ checkArmCatchAllName scrutTy pat = case pat of
 -- spelling. Every builtin, and the names some reader or emitter arm matches
 -- that carry no 'builtinEnv' type:
 --
---   * @rem@, @^@, @**@, @%@ and the operator spellings the verifier accepts
---     ('FixpointEmit.calleeArmSkips', 'GuardClassifier.lookupPredOp');
+--   * @rem@, @^@, @**@, @%@ and the operator spellings
+--     'GuardClassifier.lookupPredOp' accepts;
 --   * @runtime-error@, which 'CodegenHs.emitExpr' lowers to a GHC @error@;
 --   * @cons@ and @nil@, the list encoding the @llmll test@ evaluator reads
 --     ('Contracts.evalBuiltinApp');
 --   * @Success@ and @Error@, Result's constructors.
 --
--- Spec.hs (ADV11) pins that 'CodegenHs.spellingLoweredNames' and every name
--- 'FixpointEmit.calleeArmSkips' holds are in this set.
+-- Spec.hs (ADV11) pins that 'CodegenHs.spellingLoweredNames' is in this set.
 spelledNames :: Set.Set Name
 spelledNames = Map.keysSet builtinEnv `Set.union` Set.fromList retiredSpellings
 

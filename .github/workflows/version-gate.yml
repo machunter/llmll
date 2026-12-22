@@ -140,6 +140,10 @@ jobs:
   spec-roundtrip:
     name: C5 opt-in spec round-trip
     runs-on: ubuntu-24.04
+    # NAME-RESOLVE-1 A2: every verify of this job checks that no builtin name
+    # reaches the verifier unresolved (LLMLL.Resolve.assertResolved).
+    env:
+      LLMLL_CHECK_RESOLVED: "1"
     steps:
       - uses: actions/checkout@v4
 
@@ -1113,8 +1117,8 @@ jobs:
 
       # NAME-RESOLVE-1 (release 1): the typed builtin node and the D4 refusal of
       # a JSON-AST "op" node outside the 16 schema operators; the D7 refusal of an
-      # interface method named like a builtin. Needs fixpoint on
-      # PATH. Same skip and count guards as the H4 step.
+      # interface method named like a builtin; the verifier over
+      # resolved nodes (A2). Needs fixpoint on PATH. Same skip and count guards as the H4 step.
       - name: Run NAME-RESOLVE-1 cells (pytest, needs the solver)
         run: |
           set -euo pipefail
@@ -1124,8 +1128,8 @@ jobs:
           if grep -qE 'SKIPPED|XFAIL|XPASS' "$RUNNER_TEMP/name-resolve-1.log"; then
             echo "a NAME-RESOLVE-1 cell skipped or xfailed; LLMLL_BIN and fixpoint must be present here"; exit 1
           fi
-          grep -q ' 11 passed' "$RUNNER_TEMP/name-resolve-1.log" \
-            || { echo "NAME-RESOLVE-1: expected 11 passed cells"; exit 1; }
+          grep -q ' 26 passed' "$RUNNER_TEMP/name-resolve-1.log" \
+            || { echo "NAME-RESOLVE-1: expected 26 passed cells"; exit 1; }
 
       # AoC 2026 batch 4: POST-SELF-EQ-1 (PS), PBT-XMOD-CTOR-1 (PX),
       # ARM-CALL-FREEVAR-1 (AC). Needs fixpoint and stack on PATH. Same skip

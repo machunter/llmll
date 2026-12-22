@@ -153,7 +153,7 @@ divSpec = describe "DIV-VAR-1 step 1b: the emitter, the gates and the recheck" $
       exprToPredWD [] (op "/" [v "e", i 3]) `shouldBe` Just (FQBinArith FQDiv (FQVar "e") (FQLit 3), [])
       forM_ [ (op "/" [v "e", i 0], "nonlinear:/"), (op "mod" [v "e", i (-3)], "nonlinear:mod")
             , (op "/" [v "e", op "-" [i 0, i 2]], "nonlinear:/"), (app "mod" [v "e", op "-" [i 2, i 2]], "nonlinear:mod")
-            , (op "/" [v "e", op "/" [i 1, i 2]], "nonlinear:/"), (app "rem" [v "e", v "d"], "nonlinear:rem")
+            , (op "/" [v "e", op "/" [i 1, i 2]], "nonlinear:/"), (app "rem" [v "e", v "d"], "app:rem")
             , (app "quot" [v "e", v "d"], "app:quot") ] $ \(e, label) -> do
         exprToPred e `shouldBe` Nothing
         refusedConstructs (op "=" [v "result", e]) `shouldBe` [label]
@@ -211,8 +211,11 @@ divSpec = describe "DIV-VAR-1 step 1b: the emitter, the gates and the recheck" $
       snd (bodyToPredFrom 0 intSe Map.empty Set.empty (op "/" [v "x", i 0])) `shouldBe` Nothing
       snd (bodyToPredFrom 0 intSe Map.empty Set.empty (op "/" [v "x", i 2]))
         `shouldBe` Just (SimpleVC [] (FQBinArith FQDiv (FQVar "x") (FQLit 2)))
+      -- NAME-RESOLVE-1 A2: a parameter named mod is an ordinary function parameter, read like one named g
       er <- emitSrc "(module s (export f) (def-shell f [mod: (fn [int int] -> int) x: int d: int] -> int (pre (>= d 1)) (post (>= result 0)) (mod x d)))"
-      lookup "f" (erBodyFallbackCauses er) `shouldBe` Just FallbackBody
+      erG <- emitSrc "(module s (export f) (def-shell f [g: (fn [int int] -> int) x: int d: int] -> int (pre (>= d 1)) (post (>= result 0)) (g x d)))"
+      lookup "f" (erBodyFallbackCauses er) `shouldBe` Nothing
+      lookup "f" (erBodyFallbackCauses er) `shouldBe` lookup "f" (erBodyFallbackCauses erG)
       -- a let-bound name
       let letBound = ELet [(PVar "mod", Nothing, ELambda [("a", TInt)] (v "a"))] (app "mod" [v "x", v "d"])
       snd (bodyToPredFrom 0 intSe Map.empty Set.empty letBound) `shouldBe` Nothing

@@ -372,10 +372,8 @@ sexpOpBuiltins =
   [ BAdd, BSub, BMul, BDiv, BEq, BNeq, BLt, BGt, BLe, BGe
   , BAnd, BOr, BNot, BImplies, BIff ]
 
--- | The table part of the heads the callee arm of 'bodyToPredM' never takes
--- beyond 'lookupArithOp' and 'lookupPredOp'
--- ('LLMLL.FixpointEmit.calleeArmSkips', and the copy in
--- 'LLMLL.ObligationAssembly.collectContractedCalls').
+-- | The operators of 'LLMLL.ObligationAssembly.collectContractedCalls' that are
+-- never a contracted user call, beyond 'lookupArithOp' and 'lookupPredOp'.
 calleeArmSkipBuiltins :: Set Builtin
 calleeArmSkipBuiltins = Set.fromList [BNot, BAnd, BOr, BMul, BDiv, BMod]
 

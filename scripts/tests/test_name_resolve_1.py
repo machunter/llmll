@@ -225,3 +225,128 @@ def test_nr_d7_iface_other_ok(tmp_path):
     f = _w(tmp_path, "iface_ok.llmll", IFACE_OK)
     p = _run(tmp_path, "check", f)
     assert p.returncode == 0, p.stdout + p.stderr
+
+
+# --- A2: the verifier reads the resolved node ---------------------------------
+# A compiler-written clause head is a builtin node, which no binder captures; a
+# user function takes any name that is not a builtin's (`rem`, `cons`, `nil`,
+# `runtime-error`). Each SAFE cell has a refuted or renamed twin.
+
+AND_PARAM = ("(def-shell f [and: int b: bytes[4]] -> int (pre (>= and 0)) "
+             "(post (>= result 0)) (bytes-get b 0))\n")
+AND_TWIN = AND_PARAM.replace("[and:", "[aa:").replace("(>= and 0)", "(>= aa 0)")
+LM = ("(def-shell f [xs: list[string]] -> int (post (= result %s)) "
+      "(list-length (list-map xs string-length)))\n")
+REM = "(def-shell rem [a: int b: int] -> int (post (= result 7)) 7)\n"
+REMP = REM + "(def-shell c [x: int] -> int (post (= result %d)) (rem x 2))\n"
+SHORT = ("(type Short (where [s: string] (< (string-length s) 4)))\n"
+         "(def-shell g [s: Short] -> int (post true) 0)\n"
+         "(def-shell c [string-length: int] -> int (post true) (g \"%s\"))\n")
+SPELLED = ("(def-shell NAME [a: int b: int] -> int (post (= result (+ a b))) (+ a b))\n"
+           "(def-shell c [x: int] -> int (post (= result %s)) (NAME x 1))\n")
+
+
+def _verdict(tmp: Path, src: str, stem: str = "p"):
+    rc, d = _vj(tmp, _w(tmp, stem + ".llmll", src))
+    return rc, d, d.get("solver_verdict"), set(d.get("body_faithful") or [])
+
+
+@pytest.mark.parametrize("src", [AND_PARAM, AND_TWIN], ids=["and_param", "and_twin"])
+def test_nr_and_param_twin(tmp_path, src):
+    rc, d, sv, faithful = _verdict(tmp_path, src)
+    assert (rc, sv) == (0, "safe"), d
+    assert "f" in faithful, d
+
+
+def test_nr_list_map_value(tmp_path):
+    rc, d, sv, faithful = _verdict(tmp_path, LM % "(list-length xs)")
+    assert (rc, sv) == (0, "safe"), d
+    assert "f" in faithful, d
+
+
+def test_nr_list_map_value_bad(tmp_path):
+    rc, d, sv, _ = _verdict(tmp_path, LM % "(+ 1 (list-length xs))")
+    assert (rc, sv) == (1, "refuted"), d
+
+
+def test_nr_user_rem_proved(tmp_path):
+    rc, d, sv, faithful = _verdict(tmp_path, REMP % 7)
+    assert (rc, sv) == (0, "safe"), d
+    assert {"rem", "c"} <= faithful, d
+    assert not d.get("body_fallback"), d
+
+
+def test_nr_user_rem_refuted(tmp_path):
+    rc, d, sv, _ = _verdict(tmp_path, REMP % 8)
+    assert (rc, sv) == (1, "refuted"), d
+    p = _run(tmp_path, "verify", "p.llmll")
+    assert re.search(r"REFUTED[^\n]*: *c *$", p.stdout + p.stderr, re.M), p.stdout + p.stderr
+
+
+def test_nr_user_rem_consumed_guarantee(tmp_path):
+    d = _emit(tmp_path, REMP % 7, "r")
+    i = next(k for k, s in enumerate(d["statements"]) if s.get("name") == "c")
+    d["statements"][i]["body"] = _op("+", _app("rem", _v("x"), _lit(2)),
+                                     {"kind": "hole-named", "name": "h"})
+    f = _w(tmp_path, "h.ast.json", json.dumps(d))
+    p = _run(tmp_path, "--json", "checkout", f, "/statements/%d/body/args/1" % i)
+    assert p.returncode == 0, p.stdout + p.stderr
+    got = _last_json(p.stdout)
+    assert "rem" in json.dumps(got.get("consumed_guarantees")), got
+
+
+def test_nr_type_predicate_under_binder(tmp_path):
+    rc, d, sv, _ = _verdict(tmp_path, SHORT % "toolong", "bad")
+    assert (rc, sv) == (1, "refuted"), d
+    rc, d, sv, _ = _verdict(tmp_path, SHORT % "ok", "ok")
+    assert (rc, sv) == (0, "safe"), d
+
+
+@pytest.mark.parametrize("name", ["cons", "nil", "runtime-error"])
+def test_nr_spelled_top_level(tmp_path, name):
+    src = SPELLED.replace("NAME", name)
+    rc, d, sv, faithful = _verdict(tmp_path, src % "(+ x 1)", "ok")
+    assert (rc, sv) == (0, "safe"), d
+    assert {name, "c"} <= faithful, d
+    rc, d, sv, _ = _verdict(tmp_path, src % "x", "bad")
+    assert (rc, sv) == (1, "refuted"), d
+
+
+def test_nr_json_app_plus_same_as_sexp(tmp_path):
+    src = "(def-shell f [x: int] -> int (post (> result x)) (+ x 1))\n"
+    rc_s, s, _, _ = _verdict(tmp_path, src, "s")
+    d = _emit(tmp_path, src, "s")
+    next(x for x in d["statements"] if x.get("name") == "f")["body"] = _app("+", _v("x"), _lit(1))
+    rc_j, j = _vj(tmp_path, _w(tmp_path, "j.ast.json", json.dumps(d)))
+    assert rc_s == rc_j == 0, (s, j)
+    for k in ("body_faithful", "solver_verdict"):
+        assert s.get(k) == j.get(k), (k, s.get(k), j.get(k))
+    assert s.get("solver_verdict") == "safe" and "f" in s.get("body_faithful"), s
+
+
+# D6 measurement: `result` as a value binder outside a contract; B is `result`
+# or, in the twin, `zz`.
+RESULT_BINDERS = {
+    "lambda": ("(def-shell f [x: int] -> int (post (= result (+ x 1))) "
+               "(let [[g (fn [B: int] (+ B 1))]] (g x)))\n"),
+    "for-all": "(check \"p\" (for-all [B: int] (= (+ B 0) B)))\n",
+    "do": ("(import wasi.io (capability stdout))\n"
+           "(def-shell f [x: int] -> (int, Command) (post (= (first result) x))\n"
+           "  (do [B <- (pair x (wasi.io.stdout \"a\")) :discard]\n"
+           "      (pair B (wasi.io.stdout \"b\"))))\n"),
+}
+
+
+@pytest.mark.parametrize("kind", list(RESULT_BINDERS))
+def test_nr_result_binders(tmp_path, kind):
+    seen = []
+    for b in ("result", "zz"):
+        f = _w(tmp_path, b.replace("result", "p") + ".llmll", RESULT_BINDERS[kind].replace("B", b))
+        c = _run(tmp_path, "check", f)
+        assert c.returncode == 0, c.stdout + c.stderr
+        rc, d = _vj(tmp_path, f)
+        seen.append((rc, _run(tmp_path, "test", f).returncode,
+                     {k: d.get(k) for k in ("solver_verdict", "body_faithful", "body_fallback",
+                                            "body_fallback_causes")}))
+    assert seen[0] == seen[1]
+    assert seen[0][0] == 0, seen

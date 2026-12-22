@@ -146,7 +146,7 @@ import LLMLL.FixpointEmit (measureArgVars)                -- AoC B4 DECREASES-IF
 import LLMLL.FixpointEmit (markTailArrLeaves)              -- AoC B4 MAP-IF-1 (D9 (a))
 import LLMLL.FixpointEmit (markCtorRefs)                   -- UPPER-BINDER-VERIFY-1
 import LLMLL.FixpointEmit (markBodyCtorRefs)               -- aoc-sound1 step 8 adversary (ADV8S1-MB-1)
-import LLMLL.FixpointEmit (ClauseUse(..), compilerHeadTag, joinClausePieces, markIntBuiltins, openCompilerHeads)  -- aoc-sound1 step 13 (ADV12-IMPLICIT-CAPTURE)
+import LLMLL.FixpointEmit (anfCallNames, augmentContractPre, augmentContractPreR)  -- NAME-RESOLVE-1 A2 (ADV12-IMPLICIT-CAPTURE)
 import LLMLL.FixpointEmit (foldClosedFQ)                   -- DECREASES-LIT-COMPONENT-1
 import LLMLL.TypeAdmissibility (isCtorRef)                 -- UPPER-BINDER-VERIFY-1
 import LLMLL.FixpointEmit (bodyToPredFromRS)
@@ -160,7 +160,6 @@ import LLMLL.DiagnosticFQ (nonSafeHeadline)                -- VERIFY-NOVERDICT-H
 import LLMLL.FixpointEmit (PreObl(..))                     -- BYTES-TABULATE-1 step 3
 import LLMLL.TypeCheck (spelledNames)                      -- aoc-sound1 step 12 (ADV11)
 import LLMLL.CodegenHs (spellingLoweredNames)
-import LLMLL.FixpointEmit (calleeArmSkips)
 import LLMLL.Contracts (clauseGuardedOps)
 import qualified LLMLL.Builtin as B                         -- NAME-RESOLVE-1 A0
 import qualified LLMLL.Resolve as NRR                       -- NAME-RESOLVE-1 A1 (step 4)
@@ -168,7 +167,8 @@ import LLMLL.PBT (canonicalType, canonicalParam, canonicalHole, canonicalName) -
 import qualified System.IO.Unsafe as NRU                     -- NAME-RESOLVE-1 A1 (step 4)
 import qualified LLMLL.Parser as NRP (isOperator)            -- NAME-RESOLVE-1 A0 (NR-A0-3)
 import qualified LLMLL.ObligationAssembly as NRO (collectContractedCalls)  -- NAME-RESOLVE-1 A0 (NR-A0-4)
-import qualified LLMLL.FixpointEmit as NRF (codegenBuiltinOp, contractMentionsArrOp)  -- NAME-RESOLVE-1 A0
+import qualified LLMLL.FixpointEmit as NRF (contractMentionsArrOp)  -- NAME-RESOLVE-1 A0
+import Control.Exception (ErrorCall(..), evaluate)          -- NAME-RESOLVE-1 A2 (NR-A2-3)
 import qualified LLMLL.Contracts as PCP  -- PBT-CALLEE-PRE-1
 import qualified Data.Bits as Bits
 import Test.QuickCheck (NonNegative(..))
@@ -191,7 +191,10 @@ peR5 src = case parseExpr "<r5-test>" src of
   Left err -> error ("R5 test parse failed: " ++ show err)
 
 main :: IO ()
-main = hspec $ do
+main = setEnv "LLMLL_CHECK_RESOLVED" "1" >> specMain  -- NAME-RESOLVE-1 A2 (plan P8)
+
+specMain :: IO ()
+specMain = hspec $ do
   describe "Lexer" $ do
     it "tokenizes a simple expression" $ do
       let result = tokenize "<test>" "(+ 1 2)"
@@ -13948,42 +13951,53 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
 
       -- aoc-sound1 step 13 (ADV12-IMPLICIT-CAPTURE): the one join of clause
       -- pieces with different scopes. Each piece is (its own bound names, e).
-      it "ADV12-IMPLICIT-CAPTURE: a head the joined clause's scope would capture is tagged, and opens to the plain join" $ do
-        let var   = EVar "y"
-            ps    = Set.fromList
-            sealT f = compilerHeadTag <> f
-            own   = (ps ["and", "bytes-length"], TOp "and" [EVar "and", EVar "bytes-length"])  -- a written clause
-            len   = (Set.empty, EApp "bytes-length" [var])                                     -- a length clause
-            ref f = (ps ["p"], EApp f [var])                                                   -- a refinement of binder p
-            join' = joinClausePieces ForMarking (ps ["and", "bytes-length"])
-            plain = joinClausePieces ForReading (ps ["and", "bytes-length"]) [own, len, ref "string-length"]
-        -- the joining `and` and the length head are captured, string-length is not
-        join' [own, len, ref "string-length"]
-          `shouldBe` Just (EApp (sealT "and") [snd own, EApp (sealT "and") [EApp (sealT "bytes-length") [var], EApp "string-length" [var]]])
-        -- the scope walk leaves a tagged head alone, and opening gives the plain join
-        (openCompilerHeads . markCtorRefs Set.empty (ps ["and", "bytes-length"]) <$> join' [own, len, ref "string-length"])
-          `shouldBe` plain
-        -- no capture: the same tree for both uses, so the .fq and the key are unchanged
-        joinClausePieces ForMarking (ps ["x"]) [(ps ["x"], EVar "x"), len, ref "max"]
-          `shouldBe` joinClausePieces ForReading (ps ["x"]) [(ps ["x"], EVar "x"), len, ref "max"]
+      -- NAME-RESOLVE-1 A2: the join and the length heads are builtin nodes, so
+      -- nothing in the joined clause's scope can capture them.
+      it "ADV12-IMPLICIT-CAPTURE: a compiler-written head is a builtin node, and an export gives the plain join" $ do
+        let var x    = EVar x
+            clause e = Contract (Just e) Nothing Nothing Nothing Nothing [] []
+            node b   = EPrim (PSource b) (PrimSrc FormApp (B.builtinSpelling b))
+            refd e   = TDependent "p" TInt e                         -- a refinement of binder p
+            written  = TOp "and" [var "and", var "bytes-length"]     -- a written clause
+            lenOf mk = mk [mk' [var "b"], ELit (LitInt 4)] where mk' = node B.BBytesLength
+            len      = lenOf (node B.BEq)                            -- the length clause of a bytes[4]
+            ps ref   = [("and", TInt), ("bytes-length", TInt), ("y", refd ref), ("b", TBytes 4)]
+            joinR qs e = contractPre (augmentContractPreR Map.empty qs (clause e))
+            slen     = node B.BStringLength
+        -- the joining `and` and the length heads stay nodes with `and` and `bytes-length` in scope
+        joinR (ps (slen [var "p"])) written
+          `shouldBe` Just (node B.BAnd [written, node B.BAnd [slen [var "y"], len]])
+        -- the scope walk leaves them alone
+        (markCtorRefs Set.empty (Set.fromList ["and", "bytes-length"]) <$> joinR (ps (slen [var "p"])) written)
+          `shouldBe` joinR (ps (slen [var "p"])) written
+        -- the export is the plain join in the parsers' form
+        contractPre (augmentContractPre Map.empty (ps (EApp "string-length" [var "p"])) (clause written))
+          `shouldBe` Just (EApp "and" [written, EApp "and" [ EApp "string-length" [var "y"]
+                                                           , EApp "=" [EApp "bytes-length" [var "b"], ELit (LitInt 4)] ]])
         -- a head the piece's own binder holds is a call through that binder
-        joinClausePieces ForMarking (ps ["x"]) [ref "p"] `shouldBe` Just (EApp "bound-head%p" [var])
-        -- a binder inside ANOTHER piece captures too ('markIntBuiltins' tests the whole clause)
-        let m = (ps ["x"], EMatch (EVar "x") [(PConstructor "Success" [PVar "max"], EVar "max"), (PWildcard, EVar "x")])
-        joinClausePieces ForMarking (ps ["x"]) [m, ref "max"]
-          `shouldBe` Just (EApp "and" [snd m, EApp (sealT "max") [var]])
-        (markIntBuiltins Set.empty <$> joinClausePieces ForMarking (ps ["x"]) [m, ref "max"])
-          `shouldBe` Just (EApp "and" [snd m, EApp (intBuiltinTag <> "max") [var]])
+        joinR [("y", refd (EApp "p" [var "p"]))] (var "x")
+          `shouldBe` Just (node B.BAnd [var "x", EApp "bound-head%p" [var "y"]])
+        -- min, max and abs keep the builtin meaning where the joined scope binds the name
+        let m = EMatch (var "x") [(PConstructor "Success" [PVar "max"], var "max"), (PWildcard, var "x")]
+        joinR [("y", refd (node B.BMax [var "p"]))] m
+          `shouldBe` Just (node B.BAnd [m, EApp (intBuiltinTag <> "max") [var "y"]])
+        joinR [("y", refd (node B.BMax [var "p"]))] (var "x")
+          `shouldBe` Just (node B.BAnd [var "x", node B.BMax [var "y"]])
 
       -- aoc-sound1 step-13 adversary (ADV13-RENAME-HEADS, test gap). Place after
-      -- the "ADV12-IMPLICIT-CAPTURE" cell. One row per arm of 'renameHeads':
-      -- a captured head is tagged, and opened again, wherever it stands, and a
-      -- head its own binder holds is a call through that binder.
+      -- the "ADV12-IMPLICIT-CAPTURE" cell. One row per arm of 'markPieceHeads':
+      -- a captured `max` node keeps the builtin meaning, and is plain again in
+      -- an export, wherever it stands, and a head its own binder holds is a call
+      -- through that binder.
       it "ADV13-RENAME-HEADS: the head walk reaches every position and every binder of a piece" $ do
         let y      = EVar "y"
-            seal   = compilerHeadTag <> "max"
-            app f  = EApp f [y]
-            join1 e = joinClausePieces ForMarking (Set.fromList ["max", "x"]) [(Set.singleton "p", e)]
+            seal   = EApp (intBuiltinTag <> "max") [y]
+            node   = EPrim (PSource B.BMax) (PrimSrc FormApp "max") [y]
+            app f  = f
+            -- the one implicit piece of a parameter x refined by e, with max in scope
+            pre1 f e = contractPre (f Map.empty [("max", TInt), ("x", TDependent "p" TInt e)]
+                                      (Contract Nothing Nothing Nothing Nothing Nothing [] []))
+            join1  = pre1 augmentContractPreR
             free =
               [ ("argument",     \f -> EApp "g" [app f])
               , ("operator",     \f -> TOp ">" [app f, y])
@@ -14008,9 +14022,9 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
               , ("later let", \f -> ELet [(PVar "max", Nothing, y), (PVar "q", Nothing, app f)] y)
               , ("match",  \f -> EMatch y [(PConstructor "K" [PVar "max"], app f)])
               , ("do",     \f -> EDo [DoStep (Just "max") y False, DoStep Nothing (app f) False]) ]
-        [ s | (s, k) <- free, join1 (k "max") /= Just (k seal) ] `shouldBe` []
-        [ s | (s, k) <- free, openCompilerHeads (k seal) /= k "max" ] `shouldBe` []
-        [ s | (s, k) <- bound, join1 (k "max") /= Just (k "bound-head%max") ] `shouldBe` []
+        [ s | (s, k) <- free, join1 (k node) /= Just (k seal) ] `shouldBe` []
+        [ s | (s, k) <- free, pre1 augmentContractPre (k node) /= Just (k (EApp "max" [y])) ] `shouldBe` []
+        [ s | (s, k) <- bound, join1 (k (EApp "max" [y])) /= Just (k (EApp "bound-head%max" [y])) ] `shouldBe` []
 
     -- Adopted from the step-2 quick adversary (F1, review 3 rule B1): outside
     -- the exact hspec count.
@@ -27598,9 +27612,6 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
       it "the name set holds every builtin and every name an emitter or reader lists by spelling" $ do
         filter (`Set.notMember` spelledNames) (Map.keys builtinEnv ++ Set.toList spellingLoweredNames ++ clauseGuardedOps)
           `shouldBe` []
-        filter (\n -> calleeArmSkips n && Set.notMember n spelledNames)
-          ["+", "-", "*", "/", "mod", "rem", "^", "**", "not", "and", "or", "=", "==", "!=", "/=", "<", ">", "<=", ">="
-          , "\x2260", "\x2264", "\x2265"] `shouldBe` []
       forM_ kinds $ \(k, mk) -> do
         it (k ++ ": refused when function-typed") $
           [ n | n <- names, length (msgs (mk n fnT one true_)) /= 1 ] `shouldBe` []
@@ -28686,16 +28697,17 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
       let (out, _) = specG [ "(def-shell len :type-params [a] [xs: list[a]] -> int (list-length xs))"
                            , "(def-shell u [n: int] -> int (len (list-empty)))" ]
       defNames out `shouldBe` ["u", "len@[int]"]
-    it "G1-S5-5 the type-args fragment is folded into a copy's key only; existing keys are unchanged (pinned)" $ do
+    it "G1-S5-5 the type-args fragment is folded into a copy's key only; non-copy keys are pinned" $ do
       copyTypeArgsSuffix "pick@[int]" `shouldBe` Just "[int]"
       copyTypeArgsSuffix "glib.f@[(int,bool)]" `shouldBe` Just "[(int,bool)]"
       copyTypeArgsSuffix "plus1" `shouldBe` Nothing
       let (out, _) = specG [ "(def-shell plus1 [x: int] -> int (post (> result x)) (+ x 1))"
                            , "(def-shell twice [x: int] -> int (post (> result (+ x 1))) (plus1 (plus1 x)))" ]
-      -- The keys v0.32.0 writes for this program (measured with the v0.32.0 binary).
+      -- The keys for this program: plus1 as v0.32.0 wrote it; twice moved at NAME-RESOLVE-1
+      -- step 4 (canonical type printing), as planned; the soundness stamp rises in step 6.
       keysOf out `shouldBe` Map.fromList
         [ ("plus1", "sha256:77036fd0e06235eab9ca12878de0fc560a3372081641880c81241927a300958b")
-        , ("twice", "sha256:7c3b781615dfc54548c39b32b1aac906c0641812cbb2ec5b024a16071ebd27ea") ]
+        , ("twice", "sha256:b01c242884c3cb04d1a16005a63904d439327328660d2fb0aaee5c6006f29481") ]
     it "G1-S5-6 pick@[int] and pick@[bool] have different keys" $ do
       let (out, _) = specG [ pickG
                            , "(def-shell ui [x: int y: int] -> int (pick x y))"
@@ -34080,10 +34092,10 @@ nameResolveSpec = describe "NAME-RESOLVE-1" $ do
                 , "runtime-error", "cons", "nil", "Success", "Error" ] :: [T.Text]
       ctorNames = ["RNone", "RText", "RCode", "RErr", "RList", "RBytes"] :: [T.Text]
       probe = tableNames ++ ctorNames ++ retired ++ ["frob", "", "bytes#", "result", "x"]
-      -- v0.50.0 FixpointEmit.calleeArmSkips and the copy in
-      -- ObligationAssembly.collectContractedCalls
-      oldSkipList = ["not", "and", "or", "*", "/", "mod", "rem", "^", "**"] :: [T.Text]
-      oldSkips n = isJust (lookupArithOp n) || isJust (lookupPredOp n) || n `elem` oldSkipList
+      -- v0.50.0 ObligationAssembly.collectContractedCalls, less rem, ^ and **
+      -- (retired by A2: a user function of that name is a contracted call)
+      skipList = ["not", "and", "or", "*", "/", "mod"] :: [T.Text]
+      skips n = isJust (lookupArithOp n) || isJust (lookupPredOp n) || n `elem` skipList
   it "NR-A0-1 the table and the constructors are exactly the builtinEnv keys" $ do
     length table `shouldBe` 144
     Set.size (Set.fromList tableNames) `shouldBe` 144
@@ -34103,18 +34115,11 @@ nameResolveSpec = describe "NAME-RESOLVE-1" $ do
     map B.builtinSpelling B.jsonOpBuiltins `shouldBe`
       [ "+", "-", "*", "/", "=", "!=", "<", ">", "<=", ">="
       , "and", "or", "not", "=>", "<=>", "mod" ]
-  it "NR-A0-4 calleeArmSkips, codegenBuiltinOp and the collectContractedCalls list equal their v0.50.0 literals" $ do
-    let probe22 = [ "+", "-", "*", "/", "mod", "rem", "^", "**", "not", "and", "or", "=", "==", "!=", "/="
-                  , "<", ">", "<=", ">=", "\x2260", "\x2264", "\x2265" ]
-    [ n | n <- probe ++ probe22, calleeArmSkips n /= oldSkips n ] `shouldBe` []
-    filter (not . calleeArmSkips) probe22 `shouldBe` []
-    Set.fromList (filter NRF.codegenBuiltinOp probe) `shouldBe` Set.fromList
-      [ "+", "-", "*", "/", "=", "!=", "<", ">", "<=", ">="
-      , "and", "or", "not", "=>", "<=>", "mod", "%" ]
+  it "NR-A0-4 the collectContractedCalls list equals its v0.50.0 literal without the retired operators" $ do
     let noC = Contract Nothing Nothing Nothing Nothing Nothing [] []
         cenv = Map.fromList [ (n, ([], noC, Nothing)) | n <- "frob" : probe ]
         body = EApp "frob" [ EApp n [] | n <- probe ]
-    map fst (NRO.collectContractedCalls cenv body) `shouldBe` filter (not . oldSkips) ("frob" : probe)
+    map fst (NRO.collectContractedCalls cenv body) `shouldBe` filter (not . skips) ("frob" : probe)
   it "NR-A0-5 spellingLoweredNames, modeledBuiltins and exactLengthBuiltins equal their v0.50.0 literals" $ do
     spellingLoweredNames `shouldBe` Set.fromList ["first", "second", "pair", "sha1", "runtime-error"]
     modeledBuiltins `shouldBe` Set.fromList
@@ -34485,6 +34490,165 @@ nameResolveSpec = describe "NAME-RESOLVE-1" $ do
       `shouldNotBe` canonicalExpr (EMatch (EVar "p") [(PConstructor "A" [PVar "b"], nrL 0)])
     canonicalExpr (EDo [DoStep (Just "a _) (step b") (nrL 0) False])
       `shouldNotBe` canonicalExpr (EDo [DoStep (Just "a") (nrL 0) False, DoStep (Just "b") (nrL 0) False])
+
+  -- Amendment 6 (step-4 recheck R1): adopted from the adversary, name kept.
+  it "NR-RT-16 an inline where on a lambda or for-all binder sees its siblings" $ do
+    let pr b = primOp B.BLt [EVar b, EVar "max"]
+        lamW = ELambda [("max", TInt), ("y", TDependent "v" TInt (pr "v"))] (EVar "y")
+    -- the type checker reads max here as the sibling parameter (check l1.llmll OK)
+    nrIn [] lamW `shouldBe` lamW
+    NRR.resolvedViolations Set.empty lamW `shouldBe` []
+    -- the for-all twin, and one whose predicate does mean the builtin
+    let checkOf bs = SCheck (Property "p" bs (EVar "y") [])
+        sib   = checkOf [("max", TInt), ("y", TDependent "v" TInt (pr "v"))]
+        alone = checkOf [("y", TDependent "v" TInt (pr "v"))]
+    nrRes [sib] `shouldBe` [sib]
+    nrRes [alone] `shouldNotBe` [alone]
+
+  -- A2: FixpointEmit reads the resolved node. One row per builtin with an arm
+  -- in 'exprToPredWD' or 'bodyToPredM': its program is body-faithful.
+  let armEmit src = emitFixpointWith (defaultEmitOptions { emitBodyVCs = True }) "arm.llmll"
+                      (either (error . show) id (parseTopLevel GrammarCoreInversion "arm.llmll" src))
+      hasNode b x = show (PSource b) `isInfixOf` show x
+  forM_ nrArmRows $ \(b, src) ->
+    it ("NR-ARM-" ++ T.unpack (B.builtinSpelling b)) $ do
+      let ss = nrRes (either (error . show) id (parseTopLevel GrammarCoreInversion "arm.llmll" src))
+      -- the program holds the builtin's node
+      ss `shouldSatisfy` hasNode b
+      er <- armEmit src
+      erBodyFaithfulFns er `shouldSatisfy` elem "f"
+      erBodyFallback er `shouldBe` []
+  it "NR-ARM-NONE the hoisted or reflected builtins with no body-faithful witness" $ do
+    let named   = anfCallNames Map.empty `Set.union` Set.fromList (map B.builtinSpelling (map fst nrArmRows))
+        -- hoisted out of an operand ('anfCallNames'), but with no translation:
+        -- the function falls back
+        noWitness = [ ("bit-or",  "no exact term in linear arithmetic, whatever the operand")
+                    , ("bit-xor", "no exact term in linear arithmetic, whatever the operand")
+                    , ("bytes-from-list", "partial on an element outside 0..255; no reflection yet")
+                    , ("bytes-to-string", "a Result of a UTF-8 decode; no reflection yet") ] :: [(T.Text, String)]
+        without = named `Set.difference` Set.fromList (map (B.builtinSpelling . fst) nrArmRows)
+    without `shouldBe` Set.fromList (map fst noWitness)
+
+  it "NR-A2-1 the joined clause is built with prim" $ do
+    let ps  = [("and", TInt), ("bytes-length", TInt), ("b", TBytes 4)]
+        pre = Just (primOp B.BGe [EVar "and", nrL 0])
+        Just j = contractPre (augmentContractPreR Map.empty ps nrC { contractPre = pre })
+    NRR.resolvedViolations Set.empty j `shouldBe` ["and"]  -- the parameter in the written clause
+    [ f | f <- nrAppHeads j, isJust (B.builtinBySpelling f) ] `shouldBe` []
+    [B.BAnd, B.BBytesLength] `shouldSatisfy` all (`hasNode` j)
+
+  it "NR-A2-2 collectContractedCalls lists a user rem" $ do
+    let cenv = Map.fromList [("rem", ([], nrC, Nothing))]
+    NRO.collectContractedCalls cenv (EApp "rem" [EVar "x", nrL 2]) `shouldBe` [("rem", [EVar "x", nrL 2])]
+
+  it "NR-A2-3 the assertion fires on a text-built builtin node" $ do
+    let chk = NRR.assertResolved "the body of f" (Set.fromList ["xs"])
+        r25 (ErrorCall m) = "NAME-RESOLVE-1 R2-5" `isInfixOf` m && "'list-length'" `isInfixOf` m
+                            && "the body of f" `isInfixOf` m
+    evaluate (chk (nrLen "xs")) `shouldThrow` r25
+    chk (nrLenR "xs") `shouldBe` nrLenR "xs"
+    NRR.assertResolved "f" (Set.fromList ["list-length"]) (nrLen "xs") `shouldBe` nrLen "xs"
+
+  it "NR-A2-4 expression-level exports read legacy and resolved input alike" $ do
+    let clauses ss = concat [ [ (Set.fromList ("result" : map fst ps), e)
+                              | Just e <- [contractPre c, contractPost c] ]
+                            | st <- ss, Just (_, ps, _, c, _) <- [normalizeDefStmt st] ]
+        rows = [ (f, e, NRR.resolveExprIn scope e) | (f, ss) <- nrCorpus, (scope, e) <- clauses ss ]
+    length [ () | (_, e, r) <- rows, e /= r ] `shouldSatisfy` (> 100)
+    [ f | (f, e, r) <- rows, exprToPred e /= exprToPred r ] `shouldBe` []
+
+  it "NR-A2-5 evidence keys do not move in A2" $ do
+    let keys ss = evidenceKeys (buildKeyEnv Map.empty Map.empty ss) False ss
+    [ f | (f, ss) <- nrCorpus, keys ss /= keys (nrRes ss) ] `shouldBe` []
+  it "NR-A2-6 exports return the legacy form" $ do
+    let am  = Map.fromList [("Short", TDependent "s" TString (primOp B.BLt [EApp "string-length" [EVar "s"], nrL 4]))]
+        out = contractPost (augmentContractPost am (Just (TCustom "Short")) nrC { contractPost = Just (EApp "is-ok" [EVar "result"]) })
+    out `shouldBe` Just (EApp "and" [EApp "is-ok" [EVar "result"], primOp B.BLt [EApp "string-length" [EVar "result"], nrL 4]])
+
+-- | NAME-RESOLVE-1 A2: the application heads of an expression.
+nrAppHeads :: Expr -> [T.Text]
+nrAppHeads e = [ f | EApp f _ <- [e] ] ++ concatMap nrAppHeads (kids e)
+  where
+    kids x = case x of
+      EApp _ as     -> as
+      EPrim _ _ as  -> as
+      EIf a b c     -> [a, b, c]
+      ELet bs b     -> [ v | (_, _, v) <- bs ] ++ [b]
+      EMatch s arms -> s : map snd arms
+      EPair a b     -> [a, b]
+      _             -> []
+
+-- | NAME-RESOLVE-1 A2: one program per builtin with a translation arm.
+nrArmRows :: [(B.Builtin, T.Text)]
+nrArmRows =
+  [ (B.BAdd, "(def-shell f [a: int b: int] -> int (post (= result (+ a b))) (+ a b))")
+  , (B.BSub, "(def-shell f [a: int b: int] -> int (post (= result (- a b))) (- a b))")
+  , (B.BMul, "(def-shell f [a: int] -> int (post (= result (* 3 a))) (* 3 a))")
+  , (B.BDiv, "(def-shell f [a: int] -> int (post (= result (/ a 3))) (/ a 3))")
+  , (B.BMod, "(def-shell f [a: int] -> int (post (= result (mod a 3))) (mod a 3))")
+  , (B.BEq, "(def-shell f [a: int] -> bool (post (= result (= a 3))) (= a 3))")
+  , (B.BNeq, "(def-shell f [a: int] -> int (post (!= result a)) (if (!= a 3) 3 4))")
+  , (B.BLt, "(def-shell f [a: int] -> int (post (< result a)) (if (< a 3) (- a 1) 2))")
+  , (B.BGt, "(def-shell f [a: int] -> int (post (> result a)) (if (> a 3) (+ a 1) 4))")
+  , (B.BLe, "(def-shell f [a: int] -> int (post (<= result a)) (if (<= a 3) a 3))")
+  , (B.BGe, "(def-shell f [a: int] -> int (post (>= result a)) (if (>= a 3) a 3))")
+  , (B.BAnd, "(def-shell f [a: int] -> int (post (and (>= result 0) (<= result 1))) (if (and (> a 0) (< a 9)) 1 0))")
+  , (B.BOr, "(def-shell f [a: int] -> int (post (or (= result 0) (= result 1))) (if (or (< a 0) (> a 9)) 1 0))")
+  , (B.BNot, "(def-shell f [a: int] -> int (post (not (= result 5))) (if (not (= a 5)) a 6))")
+  , (B.BImplies, "(def-shell f [a: int] -> int (post (=> (> a 0) (= result 1))) (if (=> (> a 0) (> a 9)) 1 1))")
+  , (B.BIff, "(def-shell f [a: int] -> int (post (<=> (> a 0) (= result 1))) (if (<=> (> a 0) true) 1 0))")
+  , (B.BFirst, "(def-shell f [p: (int, int)] -> int (post (= result (first p))) (first p))")
+  , (B.BSecond, "(def-shell f [p: (int, int)] -> int (post (= result (second p))) (second p))")
+  , (B.BOk, "(def-shell f [a: int] -> Result[int, string] (post (= result (ok a))) (ok a))")
+  , (B.BErr, "(def-shell f [a: int] -> Result[int, int] (post (= result (err a))) (err a))")
+  , (B.BIsOk, "(def-shell f [a: int] -> Result[int, string] (post (is-ok result)) (ok a))")
+  , (B.BMin, "(def-shell f [a: int b: int] -> int (post (= result (min a b))) (min a b))")
+  , (B.BMax, "(def-shell f [a: int b: int] -> int (post (= result (max a b))) (max a b))")
+  , (B.BAbs, "(def-shell f [a: int] -> int (post (= result (abs a))) (abs a))")
+  , (B.BStringLength, "(def-shell f [s: string] -> int (post (= result (string-length s))) (string-length s))")
+  , (B.BStringEmptyP, "(def-shell f [s: string] -> int (post (>= result 0)) (if (string-empty? s) 0 1))")
+  , (B.BStringConcat, "(def-shell f [s: string t: string] -> string (post (= result (string-concat s t))) (string-concat s t))")
+  , (B.BStringSlice, "(def-shell f [s: string] -> string (post (<= (string-length result) (string-length s))) (string-slice s 0 1))")
+  , (B.BStringCharAt, "(def-shell f [s: string] -> string (post (<= (string-length result) 1)) (string-char-at s 0))")
+  , (B.BStringLower, "(def-shell f [s: string] -> string (post (>= (string-length result) 0)) (string-lower s))")
+  , (B.BStringUpper, "(def-shell f [s: string] -> string (post (>= (string-length result) 0)) (string-upper s))")
+  , (B.BStringTrim, "(def-shell f [s: string] -> string (post (<= (string-length result) (string-length s))) (string-trim s))")
+  , (B.BIntToString, "(def-shell f [a: int] -> string (post (>= (string-length result) 1)) (int-to-string a))")
+  , (B.BStringCodeAt, "(def-shell f [s: string] -> int (pre (> (string-length s) 0)) (post (>= result 0)) (string-code-at s 0))")
+  , (B.BStringFromCode, "(def-shell f [c: int] -> string (pre (and (>= c 0) (<= c 100))) (post (= (string-length result) 1)) (string-from-code c))")
+  , (B.BListLength, "(def-shell f [xs: list[int]] -> int (post (= result (list-length xs))) (list-length xs))")
+  , (B.BListEmpty, "(def-shell f [a: int] -> list[int] (post (= (list-length result) 0)) (list-empty))")
+  , (B.BListPrepend, "(def-shell f [xs: list[int]] -> list[int] (post (= (list-length result) (+ 1 (list-length xs)))) (list-prepend 1 xs))")
+  , (B.BListAppend, "(def-shell f [xs: list[int]] -> list[int] (post (= (list-length result) (+ 1 (list-length xs)))) (list-append xs 1))")
+  , (B.BListReverse, "(def-shell f [xs: list[int]] -> list[int] (post (= (list-length result) (list-length xs))) (list-reverse xs))")
+  , (B.BListSort, "(def-shell f [xs: list[int]] -> list[int] (post (= (list-length result) (list-length xs))) (list-sort xs))")
+  , (B.BListSortBy, "(def-shell f [xs: list[int]] -> list[int] (post (= (list-length result) (list-length xs))) (list-sort-by xs (fn [a: int] (- 0 a))))")
+  , (B.BListMap, "(def-shell f [xs: list[string]] -> list[int] (post (= (list-length result) (list-length xs))) (list-map xs string-length))")
+  , (B.BListFilter, "(def-shell f [xs: list[int]] -> list[int] (post (<= (list-length result) (list-length xs))) (list-filter xs (fn [a: int] (> a 0))))")
+  , (B.BRange, "(def-shell f [n: int] -> list[int] (pre (>= n 0)) (post (= (list-length result) n)) (range 0 n))")
+  , (B.BListHead, "(def-shell f [xs: list[int]] -> int (post (>= result 0)) (match (list-head xs) ((Success x) (if (> x 0) x 0)) ((Error e) 0)))")
+  , (B.BListTail, "(def-shell f [xs: list[int]] -> int (post (>= result 0)) (match (list-tail xs) ((Success t) (list-length t)) ((Error e) 0)))")
+  , (B.BListNth, "(def-shell f [xs: list[int]] -> int (post (>= result 0)) (match (list-nth xs 0) ((Success x) (if (> x 0) x 0)) ((Error e) 0)))")
+  , (B.BBytesLength, "(def-shell f [b: bytes] -> int (post (= result (bytes-length b))) (bytes-length b))")
+  , (B.BBytesGet, "(def-shell f [b: bytes[4]] -> int (post (= result (bytes-get b 0))) (bytes-get b 0))")
+  , (B.BBytesSet, "(def-shell f [b: bytes[4]] -> bytes[4] (post (= (bytes-get result 0) (bytes-get (bytes-set b 0 7) 0))) (bytes-set b 0 7))")
+  , (B.BBytesZero, "(def-shell f [a: int] -> bytes[4] (post (= (bytes-get result 0) 0)) (bytes-zero))")
+  , (B.BBytesMake, "(def-shell f [n: int] -> bytes (pre (>= n 0)) (post (= (bytes-length result) n)) (bytes-make n 0))")
+  , (B.BBytesSlice, "(def-shell f [b: bytes] -> bytes (pre (>= (bytes-length b) 2)) (post (= (bytes-length result) 2)) (bytes-slice b 0 2))")
+  , (B.BBytesConcat, "(def-shell f [a: bytes b: bytes] -> bytes (post (= (bytes-length result) (+ (bytes-length a) (bytes-length b)))) (bytes-concat a b))")
+  , (B.BBytesConcatMany, "(def-shell f [bs: list[bytes]] -> bytes (post (>= (bytes-length result) 0)) (bytes-concat-many bs))")
+  , (B.BBytesToList, "(def-shell f [b: bytes] -> list[int] (post (= (list-length result) (bytes-length b))) (bytes-to-list b))")
+  , (B.BBytesWiden, "(def-shell f [b: bytes[4]] -> bytes (post (= (bytes-length result) 4)) (bytes-widen b))")
+  , (B.BBytesFromString, "(def-shell f [s: string] -> bytes (post (>= (bytes-length result) (string-length s))) (bytes-from-string s))")
+  , (B.BBytesTabulate, "(def gen [i: int] -> int (post (= result 7)) 7) (def-shell f [n: int] -> bytes (pre (>= n 0)) (post (= (bytes-length result) n)) (bytes-tabulate n gen))")
+  , (B.BBitAnd, "(def-shell f [a: int] -> int (pre (>= a 0)) (post (= result (bit-and a 7))) (bit-and a 7))")
+  , (B.BBitShl, "(def-shell f [a: int] -> int (pre (>= a 0)) (post (= result (bit-shl a 2))) (bit-shl a 2))")
+  , (B.BBitShr, "(def-shell f [a: int] -> int (pre (>= a 0)) (post (= result (bit-shr a 2))) (bit-shr a 2))")
+  , (B.BMapHas, "(def-shell f [m: map[int, int] k: int] -> int (post (>= result 0)) (if (map-has m k) 1 0))")
+  , (B.BMapGet, "(def-shell f [m: map[int, int] k: int] -> int (pre (map-has m k)) (post (= result (map-get m k))) (map-get m k))")
+  , (B.BMapPut, "(def-shell f [m: map[int, int] k: int] -> map[int, int] (post (map-has result k)) (map-put m k 1))")
+  , (B.BMapEmpty, "(def-shell f [k: int] -> map[int, int] (post (map-has result k)) (map-put (map-empty) k 1))")
+  ]
 
 -- | NAME-RESOLVE-1 A1 (NR-RT-1..3): every tracked program of the repository,
 -- parsed in each grammar where it parses. Read once, when an example first
