@@ -2,9 +2,11 @@
 
 ---
 
-## Unreleased: an untyped lambda parameter no longer carries a `bytes[n]` of the wrong length to a proved call; a `bytes[n]` parameter's length is an implicit `pre`; `checker_soundness_version` 22 (merged 2026-12-21)
+<a id="Latest"></a>
 
-**Merged to `main` as `f774a609`; not released. `checker_soundness_version` 20 → 22: every sidecar
+## v0.51.0: an untyped lambda parameter no longer carries a `bytes[n]` of the wrong length to a proved call; a `bytes[n]` parameter's length is an implicit `pre`; `checker_soundness_version` 22 (2026-12-21)
+
+**`checker_soundness_version` 20 → 22: every sidecar
 written by v0.50.0 or earlier is rechecked once. `trust_report_version`, `verify_json_version`,
 `proof_artifact_version`, `codegen_semantics_version` and the JSON-AST schema are unchanged; the
 `requires` and `caller_obligations` text of every function with a sized `bytes[n]` parameter
@@ -50,8 +52,6 @@ changes. No CLI or builtin change.**
   `test_lambda_bytes_len_1.py` (pinned in CI), `test_lbl_recheck_warning_inert.py`.
 
 ---
-
-<a id="Latest"></a>
 
 ## v0.50.0: false proofs through names and refined parameters closed; a binder that is a function may not take a builtin's name (breaking); `checker_soundness_version` 20 (2026-12-20)
 
