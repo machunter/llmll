@@ -2827,6 +2827,15 @@ checkStatement (SDefShell name params mRet contract body decreases tps) = do
 checkStatement (SDefInvariant name params mRet contract body) =
   checkStatement (SDefLogic name params mRet contract body)
 checkStatement (SDefInterface name fns laws) = do
+  -- NAME-RESOLVE-1 D7 (plan P6): an interface method may not take a builtin's
+  -- name (any builtinEnv key, the six built-in constructors included). The
+  -- resolver's lookup puts interface methods before builtins, so a method
+  -- named like a builtin would read differently before and after resolution.
+  -- Same kind as the top-level and constructor refusals.
+  forM_ (nub [ fname | (fname, _) <- fns, Map.member fname builtinEnv ]) $ \fname ->
+    tcErrorK "builtin-redefinition" $
+      "interface '" <> name <> "' method '" <> fname
+      <> "' has the name of a builtin; rename it."
   -- Register interface function signatures
   forM_ fns $ \(fname, ftype) ->
     case ftype of

@@ -34233,3 +34233,23 @@ nameResolveSpec = describe "NAME-RESOLVE-1" $ do
         msg `shouldSatisfy` isInfixOf "{\"kind\":\"app\",\"fn\":\"abs\",\"args\":[...]}"
         let listed = takeWhile (/= "Write") (drop 1 (dropWhile (/= "of:") (words msg)))
         Set.fromList (map (filter (/= '.')) listed) `shouldBe` Set.fromList (map T.unpack sixteen)
+  -- NAME-RESOLVE-1 A1 part 2 (plan step 3): D7, an interface method may not
+  -- take a builtin's name (P6).
+  let ifaceErrs src = case parseStatements GrammarCoreInversion "<test>" src of
+        Left e      -> error (show e)
+        Right stmts -> [ (diagKind d, diagMessage d)
+                       | d <- reportDiagnostics (typeCheck GrammarCoreInversion emptyEnv stmts)
+                       , diagSeverity d == SevError ]
+      ifaceSrc m = T.concat
+        [ "(def-interface I [", m, " (fn [int] -> int)])\n"
+        , "(def-shell f [x: int] -> int (post (>= result 0)) (abs x))\n" ]
+  it "NR-D7-1 an interface method named like a builtin is builtin-redefinition" $ do
+    let es = ifaceErrs (ifaceSrc "abs")
+    map fst es `shouldBe` [Just "builtin-redefinition"]
+    map snd es `shouldBe` ["interface 'I' method 'abs' has the name of a builtin; rename it."]
+    -- a built-in constructor is a builtinEnv key too
+    map fst (ifaceErrs (ifaceSrc "RNone")) `shouldBe` [Just "builtin-redefinition"]
+  it "NR-D7-2 an interface method with any other name is accepted" $ do
+    ifaceErrs (ifaceSrc "absq") `shouldBe` []
+    -- a retired spelling is no builtin, so it stays allowed
+    ifaceErrs (ifaceSrc "rem") `shouldBe` []

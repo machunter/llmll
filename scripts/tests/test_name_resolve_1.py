@@ -201,3 +201,27 @@ def test_nr_d4_patch_refused(tmp_path):
     assert (tmp_path / f).read_bytes() == before, "the refused fill was written"
     good = patch(_app("abs", _v("x")))
     assert good.returncode == 0, good.stdout + good.stderr
+
+
+# Step 3 (A1 part 2): D7, an interface method may not take a builtin's name.
+IFACE_BAD = ("(def-interface I [abs (fn [int] -> int)])\n"
+             "(def-shell f [x: int] -> int (post (>= result 0)) (abs x))\n")
+IFACE_OK = IFACE_BAD.replace("[abs (fn", "[absq (fn")
+
+
+def test_nr_d7_iface_refused(tmp_path):
+    f = _w(tmp_path, "iface_bad.llmll", IFACE_BAD)
+    p = _run(tmp_path, "check", f)
+    out = p.stdout + p.stderr
+    assert p.returncode == 1, out
+    assert "interface 'I' method 'abs' has the name of a builtin" in out, out
+    pj = _run(tmp_path, "--json", "check", f)
+    assert pj.returncode == 1, pj.stdout + pj.stderr
+    diags = _last_json(pj.stdout)["diagnostics"]
+    assert [d["kind"] for d in diags] == ["builtin-redefinition"], diags
+
+
+def test_nr_d7_iface_other_ok(tmp_path):
+    f = _w(tmp_path, "iface_ok.llmll", IFACE_OK)
+    p = _run(tmp_path, "check", f)
+    assert p.returncode == 0, p.stdout + p.stderr
