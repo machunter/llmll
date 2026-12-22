@@ -14,6 +14,7 @@ module LLMLL.Parser
   , ParseError
     -- * LT-INV (v0.11)
   , isCoreBodySyntactic
+  , isOperator   -- NAME-RESOLVE-1 A0: pinned against its v0.50.0 literal in Spec.hs (NR-A0-3)
   ) where
 
 import Data.Text (Text)
@@ -28,6 +29,7 @@ import LLMLL.Syntax
 import LLMLL.Diagnostic (modeHttpRetiredMessage)
 import LLMLL.FloatLit (classifyFloatLit, floatLitRangeMessage)
 import qualified Data.Set as Set
+import LLMLL.Builtin (builtinSpelling, sexpOpBuiltins)  -- NAME-RESOLVE-1 A0
 
 type Parser = Parsec Void Text
 type ParseError = ParseErrorBundle Text Void
@@ -1062,10 +1064,7 @@ pFuncName = lexeme' $ choice
 -- The Unicode aliases are not listed: pFuncName replaces each with its ASCII
 -- name before this is consulted (ALIAS-LOWER-1).
 isOperator :: Name -> Bool
-isOperator n = n `elem`
-  ["+", "-", "*", "/", "=", "!=", "<", ">", "<=", ">=",
-   "and", "or", "not", "=>", "<=>"
-  ]
+isOperator n = n `elem` map builtinSpelling sexpOpBuiltins
 
 -- ---------------------------------------------------------------------------
 -- Atoms

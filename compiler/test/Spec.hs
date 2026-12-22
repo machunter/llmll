@@ -160,6 +160,10 @@ import LLMLL.TypeCheck (spelledNames)                      -- aoc-sound1 step 12
 import LLMLL.CodegenHs (spellingLoweredNames)
 import LLMLL.FixpointEmit (calleeArmSkips)
 import LLMLL.Contracts (clauseGuardedOps)
+import qualified LLMLL.Builtin as B                         -- NAME-RESOLVE-1 A0
+import qualified LLMLL.Parser as NRP (isOperator)            -- NAME-RESOLVE-1 A0 (NR-A0-3)
+import qualified LLMLL.ObligationAssembly as NRO (collectContractedCalls)  -- NAME-RESOLVE-1 A0 (NR-A0-4)
+import qualified LLMLL.FixpointEmit as NRF (codegenBuiltinOp, contractMentionsArrOp)  -- NAME-RESOLVE-1 A0
 import qualified LLMLL.Contracts as PCP  -- PBT-CALLEE-PRE-1
 import qualified Data.Bits as Bits
 import Test.QuickCheck (NonNegative(..))
@@ -32580,6 +32584,8 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
   b5DiscSpec
   -- AoC S1 (REFINED-PARAM-UNCHECKED-1): refined parameter and payload types are implicit pres
   aocSound1Spec
+  -- NAME-RESOLVE-1 A0: the builtin table and the lists derived from it
+  nameResolveSpec
 
 -- | GENERIC-COMPARE-PAIR-1 (GP-2..GP-4): a value of the test-only evaluator
 -- over the compare unfolding.
@@ -34056,3 +34062,95 @@ aocSound1Spec = describe "AOC-SOUND1" $ do
     baPredicate row `shouldSatisfy` T.isInfixOf "(is-ok result)"
     baPredicate row `shouldSatisfy` T.isInfixOf "(listLen t)"
     baPredicate row `shouldNotSatisfy` T.isInfixOf "_bv_"
+
+-- | NAME-RESOLVE-1 A0 (docs/design/name-resolve-proposal.md Rev 3): the one
+-- builtin table ('LLMLL.Builtin') and the nine hand lists now derived from
+-- it. Each derived list is compared with its v0.50.0 literal, copied here
+-- from 72c1b7b3, so a list that gains or loses a name fails here.
+nameResolveSpec :: Spec
+nameResolveSpec = describe "NAME-RESOLVE-1" $ do
+  let table = [minBound .. maxBound] :: [B.Builtin]
+      tableNames = map B.builtinSpelling table
+      retired = [ "rem", "^", "**", "%", "==", "/=", "\x2260", "\x2264", "\x2265"
+                , "runtime-error", "cons", "nil", "Success", "Error" ] :: [T.Text]
+      ctorNames = ["RNone", "RText", "RCode", "RErr", "RList", "RBytes"] :: [T.Text]
+      probe = tableNames ++ ctorNames ++ retired ++ ["frob", "", "bytes#", "result", "x"]
+      -- v0.50.0 FixpointEmit.calleeArmSkips and the copy in
+      -- ObligationAssembly.collectContractedCalls
+      oldSkipList = ["not", "and", "or", "*", "/", "mod", "rem", "^", "**"] :: [T.Text]
+      oldSkips n = isJust (lookupArithOp n) || isJust (lookupPredOp n) || n `elem` oldSkipList
+  it "NR-A0-1 the table and the constructors are exactly the builtinEnv keys" $ do
+    length table `shouldBe` 144
+    Set.size (Set.fromList tableNames) `shouldBe` 144
+    B.builtinCtorNames `shouldBe` ctorNames
+    (Set.fromList tableNames `Set.intersection` Set.fromList B.builtinCtorNames) `shouldBe` Set.empty
+    (Set.fromList tableNames `Set.union` Set.fromList B.builtinCtorNames) `shouldBe` Map.keysSet builtinEnv
+  it "NR-A0-2 builtinBySpelling inverts builtinSpelling and rejects every other name" $ do
+    [ b | b <- table, B.builtinBySpelling (B.builtinSpelling b) /= Just b ] `shouldBe` []
+    [ n | n <- ctorNames ++ retired ++ ["frob", ""], isJust (B.builtinBySpelling n) ] `shouldBe` []
+    B.retiredSpellings `shouldBe` retired
+  it "NR-A0-3 spelledNames and isOperator equal their v0.50.0 literals" $ do
+    spelledNames `shouldBe` (Map.keysSet builtinEnv `Set.union` Set.fromList retired)
+    Set.size spelledNames `shouldBe` 164
+    Set.fromList (filter NRP.isOperator probe) `shouldBe` Set.fromList
+      [ "+", "-", "*", "/", "=", "!=", "<", ">", "<=", ">="
+      , "and", "or", "not", "=>", "<=>" ]
+    map B.builtinSpelling B.jsonOpBuiltins `shouldBe`
+      [ "+", "-", "*", "/", "=", "!=", "<", ">", "<=", ">="
+      , "and", "or", "not", "=>", "<=>", "mod" ]
+  it "NR-A0-4 calleeArmSkips, codegenBuiltinOp and the collectContractedCalls list equal their v0.50.0 literals" $ do
+    let probe22 = [ "+", "-", "*", "/", "mod", "rem", "^", "**", "not", "and", "or", "=", "==", "!=", "/="
+                  , "<", ">", "<=", ">=", "\x2260", "\x2264", "\x2265" ]
+    [ n | n <- probe ++ probe22, calleeArmSkips n /= oldSkips n ] `shouldBe` []
+    filter (not . calleeArmSkips) probe22 `shouldBe` []
+    Set.fromList (filter NRF.codegenBuiltinOp probe) `shouldBe` Set.fromList
+      [ "+", "-", "*", "/", "=", "!=", "<", ">", "<=", ">="
+      , "and", "or", "not", "=>", "<=>", "mod", "%" ]
+    let noC = Contract Nothing Nothing Nothing Nothing Nothing [] []
+        cenv = Map.fromList [ (n, ([], noC, Nothing)) | n <- "frob" : probe ]
+        body = EApp "frob" [ EApp n [] | n <- probe ]
+    map fst (NRO.collectContractedCalls cenv body) `shouldBe` filter (not . oldSkips) ("frob" : probe)
+  it "NR-A0-5 spellingLoweredNames, modeledBuiltins and exactLengthBuiltins equal their v0.50.0 literals" $ do
+    spellingLoweredNames `shouldBe` Set.fromList ["first", "second", "pair", "sha1", "runtime-error"]
+    modeledBuiltins `shouldBe` Set.fromList
+      [ "+", "-", "*", "/", "mod", "=", "!=", "<", ">", "<=", ">="
+      , "and", "or", "not", "=>", "<=>"
+      , "pair", "first", "second"
+      , "list-empty", "list-append", "list-prepend", "list-contains", "list-length"
+      , "list-head", "list-tail", "list-map", "list-filter", "list-fold", "list-nth", "range"
+      , "string-length", "string-contains", "string-concat", "string-slice", "string-char-at"
+      , "string-split", "string-trim", "string-concat-many", "regex-match", "regex-find"
+      , "regex-find-all", "regex-spans", "string-lower", "string-upper", "path-normalize"
+      , "string-empty?", "int-to-string", "string-to-int", "abs", "min", "max"
+      , "string-compare", "list-sort", "list-sort-by", "list-reverse", "compare"
+      , "map-keys", "map-entries", "regex-replace-all"
+      , "string-code-at", "string-from-code"
+      , "bit-and", "bit-or", "bit-xor", "bit-shl", "bit-shr"
+      , "ok", "err", "is-ok", "unwrap", "unwrap-or"
+      , "bytes-length", "bytes-get", "bytes-set", "bytes-zero"
+      , "bytes-make", "bytes-slice", "bytes-concat", "bytes-concat-many"
+      , "bytes-from-list", "bytes-to-list", "bytes-widen"
+      , "bytes-from-string", "bytes-to-string"
+      , "bytes-tabulate"
+      , "map-has", "map-get", "map-put", "map-empty"
+      ]
+    exactLengthBuiltins `shouldBe` Set.fromList
+      [ "bytes-slice", "bytes-concat", "bytes-to-list", "string-from-code", "bytes-make", "bytes-set"
+      , "bytes-tabulate"
+      , "list-empty", "list-prepend", "list-append", "list-reverse", "list-sort"
+      , "list-sort-by", "list-map", "range"
+      , "list-tail", "list-head", "list-nth"
+      , "string-concat", "string-slice", "string-char-at", "string-lower", "string-upper" ]
+  it "NR-A0-6 the RefineReuse uf-bearing list equals its v0.50.0 literal" $ do
+    let oldUf = ["string-length", "list-length", "first", "second", "ok", "err", "string-concat"] :: [T.Text]
+        mkC n = Contract (Just (EOp ">=" [EApp n [EVar "x"], ELit (LitInt 0)])) Nothing Nothing Nothing Nothing [] []
+        defn nm c = (nm, [("x", TInt)], Just TInt, c)
+        inFrag c = classifyContractFragment c == "qf_lia" && not (NRF.contractMentionsArrOp c)
+    B.spellingsOf B.ufBearingBuiltins `shouldBe` Set.fromList oldUf
+    rows <- mapM (\n -> do
+      let c = mkC n
+      sugg <- reuseRetrieval Nothing (buildAliasMap []) [defn "s" c] [defn "d" c]
+      pure (n, not (null sugg), inFrag c && n `notElem` oldUf)) tableNames
+    [ n | (n, got, want) <- rows, got /= want ] `shouldBe` []
+    -- not vacuous: a uf-bearing name that classifies in-fragment is held back
+    [ n | n <- oldUf, inFrag (mkC n) ] `shouldSatisfy` (not . null)

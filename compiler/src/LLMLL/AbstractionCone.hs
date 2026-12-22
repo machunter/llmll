@@ -288,6 +288,7 @@ import qualified Data.Text as T
 import qualified Data.Map.Strict as Map
 import Data.Map.Strict (Map)
 import qualified Data.Set as Set
+import LLMLL.Builtin (exactLengthBuiltinSet, spellingsOf)  -- NAME-RESOLVE-1 A0
 import Data.Set (Set)
 
 import LLMLL.FixpointIR
@@ -329,18 +330,7 @@ emptyConeRec = ConeRec [] [] Set.empty [] Set.empty Map.empty Nothing
 -- (LIST-LEN-AXIOM-1): the eight exact list rows of 'LLMLL.ContainerLength';
 -- @list-filter@ is a bound and is not here.
 exactLengthBuiltins :: Set Text
-exactLengthBuiltins = Set.fromList
-  [ "bytes-slice", "bytes-concat", "bytes-to-list", "string-from-code", "bytes-make", "bytes-set"
-  , "bytes-tabulate"
-  , "list-empty", "list-prepend", "list-append", "list-reverse", "list-sort"
-  , "list-sort-by", "list-map", "range"
-  -- AoC B5 (LIST-TAIL-MATCH-1): the three Result builtins, exact as a pair
-  -- (one guarded lemma per arm). Only list-tail's Success part defines a
-  -- length (the payload's); see LENGTH OF A GUARDED RESULT below.
-  , "list-tail", "list-head", "list-nth"
-  -- AoC B5 (STRING-RESULT-FRAG-1): the five exact string rows. string-trim
-  -- and int-to-string are bounds and are not here.
-  , "string-concat", "string-slice", "string-char-at", "string-lower", "string-upper" ]
+exactLengthBuiltins = spellingsOf exactLengthBuiltinSet  -- NAME-RESOLVE-1 A0
 
 -- | The length heads a length symbol @L_x@ stands for.
 lengthHeads :: Set Text

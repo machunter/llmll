@@ -79,6 +79,7 @@ import Data.Maybe (mapMaybe, fromMaybe, isJust, isNothing, listToMaybe, catMaybe
 import Data.List (nub, partition, (\\))
 import Data.Char (isDigit)
 import qualified Data.Set as Set
+import LLMLL.Builtin (retiredSpellings)  -- NAME-RESOLVE-1 A0
 import Control.Monad (forM_, forM, foldM, foldM_, when, unless, void, join, (>=>))
 import LLMLL.InvariantRegistry (InvariantPattern, InvariantSuggestion(..), matchPatterns)
 import Control.Monad.State.Strict
@@ -2394,9 +2395,7 @@ checkArmCatchAllName scrutTy pat = case pat of
 -- Spec.hs (ADV11) pins that 'CodegenHs.spellingLoweredNames' and every name
 -- 'FixpointEmit.calleeArmSkips' holds are in this set.
 spelledNames :: Set.Set Name
-spelledNames = Map.keysSet builtinEnv `Set.union` Set.fromList
-  [ "rem", "^", "**", "%", "==", "/=", "\x2260", "\x2264", "\x2265"
-  , "runtime-error", "cons", "nil", "Success", "Error" ]
+spelledNames = Map.keysSet builtinEnv `Set.union` Set.fromList retiredSpellings
 
 -- | aoc-sound1 step 12: the refusal of binder @x@ in definition @mFn@. The
 -- message does not say which half of the rule fired, so a binder that breaks

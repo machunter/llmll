@@ -55,6 +55,7 @@ module LLMLL.ObligationAssembly
   , assembleSafePreObligations
   , assembleConstraintObligations   -- OBLIG-CH: the UNSAFE-path assembler
   , ObligationObj(..)
+  , collectContractedCalls   -- NAME-RESOLVE-1 A0: pinned against its v0.50.0 literal in Spec.hs (NR-A0-4)
   ) where
 
 import Data.Text (Text)
@@ -62,6 +63,7 @@ import qualified Data.Text as T
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
+import LLMLL.Builtin (calleeArmSkipBuiltins, spellingsOf)  -- NAME-RESOLVE-1 A0
 import Data.Set (Set)
 import Data.Maybe (fromMaybe, isJust, mapMaybe, catMaybes)
 import Data.List (foldl', sortOn, sort, nub)
@@ -1116,7 +1118,8 @@ collectContractedCalls cenv = go
       fname `Map.member` cenv
         && lookupArithOp fname == Nothing
         && lookupPredOp fname == Nothing
-        && fname `notElem` ["not", "and", "or", "*", "/", "mod", "rem", "^", "**"]
+        && fname `Set.notMember` spellingsOf calleeArmSkipBuiltins
+        && fname `notElem` ["rem", "^", "**"]  -- spelling-ok: retired, leaves in A4
     go (EApp fname args)
       | isContractedCall fname = (fname, args) : concatMap go args
       | otherwise              = concatMap go args

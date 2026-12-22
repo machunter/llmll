@@ -94,6 +94,13 @@ jobs:
       - name: Run version_gate.sh
         run: bash scripts/version_gate.sh
 
+      # NAME-RESOLVE-1 A0: compiler/src/LLMLL/Builtin.hs is the only module
+      # that spells a builtin. The lint counts builtin-spelling string literals
+      # elsewhere against scripts/spelling-lint/baseline.json; --strict also
+      # fails when a count falls without the baseline falling with it.
+      - name: Run the builtin-spelling lint (NAME-RESOLVE-1)
+        run: python3 scripts/spelling_lint.py --strict
+
       # DRIFT-DOC-3 MOVED OUT OF THIS JOB at TOOL-RFC-004, and the move is a
       # cost accepted knowingly rather than a tidy-up. It ran here because it
       # needs only bash and awk. Its LLMLL port needs a compiler to build, the

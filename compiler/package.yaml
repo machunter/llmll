@@ -57,6 +57,9 @@ dependencies:
 library:
   source-dirs: src
   exposed-modules:
+    # NAME-RESOLVE-1 A0: the one builtin table (enum, spellings, property
+    # sets). A leaf: it imports no LLMLL module.
+    - LLMLL.Builtin
     - LLMLL.Syntax
     - LLMLL.Lexer
     - LLMLL.Parser

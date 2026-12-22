@@ -89,6 +89,7 @@ import LLMLL.BuildScope (stripModuleQualifiers)
 import LLMLL.TypeAdmissibility (buildAliasMap, mentionsNoEq)
 import LLMLL.Ffi (ffiPackageModules, FfiEntry(..), ffiEntriesOf, ffiEntryNames, camelName, forcerFor, lowerFfiType, convIn, convOut)
 import qualified Data.Set as Set
+import LLMLL.Builtin (spellingLoweredBuiltins, spellingsOf)  -- NAME-RESOLVE-1 A0
 import Data.Char (isUpper)
 
 -- ---------------------------------------------------------------------------
@@ -3802,8 +3803,9 @@ emitFfiDecl (fname, ftype) =
 -- reserved, so a binder of that name needs a rename of its own. Spec.hs
 -- (ADV10B-FIRST-PARAM) checks that every spelling-lowered name is renamed.
 spellingLoweredNames :: Set.Set Name
-spellingLoweredNames = Set.fromList
-  ["first", "second", "pair", "sha1", "runtime-error"]
+spellingLoweredNames =
+  spellingsOf spellingLoweredBuiltins
+    `Set.union` Set.fromList ["runtime-error"]  -- spelling-ok: retired, leaves in A6
 
 -- | R: every Haskell name a user-bound name must not take. Values, types,
 -- classes and constructors alike, because LLMLL has one namespace for them all

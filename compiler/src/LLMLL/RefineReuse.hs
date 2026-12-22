@@ -52,6 +52,8 @@ import           Control.Monad (forM)
 import           Data.Text (Text)
 import qualified Data.Text as T
 import qualified Data.Map.Strict as Map
+import qualified Data.Set as Set
+import           LLMLL.Builtin (ufBearingBuiltins, spellingsOf)  -- NAME-RESOLVE-1 A0
 import           Data.Aeson (ToJSON(..), object, (.=))
 
 import           LLMLL.Syntax
@@ -289,7 +291,7 @@ reuseRetrieval mLF aliases spawned pool =
       EVar v
         | not (T.null v) && isUpper (T.head v) -> True  -- nullary ctor term
       EApp f as
-        | f `elem` ["string-length", "list-length", "first", "second", "ok", "err", "string-concat"] -> True
+        | f `Set.member` spellingsOf ufBearingBuiltins -> True  -- NAME-RESOLVE-1 A0
         | not (T.null f) && isUpper (T.head f) -> True
         | otherwise -> any ufBearing as
       EOp _ as  -> any ufBearing as

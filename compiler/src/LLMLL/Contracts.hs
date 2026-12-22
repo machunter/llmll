@@ -62,6 +62,7 @@ import Data.Maybe (mapMaybe)
 import Control.Monad (foldM, zipWithM)
 import Data.Set (Set)
 import qualified Data.Set as Set
+import LLMLL.Builtin (modeledBuiltinSet, spellingsOf)  -- NAME-RESOLVE-1 A0
 import qualified LLMLL.RuntimePure as RP
 import qualified Data.ByteString as BS
 import Data.Word (Word8)
@@ -1201,28 +1202,7 @@ evalBuiltinApp _ _ _ _ _ _ _ = Left Stuck
 -- requires the remainder to equal a reviewed exclusion list, so a new
 -- builtin cannot land unmodeled without a stated reason.
 modeledBuiltins :: Set Name
-modeledBuiltins = Set.fromList
-  [ "+", "-", "*", "/", "mod", "=", "!=", "<", ">", "<=", ">="
-  , "and", "or", "not", "=>", "<=>"
-  , "pair", "first", "second"
-  , "list-empty", "list-append", "list-prepend", "list-contains", "list-length"
-  , "list-head", "list-tail", "list-map", "list-filter", "list-fold", "list-nth", "range"
-  , "string-length", "string-contains", "string-concat", "string-slice", "string-char-at"
-  , "string-split", "string-trim", "string-concat-many", "regex-match", "regex-find"
-  , "regex-find-all", "regex-spans", "string-lower", "string-upper", "path-normalize"
-  , "string-empty?", "int-to-string", "string-to-int", "abs", "min", "max"
-  , "string-compare", "list-sort", "list-sort-by", "list-reverse", "compare"
-  , "map-keys", "map-entries", "regex-replace-all"
-  , "string-code-at", "string-from-code"
-  , "bit-and", "bit-or", "bit-xor", "bit-shl", "bit-shr"
-  , "ok", "err", "is-ok", "unwrap", "unwrap-or"
-  , "bytes-length", "bytes-get", "bytes-set", "bytes-zero"
-  , "bytes-make", "bytes-slice", "bytes-concat", "bytes-concat-many"
-  , "bytes-from-list", "bytes-to-list", "bytes-widen"
-  , "bytes-from-string", "bytes-to-string"
-  , "bytes-tabulate"
-  , "map-has", "map-get", "map-put", "map-empty"
-  ]
+modeledBuiltins = spellingsOf modeledBuiltinSet  -- NAME-RESOLVE-1 A0
 
 -- | Longest list 'range' builds in the evaluator.
 rangeCap :: Integer

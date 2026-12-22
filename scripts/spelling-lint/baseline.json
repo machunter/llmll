@@ -1,0 +1,174 @@
+{
+  "compiler/app/Main.hs": {
+    "retired": 1,
+    "table": 5
+  },
+  "compiler/src/LLMLL/AbstractionCone.hs": {
+    "retired": 2,
+    "table": 2
+  },
+  "compiler/src/LLMLL/AgentSpec.hs": {
+    "retired": 0,
+    "table": 35
+  },
+  "compiler/src/LLMLL/AstEmit.hs": {
+    "retired": 1,
+    "table": 1
+  },
+  "compiler/src/LLMLL/CallGraph.hs": {
+    "retired": 0,
+    "table": 1
+  },
+  "compiler/src/LLMLL/Checkout.hs": {
+    "retired": 0,
+    "table": 22
+  },
+  "compiler/src/LLMLL/CodegenHs.hs": {
+    "retired": 10,
+    "table": 138
+  },
+  "compiler/src/LLMLL/ContainerLength.hs": {
+    "retired": 0,
+    "table": 19
+  },
+  "compiler/src/LLMLL/Contracts.hs": {
+    "retired": 68,
+    "table": 187
+  },
+  "compiler/src/LLMLL/Diagnostic.hs": {
+    "retired": 2,
+    "table": 7
+  },
+  "compiler/src/LLMLL/DiagnosticFQ.hs": {
+    "retired": 0,
+    "table": 5
+  },
+  "compiler/src/LLMLL/Feasibility.hs": {
+    "retired": 1,
+    "table": 13
+  },
+  "compiler/src/LLMLL/Ffi.hs": {
+    "retired": 0,
+    "table": 1
+  },
+  "compiler/src/LLMLL/FixpointEmit.hs": {
+    "retired": 77,
+    "table": 458
+  },
+  "compiler/src/LLMLL/FixpointIR.hs": {
+    "retired": 1,
+    "table": 12
+  },
+  "compiler/src/LLMLL/GuardClassifier.hs": {
+    "retired": 6,
+    "table": 43
+  },
+  "compiler/src/LLMLL/HoleAnalysis.hs": {
+    "retired": 3,
+    "table": 8
+  },
+  "compiler/src/LLMLL/Hub.hs": {
+    "retired": 0,
+    "table": 1
+  },
+  "compiler/src/LLMLL/HubQuery.hs": {
+    "retired": 0,
+    "table": 1
+  },
+  "compiler/src/LLMLL/JsonPointer.hs": {
+    "retired": 0,
+    "table": 5
+  },
+  "compiler/src/LLMLL/LeanTranslate.hs": {
+    "retired": 13,
+    "table": 35
+  },
+  "compiler/src/LLMLL/Lexer.hs": {
+    "retired": 3,
+    "table": 22
+  },
+  "compiler/src/LLMLL/MCPClient.hs": {
+    "retired": 0,
+    "table": 1
+  },
+  "compiler/src/LLMLL/Module.hs": {
+    "retired": 0,
+    "table": 1
+  },
+  "compiler/src/LLMLL/ObligationAssembly.hs": {
+    "retired": 3,
+    "table": 26
+  },
+  "compiler/src/LLMLL/PBT.hs": {
+    "retired": 10,
+    "table": 0
+  },
+  "compiler/src/LLMLL/Parser.hs": {
+    "retired": 0,
+    "table": 26
+  },
+  "compiler/src/LLMLL/ParserJSON.hs": {
+    "retired": 3,
+    "table": 5
+  },
+  "compiler/src/LLMLL/PatchApply.hs": {
+    "retired": 8,
+    "table": 3
+  },
+  "compiler/src/LLMLL/ProductNF.hs": {
+    "retired": 0,
+    "table": 4
+  },
+  "compiler/src/LLMLL/ProductRecheck.hs": {
+    "retired": 0,
+    "table": 13
+  },
+  "compiler/src/LLMLL/RefineReuse.hs": {
+    "retired": 2,
+    "table": 0
+  },
+  "compiler/src/LLMLL/RespFact.hs": {
+    "retired": 1,
+    "table": 34
+  },
+  "compiler/src/LLMLL/RuntimePure.hs": {
+    "retired": 0,
+    "table": 2
+  },
+  "compiler/src/LLMLL/Serve.hs": {
+    "retired": 0,
+    "table": 1
+  },
+  "compiler/src/LLMLL/SolverGuard.hs": {
+    "retired": 0,
+    "table": 1
+  },
+  "compiler/src/LLMLL/SpecCoverage.hs": {
+    "retired": 2,
+    "table": 2
+  },
+  "compiler/src/LLMLL/Specialize.hs": {
+    "retired": 0,
+    "table": 2
+  },
+  "compiler/src/LLMLL/Syntax.hs": {
+    "retired": 7,
+    "table": 23
+  },
+  "compiler/src/LLMLL/TrustReport.hs": {
+    "retired": 2,
+    "table": 5
+  },
+  "compiler/src/LLMLL/TypeAdmissibility.hs": {
+    "retired": 0,
+    "table": 6
+  },
+  "compiler/src/LLMLL/TypeCheck.hs": {
+    "retired": 20,
+    "table": 220
+  },
+  "compiler/src/LLMLL/WeaknessCheck.hs": {
+    "retired": 0,
+    "table": 6
+  }
+}

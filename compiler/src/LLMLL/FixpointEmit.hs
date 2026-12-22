@@ -197,6 +197,7 @@ module LLMLL.FixpointEmit
     -- * INT-1 (v0.10.8): overflow taint scan
   , bodyHasOverflowArith
   , calleeArmSkips   -- aoc-sound1 step 12 (ADV11): pinned against TypeCheck.spelledNames in Spec.hs
+  , codegenBuiltinOp -- NAME-RESOLVE-1 A0: pinned against its v0.50.0 literal in Spec.hs (NR-A0-4)
   ) where
 
 import Data.Text (Text)
@@ -204,6 +205,7 @@ import qualified Data.Text as T
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
+import LLMLL.Builtin (builtinSpelling, jsonOpBuiltins, calleeArmSkipBuiltins, spellingsOf)  -- NAME-RESOLVE-1 A0
 import Data.IORef
 import Data.Maybe (fromMaybe, mapMaybe, isJust, isNothing, catMaybes, listToMaybe)
 import Data.List (nub, nubBy, partition, foldl', sortOn)
@@ -11054,16 +11056,21 @@ markBodyCtorRefs ctors params =
 calleeArmSkips :: Name -> Bool
 calleeArmSkips n =
   isJust (lookupArithOp n) || isJust (lookupPredOp n)
-    || n `elem` ["not", "and", "or", "*", "/", "mod", "rem", "^", "**"]
+    || n `Set.member` calleeArmSkipNames
+    || n `elem` ["rem", "^", "**"]  -- spelling-ok: retired, leaves in A2
+
+-- | NAME-RESOLVE-1 A0: the table part of 'calleeArmSkips'.
+calleeArmSkipNames :: Set.Set Name
+calleeArmSkipNames = spellingsOf calleeArmSkipBuiltins
 
 -- | aoc-sound1 step 10 (ADV10S1-JSON-OP-UNARY): the operator-node names that
 -- 'CodegenHs.emitOp' emits as the builtin of that name: the S-expression
 -- parser's operators ('Parser.isOperator', which become Haskell infix
 -- operators or have their own 'emitOp' case) plus @mod@ and @%@.
 codegenBuiltinOp :: Name -> Bool
-codegenBuiltinOp n = n `elem`
-  [ "+", "-", "*", "/", "=", "!=", "<", ">", "<=", ">="
-  , "and", "or", "not", "=>", "<=>", "mod", "%" ]
+codegenBuiltinOp n =
+  n `elem` map builtinSpelling jsonOpBuiltins
+    || n == "%"  -- spelling-ok: retired, leaves in A2
 
 -- | UPPER-BINDER-VERIFY-1: the prefix of an uppercase application head that
 -- names a binder in scope. `%` cannot appear in a user name.
