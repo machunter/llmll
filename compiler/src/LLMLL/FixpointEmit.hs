@@ -205,7 +205,7 @@ import qualified Data.Text as T
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
-import LLMLL.Builtin (builtinSpelling, jsonOpBuiltins, calleeArmSkipBuiltins, spellingsOf)  -- NAME-RESOLVE-1 A0
+import LLMLL.Builtin (Builtin(BAnd, BOr, BNot, BEq), builtinSpelling, jsonOpBuiltins, calleeArmSkipBuiltins, spellingsOf)  -- NAME-RESOLVE-1 A0, A1
 import Data.IORef
 import Data.Maybe (fromMaybe, mapMaybe, isJust, isNothing, catMaybes, listToMaybe)
 import Data.List (nub, nubBy, partition, foldl', sortOn)
@@ -3736,7 +3736,7 @@ exprMentionsVar target = go
   where
     go (EVar n)      = n == target
     go (EApp _ as)   = any go as
-    go (EOp _ as)    = any go as
+    go (EPrim _ _ as)    = any go as
     go (EIf c t e)   = go c || go t || go e
     go (ELet bs b)   = any (\(_, _, e) -> go e) bs || go b
     go (EMatch e cs) = go e || any (go . snd) cs
@@ -3829,7 +3829,7 @@ exprMentionsOpIn :: [Name] -> Expr -> Bool
 exprMentionsOpIn ops = go
   where
     go (EApp f args)  = f `elem` ops || any go args
-    go (EOp  f args)  = f `elem` ops || any go args
+    go (EPrim _ (PrimSrc FormOp f) args)  = f `elem` ops || any go args
     go (EIf c t e)    = go c || go t || go e
     go (ELet bs b)    = any (\(_, _, r) -> go r) bs || go b
     go (EMatch s as)  = go s || any (go . snd) as
@@ -3915,7 +3915,7 @@ clauseMatchUnsafe am params mRet (Just clause) = any (not . okScrut) (scruts cla
       EMatch s arms -> s : scruts s ++ concatMap (scruts . snd) arms
       EApp "is-ok" as -> as ++ concatMap scruts as
       EApp _ as     -> concatMap scruts as
-      EOp _ as      -> concatMap scruts as
+      EPrim _ _ as      -> concatMap scruts as
       EIf a b d     -> concatMap scruts [a, b, d]
       ELet bs b     -> scruts b ++ concat [ scruts r | (_, _, r) <- bs ]
       EPair a b     -> scruts a ++ scruts b
@@ -3941,7 +3941,7 @@ arrGateActive cenv contract mBody =
       Nothing        -> False
     calledNames :: Expr -> Set.Set Name
     calledNames (EApp f args)  = Set.insert f (Set.unions (map calledNames args))
-    calledNames (EOp  f args)  = Set.insert f (Set.unions (map calledNames args))
+    calledNames (EPrim _ (PrimSrc FormOp f) args)  = Set.insert f (Set.unions (map calledNames args))
     calledNames (EIf c t e)    = Set.unions [calledNames c, calledNames t, calledNames e]
     calledNames (ELet bs b)    = Set.unions (calledNames b : [ calledNames r | (_, _, r) <- bs ])
     calledNames (EMatch s as)  = Set.unions (calledNames s : map (calledNames . snd) as)
@@ -3980,7 +3980,7 @@ wholeArrEqClause am params mRet (Just e0) = go e0
     go (EApp op [l, r])
       | op `elem` ["=", "==", "/=", "!=", "≠"] = arrish l || arrish r || go l || go r
     go (EApp _ args)  = any go args
-    go (EOp op args)  = go (EApp op args)
+    go (EPrim _ (PrimSrc FormOp op) args)  = go (EApp op args)
     go (EIf c t e)    = go c || go t || go e
     go (ELet bs b)    = any (\(_, _, r) -> go r) bs || go b
     go (EMatch s as)  = go s || any (go . snd) as
@@ -3990,7 +3990,7 @@ wholeArrEqClause am params mRet (Just e0) = go e0
     arrish (EApp "bytes-zero" _) = True
     arrish (EApp "map-put" _)    = True
     arrish (EApp "map-empty" _)  = True
-    arrish (EOp op as)           = arrish (EApp op as)
+    arrish (EPrim _ (PrimSrc FormOp op) as)           = arrish (EApp op as)
     arrish _                     = False
 
 -- | Any map[k,v] type (alias-resolved), admissible or not.
@@ -4159,13 +4159,13 @@ mapClauseBlocked am params mRet mPost mPre =
           | emptyRooted mE, EVar v <- vE, v `Set.member` strParamSet = True
           where emptyRooted e = case e of
                   EApp "map-empty" []          -> True
-                  EOp  "map-empty" []          -> True
+                  EPrim _ (PrimSrc FormOp "map-empty") []          -> True
                   EApp "map-put" (mE' : _)     -> emptyRooted mE'
-                  EOp  "map-put" (mE' : _)     -> emptyRooted mE'
+                  EPrim _ (PrimSrc FormOp "map-put") (mE' : _)     -> emptyRooted mE'
                   _                            -> False
         go (EApp "map-put" [mE, kE, vE]) = not (okVal vE) || go mE || go kE || go vE
         go (EApp _ args)  = any go args
-        go (EOp op args)  = go (EApp op args)
+        go (EPrim _ (PrimSrc FormOp op) args)  = go (EApp op args)
         go (EIf c t e)    = go c || go t || go e
         go (ELet bs b)    = any (\(_, _, r) -> go r) bs || go b
         go (EMatch s as)  = go s || any (go . snd) as
@@ -4176,7 +4176,7 @@ mapClauseBlocked am params mRet mPost mPre =
         okVal (EVar v)             = v `Set.member` intParamSet || v `Set.member` strParamSet
         okVal (EApp op [l, r])
           | op `elem` ["+", "-"] = okVal l && okVal r
-        okVal (EOp op as)        = okVal (EApp op as)
+        okVal (EPrim _ (PrimSrc FormOp op) as)        = okVal (EApp op as)
         okVal _                  = False
 
 -- | LEVER-A2.2 bool leg of 'mapClauseBlocked', factored out for the call-site
@@ -4209,7 +4209,7 @@ boolMapClauseUnsafe am params mRet = boolMapUnsafe
             | op `elem` eqNeqOps
                 -> walk l || walk r
           EApp _ args  -> any walk args
-          EOp op args  -> walk (EApp op args)
+          EPrim _ (PrimSrc FormOp op) args  -> walk (EApp op args)
           EIf c t el   -> walk c || walk t || walk el
           ELet bs b    -> any (\(_, _, r) -> walk r) bs || walk b
           EMatch s as  -> walk s || any (walk . snd) as
@@ -4220,11 +4220,11 @@ boolMapClauseUnsafe am params mRet = boolMapUnsafe
     isBoolLitE _                  = False
     eqNeqOps = ["=", "==", "/=", "!=", "≠"] :: [Text]
     isBoolMapGet (EApp "map-get" (mE : _)) = rootBoolMap mE
-    isBoolMapGet (EOp  "map-get" (mE : _)) = rootBoolMap mE
+    isBoolMapGet (EPrim _ (PrimSrc FormOp "map-get") (mE : _)) = rootBoolMap mE
     isBoolMapGet _                         = False
     rootBoolMap (EVar v)                = v `Set.member` boolMapVars
     rootBoolMap (EApp "map-put" (m:_))  = rootBoolMap m
-    rootBoolMap (EOp  "map-put" (m:_))  = rootBoolMap m
+    rootBoolMap (EPrim _ (PrimSrc FormOp "map-put") (m:_))  = rootBoolMap m
     rootBoolMap _                       = False
 
 -- | LEVER-A2, contract channel: translate a map-typed CONTRACT subterm to its
@@ -4257,7 +4257,7 @@ boolTag b = if b then 1 else 0
 -- Used to spot the bool-value get-comparison bridge in 'exprToPred'.
 isMapGetHead :: Expr -> Bool
 isMapGetHead (EApp "map-get" _) = True
-isMapGetHead (EOp  "map-get" _) = True
+isMapGetHead (EPrim _ (PrimSrc FormOp "map-get") _) = True
 isMapGetHead _                  = False
 
 -- A2.2-string (map-empty lift): the value-array default ELEMENT for an element
@@ -4274,7 +4274,7 @@ defaultElemFor _     = FQLit 0
 -- encoding meets Str terms ill-sorted → those shapes route to fallback whole.
 isMapEmptyE :: Expr -> Bool
 isMapEmptyE (EApp "map-empty" []) = True
-isMapEmptyE (EOp  "map-empty" []) = True
+isMapEmptyE (EPrim _ (PrimSrc FormOp "map-empty") []) = True
 isMapEmptyE _                     = False
 
 -- A2.2-string (map-empty lift): the element sort is now INFERRED from the put
@@ -4306,7 +4306,7 @@ mapPairTermsCWD c = goC FQInt
            , om ++ ok ++ ov )
     goC es (EApp "map-empty" []) =
       Just (FQApp "Map_default" [FQLit 0], FQApp "Map_default" [defaultElemFor es], [])
-    goC es (EOp f as) = goC es (EApp f as)
+    goC es (EPrim _ (PrimSrc FormOp f) as) = goC es (EApp f as)
     goC _ _ = Nothing
 
 -- | LEVER-A2, body channel: the same pair translation with the body's renaming
@@ -4352,7 +4352,7 @@ mapPairTermsBWith es0 env se = go es0
            , FQApp "Map_store" [vl, k, v] )
     go es (EApp "map-empty" []) =
       Just (FQApp "Map_default" [FQLit 0], FQApp "Map_default" [defaultElemFor es])
-    go es (EOp f as) = go es (EApp f as)
+    go es (EPrim _ (PrimSrc FormOp f) as) = go es (EApp f as)
     go _ _ = Nothing
 
 -- | AoC B5 (MAP-PUT-LET-1, D13 (a); TABULATE-MAP-ARG-1, D14): a map ARGUMENT
@@ -4369,7 +4369,7 @@ pureMapArgPair es env se e
   | isChain e, all callFreeOp (operands e) = mapPairTermsBWith es env se e
   | otherwise = Nothing
   where
-    norm (EOp f as) = EApp f as
+    norm (EPrim _ (PrimSrc FormOp f) as) = EApp f as
     norm x          = x
     isChain x = case norm x of
       EApp "map-put" [mE, _, _] -> isChain mE || isVar mE
@@ -4382,7 +4382,7 @@ pureMapArgPair es env se e
     callFreeOp x = case x of
       EVar v    -> not ("_bv_call_" `T.isPrefixOf` fromMaybe v (Map.lookup v env))
       EApp _ as -> all callFreeOp as
-      EOp _ as  -> all callFreeOp as
+      EPrim _ _ as  -> all callFreeOp as
       ELit _    -> True
       _         -> False
 
@@ -4408,7 +4408,7 @@ scalarIntTerm env se = go
     go (EApp op [l, r])
       | Just bop <- lookupArithOp op, op `elem` ["+", "-"]
       = FQBinArith bop <$> go l <*> go r
-    go (EOp op as) = go (EApp op as)
+    go (EPrim _ (PrimSrc FormOp op) as) = go (EApp op as)
     go _ = Nothing
 
 -- | A2.2-string: does this value-array term have a Str element sort — a $val
@@ -4582,7 +4582,7 @@ mapRetChainC cenv proved blocked esRet se0 = go se0
     go se (ELet (b:bs) body) = go se (ELet [b] (ELet bs body))
     go se (ELet [] body)     = go se body
     go se e                  = Leaf [] <$> mapPairTermsBWith esRet Map.empty se e
-    normOp (EOp f as) = EApp f as
+    normOp (EPrim _ (PrimSrc FormOp f) as) = EApp f as
     normOp e          = e
     guardM b = if b then Just () else Nothing
     -- AoC B5 (D13 (b)): one argument of a call step, as the substitution
@@ -4661,7 +4661,7 @@ expandMapLets callNames e0
       , (pre, EIf c a b : post) <- break isIfE args
       = go (EIf c (EApp f (pre ++ a : post)) (EApp f (pre ++ b : post)))
     go (EApp f args)      = EApp f (map go args)
-    go (EOp f args)       = EOp f (map go args)
+    go (EPrim p s args)   = EPrim p s (map go args)
     go (EIf c t e)        = EIf (go c) (go t) (go e)
     go (EMatch s as)      = EMatch (go s) [ (p, go b) | (p, b) <- as ]
     go (ELambda ps b)     = ELambda ps (go b)
@@ -4671,7 +4671,7 @@ expandMapLets callNames e0
     isPureMapTerm (EApp "map-put" [mE, kE, vE]) =
       (isPureMapTerm mE || isVarE mE) && callFree kE && callFree vE && callFree mE
     isPureMapTerm (EApp "map-empty" []) = True
-    isPureMapTerm (EOp f as) = isPureMapTerm (EApp f as)
+    isPureMapTerm (EPrim _ (PrimSrc FormOp f) as) = isPureMapTerm (EApp f as)
     isPureMapTerm _ = False
     isVarE (EVar _) = True
     isVarE _        = False
@@ -4679,7 +4679,7 @@ expandMapLets callNames e0
     isIfE _       = False
     callFree = not . mentionsCallName
     mentionsCallName (EApp f args) = f `Set.member` callNames || any mentionsCallName args
-    mentionsCallName (EOp f args)  = mentionsCallName (EApp f args)
+    mentionsCallName (EPrim _ (PrimSrc FormOp f) args)  = mentionsCallName (EApp f args)
     mentionsCallName (EIf c t e)   = any mentionsCallName [c, t, e]
     mentionsCallName (ELet bs b)   = any (\(_, _, r) -> mentionsCallName r) bs || mentionsCallName b
     mentionsCallName (EMatch s as) = mentionsCallName s || any (mentionsCallName . snd) as
@@ -4692,7 +4692,7 @@ expandMapLets callNames e0
         sub e@(EVar x) | x == v = r
                        | otherwise = e
         sub (EApp f args) = EApp f (map sub args)
-        sub (EOp f args)  = EOp f (map sub args)
+        sub (EPrim p s args) = EPrim p s (map sub args)
         sub (EIf c t e)   = EIf (sub c) (sub t) (sub e)
         sub el@(ELet [(PVar x, mt, rhs)] body)
           | x == v    = ELet [(PVar x, mt, sub rhs)] body   -- v rebound: RHS still sees outer v
@@ -4721,7 +4721,7 @@ bytesOpOnResult (Just e0) = go e0
     go (EApp f args)
       | f `elem` bytesOpNames = any (exprMentionsVar "result") args || any go args
       | otherwise             = any go args
-    go (EOp f args)  = go (EApp f args)
+    go (EPrim _ (PrimSrc FormOp f) args)  = go (EApp f args)
     go (EIf c t e)   = go c || go t || go e
     go (ELet bs b)   = any (\(_, _, r) -> go r) bs || go b
     go (EMatch s as) = go s || any (go . snd) as
@@ -4760,7 +4760,7 @@ moduleUsesPairs am = any stmtUsesPairs
       where
         go (EPair _ _)            = True
         go (EApp op args)         = op `elem` ["first", "second"] || any go args
-        go (EOp  op args)         = op `elem` ["first", "second"] || any go args
+        go (EPrim _ (PrimSrc FormOp op) args)         = op `elem` ["first", "second"] || any go args
         go (EIf c t e)            = go c || go t || go e
         go (ELet bs body)         = any (\(_, _, rhs) -> go rhs) bs || go body
         go (EMatch scr arms)      = go scr || any (go . snd) arms
@@ -4795,7 +4795,7 @@ moduleConstructsResult am = any stmtConstructs
                      || n `Set.member` maybe Set.empty (\b -> tailVars b `Set.union` directArgVars b) mb
     directArgVars e = case e of
       EApp _ as     -> Set.fromList [ v | EVar v <- as ] `Set.union` Set.unions (map directArgVars as)
-      EOp _ as      -> Set.unions (map directArgVars as)
+      EPrim _ _ as      -> Set.unions (map directArgVars as)
       EIf a b c     -> Set.unions (map directArgVars [a, b, c])
       ELet bs b     -> Set.unions (directArgVars b : [ directArgVars r | (_, _, r) <- bs ])
       EMatch x arms -> Set.unions (directArgVars x : map (directArgVars . snd) arms)
@@ -4804,7 +4804,7 @@ moduleConstructsResult am = any stmtConstructs
     resultTest e = case e of
       EApp "is-ok" _ -> True
       EApp _ as      -> any resultTest as
-      EOp _ as       -> any resultTest as
+      EPrim _ _ as       -> any resultTest as
       EIf a b c      -> any resultTest [a, b, c]
       EMatch x arms  -> resultTest x || any (resultTest . snd) arms
                         || any (\(pat, _) -> case pat of
@@ -4822,7 +4822,7 @@ moduleConstructsResult am = any stmtConstructs
     exprConstructs = go
       where
         go (EApp op args)    = op `elem` ["ok", "err"] || any go args
-        go (EOp  op args)    = op `elem` ["ok", "err"] || any go args
+        go (EPrim _ (PrimSrc FormOp op) args)    = op `elem` ["ok", "err"] || any go args
         go (EIf c t e)       = go c || go t || go e
         go (ELet bs body)    = any (\(_, _, rhs) -> go rhs) bs || go body
         go (EMatch scr arms) = go scr || any (go . snd) arms
@@ -5259,7 +5259,7 @@ desugarCtorValuesCov sibs tags bound0 e0 = evalState (go bound0 e0) (0 :: Int)
         | otherwise                                         -> pure e
       ELit _      -> pure e
       EHole _     -> pure e
-      EOp op as   -> EOp op <$> mapM (go bound) as
+      EPrim pOp pSrc as   -> EPrim pOp pSrc <$> mapM (go bound) as
       -- RESP-FACT-1 (§11 item 1, cell c23): a PARENTHESIZED nullary constructor
       -- `(Serve)` is the value `Serve` — the checker already η-identifies the two
       -- (TypeCheck COMP-4 rule) — so it lowers to the same int tag. Left intact it
@@ -5322,7 +5322,7 @@ desugarCtorValuesCov sibs tags bound0 e0 = evalState (go bound0 e0) (0 :: Int)
     -- is a catch-all and becomes the else, ignoring later arms.
     buildChain scr' bound [(p, b)]        = catchAll scr' bound p b
     buildChain scr' bound ((p, b) : rest) = case p of
-      PConstructor c [] -> EIf (EOp "=" [scr', tagLit c]) <$> go bound b <*> buildChain scr' bound rest
+      PConstructor c [] -> EIf (primOp BEq [scr', tagLit c]) <$> go bound b <*> buildChain scr' bound rest
       _                 -> catchAll scr' bound p b
     buildChain _    _     []              = pure (ELit LitUnit)  -- unreachable (arms non-empty)
 
@@ -5351,12 +5351,12 @@ desugarCtorValuesCov sibs tags bound0 e0 = evalState (go bound0 e0) (0 :: Int)
 desugarScrutCtor :: Map Name (Map Name Int) -> Expr -> Expr
 desugarScrutCtor stm = go
   where
-    tagEq v k = EOp "=" [EVar (v <> "$tag"), ELit (LitInt (toInteger k))]
+    tagEq v k = primOp BEq [EVar (v <> "$tag"), ELit (LitInt (toInteger k))]
     go e = case e of
-      EOp "=" [EVar a, EVar b]
+      EPrim _ (PrimSrc FormOp "=") [EVar a, EVar b]
         | Just ct <- Map.lookup a stm, Just k <- Map.lookup b ct -> tagEq a k
         | Just ct <- Map.lookup b stm, Just k <- Map.lookup a ct -> tagEq b k
-      EOp op as   -> EOp op (map go as)
+      EPrim pOp pSrc as   -> EPrim pOp pSrc (map go as)
       EApp f as   -> EApp f (map go as)
       EIf c t el  -> EIf (go c) (go t) (go el)
       ELet bs b   -> ELet [ (p, mt, go r) | (p, mt, r) <- bs ] (go b)
@@ -5401,14 +5401,14 @@ desugarCallCtorEq cc env calleeParams args = go (Map.fromList (zip (map fst call
         , maybe True (== q) (Map.lookup q env)
         , Just qt <- Map.lookup q (cceTags cc)
         , Just k  <- Map.lookup c qt
-        -> Just (EOp "=" [EVar (q <> "$tag"), ELit (LitInt (toInteger k))])
+        -> Just (primOp BEq [EVar (q <> "$tag"), ELit (LitInt (toInteger k))])
       _ -> Nothing
     go live e = case e of
-      EOp "=" [EVar a, b]
+      EPrim _ (PrimSrc FormOp "=") [EVar a, b]
         | Just ct <- nullaryC b, Just r <- rewrite live a ct -> r
-      EOp "=" [a, EVar b]
+      EPrim _ (PrimSrc FormOp "=") [a, EVar b]
         | Just ct <- nullaryC a, Just r <- rewrite live b ct -> r
-      EOp op as   -> EOp op (map (go live) as)
+      EPrim pOp pSrc as   -> EPrim pOp pSrc (map (go live) as)
       EApp f as   -> EApp f (map (go live) as)
       EIf c t el  -> EIf (go live c) (go live t) (go live el)
       -- Sequential: a binder shadows a callee parameter from there on.
@@ -5430,7 +5430,7 @@ matchedScrutVars :: Expr -> Set.Set Name
 matchedScrutVars e = case e of
   EMatch (EVar v) arms -> Set.insert v (Set.unions (map (matchedScrutVars . snd) arms))
   EMatch scr arms      -> Set.unions (matchedScrutVars scr : map (matchedScrutVars . snd) arms)
-  EOp _ as             -> Set.unions (map matchedScrutVars as)
+  EPrim _ _ as             -> Set.unions (map matchedScrutVars as)
   EApp _ as            -> Set.unions (map matchedScrutVars as)
   EIf c t el           -> Set.unions [matchedScrutVars c, matchedScrutVars t, matchedScrutVars el]
   ELet bs b            -> Set.unions (matchedScrutVars b : map (\(_, _, r) -> matchedScrutVars r) bs)
@@ -5479,7 +5479,9 @@ bodyHasOverflowArith = go
     isArith op = op `elem` arithOps
 
     go :: Expr -> Bool
-    go (EOp op args)  | isArith op = not (allLitsInBounds args) || any go args
+    go (EPrim _ (PrimSrc FormVar _) _) = False
+    go (EPrim _ (PrimSrc _ op) args)
+                      | isArith op = not (allLitsInBounds args) || any go args
                       | otherwise  = any go args
     go (EApp op args) | isArith op = not (allLitsInBounds args) || any go args
                       | otherwise  = any go args
@@ -5530,7 +5532,7 @@ fnArgMayStop = not . total
     total (ELit _)      = True
     total (EVar v)      = not (partial v)
     total (EApp f as)   = not (partial f) && all total as
-    total (EOp f as)    = not (partial f) && all total as
+    total (EPrim _ (PrimSrc FormOp f) as)    = not (partial f) && all total as
     total (EIf c t e)   = total c && total t && total e
     total (EPair a b)   = total a && total b
     total (ELambda _ b) = total b
@@ -5698,7 +5700,7 @@ exprHasVarProduct e = here || any exprHasVarProduct (subExprs e)
   where
     here = case e of
       EApp "*" args@[_, _] -> refusedMul args
-      EOp  "*" args@[_, _] -> refusedMul args
+      EPrim _ (PrimSrc FormOp "*") args@[_, _] -> refusedMul args
       _                    -> False
     refusedMul args = isNothing (constArithTerm (\_ -> Identity (Just FQTrue)) "*" args)
 
@@ -5896,7 +5898,7 @@ exprToPredWD c e@(EApp "map-get" [mE, kE]) = do
   (k, ok) <- exprToPredWD c kE
   pure (FQApp "Map_select" [vl, k], om ++ ok ++ [WDObl c (partialPre (PMapGet h k)) e])
 -- v0.8.0: Parser emits operators as EOp; delegate to EApp for uniform handling.
-exprToPredWD c (EOp op args)     = exprToPredWD c (EApp op args)
+exprToPredWD c (EPrim _ (PrimSrc FormOp op) args)     = exprToPredWD c (EApp op args)
 -- COMP-4-RESULT: the Result builtins `ok`/`err` are lowercase, so the uppercase-ctor
 -- clause below misses them; reflect them explicitly into the native `Result` datatype
 -- constructor terms (closes the COMP-4 (a) drift for the Result builtin).
@@ -6126,7 +6128,7 @@ refusedConstructs e
 -- | The immediate sub-expressions of an expression.
 subExprs :: Expr -> [Expr]
 subExprs (EApp _ args)    = args
-subExprs (EOp _ args)     = args
+subExprs (EPrim _ _ args)     = args
 subExprs (EIf c t e)      = [c, t, e]
 subExprs (ELet bs body)   = [ e | (_, _, e) <- bs ] ++ [body]
 subExprs (EMatch s arms)  = s : map snd arms
@@ -6146,7 +6148,9 @@ constructLabel :: Expr -> Text
 constructLabel (EApp op args)
   | Just h <- T.stripPrefix boundHeadTag op = appLabel h args  -- UPPER-BINDER-VERIFY-1
   | otherwise                               = appLabel op args
-constructLabel (EOp op args)   = appLabel op args
+constructLabel (EPrim _ (PrimSrc FormOp op) args)   = appLabel op args
+constructLabel (EPrim _ (PrimSrc FormApp op) args)  = constructLabel (EApp op args)
+constructLabel (EPrim _ (PrimSrc FormVar v) _)      = constructLabel (EVar v)
 constructLabel (EIf _ _ _)     = "if"
 constructLabel (ELet _ _)      = "let"
 constructLabel (EMatch _ _)    = "match"
@@ -6245,7 +6249,7 @@ innerRefusals callees = tailR
       -- fresh `let`, so it is walked like a tail `if` and is not itself named.
       EIf c t f -> argR c ++ tailR t ++ tailR f
       EApp f as | admitted f -> concatMap argR as
-      EOp  f as | admitted f -> concatMap argR as
+      EPrim _ (PrimSrc FormOp f) as | admitted f -> concatMap argR as
       _ | isJust (exprToPred e) -> []
         | otherwise ->
             let rs = concatMap argR (subExprs e)
@@ -6259,7 +6263,7 @@ innerRefusals callees = tailR
     -- its own, so it does not by itself name its parent.
     plugArgs e = case e of
       EApp f as -> EApp f (map plug as)
-      EOp  f as -> EOp f (map plug as)
+      EPrim p s as -> EPrim p s (map plug as)
       _         -> e
     plug a = case a of
       EIf{} -> EVar "fat$arg"
@@ -6268,7 +6272,7 @@ innerRefusals callees = tailR
     holdsArgIf a = case a of
       EIf{}     -> True
       EApp _ as -> any holdsArgIf as
-      EOp  _ as -> any holdsArgIf as
+      EPrim _ _ as -> any holdsArgIf as
       EPair x y -> holdsArgIf x || holdsArgIf y
       _         -> False
     admitted f = f `Set.member` callees || intBuiltinTag `T.isPrefixOf` f
@@ -6698,7 +6702,7 @@ lengthGuardSorts cc env g =
       EApp f [EVar v] | f `elem` ["string-length", "list-length", "string-empty?"]
                       -> Set.singleton v
       EApp _ as  -> Set.unions (map lenArgs as)
-      EOp _ as   -> Set.unions (map lenArgs as)
+      EPrim _ _ as   -> Set.unions (map lenArgs as)
       EIf c a b  -> Set.unions (map lenArgs [c, a, b])
       _          -> Set.empty
 
@@ -6810,7 +6814,7 @@ localBinderNames = go
       ELambda ps b  -> Set.union (Set.fromList (map fst ps)) (go b)
       EDo steps     -> Set.unions [ Set.union (maybe Set.empty Set.singleton (dsName st)) (go (dsExpr st)) | st <- steps ]
       EApp _ as     -> Set.unions (map go as)
-      EOp _ as      -> Set.unions (map go as)
+      EPrim _ _ as      -> Set.unions (map go as)
       EIf a b c     -> Set.unions (map go [a, b, c])
       EPair a b     -> Set.union (go a) (go b)
       EAwait a      -> go a
@@ -6849,7 +6853,7 @@ isPureIfArm calls = go
       ELit (LitInt _)       -> True
       ELit (LitBool _)      -> True
       EApp f as             -> app f as
-      EOp  f as             -> app f as
+      EPrim _ (PrimSrc FormOp f) as             -> app f as
       _                     -> False
     app f as
       | f `Set.member` calls = False
@@ -6927,9 +6931,9 @@ aNormalizeBody calls = normTail
     hoists e = case e of
       EApp f _ | isCall f -> True
       EApp f as | isVarDivNode f as -> True
-      EOp  f as | isVarDivNode f as -> True
+      EPrim _ (PrimSrc FormOp f) as | isVarDivNode f as -> True
       EApp _ args -> any hoists args
-      EOp  _ args -> any hoists args
+      EPrim _ _ args -> any hoists args
       EPair a b   -> hoists a || hoists b
       -- IF-ARG-1 (AoC B4 R1): an `if` in argument position is lifted, so a
       -- short-circuit operator whose later operand holds one is lowered first.
@@ -6940,8 +6944,15 @@ aNormalizeBody calls = normTail
     opView :: Expr -> Maybe (Name, [Expr])
     opView e = case e of
       EApp f as -> Just (f, as)
-      EOp  f as -> Just (f, as)
+      EPrim _ (PrimSrc FormOp f) as -> Just (f, as)
       _         -> Nothing
+
+    -- NAME-RESOLVE-1 A1: the operator node of the short-circuit join @op@
+    -- (@and@ or @or@, the only names 'shortCircuit' passes).
+    andOrNode :: Name -> [Expr] -> Expr
+    andOrNode op
+      | op == builtinSpelling BAnd = primOp BAnd
+      | otherwise                  = primOp BOr
 
     notOf :: Expr -> Maybe Expr
     notOf e = case opView e of
@@ -6954,7 +6965,7 @@ aNormalizeBody calls = normTail
     shortCircuit e = case opView e of
       Just (op, a : rest@(_ : _))
         | op `elem` ["and", "or"], any hoists rest ->
-            Just (op, a, case rest of { [x] -> x; _ -> EOp op rest })
+            Just (op, a, case rest of { [x] -> x; _ -> andOrNode op rest })
       Just ("=>", [a, b]) | hoists b -> Just ("=>", a, b)
       _ -> Nothing
 
@@ -6974,9 +6985,9 @@ aNormalizeBody calls = normTail
     lowerValue c
       | Just c' <- notOf c, Just c'' <- notOf c' = lowerValue c''
       | Just c' <- notOf c = case shortCircuit c' of
-          Just ("and", a, b) -> Just (EIf a (EOp "not" [b]) true_)
-          Just ("or",  a, b) -> Just (EIf a false_ (EOp "not" [b]))
-          Just ("=>",  a, b) -> Just (EIf a (EOp "not" [b]) false_)
+          Just ("and", a, b) -> Just (EIf a (primOp BNot [b]) true_)
+          Just ("or",  a, b) -> Just (EIf a false_ (primOp BNot [b]))
+          Just ("=>",  a, b) -> Just (EIf a (primOp BNot [b]) false_)
           _                  -> Nothing
       | otherwise = case shortCircuit c of
           Just ("and", a, b) -> Just (EIf a b false_)
@@ -6992,7 +7003,7 @@ aNormalizeBody calls = normTail
     normTail e = case e of
       _ | Just e' <- lowerValue e -> normTail e'
       EApp f args     -> do { (bs, as) <- atomizeArgs args; pure (wrapLets bs (EApp f as)) }
-      EOp  op args    -> do { (bs, as) <- atomizeArgs args; pure (wrapLets bs (EOp op as)) }
+      EPrim p s args  -> do { (bs, as) <- atomizeArgs args; pure (wrapLets bs (EPrim p s as)) }
       EPair a b       -> do { (bs, as) <- atomizeArgs [a, b]; pure (wrapLets bs (mkPair as)) }
       EIf c t f
         | Just e' <- lowerGuard c t f -> normTail e'
@@ -7032,12 +7043,12 @@ aNormalizeBody calls = normTail
         (bs, as) <- atomizeArgs args
         t <- freshName "anf"
         pure (bs ++ [(PVar t, Nothing, EApp f as)], EVar t)
-      EOp f args | isVarDivNode f args -> do
+      EPrim p s@(PrimSrc FormOp f) args | isVarDivNode f args -> do
         (bs, as) <- atomizeArgs args
         t <- freshName "anf"
-        pure (bs ++ [(PVar t, Nothing, EOp f as)], EVar t)
+        pure (bs ++ [(PVar t, Nothing, EPrim p s as)], EVar t)
       EApp op args -> do { (bs, as) <- atomizeArgs args; pure (bs, EApp op as) }
-      EOp  op args -> do { (bs, as) <- atomizeArgs args; pure (bs, EOp op as) }
+      EPrim p s args -> do { (bs, as) <- atomizeArgs args; pure (bs, EPrim p s as) }
       EPair a b    -> do { (bs, as) <- atomizeArgs [a, b]; pure (bs, mkPair as) }
       _            -> pure ([], e)
 
@@ -8132,7 +8143,7 @@ bodyToPredM env se _ _ (EApp "bytes-from-string" [sE])
 -- maps. That is exact only when no operand mentions the name (an operand
 -- application of the binder must stay a call through it), so a node whose
 -- operands do falls back.
-bodyToPredM env se cenv sccSet (EOp name args)
+bodyToPredM env se cenv sccSet (EPrim _ (PrimSrc FormOp name) args)
   | Map.member name env || Map.member name cenv =
       if any (mentionsName name) args
         then return Nothing
@@ -8244,7 +8255,7 @@ bodyToPredM env se cenv sccSet (ELet [(PVar v, _mType, rhs)] body) = do
       let projSort = case rhs of
             EApp p [_] | p == "first" || p == "second"
               -> snd <$> projTerm env (Map.union se pairSortsL) rhs
-            EOp p [_] | p == "first" || p == "second"
+            EPrim _ (PrimSrc FormOp p) [_] | p == "first" || p == "second"
               -> snd <$> projTerm env (Map.union se pairSortsL) rhs
             -- PAIR-LET-LIT-1: a pair literal or a pair-sorted variable is
             -- sorted at its Pair2 sort too ('leafSort' reads both).
@@ -8569,7 +8580,7 @@ bodyToPredM env se cenv sccSet (EMatch scr arms)
     opaque (EAwait _)     = True
     opaque (EDo _)        = True
     opaque (EApp _ as)    = any opaque as
-    opaque (EOp _ as)     = any opaque as
+    opaque (EPrim _ _ as)     = any opaque as
     opaque (EIf c t e)    = any opaque [c, t, e]
     opaque (ELet bs b)    = any (\(_, _, e) -> opaque e) bs || opaque b
     opaque (EMatch e cs)  = opaque e || any (opaque . snd) cs
@@ -8934,7 +8945,7 @@ armBinderMayMention x = m
     m (ELit _)      = False
     m (EHole _)     = False
     m (EApp f as)   = f == x || any m as
-    m (EOp _ as)    = any m as
+    m (EPrim _ _ as)    = any m as
     m (EIf c t e)   = m c || m t || m e
     m (ELet bs b)   = any (\(_, _, r) -> m r) bs || m b
     m (EMatch s cs) = m s || any (m . snd) cs
@@ -9689,7 +9700,7 @@ exprToSExpr (ELit (LitFloat f))  = T.pack (show f)
 exprToSExpr (ELit (LitBool b))   = if b then "true" else "false"
 exprToSExpr (ELit (LitString s)) = "\"" <> s <> "\""
 exprToSExpr (EApp op args)       = "(" <> op <> " " <> T.intercalate " " (map exprToSExpr args) <> ")"
-exprToSExpr (EOp op args)        = exprToSExpr (EApp op args)
+exprToSExpr (EPrim _ (PrimSrc FormOp op) args)        = exprToSExpr (EApp op args)
 exprToSExpr (EHole (HNamed n))   = "?" <> n
 exprToSExpr (EHole _)            = "?_"
 exprToSExpr e                    = T.pack (show e)
@@ -9698,7 +9709,7 @@ exprToSExpr e                    = T.pack (show e)
 alphaCanonExpr :: Map Name Name -> Expr -> Expr
 alphaCanonExpr subst (EVar v)       = EVar (Map.findWithDefault v v subst)
 alphaCanonExpr subst (EApp op args) = EApp op (map (alphaCanonExpr subst) args)
-alphaCanonExpr subst (EOp op args)  = EOp op (map (alphaCanonExpr subst) args)
+alphaCanonExpr subst (EPrim p s args) = EPrim p s (map (alphaCanonExpr subst) args)
 alphaCanonExpr _     e              = e  -- literals, holes unchanged
 
 -- | OBLIG-D4: the site discriminator of a call, as one token.
@@ -9892,7 +9903,7 @@ mapKeyVars e = case e of
   EApp "map-get" [mE, kE]     -> Set.unions [kVar kE, mapKeyVars mE, mapKeyVars kE]
   EApp "map-has" [mE, kE]     -> Set.unions [kVar kE, mapKeyVars mE, mapKeyVars kE]
   EApp _ args   -> Set.unions (map mapKeyVars args)
-  EOp op args   -> mapKeyVars (EApp op args)
+  EPrim _ (PrimSrc FormOp op) args   -> mapKeyVars (EApp op args)
   EIf a b c     -> Set.unions (map mapKeyVars [a, b, c])
   ELet bs body  -> Set.unions (mapKeyVars body : [mapKeyVars r | (_, _, r) <- bs])
   EMatch s arms -> Set.unions (mapKeyVars s : map (mapKeyVars . snd) arms)
@@ -9907,7 +9918,7 @@ mapPutValVars e = case e of
   EApp "map-put" [mE, kE, vE] ->
     Set.unions [valVar vE, mapPutValVars mE, mapPutValVars kE, mapPutValVars vE]
   EApp _ args   -> Set.unions (map mapPutValVars args)
-  EOp op args   -> mapPutValVars (EApp op args)
+  EPrim _ (PrimSrc FormOp op) args   -> mapPutValVars (EApp op args)
   EIf a b c     -> Set.unions (map mapPutValVars [a, b, c])
   ELet bs body  -> Set.unions (mapPutValVars body : [mapPutValVars r | (_, _, r) <- bs])
   EMatch s arms -> Set.unions (mapPutValVars s : map (mapPutValVars . snd) arms)
@@ -9943,7 +9954,7 @@ ctorArgVars e = case e of
   EApp h args | isReflectedCtorHead h ->
     Set.unions (Set.fromList [v | EVar v <- args] : map ctorArgVars args)
   EApp _ args   -> Set.unions (map ctorArgVars args)
-  EOp op args   -> ctorArgVars (EApp op args)
+  EPrim _ (PrimSrc FormOp op) args   -> ctorArgVars (EApp op args)
   EIf a b c     -> Set.unions (map ctorArgVars [a, b, c])
   ELet bs body  -> Set.unions (ctorArgVars body : [ctorArgVars r | (_, _, r) <- bs])
   EMatch s arms -> Set.unions (ctorArgVars s : map (ctorArgVars . snd) arms)
@@ -10020,7 +10031,7 @@ rematchedSumParams body =
             (fs, envB) = foldl step ([], env) bs
         in fs ++ go envB b
       EApp _ as   -> concatMap (go env) as
-      EOp _ as    -> concatMap (go env) as
+      EPrim _ _ as    -> concatMap (go env) as
       EIf c t f   -> concatMap (go env) [c, t, f]
       EPair a b   -> go env a ++ go env b
       ELambda ps b -> go (shadow env (map fst ps)) b
@@ -10041,7 +10052,7 @@ strEqOperandVars e = case e of
   EApp op [l, r] | op `elem` (["=", "==", "/=", "!=", "≠"] :: [Text]) ->
     Set.unions [operandVar l, operandVar r, strEqOperandVars l, strEqOperandVars r]
   EApp _ args   -> Set.unions (map strEqOperandVars args)
-  EOp op args   -> strEqOperandVars (EApp op args)
+  EPrim _ (PrimSrc FormOp op) args   -> strEqOperandVars (EApp op args)
   EIf a b c     -> Set.unions (map strEqOperandVars [a, b, c])
   ELet bs body  -> Set.unions (strEqOperandVars body : [strEqOperandVars r | (_, _, r) <- bs])
   EMatch s arms -> Set.unions (strEqOperandVars s : map (strEqOperandVars . snd) arms)
@@ -10077,7 +10088,7 @@ measureArgVars e = case e of
         Set.unions ([ Set.singleton v | (SAStr, EVar v) <- zip ks args ]
                     ++ map measureArgVars args)
   EApp _ args   -> Set.unions (map measureArgVars args)
-  EOp _ args    -> Set.unions (map measureArgVars args)
+  EPrim _ _ args    -> Set.unions (map measureArgVars args)
   EIf a b c     -> Set.unions (map measureArgVars [a, b, c])
   ELet bs body  -> Set.unions (measureArgVars body : [measureArgVars r | (_, _, r) <- bs])
   -- AoC B5, LIST-TAIL-MATCH-1: the list argument of a Result builtin that is
@@ -10465,7 +10476,7 @@ renameVar from to = go
   where
     go (EVar v)        = EVar (if v == from then to else v)
     go (EApp f as)     = EApp f (map go as)
-    go (EOp o as)      = EOp o (map go as)
+    go (EPrim p s as)  = EPrim p s (map go as)
     go (EIf a b c)     = EIf (go a) (go b) (go c)
     go (ELet bs bd)    = ELet [(bn, bt, go r) | (bn, bt, r) <- bs] (go bd)
     go (EMatch s arms) = EMatch (go s) [(pat, go bdy) | (pat, bdy) <- arms]
@@ -10563,7 +10574,7 @@ renameHeads h = go
   where
     go bound e = case e of
       EApp f as      -> EApp (h bound f) (map (go bound) as)
-      EOp o as       -> EOp o (map (go bound) as)
+      EPrim pOp pSrc as       -> EPrim pOp pSrc (map (go bound) as)
       EPair a b      -> EPair (go bound a) (go bound b)
       EAwait a       -> EAwait (go bound a)
       EIf c t f      -> EIf (go bound c) (go bound t) (go bound f)
@@ -10715,7 +10726,7 @@ sumCallArgVars cenv = go
                   , any (maybe False (exprMentionsVar p)) [contractPre c, contractPost c] ]
               Nothing -> Set.empty
         in Set.union here (Set.unions (map go args))
-      EOp _ args    -> Set.unions (map go args)
+      EPrim _ _ args    -> Set.unions (map go args)
       EIf a b c     -> Set.unions (map go [a, b, c])
       ELet bs body  -> Set.unions (go body : [go r | (_, _, r) <- bs])
       EMatch s arms -> Set.unions (go s : map (go . snd) arms)
@@ -10739,7 +10750,7 @@ collectCallArgCarrierVars am cenv = go
                   , isMeasureSort am t ]
               Nothing -> Set.empty
         in Set.union here (Set.unions (map go args))
-      EOp _ args    -> Set.unions (map go args)
+      EPrim _ _ args    -> Set.unions (map go args)
       EIf a b c     -> Set.unions (map go [a, b, c])
       ELet bs body  -> Set.unions (go body : [go r | (_, _, r) <- bs])
       EMatch s arms -> Set.unions (go s : map (go . snd) arms)
@@ -10766,7 +10777,7 @@ congStrArgVars cenv e0 =
     go e = case e of
       EApp f args ->
         [ (f, args) | Map.member f cenv ] ++ concatMap go args
-      EOp _ args    -> concatMap go args
+      EPrim _ _ args    -> concatMap go args
       EIf a b c     -> concatMap go [a, b, c]
       ELet bs body  -> go body ++ concat [ go r | (_, _, r) <- bs ]
       EMatch sc arms -> go sc ++ concatMap (go . snd) arms
@@ -10900,9 +10911,9 @@ markIntBuiltins declared body = go body
       EApp t as | Just f <- T.stripPrefix compilerHeadTag t
                          -> EApp (if f `elem` ["min", "max", "abs"] then intBuiltinTag <> f else f) (map go as)
       EApp f as | live f -> EApp (intBuiltinTag <> f) (map go as)
-      EOp  f as | live f -> EApp (intBuiltinTag <> f) (map go as)
+      EPrim _ (PrimSrc FormOp f) as | live f -> EApp (intBuiltinTag <> f) (map go as)
       EApp f as          -> EApp f (map go as)
-      EOp  f as          -> EOp f (map go as)
+      EPrim p s as       -> EPrim p s (map go as)
       ELet bs b          -> ELet [ (p, t, go x) | (p, t, x) <- bs ] (go b)
       EIf c t f          -> EIf (go c) (go t) (go f)
       EMatch sc arms     -> EMatch (go sc) [ (p, go x) | (p, x) <- arms ]
@@ -10942,7 +10953,7 @@ markShadowedDiv declared
     go e = case e of
       EApp f as | shadow f as -> EApp (shadowedDivTag <> f) (map go as)
                 | otherwise   -> EApp f (map go as)
-      EOp f as                -> EOp f (map go as)
+      EPrim pOp pSrc as                -> EPrim pOp pSrc (map go as)
       EIf c t f               -> EIf (go c) (go t) (go f)
       ELet bs b               -> ELet [ (p, t, go x) | (p, t, x) <- bs ] (go b)
       EMatch s arms           -> EMatch (go s) [ (p, go x) | (p, x) <- arms ]
@@ -10983,7 +10994,7 @@ exprBinders e = case e of
   ELambda ps x   -> Set.fromList (map fst ps) `Set.union` exprBinders x
   EDo steps      -> Set.unions [ maybe Set.empty Set.singleton (dsName st) `Set.union` exprBinders (dsExpr st) | st <- steps ]
   EApp _ as      -> Set.unions (map exprBinders as)
-  EOp _ as       -> Set.unions (map exprBinders as)
+  EPrim _ _ as       -> Set.unions (map exprBinders as)
   EIf c t f      -> Set.unions (map exprBinders [c, t, f])
   EPair a b      -> exprBinders a `Set.union` exprBinders b
   EAwait x       -> exprBinders x
@@ -11093,8 +11104,8 @@ markCtorRefsIn tagAll ctors = go
       -- arguments joined by the name, i.e. a one-argument node is the
       -- argument itself; it is renamed like a bound head, so it is no
       -- builtin and no callee, and the function falls back.
-      EOp f as
-        | codegenBuiltinOp f -> EOp f (map (go bound heads) as)
+      EPrim p s@(PrimSrc FormOp f) as
+        | codegenBuiltinOp f -> EPrim p s (map (go bound heads) as)
         | otherwise          -> EApp (boundHeadTag <> f) (map (go bound heads) as)
       EPair a b      -> EPair (go bound heads a) (go bound heads b)
       EAwait a       -> EAwait (go bound heads a)
@@ -11156,7 +11167,7 @@ resolveQualCtors qmap
     go bound e = case e of
       EVar v         -> EVar (res bound v)
       EApp f as      -> EApp (res bound f) (map (go bound) as)
-      EOp f as       -> EOp f (map (go bound) as)
+      EPrim pOp pSrc as       -> EPrim pOp pSrc (map (go bound) as)
       EPair a b      -> EPair (go bound a) (go bound b)
       EAwait a       -> EAwait (go bound a)
       EIf c t f      -> EIf (go bound c) (go bound t) (go bound f)

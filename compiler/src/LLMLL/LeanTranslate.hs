@@ -40,7 +40,7 @@ import Data.Set (Set)
 import qualified Data.Set as Set
 import Data.Text (Text)
 import qualified Data.Text as T
-import LLMLL.Syntax (Contract(..), Expr(..), Literal(..), Name, Type(..))
+import LLMLL.Syntax (Contract(..), Expr(..), PrimSrc(..), PrimForm(..), Literal(..), Name, Type(..))
 
 -- | Result of translating an obligation to a Lean 4 theorem.
 data TranslateResult
@@ -132,10 +132,11 @@ exprToLeanScoped _ (ELit (LitBool False)) = Right "False"
 exprToLeanScoped scope (EVar v)
   | v `Set.member` scope = Right (sanitizeName v)
   | otherwise            = Left ("residual free variable `" <> v <> "` (fail-closed)")
--- Operators reach us as EOp (S-expr parser) or, in some AST forms, as EApp;
--- normalize both through one handler (mirrors 'isNonLinear''s EOp→EApp
--- normalization, in its @EOp@ clause in HoleAnalysis).
-exprToLeanScoped scope (EOp op args)  = opAppToLean scope op args
+-- Operators reach us as an operator node (S-expr parser) or, in some AST
+-- forms, as EApp; normalize both through one handler (mirrors 'isNonLinear''s
+-- operator→EApp normalization, in its @EPrim@ clause in HoleAnalysis).
+exprToLeanScoped scope (EPrim _ (PrimSrc FormVar v) _) = exprToLeanScoped scope (EVar v)
+exprToLeanScoped scope (EPrim _ (PrimSrc _ op) args)   = opAppToLean scope op args
 exprToLeanScoped scope (EApp op args) = opAppToLean scope op args
 exprToLeanScoped _ e =
   Left ("unsupported expression outside the demo fragment: " <> T.pack (show e))

@@ -163,7 +163,7 @@ exprNames :: Expr -> Set.Set Name
 exprNames e = case e of
   EVar v         -> Set.singleton v
   EApp f as      -> Set.insert f (Set.unions (map exprNames as))
-  EOp f as       -> Set.insert f (Set.unions (map exprNames as))
+  EPrim _ (PrimSrc _ f) as -> Set.insert f (Set.unions (map exprNames as))
   EIf a b c      -> Set.unions (map exprNames [a, b, c])
   ELet bs b      -> Set.unions (exprNames b : [ exprNames x | (_, _, x) <- bs ])
   EMatch sc arms -> Set.unions (exprNames sc : map (exprNames . snd) arms)

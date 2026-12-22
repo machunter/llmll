@@ -1111,6 +1111,21 @@ jobs:
           grep -q ' 61 passed' "$RUNNER_TEMP/aoc-sound1-h4.log" \
             || { echo "H4 qualifier capture: expected 61 passed cells"; exit 1; }
 
+      # NAME-RESOLVE-1 (release 1): the typed builtin node and the D4 refusal of
+      # a JSON-AST "op" node outside the 16 schema operators. Needs fixpoint on
+      # PATH. Same skip and count guards as the H4 step.
+      - name: Run NAME-RESOLVE-1 cells (pytest, needs the solver)
+        run: |
+          set -euo pipefail
+          SUBJECT="$(cd compiler && stack path --local-install-root)/bin/llmll"
+          LLMLL_BIN="$SUBJECT" python3 -m pytest scripts/tests/test_name_resolve_1.py -v -rs \
+            | tee "$RUNNER_TEMP/name-resolve-1.log"
+          if grep -qE 'SKIPPED|XFAIL|XPASS' "$RUNNER_TEMP/name-resolve-1.log"; then
+            echo "a NAME-RESOLVE-1 cell skipped or xfailed; LLMLL_BIN and fixpoint must be present here"; exit 1
+          fi
+          grep -q ' 9 passed' "$RUNNER_TEMP/name-resolve-1.log" \
+            || { echo "NAME-RESOLVE-1: expected 9 passed cells"; exit 1; }
+
       # AoC 2026 batch 4: POST-SELF-EQ-1 (PS), PBT-XMOD-CTOR-1 (PX),
       # ARM-CALL-FREEVAR-1 (AC). Needs fixpoint and stack on PATH. Same skip
       # and count guards as batch 3.

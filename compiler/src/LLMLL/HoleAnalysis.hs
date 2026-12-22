@@ -280,7 +280,7 @@ collectHolesExprPath path ctx expr = case expr of
       collectHolesExprPath (path <> "/args/" <> tshow i) ctx a
       ) [0..] args)
 
-  EOp _ args ->
+  EPrim _ _ args ->
     concat (zipWith (\i a ->
       collectHolesExprPath (path <> "/args/" <> tshow i) ctx a
       ) [0..] args)
@@ -380,11 +380,12 @@ isNonLinear (EApp op args)
   , not (all isLit args) = True  -- e.g. (rem n m) where n, m are not both literals
   | otherwise            = any isNonLinear args
   where isLit (ELit _) = True; isLit _ = False
--- Parsers route operators (incl. * and /) to EOp, not EApp; normalize to the
--- EApp logic above so operator-form nonlinearity is flagged too (mirrors
--- FixpointEmit's own EOp→EApp normalization, e.g. 'exprToPred'). Over-flagging
--- is sound (:337).
-isNonLinear (EOp op args)   = isNonLinear (EApp op args)
+-- Parsers route operators (incl. * and /) to the operator node ('EPrim'
+-- 'FormOp'), not EApp; normalize to the EApp logic above so operator-form
+-- nonlinearity is flagged too (mirrors FixpointEmit's own operator→EApp
+-- normalization, e.g. 'exprToPred'). Over-flagging is sound (:337).
+isNonLinear (EPrim _ (PrimSrc FormVar v) _)  = isNonLinear (EVar v)
+isNonLinear (EPrim _ (PrimSrc _ op) args)    = isNonLinear (EApp op args)
 isNonLinear (ELet _ body)   = isNonLinear body
 isNonLinear (EIf c t f)     = isNonLinear c || isNonLinear t || isNonLinear f
 isNonLinear (EMatch s arms) = isNonLinear s || any (isNonLinear . snd) arms
@@ -652,7 +653,7 @@ extractCalls (EVar _)           = []
 extractCalls (ELet binds body)  = concatMap (\(_, _, e) -> extractCalls e) binds ++ extractCalls body
 extractCalls (EIf c t e)        = extractCalls c ++ extractCalls t ++ extractCalls e
 extractCalls (EMatch e cases)   = extractCalls e ++ concatMap (\(_, b) -> extractCalls b) cases
-extractCalls (EOp _ args)       = concatMap extractCalls args
+extractCalls (EPrim _ _ args)       = concatMap extractCalls args
 extractCalls (EPair a b)        = extractCalls a ++ extractCalls b
 extractCalls (EHole _)          = []
 extractCalls (EAwait e)         = extractCalls e
@@ -703,7 +704,7 @@ scopedCallEdges params = go (Set.fromList params)
                         ++ [ (g, EdgeTabGen) | not (f `Set.member` bound)
                                        , Just g <- [tabulateGenOf f as], not (g `Set.member` bound) ]
                         ++ concatMap (go bound) as
-      EOp _ as       -> concatMap (go bound) as
+      EPrim _ _ as       -> concatMap (go bound) as
       EIf a b c      -> concatMap (go bound) [a, b, c]
       ELet bs body   ->
         let step (bd, acc) (p, _, r) = (Set.union bd (patVars p), acc ++ go bd r)

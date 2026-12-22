@@ -139,7 +139,7 @@ unprovedEdgesIn cache prefix stmts =
     lambdaCalls bound e = case e of
       ELambda ps b   -> extractCallsScoped (Set.toList (Set.union bound (Set.fromList (map fst ps)))) b
       EApp _ as      -> concatMap (lambdaCalls bound) as
-      EOp _ as       -> concatMap (lambdaCalls bound) as
+      EPrim _ _ as       -> concatMap (lambdaCalls bound) as
       EIf a b c      -> concatMap (lambdaCalls bound) [a, b, c]
       EPair a b      -> lambdaCalls bound a ++ lambdaCalls bound b
       EAwait a       -> lambdaCalls bound a
@@ -197,7 +197,7 @@ refsWith skipTabGen params = go (Set.fromList params)
       EApp "bytes-tabulate" (n : EVar _ : rest)
         | skipTabGen  -> concatMap (go bound) (n : rest)
       EApp _ args     -> concatMap (go bound) args
-      EOp _ args      -> concatMap (go bound) args
+      EPrim _ _ args      -> concatMap (go bound) args
       EIf c t e       -> go bound c ++ go bound t ++ go bound e
       EPair a b       -> go bound a ++ go bound b
       EAwait e        -> go bound e

@@ -62,7 +62,7 @@ import Data.Maybe (mapMaybe)
 import Control.Monad (foldM, zipWithM)
 import Data.Set (Set)
 import qualified Data.Set as Set
-import LLMLL.Builtin (modeledBuiltinSet, spellingsOf)  -- NAME-RESOLVE-1 A0
+import LLMLL.Builtin (Builtin(BNot), modeledBuiltinSet, spellingsOf)  -- NAME-RESOLVE-1 A0, A1
 import qualified LLMLL.RuntimePure as RP
 import qualified Data.ByteString as BS
 import Data.Word (Word8)
@@ -342,7 +342,7 @@ wrapPreIn bound funcName (Just (EHole (HProofRequired _ (Just p)))) body =
   wrapPreIn bound funcName (Just p) body
 wrapPreIn bound funcName (Just preExpr) body =
   EIf
-    (EOp "not" [guardClauseIn bound ("Precondition of " <> funcName) preExpr])
+    (primOp BNot [guardClauseIn bound ("Precondition of " <> funcName) preExpr])
     (EApp clauseErrorName
       [ELit (LitString ("Precondition violated in " <> funcName))])
     body
@@ -366,7 +366,7 @@ wrapPostIn bound funcName (Just postExpr) body =
   ELet
     [ (PVar "result", Nothing, body) ]
     (EIf
-      (EOp "not" [guardClauseIn bound ("Postcondition of " <> funcName) postExpr])  -- postExpr can reference 'result'
+      (primOp BNot [guardClauseIn bound ("Postcondition of " <> funcName) postExpr])  -- postExpr can reference 'result'
       (EApp clauseErrorName
         [ELit (LitString ("Postcondition violated in " <> funcName))])
       (EVar "result"))
@@ -398,7 +398,7 @@ guardClause = guardClauseIn Set.empty
 -- binder may take it. An application whose head such a binder holds is a
 -- call of the binder, so it is not rewritten. The first argument is the
 -- owning function's parameters, and the walk adds every binder it passes. An
--- operator node ('EOp') is the builtin whatever binders are in scope.
+-- operator node ('EPrim', 'FormOp') is the builtin whatever binders are in scope.
 guardClauseIn :: Set.Set Name -> Text -> Expr -> Expr
 guardClauseIn params ctx = go params
   where
@@ -407,9 +407,10 @@ guardClauseIn params ctx = go params
         | f `elem` clauseGuardedOps
         , f `Set.notMember` bound   -> guarded f (map (go bound) as)
         | otherwise                 -> EApp f (map (go bound) as)
-      EOp o as
+      EPrim pOp pSrc@(PrimSrc FormOp o) as
         | o `elem` clauseGuardedOps -> guarded o (map (go bound) as)
-        | otherwise                 -> EOp o (map (go bound) as)
+        | otherwise                 -> EPrim pOp pSrc (map (go bound) as)
+      EPrim pOp pSrc as             -> EPrim pOp pSrc (map (go bound) as)
       ELit _          -> e
       EVar _          -> e
       -- Sequential: a binding's right-hand side sees the binders before it.
@@ -696,7 +697,7 @@ evalC _ _ _cs _fe _fuel _   (ELit lit)  = Right (ELit lit)
 -- as the built program and LLMLL.md §13.3 do, so a partial call the left
 -- operand guards out is never evaluated (and never blamed or discarded).
 -- Legacy mode keeps its eager evaluation.
-evalC PBT fr cs fe fuel env (EOp op [l, r])
+evalC PBT fr cs fe fuel env (EPrim _ (PrimSrc FormOp op) [l, r])
   | op `elem` ["and", "or", "=>"] = do
       lv <- evalC PBT fr cs fe fuel env l
       case (op, lv) of
@@ -707,7 +708,7 @@ evalC PBT fr cs fe fuel env (EOp op [l, r])
           rv <- evalC PBT fr cs fe fuel env r
           orStuck (evalOp op [lv, rv])
         _                             -> Left Stuck
-evalC md fr cs fe fuel env (EOp op args) = do
+evalC md fr cs fe fuel env (EPrim _ (PrimSrc FormOp op) args) = do
   argVals <- mapM (evalC md fr cs fe fuel env) args
   case (op, argVals) of
     -- PBT-CALLEE-PRE-1: a zero divisor is the pre of / (evalOp declines it).
@@ -779,6 +780,11 @@ evalC md fr cs fe fuel env (EHole (HDelegate spec)) =
     Nothing -> Left Stuck
 
 evalC _ _ _ _ _ _ (EHole _) = Left Stuck
+
+-- NAME-RESOLVE-1 A1: an application-form or value-form builtin node evaluates
+-- as the application or variable it was written as.
+evalC md fr cs fe fuel env (EPrim _ (PrimSrc FormApp f) as) = evalC md fr cs fe fuel env (EApp f as)
+evalC md fr cs fe fuel env (EPrim _ (PrimSrc FormVar v) _)  = evalC md fr cs fe fuel env (EVar v)
 
 -- Match expressions
 evalC md fr cs fe fuel env (EMatch scrutinee arms) = do
@@ -1464,7 +1470,7 @@ freeCallHeads = go Set.empty
   where
     go bound e = case e of
       EApp f as      -> Set.unions ((if f `Set.member` bound then Set.empty else Set.singleton f) : map (go bound) as)
-      EOp _ as       -> Set.unions (map (go bound) as)
+      EPrim _ _ as       -> Set.unions (map (go bound) as)
       EIf a b c      -> Set.unions (map (go bound) [a, b, c])
       ELet bs body   ->
         let step (bd, acc) (p, _, r) = (Set.union bd (pv p), Set.union acc (go bd r))
@@ -1497,7 +1503,7 @@ substValues m0 = go m0
       EMatch x arms   -> EMatch (go m x)
                            [ (p, go (foldr Map.delete m (patternVars p)) b) | (p, b) <- arms ]
       EApp f as       -> EApp f (map (go m) as)
-      EOp o as        -> EOp o (map (go m) as)
+      EPrim pOp pSrc as        -> EPrim pOp pSrc (map (go m) as)
       EPair a b       -> EPair (go m a) (go m b)
       EAwait x        -> EAwait (go m x)
       ELambda ps b    -> ELambda ps (go (foldr (Map.delete . fst) m ps) b)

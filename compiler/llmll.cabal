@@ -176,6 +176,7 @@ test-suite llmll-test
       ModuleSpec
       ProductSpec
       RecheckSpec
+      TestPrim
       Paths_llmll
   hs-source-dirs:
       test

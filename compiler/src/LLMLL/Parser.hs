@@ -29,7 +29,7 @@ import LLMLL.Syntax
 import LLMLL.Diagnostic (modeHttpRetiredMessage)
 import LLMLL.FloatLit (classifyFloatLit, floatLitRangeMessage)
 import qualified Data.Set as Set
-import LLMLL.Builtin (builtinSpelling, sexpOpBuiltins)  -- NAME-RESOLVE-1 A0
+import LLMLL.Builtin (Builtin(BAnd), builtinSpelling, builtinBySpelling, sexpOpBuiltins)  -- NAME-RESOLVE-1 A0, A1
 
 type Parser = Parsec Void Text
 type ParseError = ParseErrorBundle Text Void
@@ -588,13 +588,13 @@ pDeterministicFlag = do
 -- each clause's :source as a 'ProvClause' (previously dropped as "ambiguous
 -- provenance", LLMLL.md §4.6). The fold order is the author order; RFC-COV-1
 -- and the trust report's pre_sources/post_sources arrays index against it.
--- The join is the operator node @EOp "and"@, as a written @(and a b)@ is: an
+-- The join is the operator node @primOp BAnd@, as a written @(and a b)@ is: an
 -- application of @and@ would be a call of a parameter of that name
 -- (ADV11-CLAUSE-FOLD-AND).
 foldClauses :: [(Expr, Maybe Text)] -> (Maybe Expr, Maybe Text, [ProvClause])
 foldClauses []       = (Nothing, Nothing, [])
 foldClauses [(p, s)] = (Just p, s, [])
-foldClauses ps       = ( Just (foldl1 (\a b -> EOp "and" [a, b]) (map fst ps))
+foldClauses ps       = ( Just (foldl1 (\a b -> primOp BAnd [a, b]) (map fst ps))
                        , Nothing
                        , map (uncurry ProvClause) ps )
 
@@ -1004,7 +1004,7 @@ pSExprApp = parens $ do
   func <- pFuncName
   args <- many pExpr
   if isOperator func
-    then pure $ EOp func args
+    then opNode func args
     -- Sugar: (string-concat a b c ...) with 3+ args → (string-concat-many [a, b, c, ...])
     -- Binary (string-concat a b) is untouched. See compiler-team-roadmap.md.
     else if func == "string-concat" && length args > 2
@@ -1042,9 +1042,17 @@ pFuncName = lexeme' $ choice
         else pure ident
   ]
 
+-- | NAME-RESOLVE-1 A1: the operator node of an 'isOperator' head. Every
+-- 'isOperator' name is a builtin, so the lookup cannot miss; a miss would be a
+-- table bug and is reported as a parse failure, never built by text.
+opNode :: Name -> [Expr] -> Parser Expr
+opNode func args = case builtinBySpelling func of
+  Just b  -> pure (EPrim (PSource b) (PrimSrc FormOp func) args)
+  Nothing -> fail ("internal: operator " ++ T.unpack func ++ " is not a builtin (NAME-RESOLVE-1)")
+
 -- | REGEX-LOWER-1: this list must not name anything 'emitOp' cannot lower.
 --
--- A name here becomes an 'EOp', and CodegenHs.emitOp carries named lowerings
+-- A name here becomes an operator node ('EPrim'), and CodegenHs.emitOp carries named lowerings
 -- for ten operators and then a fallback that intercalates the operator name
 -- LITERALLY between its arguments. That fallback is correct exactly for names
 -- which are already valid Haskell infix operators. `regex-match` was not, so

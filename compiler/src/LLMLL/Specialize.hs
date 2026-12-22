@@ -339,7 +339,7 @@ specializeWithRet retTypes cache sites stmts
                                hit = if isCopy then Map.empty else Map.singleton key cn
                            in RW (EApp cn as') ((gk, tys') : r) (Map.union hit h)
                      _ -> RW (EApp (qual bound f) as') r h
-          EOp o args -> let RW as' r h = rwList bound args in RW (EOp o as') r h
+          EPrim pOp pSrc args -> let RW as' r h = rwList bound args in RW (EPrim pOp pSrc as') r h
           EVar v -> RW (EVar (qual bound v)) [] Map.empty
           EIf a b c ->
             let RW a' r1 h1 = rw bound a
@@ -547,7 +547,7 @@ mapStmtTypes f st = case st of
       EIf x y z        -> EIf (me x) (me y) (me z)
       EMatch x arms    -> EMatch (me x) [ (p, me a) | (p, a) <- arms ]
       EApp g args      -> EApp g (map me args)
-      EOp o args       -> EOp o (map me args)
+      EPrim pOp pSrc args       -> EPrim pOp pSrc (map me args)
       EPair x y        -> EPair (me x) (me y)
       EHole h          -> EHole (mh h)
       EAwait x         -> EAwait (me x)

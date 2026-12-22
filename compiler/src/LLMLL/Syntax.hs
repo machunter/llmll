@@ -35,6 +35,15 @@ module LLMLL.Syntax
 
     -- * Expressions
   , Expr(..)
+    -- * NAME-RESOLVE-1: the typed builtin node
+  , PrimForm(..)
+  , PrimSrc(..)
+  , PrimOp(..)
+  , prim
+  , primOp
+  , legacyExpr
+  , legacyProgram
+  , callOf
   , Literal(..)
   , Pattern(..)
   , DoStep(..)
@@ -128,6 +137,9 @@ import Data.Maybe (isJust, listToMaybe, mapMaybe)
 import Data.Text (Text)
 import qualified Data.Text as T
 import GHC.Generics (Generic)
+import qualified Data.Set as Set
+
+import LLMLL.Builtin (Builtin, builtinSpelling, nullaryBuiltins)
 
 -- ---------------------------------------------------------------------------
 -- Names & Source Location
@@ -370,13 +382,145 @@ data Expr
   | EIf Expr Expr Expr                 -- ^ Conditional
   | EMatch Expr [(Pattern, Expr)]      -- ^ Pattern matching
   | EApp Name [Expr]                   -- ^ Function application
-  | EOp Name [Expr]                    -- ^ Operator application (+, -, >=, =, etc.)
+  | EPrim PrimOp PrimSrc [Expr]        -- ^ NAME-RESOLVE-1: a builtin node (the operator form of
+                                       --   (+ a b), (>= a b), ...; see 'PrimOp', 'PrimSrc')
   | EPair Expr Expr                    -- ^ Pair constructor (for state + command)
   | EHole HoleKind                     -- ^ Hole (ambiguity marker)
   | EAwait Expr                        -- ^ Await a Promise
   | ELambda [(Name, Type)] Expr        -- ^ Anonymous function
   | EDo [DoStep]                       -- ^ Monadic do-notation (v0.2 prep)
   deriving (Show, Eq, Generic)
+
+-- ---------------------------------------------------------------------------
+-- NAME-RESOLVE-1 A1: the typed builtin node
+-- ---------------------------------------------------------------------------
+
+-- | How the source wrote a builtin node: as an operator node (@(+ a b)@ in
+-- S-expressions, a JSON-AST @op@ node), as an application (@(list-length xs)@,
+-- a JSON-AST @app@ node) or as a bare name used as a value
+-- (@(list-map xs string-length)@). The form is kept so that the legacy tree,
+-- the JSON-AST emitter and the evidence-hash printer ('LLMLL.PBT.canonicalExpr')
+-- reproduce the source exactly.
+data PrimForm = FormApp | FormOp | FormVar
+  deriving (Eq, Ord, Show, Generic)
+
+-- | The source form and spelling of a builtin node.
+data PrimSrc = PrimSrc
+  { psForm     :: PrimForm
+  , psSpelling :: Name
+  } deriving (Eq, Ord, Show, Generic)
+
+-- | What a builtin node is. 'PSource' is a builtin of the table
+-- ("LLMLL.Builtin"). The other constructors are declared for later phases of
+-- NAME-RESOLVE-1 (A3-A7); nothing builds them yet.
+data PrimOp
+  = PSource Builtin
+  | PGuarded Builtin
+  | PClauseError
+  | PCompare Text
+  | PListCons
+  | PListNil
+  | PBytesVal
+  deriving (Eq, Ord, Show, Generic)
+
+-- | A builtin written as an application (@FormApp@).
+prim :: Builtin -> [Expr] -> Expr
+prim b = EPrim (PSource b) (PrimSrc FormApp (builtinSpelling b))
+
+-- | A builtin written as an operator node (@FormOp@); what the parsers build.
+primOp :: Builtin -> [Expr] -> Expr
+primOp b = EPrim (PSource b) (PrimSrc FormOp (builtinSpelling b))
+
+-- | The call view of a builtin node (proposal risk R4): a 'PSource' node in
+-- operator or application form, or the value form of a builtin that takes no
+-- parameter ('nullaryBuiltins'). A builtin used as a value
+-- (@(list-map xs string-length)@) is not a call.
+callOf :: Expr -> Maybe (Builtin, [Expr])
+callOf (EPrim (PSource b) (PrimSrc f _) as)
+  | f /= FormVar                    = Just (b, as)
+  | b `Set.member` nullaryBuiltins  = Just (b, as)
+callOf _                            = Nothing
+
+-- | The pre-resolution reading of an expression: an application-form builtin
+-- node is the application of its spelling, a value-form node is the variable
+-- of its spelling, and an operator-form node stays (it is how the parsers
+-- write an operator). Deep: types, holes and every sub-expression.
+legacyExpr :: Expr -> Expr
+legacyExpr e = case e of
+  EPrim _ (PrimSrc FormApp n) as -> EApp n (map legacyExpr as)
+  EPrim _ (PrimSrc FormVar n) _  -> EVar n
+  EPrim p s as                   -> EPrim p s (map legacyExpr as)
+  ELet bs body     -> ELet [ (p, fmap legacyType mt, legacyExpr x) | (p, mt, x) <- bs ] (legacyExpr body)
+  EIf x y z        -> EIf (legacyExpr x) (legacyExpr y) (legacyExpr z)
+  EMatch x arms    -> EMatch (legacyExpr x) [ (p, legacyExpr a) | (p, a) <- arms ]
+  EApp f as        -> EApp f (map legacyExpr as)
+  EPair x y        -> EPair (legacyExpr x) (legacyExpr y)
+  EHole h          -> EHole (legacyHole h)
+  EAwait x         -> EAwait (legacyExpr x)
+  ELambda lps body -> ELambda [ (p, legacyType t) | (p, t) <- lps ] (legacyExpr body)
+  EDo steps        -> EDo [ st { dsExpr = legacyExpr (dsExpr st) } | st <- steps ]
+  ELit _           -> e
+  EVar _           -> e
+
+legacyHole :: HoleKind -> HoleKind
+legacyHole h = case h of
+  HDelegate sp        -> HDelegate (legacyDelegate sp)
+  HDelegateAsync sp   -> HDelegateAsync (legacyDelegate sp)
+  HDelegatePending t  -> HDelegatePending (legacyType t)
+  HProofRequired w mp -> HProofRequired w (fmap legacyExpr mp)
+  _                   -> h
+  where
+    legacyDelegate sp = sp { delegateReturnType = legacyType (delegateReturnType sp)
+                           , delegateOnFailure  = fmap legacyExpr (delegateOnFailure sp) }
+
+legacyType :: Type -> Type
+legacyType t = case t of
+  TList a          -> TList (legacyType a)
+  TMap k v         -> TMap (legacyType k) (legacyType v)
+  TResult a e      -> TResult (legacyType a) (legacyType e)
+  TPair a e        -> TPair (legacyType a) (legacyType e)
+  TFn as ret       -> TFn (map legacyType as) (legacyType ret)
+  TPromise a       -> TPromise (legacyType a)
+  TDependent v a p -> TDependent v (legacyType a) (legacyExpr p)
+  TSumType ctors   -> TSumType [ (k, fmap legacyType mp) | (k, mp) <- ctors ]
+  _                -> t
+
+legacyContract :: Contract -> Contract
+legacyContract c = c
+  { contractPre         = fmap legacyExpr (contractPre c)
+  , contractPost        = fmap legacyExpr (contractPost c)
+  , contractPreClauses  = map lc (contractPreClauses c)
+  , contractPostClauses = map lc (contractPostClauses c) }
+  where lc pc = pc { pcExpr = legacyExpr (pcExpr pc) }
+
+-- | 'legacyExpr' over every expression and type of a program.
+legacyProgram :: [Statement] -> [Statement]
+legacyProgram = map legacyStatement
+
+legacyStatement :: Statement -> Statement
+legacyStatement st = case st of
+  SDefLogic n ps r c b       -> SDefLogic n (lps ps) (fmap legacyType r) (legacyContract c) (legacyExpr b)
+  SDef n ps r c b            -> SDef n (lps ps) (fmap legacyType r) (legacyContract c) (legacyExpr b)
+  SDefShell n ps r c b ds tps ->
+    SDefShell n (lps ps) (fmap legacyType r) (legacyContract c) (legacyExpr b) (map legacyExpr ds) tps
+  SDefInvariant n ps r c b   -> SDefInvariant n (lps ps) (fmap legacyType r) (legacyContract c) (legacyExpr b)
+  SLetrec n ps r c d b       ->
+    SLetrec n (lps ps) (fmap legacyType r) (legacyContract c) (legacyExpr d) (legacyExpr b)
+  SDefInterface n fns laws   -> SDefInterface n (lps fns) (map legacyProperty laws)
+  STypeDef n t               -> STypeDef n (legacyType t)
+  SCheck p                   -> SCheck (legacyProperty p)
+  SImport i                  -> SImport i { importInterface = fmap lps (importInterface i) }
+  SExpr e                    -> SExpr (legacyExpr e)
+  m@SDefMain{}               ->
+    m { defMainInit   = fmap legacyExpr (defMainInit m)
+      , defMainStep   = legacyExpr (defMainStep m)
+      , defMainDone   = fmap legacyExpr (defMainDone m)
+      , defMainOnDone = fmap legacyExpr (defMainOnDone m)
+      , defMainStatus = fmap legacyExpr (defMainStatus m) }
+  _                          -> st
+  where
+    lps xs = [ (x, legacyType t) | (x, t) <- xs ]
+    legacyProperty p = p { propBindings = lps (propBindings p), propBody = legacyExpr (propBody p) }
 
 -- | A step in a do-block.
 -- PR 2: collapsed from two constructors into one unified form.
@@ -999,7 +1143,7 @@ bindTypeParams st@(SDefShell n ps r c b ds tps)
       EIf x y z        -> EIf (be x) (be y) (be z)
       EMatch x arms    -> EMatch (be x) [ (p, be a) | (p, a) <- arms ]
       EApp f args      -> EApp f (map be args)
-      EOp o args       -> EOp o (map be args)
+      EPrim p sr args  -> EPrim p sr (map be args)
       EPair x y        -> EPair (be x) (be y)
       EHole h          -> EHole (bh h)
       EAwait x         -> EAwait (be x)
@@ -1037,11 +1181,11 @@ defFormTag _               = "def"
 -- `-`, `*`, `/` and `mod`, folded with the codegen semantics: exact 'Integer'
 -- arithmetic and Haskell `div` / `mod` (`emitOp` in "LLMLL.CodegenHs"). A `/`
 -- or `mod` folds only when its divisor folds to a value > 0; otherwise the
--- term is not ground. Both spellings ('EOp' and 'EApp') are read.
+-- term is not ground. Both spellings (the operator node and 'EApp') are read.
 groundInt :: Expr -> Maybe Integer
 groundInt e = case e of
   ELit (LitInt n) -> Just n
-  EOp  op [a, b]  -> arith op a b
+  EPrim _ (PrimSrc FormOp op) [a, b] -> arith op a b
   EApp op [a, b]  -> arith op a b
   _               -> Nothing
   where
@@ -1085,7 +1229,7 @@ constArith _ _ = Nothing
 constArithAdmitted :: Name -> [Expr] -> Bool
 constArithAdmitted op args =
   op `elem` constArithOps
-  && (isJust (groundInt (EOp op args)) || isJust (constArith op args))
+  && (isJust (groundInt (EApp op args)) || isJust (constArith op args))
 
 -- | The operators 'constArith' decides.
 constArithOps :: [Name]
@@ -1098,11 +1242,11 @@ constArithOps = ["*", "/", "mod"]
 -- factor such as @(* (+ 1 2) x)@ do not match.
 firstNonConstProduct :: Expr -> Maybe Expr
 firstNonConstProduct = firstSubExpr $ \case
-    EOp "*" [a, b]  -> nonConst a b
+    EPrim _ (PrimSrc FormOp "*") [a, b] -> nonConst a b
     EApp "*" [a, b] -> nonConst a b
     _               -> False
   where
-    nonConst a b = not (isJust (groundInt (EOp "*" [a, b]))) && not (isJust (constArith "*" [a, b]))
+    nonConst a b = not (isJust (groundInt (EApp "*" [a, b]))) && not (isJust (constArith "*" [a, b]))
 
 -- | DIV-VAR-1 (N1): the first `/` or `mod` by a divisor that is not ground
 -- ('groundInt'), in pre-order, by the emitter's test. A ground divisor does
@@ -1117,7 +1261,7 @@ varDivisions e = [ e | isVarDivision e ] ++ concatMap varDivisions (subExprs e)
 
 isVarDivision :: Expr -> Bool
 isVarDivision = \case
-    EOp op [_, d]  -> varDiv op d
+    EPrim _ (PrimSrc FormOp op) [_, d] -> varDiv op d
     EApp op [_, d] -> varDiv op d
     _              -> False
   where varDiv op d = op `elem` (["/", "mod"] :: [Name]) && not (isJust (groundInt d))
@@ -1132,7 +1276,7 @@ firstSubExpr ok e
 subExprs :: Expr -> [Expr]
 subExprs x = case x of
       EApp _ as      -> as
-      EOp _ as       -> as
+      EPrim _ _ as   -> as
       EIf c t f      -> [c, t, f]
       ELet bs body   -> [ v | (_, _, v) <- bs ] ++ [body]
       EMatch s arms  -> s : map snd arms
@@ -1166,7 +1310,7 @@ isCoreBodySyntactic expr = case expr of
   -- DIV-VAR-1 (N1): so is a `/` or `mod` by a divisor that is not ground. The
   -- verifier owes `d >= 1` at each evaluation, so a def whose divisor is not
   -- proved is never verified.
-  EOp op args
+  EPrim _ (PrimSrc FormOp op) args
     | op == "*"               -> all isCoreBodySyntactic args
     | op `elem` ["/", "mod"], [_, d] <- args, not (isJust (groundInt d))
                               -> all isCoreBodySyntactic args
@@ -1176,6 +1320,7 @@ isCoreBodySyntactic expr = case expr of
                               && isCoreBodySyntactic body
   EIf c t e                -> all isCoreBodySyntactic [c, t, e]
   EApp _ args              -> all isCoreBodySyntactic args
+  EPrim _ _ args           -> all isCoreBodySyntactic args
   EPair a b                -> isCoreBodySyntactic a && isCoreBodySyntactic b
   EMatch scr cases         -> isCoreBodySyntactic scr
                               && all (isCoreBodySyntactic . snd) cases
@@ -1313,7 +1458,7 @@ wildcardPayloadCtors arms =
 hasHole :: Expr -> Bool
 hasHole (EHole _)        = True
 hasHole (EApp _ args)    = any hasHole args
-hasHole (EOp _ args)     = any hasHole args
+hasHole (EPrim _ _ args) = any hasHole args
 hasHole (EIf c t e)      = hasHole c || hasHole t || hasHole e
 hasHole (ELet bs body)   = any (\(_, _, e) -> hasHole e) bs || hasHole body
 hasHole (EMatch s arms)  = hasHole s || any (hasHole . snd) arms
@@ -1333,7 +1478,7 @@ matchSites :: Expr -> [(Expr, [(Pattern, Expr)])]
 matchSites e = case e of
   EMatch scr arms -> (scr, arms) : concatMap matchSites (scr : map snd arms)
   EApp _ args     -> concatMap matchSites args
-  EOp _ args      -> concatMap matchSites args
+  EPrim _ _ args  -> concatMap matchSites args
   EIf c t f       -> concatMap matchSites [c, t, f]
   ELet bs body    -> concatMap (\(_, _, x) -> matchSites x) bs ++ matchSites body
   EPair a b       -> matchSites a ++ matchSites b

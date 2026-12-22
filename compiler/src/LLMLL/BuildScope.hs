@@ -529,7 +529,7 @@ descendExpr go e = case e of
   EIf a b c      -> EIf <$> go a <*> go b <*> go c
   EMatch sc arms -> EMatch <$> go sc <*> traverse (\(p, x) -> (,) p <$> go x) arms
   EApp f as      -> EApp f <$> traverse go as
-  EOp o as       -> EOp o <$> traverse go as
+  EPrim pOp pSrc as       -> EPrim pOp pSrc <$> traverse go as
   EPair a b      -> EPair <$> go a <*> go b
   EAwait a       -> EAwait <$> go a
   ELambda ps b   -> ELambda ps <$> go b

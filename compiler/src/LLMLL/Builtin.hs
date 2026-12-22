@@ -31,6 +31,7 @@ module LLMLL.Builtin
   , modeledBuiltinSet
   , exactLengthBuiltinSet
   , ufBearingBuiltins
+  , nullaryBuiltins
   , spellingsOf
   ) where
 
@@ -377,6 +378,15 @@ sexpOpBuiltins =
 -- 'LLMLL.ObligationAssembly.collectContractedCalls').
 calleeArmSkipBuiltins :: Set Builtin
 calleeArmSkipBuiltins = Set.fromList [BNot, BAnd, BOr, BMul, BDiv, BMod]
+
+-- | NAME-RESOLVE-1 A1 (proposal risk R4): the builtins that take no
+-- parameter ('LLMLL.TypeCheck.builtinEnv' types them as @TFn []@ or as a
+-- plain value). A bare use of one of them is the call itself, so
+-- 'LLMLL.Syntax.callOf' reads its value form as a call.
+nullaryBuiltins :: Set Builtin
+nullaryBuiltins = Set.fromList
+  [ BListEmpty, BBytesZero, BMapEmpty, BJsonObject
+  , BWasiIoStdinBytes, BWasiProcArgs, BWasiClockMonotonic ]
 
 -- | The table part of 'LLMLL.CodegenHs.spellingLoweredNames'.
 spellingLoweredBuiltins :: Set Builtin

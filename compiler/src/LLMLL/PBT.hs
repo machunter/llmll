@@ -929,7 +929,7 @@ unreducedReason ctors ffi fe bound0 body0 = go Set.empty [] (Set.fromList bound0
       EMatch x arms   -> boundNames x ++ concatMap (\(p, a) -> patVars p ++ boundNames a) arms
       EIf c t f       -> boundNames c ++ boundNames t ++ boundNames f
       EApp _ as'      -> concatMap boundNames as'
-      EOp _ as'       -> concatMap boundNames as'
+      EPrim _ _ as'       -> concatMap boundNames as'
       EPair a b       -> boundNames a ++ boundNames b
       _               -> []
     patVars p = case p of
@@ -1028,7 +1028,7 @@ collectHeadOps :: Expr -> [Name]
 collectHeadOps = go
   where
     go (EApp n args)        = n : concatMap go args
-    go (EOp _ args)         = concatMap go args
+    go (EPrim _ _ args)         = concatMap go args
     go (ELet binds body)    = concatMap (\(_, _, e) -> go e) binds ++ go body
     go (EIf c t e)          = go c ++ go t ++ go e
     go (EMatch e cases)     = go e ++ concatMap (go . snd) cases
@@ -1133,7 +1133,11 @@ canonicalExpr (ELit (LitBool b))   = if b then "(true)" else "(false)"
 canonicalExpr (ELit LitUnit)       = "(unit)"
 canonicalExpr (EVar n)             = "(var " <> n <> ")"
 canonicalExpr (EApp n args)        = "(app " <> n <> spaceList (map canonicalExpr args) <> ")"
-canonicalExpr (EOp n args)         = "(op " <> n <> spaceList (map canonicalExpr args) <> ")"
+-- NAME-RESOLVE-1 A1: a builtin node prints in the form the source wrote it,
+-- so its text (and every evidence hash over it) is the pre-A1 text.
+canonicalExpr (EPrim _ (PrimSrc FormOp n) args)  = "(op " <> n <> spaceList (map canonicalExpr args) <> ")"
+canonicalExpr (EPrim _ (PrimSrc FormApp n) args) = canonicalExpr (EApp n args)
+canonicalExpr (EPrim _ (PrimSrc FormVar n) _)    = canonicalExpr (EVar n)
 canonicalExpr (EIf c t e)          = "(if " <> canonicalExpr c <> " " <> canonicalExpr t <> " " <> canonicalExpr e <> ")"
 canonicalExpr (ELet binds body)    = "(let " <> spaceList (map canonicalBinding binds) <> " " <> canonicalExpr body <> ")"
 canonicalExpr (EMatch e cases)     = "(match " <> canonicalExpr e <> spaceList (map canonicalCase cases) <> ")"

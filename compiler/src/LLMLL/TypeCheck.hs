@@ -79,7 +79,7 @@ import Data.Maybe (mapMaybe, fromMaybe, isJust, isNothing, listToMaybe, catMaybe
 import Data.List (nub, partition, (\\))
 import Data.Char (isDigit)
 import qualified Data.Set as Set
-import LLMLL.Builtin (retiredSpellings)  -- NAME-RESOLVE-1 A0
+import LLMLL.Builtin (retiredSpellings, builtinSpelling)  -- NAME-RESOLVE-1 A0, A1
 import Control.Monad (forM_, forM, foldM, foldM_, when, unless, void, join, (>=>))
 import LLMLL.InvariantRegistry (InvariantPattern, InvariantSuggestion(..), matchPatterns)
 import Control.Monad.State.Strict
@@ -1493,7 +1493,8 @@ renderProductSExpr = go
       EVar v             -> v
       ELit (LitInt n)    -> T.pack (show n)
       ELit (LitBool b)   -> if b then "true" else "false"
-      EOp op as          -> app op as
+      EPrim _ (PrimSrc FormVar v) _ -> v
+      EPrim _ (PrimSrc _ op) as     -> app op as
       EApp f as          -> app f as
       EIf c t f          -> app "if" [c, t, f]
       _                  -> "(\x2026)"
@@ -2318,7 +2319,7 @@ checkBinderNames stmts = do
         -- constructor pattern are checked here.
         EMatch s arms   -> expr s >> forM_ arms (\(p, rhs) -> armPat p >> expr rhs)
         EApp _ as       -> mapM_ expr as
-        EOp _ as        -> mapM_ expr as
+        EPrim _ _ as        -> mapM_ expr as
         EPair a b       -> expr a >> expr b
         EHole h         -> hole h
         EAwait a        -> expr a
@@ -2481,7 +2482,7 @@ checkBuiltinBinders = mapM_ stmt
           ("string-concat-many", [l]) | literalLen l > 2 -> applied d sc "string-concat"
           _                                              -> pure ()
         mapM_ (expr d sc) as
-      EOp _ as        -> mapM_ (expr d sc) as
+      EPrim _ _ as        -> mapM_ (expr d sc) as
       ELet bs body    -> do
         sc' <- foldM (\s (p, mt, rhs) -> do
                         mapM_ (ty d s) mt
@@ -3834,7 +3835,15 @@ inferExpr (EApp func args) = do
       tcError $ "'" <> func <> "' is not a function, it has type " <> typeLabel other
       pure TUnit
 
-inferExpr (EOp op args) = do
+-- NAME-RESOLVE-1 A1: an application-form or value-form builtin node is typed
+-- as the application or variable it was written as.
+inferExpr (EPrim _ (PrimSrc FormApp f) args) = inferExpr (EApp f args)
+inferExpr (EPrim _ (PrimSrc FormVar v) _)    = inferExpr (EVar v)
+inferExpr (EPrim p (PrimSrc FormOp op) args) = do
+  -- NAME-RESOLVE-1 A1 (P14): an operator node holds a builtin of the table, so
+  -- its type is the 'builtinEnv' entry of that builtin; the old "unknown
+  -- operator" arm cannot be reached and is gone (a JSON-AST "op" node outside
+  -- the schema is refused at load, D4).
   -- TC-EOP-1 (v0.10.7): mirror the EApp arity/type-check loop above. Prior to
   -- this fix the args were ignored entirely, so (+ 1 "x"), (= 1 "1"), (not 1),
   -- and arity-bad calls like (+ 1) silently passed. The polymorphic ops
@@ -3842,7 +3851,7 @@ inferExpr (EOp op args) = do
   -- per-call-site substitution map enforces same-tyvar-same-type within one
   -- call, so (= 1 "1") fails at arg 1 against the int bound from arg 0.
   -- BUG-3 (v0.14.3): freshen for the same reason as the EApp path above.
-  mOpTy <- traverse freshenFnType (Map.lookup op builtinEnv)
+  mOpTy <- traverse freshenFnType (primOpType p)
   case mOpTy of
     Just (TFn paramTypes retType) -> do
       let nArgs = length args
@@ -3868,13 +3877,12 @@ inferExpr (EOp op args) = do
       tcError $ "operator '" <> op <> "' has non-function type "
                 <> typeLabel other
       pure TBool
-    Nothing -> do
-      -- ALIAS-LOWER-1: check the arguments anyway, as TC-EOP-1 did for the
-      -- arm above, so an error inside them is not hidden behind this warning.
-      mapM_ (\(j, a) -> withSegment "args" $ withSegment (tshow (j :: Int)) $ inferExpr a)
-            (zip [0 ..] args)
-      tcWarnOrError $ "unknown operator '" <> op <> "'"
-      pure TBool
+    Nothing ->
+      error ("LLMLL internal (NAME-RESOLVE-1): operator node '" <> T.unpack op
+             <> "' holds no builtin of builtinEnv")
+  where
+    primOpType (PSource b) = Map.lookup (builtinSpelling b) builtinEnv
+    primOpType _           = Nothing
 
 inferExpr (EPair a b) = do
   ta <- inferExpr a
@@ -3917,7 +3925,7 @@ inferExpr (ELambda params body) = do
       -- looks at the arguments only).
       mentioned x e = exprContainsVar x e || calls x e
       calls x (EApp f as)     = f == x || any (calls x) as
-      calls x (EOp _ as)      = any (calls x) as
+      calls x (EPrim _ _ as)      = any (calls x) as
       calls x (EIf c t e)     = calls x c || calls x t || calls x e
       calls x (ELet bs e)     = any (\(_, _, r) -> calls x r) bs || calls x e
       calls x (EMatch e cs)   = calls x e || any (calls x . snd) cs
@@ -5488,7 +5496,7 @@ runSketch gm env stmts patterns =
 exprContainsVar :: Name -> Expr -> Bool
 exprContainsVar v (EVar n)          = n == v
 exprContainsVar v (EApp _ args)     = any (exprContainsVar v) args
-exprContainsVar v (EOp _ args)      = any (exprContainsVar v) args
+exprContainsVar v (EPrim _ _ args)      = any (exprContainsVar v) args
 exprContainsVar v (EIf c t e)       = exprContainsVar v c || exprContainsVar v t || exprContainsVar v e
 exprContainsVar v (ELet binds body) = any (\(_, _, e) -> exprContainsVar v e) binds || exprContainsVar v body
 exprContainsVar v (EMatch e cases)  = exprContainsVar v e || any (\(_, b) -> exprContainsVar v b) cases
@@ -5565,7 +5573,7 @@ lintContractReads fnName params contract =
 collectBytesGets :: Expr -> [(Name, Integer)]
 collectBytesGets (EApp "bytes-get" [EVar b, ELit (LitInt i)]) = [(b, i)]
 collectBytesGets (EApp _ args)     = concatMap collectBytesGets args
-collectBytesGets (EOp _ args)      = concatMap collectBytesGets args
+collectBytesGets (EPrim _ _ args)      = concatMap collectBytesGets args
 collectBytesGets (EIf c t e)       = collectBytesGets c ++ collectBytesGets t ++ collectBytesGets e
 collectBytesGets (ELet binds body) = concatMap (\(_, _, e) -> collectBytesGets e) binds ++ collectBytesGets body
 collectBytesGets (EMatch e cases)  = collectBytesGets e ++ concatMap (collectBytesGets . snd) cases

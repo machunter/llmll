@@ -33,7 +33,7 @@
   },
   "compiler/src/LLMLL/Contracts.hs": {
     "retired": 68,
-    "table": 187
+    "table": 185
   },
   "compiler/src/LLMLL/Diagnostic.hs": {
     "retired": 2,
@@ -53,7 +53,7 @@
   },
   "compiler/src/LLMLL/FixpointEmit.hs": {
     "retired": 77,
-    "table": 458
+    "table": 452
   },
   "compiler/src/LLMLL/FixpointIR.hs": {
     "retired": 1,
@@ -105,11 +105,11 @@
   },
   "compiler/src/LLMLL/Parser.hs": {
     "retired": 0,
-    "table": 26
+    "table": 25
   },
   "compiler/src/LLMLL/ParserJSON.hs": {
     "retired": 3,
-    "table": 5
+    "table": 4
   },
   "compiler/src/LLMLL/PatchApply.hs": {
     "retired": 8,
@@ -129,7 +129,7 @@
   },
   "compiler/src/LLMLL/RespFact.hs": {
     "retired": 1,
-    "table": 34
+    "table": 31
   },
   "compiler/src/LLMLL/RuntimePure.hs": {
     "retired": 0,

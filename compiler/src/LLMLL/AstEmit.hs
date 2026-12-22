@@ -357,8 +357,13 @@ exprToJson (EApp fn args) =
     then object ["kind" .= ("qual-app" :: Text), "qual_fn" .= fn, "args" .= map exprToJson args]
     else object ["kind" .= ("app"      :: Text), "fn"      .= fn, "args" .= map exprToJson args]
 
-exprToJson (EOp op args) =
+-- NAME-RESOLVE-1 A1: a builtin node is emitted in the form the source wrote
+-- it, under its source spelling (an operator node as @op@, an application as
+-- @app@, a value as @var@).
+exprToJson (EPrim _ (PrimSrc FormOp op) args) =
   object ["kind" .= ("op" :: Text), "op" .= op, "args" .= map exprToJson args]
+exprToJson (EPrim _ (PrimSrc FormApp fn) args) = exprToJson (EApp fn args)
+exprToJson (EPrim _ (PrimSrc FormVar v) _)     = exprToJson (EVar v)
 
 exprToJson (EPair fst_ snd_) =
   object ["kind" .= ("pair" :: Text), "fst" .= exprToJson fst_, "snd" .= exprToJson snd_]
