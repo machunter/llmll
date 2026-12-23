@@ -22,6 +22,114 @@
 
 ## G1 (P1) — The verdict: soundness and disclosure
 
+### FQ-RESERVED-NAME-1
+
+**FQ-RESERVED-NAME-1** (a parameter with the name of a solver keyword, such as `data`, stops the solver for the whole file) `[CT]`
+
+**Group:** G1 (P1) — The verdict: soundness and disclosure · **Marker:** PLAN · **Filed:** 2026-12-23
+
+#### Status
+
+**OPEN.** Filed 2026-12-23; until now recorded only as evidence in `NAME-RESOLVE-1`. Reproduced on v0.52.0 with `(def-shell g [data: int] -> int (post (= result data)) data)`: `unexpected reserved word "data"`, `SOLVER ERROR`, nothing proved or refuted in the file. The parameter names `as`, `mod`, `in` and `infix` do the same.
+
+#### Next action
+
+**PLAN:** Escape the reserved words of liquid-fixpoint in every emitted name, from one list, with a test per word.
+
+### BOOLMAP-GUARD-1
+
+**BOOLMAP-GUARD-1** (a body `if` that reads a `map[int,bool]` value stops the solver for the whole file) `[CT]`
+
+**Group:** G1 (P1) — The verdict: soundness and disclosure · **Marker:** PLAN · **Filed:** 2026-12-23
+
+#### Status
+
+**OPEN.** Filed 2026-12-23, lifted from `S1-ADV-RESIDUE-1` item (3). Reproduced on v0.52.0: `(def-shell g [m: map[int,bool] k: int] -> int (pre (map-has m k)) (post (>= result 0)) (if (map-get m k) 1 0))` gives `SOLVER ERROR`.
+
+#### Next action
+
+**PLAN:** Sort a bool map read in a body guard.
+
+### STR-SOLVER-SORT-1
+
+**STR-SOLVER-SORT-1** (a refined string return or payload, and a `let` bound to a string variable, stop the solver for the whole file) `[CT]`
+
+**Group:** G1 (P1) — The verdict: soundness and disclosure · **Marker:** PLAN · **Filed:** 2026-12-23
+
+#### Status
+
+**OPEN.** Filed 2026-12-23, lifted from `S1-ADV-RESIDUE-1` items (1) and (2) and `B4-ADV-RESIDUE-1` item (4). Reproduced on v0.52.0: `(type Ne (where [s: string] (> (string-length s) 0)))` with `(def-shell nm [n: int] -> Ne (post (>= (string-length result) 1)) "ab")` gives `SOLVER ERROR` (`The sort Str is not numeric`). The payload and `let` forms were measured on earlier versions and not run again.
+
+#### Next action
+
+**PLAN:** Sort refined string payloads and returns, and keep the `Str` sort for a `let` bound to a string variable.
+
+### VERIFY-ASSUMED-EXIT-1
+
+**VERIFY-ASSUMED-EXIT-1** (plain `verify` exits 0 when a stated `post` is only assumed, so a wrong body outside the fragment passes a gate that reads the exit status) `[CT][SPEC]`
+
+**Group:** G1 (P1) — The verdict: soundness and disclosure · **Marker:** DECIDE · **Filed:** 2026-12-23
+
+#### Status
+
+**OPEN.** Filed 2026-12-23 from the assessment ([`design/assessment-2026-12.md`](../design/assessment-2026-12.md), decision 2). The user decided that plain `verify` will exit non-zero in this case. Witness on v0.52.0: `(def-shell last-len [xs: list[int]] -> int (post (= result (list-length xs))) (let [[r (list-tail xs)]] (match r ((Success t) (list-length t)) ((Error e) 0))))` is wrong, prints `⚠️ … assumed, not proved`, and exits 0; `--strict-verified-core` exits 1. This is a breaking change. It touches `STRICT-VERIFY-GATE-1`, whose settled design ([`design/verdict-promise-proposal.md`](../design/verdict-promise-proposal.md) §2) leaves the exit status unchanged.
+
+#### Next action
+
+**DECIDE:** Language-team: which exit status, whether an unproved import or an unproved termination also counts, what `--strict-verified-core` then adds, and how existing gates migrate.
+
+### ADV-RESIDUE-LIST-1
+
+**ADV-RESIDUE-LIST-1** (one checklist for adversary leftovers that fail safe: missing pins, unreachable guards, extra fallbacks and labels) `[CT]`
+
+**Group:** G1 (P1) — The verdict: soundness and disclosure · **Marker:** PLAN · **Filed:** 2026-12-23
+
+#### Status
+
+**OPEN.** Filed 2026-12-23 by the roadmap triage ([`design/assessment-2026-12.md`](../design/assessment-2026-12.md)) to replace six rows. New leftovers of this kind are added here, not as rows; a wrong verdict, a crash or a hang on an ordinary program gets its own row. The solver errors on a bool map guard and on string sorts were lifted into `BOOLMAP-GUARD-1` and `STR-SOLVER-SORT-1`.
+
+**Merged 2026-12-23 from `B1-PIN-GAPS-1`.** **OPEN.** Filed 2026-12-08 from the soundness-adversary pass on AoC batch B1 (ADV-B1-1, step 1; F2, step 4); behaviour correct, test gap only. (1) `patch --require-proof` accepted a `letrec` with a false post before `STRICT-LETREC-1`, and now refuses it; no test pins the refusal, so a change that records the letrec fallback for the strict gate only would bring the false acceptance back. (2) Three mutants of `importBodyVCFns` (`ProgramGraph.hs`) survive because an import not at a positive tier is already in `import_assumed_fns`, which fails `✅`, `all_proved` and the strict gate first.
+
+**Next action was:**
+
+**PLAN:** Add a `patch --require-proof` cell over the `L3` letrec fixture of `scripts/tests/test_aoc_b1.py`, and a unit cell that calls `importBodyVCFns` directly on a cache whose import is verified but not body-faithful.
+
+**Merged 2026-12-23 from `B2A-PIN-GAPS-1`.** **OPEN.** Filed 2026-12-08 from the soundness-adversary pass on AoC batch B2a (step 3 F1, step 5 F1-F5); behaviour correct, test gap only. (1) `scripts/tests/test_aoc_b2a_sa_chain.py` (6 cells), `test_aoc_b2a_adv_closure.py` (2) and `test_aoc_b2a_adv_mutants.py` (4) kill mutants M01, M03, M14, M17, M24 and the alias-chain mutant, but no `version-gate.yml` step pins them. (2) The backup filters of `fqDropData` and the routing pass (mutants M02, M05, M07, M08, M09) survive end to end, because routing removes every touching constraint first. (3) The `SCRUT-IF-FREEVAR-1` edit in `buildOpaqueSumBranch` cannot be reached (its scrutinee is always a source parameter), and `B2A-IF-4` is described as testing it while it tests the `bodyToPredM` Result clause.
+
+**Next action was:**
+
+**PLAN:** Pin the three files in a CI step, add an hspec unit cell that calls `fqDropData` on a hand-built `FQFile`, and remove the unreachable edit or say in its comment that it cannot be reached.
+
+**Merged 2026-12-23 from `B2B-ADV-RESIDUE-1`.** **OPEN, low.** Filed 2026-12-10 from the soundness-adversary passes on AoC batch B2b; behaviour correct or fails safe. (1) The adopted files `test_aoc_b2b_adv_s2.py`, `test_aoc_b2b_adv_s7.py`, `test_aoc_b2b_s3_extra.py`, `test_aoc_b2b_adv9_bound_head.py` and the `test_aoc_b2b_adv_s9*.py` files are in no `version-gate.yml` step. (2) The step-6 guard `not (callerBound c')` in `desugarCallCtorEq` and the `bodyToPredM` bound-head guard survive deletion end to end, because `checkBinderNames` and the `%` refusal stop every program first (the second is killed by hspec B2B-ADV-S9-BH-1 only); the proposed unit cell for the first needs `desugarCallCtorEq` and `CallCtorEqCtx(..)` exported. (3) The `CALLEE-POST-CTOR-EQ-1` (b) rewrite keys on the syntactic scrutinee name, so a parameter matched only after a `let` shadows it gives `q$tag` and falls back with `W-FQ-FREEVAR` (fails safe). (4) A `match` on an enum call inside an operator argument, `(+ (match (mode-free x) …) …)`, falls back (`Refused by: match`); the `let`-bound form verifies. **Evidence 2026-12-11** (AoC batch B2c adversary passes; behaviour correct): (5) four mutants of the B2c code survive the suite and cannot be reached end to end, because an earlier check removes their input: `RootCall` guard removed in the call-site alias rule (a `let` alias of a sum parameter is refused first, `Refused by: let`); the outer `_ -> Nothing` of `classifyReturnLeaf` (no other leaf shape reaches it); R1 in the call-site rule and in `callRetRefs` (R3 excludes a function-typed parameter, whose contract has no post); `returnPayloadUnplaced` dropped from the path-loop guard (no return constraint is emitted for an unplaced path, and the fallback still fires). Unit cells that call `classifyReturnLeaf` and `payloadSourceReflexive` directly would kill them. `test_aoc_b2c_adv_s2.py` is in no CI step either.
+
+**Next action was:**
+
+**PLAN:** Pin the adopted files in a CI step, export the step-6 helper and add its unit cell, key the (b) rewrite on the binder, and lower a call match in an operator argument.
+
+**Merged 2026-12-23 from `B4-ADV-RESIDUE-1`.** **OPEN, low.** Filed 2026-12-11 from the soundness-adversary passes on AoC batch B4 (loop run `aoc-b4`) and its doc pass; every item gives a fallback or no verdict, never a wrong one. (1) `scripts/tests/test_adv7_b4.py` (2 cells, the step 7 full pass) is in no `version-gate.yml` step. (2) New in B4 (step 3, F1): an int-valued `match` as an arm of a clause `if` reflects as a bool term, so `clauseIfSort` decides the arm bool and the join is built over int terms; `(def-shell mm [o: Opt y: int g: bool] -> int (post (>= (if g (match o ((Some v) v) ((None) 0)) y) 0)) 0)` gives `SOLVER ERROR` (`Sort mismatch`), where v0.47.1 fell back with `Refused by: if`. The root is older: a bare int `match` in a post already gives `SOLVER ERROR` on v0.47.1. (3) New in B4 (step 4, F1): a map-parameter leaf beside a call to a map callee with no contract falls back with cause `mixed-map-tail` and `Refused by: unclassified` (`nopost_callee_leaf.llmll`); v0.47.1 said `body-outside-fragment`, `Refused by: if`. (4) Pre-existing (step 1 recheck, R1): `(let [(a "ab") (b a)] (string-length b))` gives `SOLVER ERROR` (`Cannot unify`) on v0.47.1 and on the branch. `STRLIT-LET-FACT-1` sorts a `let` bound to a string literal at `Str`; a `let` bound to a string variable still gets `int` from `predSortOf`. (5) By design (plan D7): a clause `if` whose two arms are bare variables is not sorted, so AoC B3, `(def mx [a: int b: int] -> int (post (= result (if (> a b) a b))) (if (> a b) a b))`, still falls back with `contract-post-outside-fragment`, `Refused by: if` (measured 2026-12-12 on the branch build); `(post (= result (max a b)))` verifies. (6) Pre-existing (step 7 observation): `llmll test` accepts `(Success 0)` as a value in a `check`, while `verify` and `check` refuse it ("usable only as a match pattern"). The step 7 surviving mutants (ADV7-F1, ADV7-F2) are killed by the adopted cells C-1b, G-2b, G-4b and `test_adv7_b4.py`.
+
+**Update 2026-12-19** (AoC soundness batch S1, v0.50.0). Item (1) is done: `test_adv7_b4.py` is pinned (`29e5cfc1`). Item (2) is done: `mm` falls back with `Refused by: match` (`90f3299b`, cell `test_cm_b4_if_int_match`). Items (3) to (6) stay open.
+
+**Next action was:**
+
+**PLAN:** Keep the `Str` sort for a `let` bound to a string variable, name the construct in a `mixed-map-tail` fallback, and sort two variable arms of a clause `if` from their declared types.
+
+**Merged 2026-12-23 from `B5-ADV-RESIDUE-1 residue (7)`.** **OPEN, low.** Filed 2026-12-19 when `B5-ADV-RESIDUE-1` closed for items 1 to 6 ([Closed record](closed-rows.md)). A completeness limit, never a wrong verdict: a lambda argument of `list-map`, `list-filter` or `list-sort-by` that holds a partial builtin makes the function fall back (`LAMBDA-BODY-OBLIG-1`).
+
+**Next action was:**
+
+**PLAN:** Translate the lambda's call-pres, or list them as `call-pre unchecked`, instead of falling back.
+
+**Merged 2026-12-23 from `S1-ADV-RESIDUE-1`.** **OPEN, low.** Filed 2026-12-19 from the AoC soundness batch S1 (loop run `aoc-sound1`); every item gives a fallback, a solver error or an imprecise text, never a wrong verdict, and items 1 to 4 and 6 are pre-existing on v0.49.0. Items 1 to 4 and 8 were measured again on `ccfc037c`. (1) `ADV12-STR-PAYLOAD`: a `match` that binds a refined string payload, `(type S (where [s: string] (> (string-length s) 0)))` in `(type R (| K S) (| N))`, gives SOLVER ERROR. (2) A function that returns a refined string, `-> Ne` with a post on `string-length`, gives SOLVER ERROR. (3) `ADV11-BOOLMAP-GUARD`: a body guard that reads a `map[int,bool]` value, `(if (map-get m k) 1 0)`, gives SOLVER ERROR; the call-site form is closed. (4) `ADV13-RENAME-CAPTURE`: a refinement whose `match` binder has the name of the function's parameter, `(type A (where [v: Result[int, int]] (match v ((Success p) (and (> p 0) (is-ok v))) ((Error e) false))))` on a parameter `p: A`, gives SOLVER ERROR at a call. (5) A clause `match` whose arms are all bool variables falls back; v0.49.0 decided it. (6) `ADV13-INTBUILTIN-SCOPE`: a binder `min`, `max` or `abs` blocks that builtin in the whole clause or body, also outside the binder's scope. (7) `ADV10S1-EOP-OPERAND-FALLBACK`: `(let [[and false]] (and and true))` falls back; v0.49.0 proved it. (8) The top-level `builtin-redefinition` message still says "A parameter or let binding may shadow it", which is true only of a plain value. (9) `F8-LABEL`: some fallbacks through a local binder name `let` and not the call.
+
+**Next action was:**
+
+**PLAN:** Sort refined string payloads and returns, and a bool map read in a body guard; rename the refinement's binders before substitution; scope `markIntBuiltins`; correct the message and its copy in `LLMLL.md` §8.5.
+
+#### Next action
+
+**PLAN:** Work through the items below when their code is next touched. The missing CI pins close together when CI runs every solver cell (step 2 of the assessment order).
+
 ### GENERIC-UNINST-HEADLINE-1
 
 **GENERIC-UNINST-HEADLINE-1** (a generic function that nothing calls is not verified, and the headline can still be `✅ SAFE`) `[CT]`
@@ -140,20 +248,6 @@
 
 **DECIDE:** What one summary line counts (a function at its meet, or each channel), and whether imports are counted or listed separately; then make the text and JSON summaries follow it and pin it in the trust-report schema.
 
-### DISCLOSURE-BINDER-1
-
-**DISCLOSURE-BINDER-1** (a trust-report axiom predicate names an internal binder when a builtin call is the argument of another) `[CT]`
-
-**Group:** G1 (P1) — The verdict: soundness and disclosure · **Marker:** MEASURE · **Filed:** 2026-11-09
-
-#### Status
-
-**OPEN.** Filed 2026-11-09 from the `FQ-ARITH-FLAT-1` trust-report decision; present on v0.38.0. `(def wr [b: bytes[8] i: int] -> int (pre (and (>= i 0) (< i 8))) (post (= result 0)) (- (bytes-get (bytes-set b i 1) i) (bytes-get (bytes-set b i 1) i)))` discloses `bytes-get` as `(result = (Map_select _bv_call_bytes_set_8 i))`. `collectBuiltinAxioms` (`compiler/src/LLMLL/FixpointEmit.hs`) renames the row's own result binder to `result` and no other, so the reader cannot connect `_bv_call_bytes_set_8` to the source. No verdict is affected.
-
-#### Next action
-
-**MEASURE:** How many corpus disclosures name an internal binder, and whether a rendering that names the source call (for example `(bytes-set b i 1)`) or a stable placeholder serves the reader.
-
 ### LET-PAT-HANG-1
 
 **LET-PAT-HANG-1** (a `let` pair pattern in a contracted function makes `verify` run without end) `[CT]`
@@ -166,51 +260,19 @@
 
 **Evidence 2026-12-19** (AoC soundness batch S1, `F8-LETPAT-CTOR-HANG`; the same on v0.49.0). The constructor-pattern twin: `(type Box (| Fn int))` and `(def-shell a [bx: Box] -> int (post (>= result 0)) (let [[(Fn k) bx]] 0))` pass `check`, and `verify` prints nothing within 45 s on `ccfc037c` (an earlier run was stopped after more than 15 minutes).
 
+**Merged 2026-12-23 from `VERIFY-DESTR-LET-HANG-1`.** **OPEN.** Filed 2026-12-10 from the AoC batch B2b plan (M13). `(def-shell f [n: int] -> int (post (>= result 0)) (let [((pair oct b) (pair n n))] (if (>= oct 0) oct 0)))` does not finish `verify`: killed after more than 6 minutes on v0.46.1 with no solver process, and stopped by a 60 s timeout on v0.47.0 (2026-12-10). The uppercase twin hung the same way, so the name is not the cause.
+
+**Evidence 2026-12-11** (AoC batch B4 adversary passes, steps 4 and 5; pre-existing). Two more witnesses hang on v0.47.1 and on the B4 branch, with `llmll` at 100% CPU and no solver process, while `llmll check` returns at once: the int-only `(def-shell pl3 [o: int] -> int (post (= result o)) (let [((pair b n) (pair o 1))] b))` (stopped at 40 s on both), and a pair pattern that shadows a map parameter in front of a map-returning tail `if`, `(let [[(pair g x) (pair h 1)]] (if c g (put1 g k d)))` (stopped after more than 2 minutes). `(let [[(pair a x) (pair h 1)]] a)` returns on v0.47.1.
+
+**Evidence 2026-12-14** (AoC batch B5, the step 9 full adversary pass, F5, and its recheck; pre-existing on v0.48.0). A refutable `let` pattern in a direct body hangs `verify` the same way, with no solver process, and `--time-limit` does not apply: `(def-shell g [r: Result[int, string]] -> int (post (= result 5)) (let [[(Success v) r]] 5))` printed nothing for more than 3 minutes on the B5 branch, and `(let [[(pair a 0) (pair y y)]] a)` ran for at least 60 s (one run 6 minutes). It fails closed. The B5 hand-offs asked for a row of its own; it is recorded here because the construct (a destructuring `let` pattern) and the symptom are the same.
+
+**Next action was:**
+
+**MEASURE:** Find the loop (emitter or checker) with a profile or a stack sample, then fix it or refuse the shape at check.
+
 #### Next action
 
 **MEASURE:** Locate the non-terminating step (pattern-let desugaring or VC emission; a `+RTS -xc` or heap profile of the 2-line witness), then plan; until fixed, a pattern `let` in a contracted function should be refused with a diagnostic rather than hang.
-
-### FFI-CONTRACT-1
-
-**FFI-CONTRACT-1** (a Tier 1 interface entry carries no contract) `[CT][SPEC]`
-
-**Group:** G1 (P1) — The verdict: soundness and disclosure · **Marker:** DECIDE · **Filed:** 2026-10-20
-
-#### Status
-
-**OPEN.** Filed 2026-10-20 from [`design/ffi-tier1-proposal.md`](../design/ffi-tier1-proposal.md) Rev 2.
-
-#### Next action
-
-**DECIDE:** `pre` and `post` on interface entries, assumed at call sites and listed in `ffi_assumptions`. First example, from Rev 3 E24: `Data.Text.splitOn` calls `error` on an empty separator, so its entry wants `(pre (not (= sep "")))`.
-
-### FFI-UNINTERP-1
-
-**FFI-UNINTERP-1** (a pure Tier 1 function keeps its caller out of the strict core) `[CT][SPEC]`
-
-**Group:** G1 (P1) — The verdict: soundness and disclosure · **Marker:** DECIDE · **Filed:** 2026-10-20
-
-#### Status
-
-**OPEN.** Filed 2026-10-20 from [`design/ffi-tier1-proposal.md`](../design/ffi-tier1-proposal.md) Rev 2. Under FFI-TIER1-1 a `def` that calls an interface function is refused by `check` (`core-membership-violation`, E9), with or without `--strict-verified-core`.
-
-#### Next action
-
-**DECIDE:** Admit a pure FFI function as an uninterpreted symbol under a disclosed totality assumption. **Noted 2026-10-31** ([`design/ffi-determinism-proposal.md`](../design/ffi-determinism-proposal.md) Rev 1, Part 6): admission keeps the binder-only Ackermann form of `CALL-CONGRUENCE-1`. An axiom form over a partial function brings a totality obligation that congruence does not need.
-
-### RESP-FACT-OBLIG-1
-
-**RESP-FACT-OBLIG-1** (a declared response fact is on the trust entry but not in the obligation trust channel) `[CT][SPEC]`
-
-**Group:** G1 (P1) — The verdict: soundness and disclosure · **Marker:** DECIDE · **Filed:** 2026-10-21
-
-#### Status
-
-**OPEN.** Filed 2026-10-21 from the FFI-TRUST-OBLIG-1 documentation pass. `teAssumedFacts` (RESP-FACT-1; the trust report's `assumed_facts`) is set by `markAssumedFacts`, but `trustAssumptionRows` in [`TrustReport.hs`](../../compiler/src/LLMLL/TrustReport.hs) projects only builtin axioms, inherited axioms, ground facts and, since FFI-TRUST-OBLIG-1, `ffi_assumptions`. [`design/oblig-0-spec.md`](../design/oblig-0-spec.md) §4.3 does not say why `assumed_facts` is left out. Measured on the build of `3f8687da`: [`witness.llmll`](../../compiler/test/fixtures/resp-fact/witness.llmll) with a hole `?pad` added to `ran-step` gives a trust entry with one `assumed_facts` row and a hole obligation whose `trust_channel.assumptions` is `[]`.
-
-#### Next action
-
-**DECIDE:** Project `assumed_facts` into `trust_channel.assumptions` as a fifth kind, or state in §4.3 why the channel leaves it out and narrow what `[]` means.
 
 ### PBT-COMPILED-1
 
@@ -239,20 +301,6 @@
 #### Next action
 
 **PLAN:** Emit the refinement as a generator filter (§5.2 rejection sampling), sharing `PBT-GEN-NEG-1`'s generator semantics so the two runners sample the same space.
-
-### STR-PARAM-SORTENV-1
-
-**STR-PARAM-SORTENV-1** (a `string` or `list` parameter is not in the body sort environment; only the `if` guard classifier sees its sort) `[CT]`
-
-**Group:** G1 (P1) — The verdict: soundness and disclosure · **Marker:** MEASURE · **Filed:** 2026-12-11
-
-#### Status
-
-**OPEN, low.** Filed 2026-12-11 from AoC batch B4, step 6 (loop run `aoc-b4`, attempts 1 and 2). `buildSortEnv` admits scalar parameters only, so a `string` or `list` parameter has no sort in the body sort environment `se`. Attempt 1 seeded them into `se` (option (a)); the user chose option (b), which passes their sorts to the guard classifier only, and v0.48.0 ships (b). Attempt 2 measured that the main expected benefit of (a) does not exist: `strArgTerm` (`FixpointEmit.hs`) already translates a `string-code-at` read on a string variable that is absent from `se`, and `cr2` in `g2b.llmll` (the same read under an int guard) was body-faithful on v0.47.1. What else (a) would admit, and at what risk of a wrong sort, is not measured.
-
-#### Next action
-
-**MEASURE:** Re-measure what seeding `string` and `list` parameters into the body sort environment would admit, now that a `string-code-at` read translates without it, before any PLAN.
 
 ### UNWRAP-OR-LEN-1
 
@@ -320,6 +368,22 @@
 
 **OPEN.** Filed 2026-10-22 from the `PBT-GEN-NEG-1` close-out, following the v0.30.10 real-program probe of 2026-10-21 (three CLI tools written from the docs: a CSV reporter, a log analyser and a duplicate-file finder). `LLMLL.md` §5.1.1 says `DLTested n` counts evaluations, not genuine exercises of the postcondition: under `(if pre then post else true)` every sample whose `pre` fails counts as a pass, and the same section names a coverage-instrumented count as "a possible follow-on". Now that `PBT-GEN-NEG-1` draws signed and refinement-respecting values, the guard rejects a different share of samples, and nothing reports that share. No row covered it.
 
+**Merged 2026-12-23 from `PBT-NOREDUCE-PASS-1`.** **OPEN.** Filed 2026-10-24 from the type-classes value probe of 2026-10-24 (witnesses w6, w9). Measured on a build of `c61486f7`: `(check "bad2 is false" (for-all [i: int] (if (>= i 1) (not (bad2 i)) true)))`, where `bad2` calls the unmodelled `json-serialize`, reports `PBTPassed` with `samples_run` 100 and records a `pbt_witnesses` entry: only the `i < 1` samples reduce. The same property without the guard is `PBTSkipped`. w9, `(= (count-by xs (fn [x: int] 1)) 0)`, false for every non-empty list, passes the same way, because only the empty-list samples reduce. `LLMLL.md` §4.4.5 discards a sample for a failed precondition; a sample that does not reduce is not one. The probe also reports that the give-up diagnostic blames "precondition failures" for non-reducing samples; not reproduced in this pass. **Noted 2026-10-31** by the Netpbm codec builds ([`examples/netpbm/FRICTION.md`](../../examples/netpbm/FRICTION.md), [`examples/netpbm-swarm/FRICTION.md`](../../examples/netpbm-swarm/FRICTION.md)): a third witness. A swarm property guarded around a call to the nonexistent `map-set` passes and records `tested` (reproduced on 0.33.2; see `UNKNOWN-FN-1`).
+
+**Evidence 2026-12-02** (external Advent of Code 2026 report on v0.43.1, reproduced on `562c5c7b`): (G1) A pre failure reached through a callee is one way a body does not reduce; see `PBT-CALLEE-PRE-1`.
+
+**Narrowed 2026-12-04:** a sample that runs out of evaluation fuel now makes the property skip (`PBT-FUEL-PASS-1`, closed); a sample stuck on an unmodelled form is still discarded.
+
+**Next action was:**
+
+**DECIDE:** Whether a sample that does not reduce makes the property `skip` (no evidence), or is counted and disclosed separately from precondition discards with a floor on reduced samples. Related: `PBT-VACUITY-1`.
+
+**Merged 2026-12-23 from `CHECK-FIXED-1`.** **OPEN.** Filed 2026-12-09 from the Advent of Code 2026 report (Days 6-9, `LLMLL-FEEDBACK.md` section L), reproduced on v0.46.1 (`b5747717`) on 2026-12-09; item I37. The evaluator runs 100 samples (`nSamples = 100`, `PBT.hs:357`; the report said 1000): fixed-input checks took 50 s to 6 min per agent stage. A check guarded by `(if (= k 0) body true)` with a mutated expected value passed on 2 of 12 seeds (4..15), because `k = 0` is not always sampled, and it records `tested` evidence. Near `PBT-VACUITY-1` and `TEST-FUEL-1` (batch B8b).
+
+**Next action was:**
+
+**DECIDE:** Decide between a fixed-case `check` form that runs once and a sampler that always draws boundary values (0, 1, -1) first; in both, report how many samples a guarded property exercised.
+
 #### Next action
 
 **DECIDE:** Whether `llmll test` counts and reports the samples on which the property's guard held, and whether a pass with fewer than a stated number of non-vacuous samples still earns `tested`. Owner: language-team, with the engineer for the count.
@@ -337,24 +401,6 @@
 #### Next action
 
 **PLAN:** List every function proved only if a called function terminates, or rename the key to say it covers proved functions. Either way, change `verify_json_version`.
-
-### PBT-NOREDUCE-PASS-1
-
-**PBT-NOREDUCE-PASS-1** (a sample whose property body does not reduce is discarded, and the property still passes and records `tested`) `[CT][SPEC]`
-
-**Group:** G1 (P1) — The verdict: soundness and disclosure · **Marker:** DECIDE · **Filed:** 2026-10-24
-
-#### Status
-
-**OPEN.** Filed 2026-10-24 from the type-classes value probe of 2026-10-24 (witnesses w6, w9). Measured on a build of `c61486f7`: `(check "bad2 is false" (for-all [i: int] (if (>= i 1) (not (bad2 i)) true)))`, where `bad2` calls the unmodelled `json-serialize`, reports `PBTPassed` with `samples_run` 100 and records a `pbt_witnesses` entry: only the `i < 1` samples reduce. The same property without the guard is `PBTSkipped`. w9, `(= (count-by xs (fn [x: int] 1)) 0)`, false for every non-empty list, passes the same way, because only the empty-list samples reduce. `LLMLL.md` §4.4.5 discards a sample for a failed precondition; a sample that does not reduce is not one. The probe also reports that the give-up diagnostic blames "precondition failures" for non-reducing samples; not reproduced in this pass. **Noted 2026-10-31** by the Netpbm codec builds ([`examples/netpbm/FRICTION.md`](../../examples/netpbm/FRICTION.md), [`examples/netpbm-swarm/FRICTION.md`](../../examples/netpbm-swarm/FRICTION.md)): a third witness. A swarm property guarded around a call to the nonexistent `map-set` passes and records `tested` (reproduced on 0.33.2; see `UNKNOWN-FN-1`).
-
-**Evidence 2026-12-02** (external Advent of Code 2026 report on v0.43.1, reproduced on `562c5c7b`): (G1) A pre failure reached through a callee is one way a body does not reduce; see `PBT-CALLEE-PRE-1`.
-
-**Narrowed 2026-12-04:** a sample that runs out of evaluation fuel now makes the property skip (`PBT-FUEL-PASS-1`, closed); a sample stuck on an unmodelled form is still discarded.
-
-#### Next action
-
-**DECIDE:** Whether a sample that does not reduce makes the property `skip` (no evidence), or is counted and disclosed separately from precondition discards with a floor on reduced samples. Related: `PBT-VACUITY-1`.
 
 ### PBT-FN-VALUE-1
 
@@ -374,7 +420,7 @@
 
 **POST-CALL-XMOD-1** (a verified imported `def` may be called in a body but not named in a `pre` or `post`) `[CT][SPEC]`
 
-**Group:** G1 (P1) — The verdict: soundness and disclosure · **Marker:** DECIDE · **Filed:** 2026-10-31
+**Group:** G1 (P1) — The verdict: soundness and disclosure · **Marker:** PLAN · **Filed:** 2026-10-31
 
 #### Status
 
@@ -382,9 +428,11 @@
 
 **Evidence 2026-12-02** (external Advent of Code 2026 report on v0.43.1, reproduced on `562c5c7b`): (B2) The same-file case: `(post (lt result (+ b 1)))` with `lt` a proved lambda-free `def` is `contract-post-outside-fragment … Refused by: app:lt`. The report's largest cost: two of three agents generated their source from Python templates to inline the predicate into every contract (one solution is 23 KB, mostly inlined formulas).
 
+**Marker corrected 2026-12-23.** Settled 2026-12-19 in [`design/contract-call-proposal.md`](../design/contract-call-proposal.md) Rev 2.
+
 #### Next action
 
-**DECIDE:** Whether a contract may name a verified, body-faithful, terminating imported function, as an uninterpreted function constrained by its own post (or unfolded when its post is an equation `result = e`), and what `LLMLL.md` §5.3.5 then says.
+**PLAN:** Build the settled design; it waits for the verifier on/off test (assessment order, step 8).
 
 ### NO-CONTRACT-RECORD-1
 
@@ -415,20 +463,6 @@
 #### Next action
 
 **DECIDE:** Whether a signature with a non-`Σ_auto` component may enter the fragment with that component abstracted (an uninterpreted sort), so a contract over the scalar arm verifies, or the boundary stays and §5.3.5 names it as such.
-
-### CTOR-DECL-GUARD-1
-
-**CTOR-DECL-GUARD-1** (liquid-fixpoint crashes on a constructor whose `data` declaration is missing, has no fields, or has the wrong field sort) `[CT]`
-
-**Group:** G1 (P1) — The verdict: soundness and disclosure · **Marker:** PLAN · **Filed:** 2026-11-04
-
-#### Status
-
-**OPEN.** Filed 2026-11-04 from the `CTOR-FIELD-SORT-1` plan. Settled 2026-11-04: [`design/ctor-decl-guard-proposal.md`](../design/ctor-decl-guard-proposal.md) Rev 1. Re-measured on 0.36.0 (`a339fbb8`) with liquid-fixpoint 0.9.6.3.7: each case stops `verify` with "elaborate solver failed", and no function in the file gets a verdict. (1) A constructor of a recursive or mutually recursive sum, e.g. `(type Tree (\| Leaf int) (\| Node Tree))`: a sum that is not admissible gets a declaration with no fields (`FixpointEmit.hs:3550-3551`). Every constructor of a sum that contains a recursive sum crashes, also one whose own field is `int`. (2) A sum imported from another module has no `data` declaration: `dataScanStmts` (`:748`) does not scan an imported `STypeDef`, so its constructors get `measureConstant`'s default sort `[Str] -> int` (`:1013-1040`). (3) A `bytes[n]` constructor field gets the wrong field sort. A declaration-and-arity guard does not catch this case, because the constructor is declared with the right arity. Hand-edited `.fq` files show the array field sort gives correct Safe and Unsafe verdicts, and the imported `data` declaration gives Safe.
-
-#### Next action
-
-**PLAN:** (1) A function whose constraint applies a constructor of a recursive sum falls back with the new cause `constructor-not-reflected`, with `ctor:<Name>` in the fallback constructs (`LLMLL.md §3.4.3` keeps recursive datatypes outside the decidable fragment). (2) Emit the `data` declaration of an imported sum whose constructors occur in a constraint. (3) Declare a `bytes[n]` field at the array sort. The engineer decides the rule for two modules that declare a sum with the same name (proposal E7). Acceptance: the eight witnesses in the proposal give a verdict or a disclosed fallback, never a solver crash; the census shows no other change.
 
 ### ALIAS-SUM-SORT-1
 
@@ -548,20 +582,6 @@
 
 **PLAN:** Measure per-function solving under `VERIFY-MEMORY-1` first. If it lands, print one line per function as each solve finishes (text only; `--json` stays one document).
 
-### FIXPOINT-VERSION-1
-
-**FIXPOINT-VERSION-1** (proof artifacts record the solver version as `2009-15`, so no artifact says which liquid-fixpoint produced it) `[CT]`
-
-**Group:** G1 (P1) — The verdict: soundness and disclosure · **Marker:** PLAN · **Filed:** 2026-11-01
-
-#### Status
-
-**OPEN.** Filed 2026-11-01. `captureSolverMeta` in `compiler/app/Main.hs` runs `fixpoint --numeric-version`. The installed liquid-fixpoint 0.9.6.3.1 prints `2009-15`, the copyright years, for that flag. The binary contains the string `liquid-fixpoint-0.9.6.3.1`. So `fixpoint_version` in every artifact is the same value whatever version ran, and replay cannot detect a solver change through it. **2026-11-02:** 0.9.6.3.7 prints `0.9.6.3.7` for `--numeric-version` (measured). 0.9.6.3.1 to 0.9.6.3.6 use cmdargs for options, so they are expected to print the copyright string as 0.9.6.3.1 does (not measured).
-
-#### Next action
-
-**PLAN:** Probe a field that names the version (check what 0.9.6.3.7 prints after its GetOpt migration), and fail closed on replay when the recorded value is the copyright string. A changed value makes old artifacts fail closed on replay; say so in the release note.
-
 ### REPLAY-CODEGEN-VERSION-1
 
 **REPLAY-CODEGEN-VERSION-1** (proof-artifact replay never compares `codegen_semantics_version`) `[CT]`
@@ -571,6 +591,18 @@
 #### Status
 
 **OPEN.** Filed 2026-11-04 from the second professor review of [`design/clause-welldef-proposal.md`](../design/clause-welldef-proposal.md). The schema says replay fails closed on a `codegen_semantics_version` mismatch, but `classifyReplay` (`ProofArtifact.hs:283-295`) compares the source hash and the solver metadata only (the schema text: `docs/proof-artifact.schema.json:41`), so an artifact from a different codegen replays as current.
+
+**Merged 2026-12-23 from `REPLAY-VC-BIND-1`.** **OPEN.** Filed 2026-11-07 from the `FQ-OUT-SPECIAL-1` plan. `classifyReplay` (`compiler/src/LLMLL/ProofArtifact.hs:304-319`) compares the soundness epoch, the source hash, the solver metadata and the verdict, but not `paVc` against what this source emits. From reading the code, not run: an artifact whose `vc` is replaced by one with no constraints and whose `solver_result` is `safe` replays as reproduced. The constraint-count check planned in `FQ-OUT-SPECIAL-1` does not catch it, because the expected count comes from the same stored text.
+
+**Next action was:**
+
+**PLAN:** Re-emit the VC from the source at replay and compare, or put a hash of the VC in the evidence key. Add the edited-artifact case as a test. State the effect on `proof_artifact_version`.
+
+**Merged 2026-12-23 from `FIXPOINT-VERSION-1`.** **OPEN.** Filed 2026-11-01. `captureSolverMeta` in `compiler/app/Main.hs` runs `fixpoint --numeric-version`. The installed liquid-fixpoint 0.9.6.3.1 prints `2009-15`, the copyright years, for that flag. The binary contains the string `liquid-fixpoint-0.9.6.3.1`. So `fixpoint_version` in every artifact is the same value whatever version ran, and replay cannot detect a solver change through it. **2026-11-02:** 0.9.6.3.7 prints `0.9.6.3.7` for `--numeric-version` (measured). 0.9.6.3.1 to 0.9.6.3.6 use cmdargs for options, so they are expected to print the copyright string as 0.9.6.3.1 does (not measured).
+
+**Next action was:**
+
+**PLAN:** Probe a field that names the version (check what 0.9.6.3.7 prints after its GetOpt migration), and fail closed on replay when the recorded value is the copyright string. A changed value makes old artifacts fail closed on replay; say so in the release note.
 
 #### Next action
 
@@ -594,80 +626,6 @@
 
 **PLAN:** Write the default copy to a fresh `openTempFile` in `/tmp` and `rename` it into place, so a planted link is replaced, not followed. Add a planted-symlink test that checks the link's target is unchanged. Security, not verdict.
 
-### REPLAY-VC-BIND-1
-
-**REPLAY-VC-BIND-1** (`replay-artifact` does not check that the stored VC is the one the named source emits) `[CT]`
-
-**Group:** G1 (P1) — The verdict: soundness and disclosure · **Marker:** PLAN · **Filed:** 2026-11-07
-
-#### Status
-
-**OPEN.** Filed 2026-11-07 from the `FQ-OUT-SPECIAL-1` plan. `classifyReplay` (`compiler/src/LLMLL/ProofArtifact.hs:304-319`) compares the soundness epoch, the source hash, the solver metadata and the verdict, but not `paVc` against what this source emits. From reading the code, not run: an artifact whose `vc` is replaced by one with no constraints and whose `solver_result` is `safe` replays as reproduced. The constraint-count check planned in `FQ-OUT-SPECIAL-1` does not catch it, because the expected count comes from the same stored text.
-
-#### Next action
-
-**PLAN:** Re-emit the VC from the source at replay and compare, or put a hash of the VC in the evidence key. Add the edited-artifact case as a test. State the effect on `proof_artifact_version`.
-
-### FQ-QUAL-DUP-1
-
-**FQ-QUAL-DUP-1** (an auto-generated qualifier names `v` twice) `[CT]`
-
-**Group:** G1 (P1) — The verdict: soundness and disclosure · **Marker:** MEASURE · **Filed:** 2026-11-07
-
-#### Status
-
-**OPEN.** Filed 2026-11-07 from the `FQ-NAME-COLLIDE-1` implementation, on branch `fq-name-collide-1/refuse-clash`, unreleased. The implementation reports a qualifier of the form `Q_f_post_43(v, result, v)`; this was not reproduced here. The `FQ-NAME-COLLIDE-1` plan treats qualifiers as inert, because the emitted files have no kvar, so no qualifier is instantiated and no verdict depends on one.
-
-#### Next action
-
-**MEASURE:** Reproduce the qualifier, find the emission site, and check whether the solver accepts, rejects or renames a repeated parameter. Fix it before any change that introduces a kvar.
-
-### FQ-IF-NEST-1
-
-**FQ-IF-NEST-1** (solver cost doubles with each level of nested `if` in `.fq` text, and flat printing does not change it) `[CT]`
-
-**Group:** G1 (P1) — The verdict: soundness and disclosure · **Marker:** MEASURE · **Filed:** 2026-11-07
-
-#### Status
-
-**OPEN.** Filed 2026-11-07 from the `FQ-ARITH-FLAT-1` plan (engineer's measurement, liquid-fixpoint 0.9.6.3.7, one goal and no other content): a nested `(if c then x else 0)` costs 1.26 CPU s at depth 12, 4.92 at depth 14 and 20.02 at depth 16. The cause is the one `FQ-ARITH-FLAT-1` read in `Parse.hs`: `appliableExprP` parses each parenthesis level twice. That row's printing keeps these parentheses. Nested applications and nested `min` or `max` have the same cost. No tracked source is near it: the deepest nesting after P3 is 8.
-
-#### Next action
-
-**MEASURE:** Whether a printing change for `if` avoids the doubling. Otherwise the fix is upstream, in `appliableExprP` (read the expression once, then test for the comma); the plan recommends a liquid-fixpoint issue. The pin stays at 0.9.6.3.7 until a release carries a fix.
-
-### CONE-DEF-DIRECTION-1
-
-**CONE-DEF-DIRECTION-1** (an index bound by `let` and used for a second read from a slice keeps the abstraction mark, so a real index bug after the first read exits 0) `[CT]`
-
-**Group:** G1 (P1) — The verdict: soundness and disclosure · **Marker:** DECIDE · **Filed:** 2026-11-17
-
-#### Status
-
-**OPEN.** Filed 2026-11-17 from the revised `CALL-RESULT-MARK-1` plan (its Risk 2), before implementation. Under Amendment Rev 2b, a recorded fact `r = Map_select(x, k)` links its symbols in both directions, so a read through a slice in D adds the let-bound index `k` to D, and a later goal over `k` keeps the mark. Witness G1 (`x = w − 1` bound by `let`, read twice from a slice) stays a fallback with exit 0; G1-P, the same program with the index a parameter, is refuted. Confirmed on the implementation (`7c2ee131`, shipped in v0.41.0): `g1_two_reads` stays a fallback and `g1_two_reads_param` is refuted. Precision, not soundness: the run-time check still stops the program with a named error. It mattered for `EXAMPLES-BYTES-1` (closed 2026-11-18), whose new modules avoid the shape: every index is a parameter or a linear term over parameters. `ABSTRACTION-RESULT-LEN-1` is the same question at the return position.
-
-**Evidence 2026-12-02** (external Advent of Code 2026 report on v0.43.1, reproduced on `562c5c7b`): (F1) The control-dependence direction has its own row: `ABSTRACTION-CTRL-DEP-1`.
-
-**Evidence 2026-12-14** (professor consult [`../design/b5-strlit-cone-consult.md`](../design/b5-strlit-cone-consult.md), F3, during AoC batch B5 step 6). Reading a definition `r = f(t1, t2)` of a fresh `r` in one direction only is a definitional extension only while `f` has a single application in the constraint. With two applications `r1 = f(a, b)` and `r2 = f(c, d)`, congruence gives `(a = c ∧ b = d) ⇒ r1 = r2`, so a model that forces `r1 ≠ r2` constrains the arguments, which may lie outside D: the reverse flow this row describes (Ackermann reduction; Bryant, German and Velev, TOCL 2001). A one-direction rule therefore needs the condition "exactly one application of the seed function in the scanned predicates of the constraint". B5 did not need it: a string literal's length became an exact length symbol instead (option (a′)), and the alias rule that closed `ABSTRACTION-RESULT-LEN-1` covers a returned result, not this row's `let`-bound index, which is a `Map_select` definition and not an alias ([`../design/b5-result-alias-consult.md`](../design/b5-result-alias-consult.md), F7).
-
-#### Next action
-
-**DECIDE:** language-team. Decide whether a definition `r = t` of a fresh binder links only in the direction `t → r`, so that `k` stays outside D; the realization rule of Rev 2b item 5 covers the byte-range fact on a D array. Witness pair G1 / G1-P. Until it ships, index a slice with a parameter or use the §13.12 callee pattern.
-
-### ABSTRACTION-RESULT-LEN-1 residue (1)
-
-**ABSTRACTION-RESULT-LEN-1 residue (1)** (a wrong length post on a returned container still falls back when the result is an `ite`, when `MUL-VAR-1` rewrote the length lemma, or through a `let` copy) `[CT]`
-
-**Group:** G1 (P1) — The verdict: soundness and disclosure · **Marker:** DECIDE · **Filed:** 2026-12-14
-
-#### Status
-
-**OPEN.** Filed 2026-12-14 as the residue of `ABSTRACTION-RESULT-LEN-1`, which AoC batch B5 closed for variable results (v0.49.0; [`design/b5-result-alias-consult.md`](../design/b5-result-alias-consult.md), F5, open question 1). Three shapes still fall back, exit 0, with `abstraction:app:<builtin>`: (1) a result that is an `ite` term (B4, `IF-ARG-1`) is not a variable, so it gets no alias; (2) a slice whose bound is a product, such as `(* w (- h 1))` in the Y4M `luma-plane` mutant M3, gets its length lemma rewritten by `MUL-VAR-1`, so there is no exact length definition to carry (cell M3 of `scripts/tests/test_examples_bytes_1.py`, operator amendment 4); (3) a `let` copy of a container is outside the fragment (B5-ALIAS N3 is tested on hand-built constraints). Each is a completeness gap, not a soundness gap.
-
-#### Next action
-
-**DECIDE:** language-team: whether an `ite` result gets a per-arm alias (each arm's constraint already holds its own `result = r`), and whether a lemma rewritten by `MUL-VAR-1` keeps an exact length symbol.
-
 ### FALLBACK-ASSUME-MSG-1
 
 **FALLBACK-ASSUME-MSG-1** (`W-BODY-FALLBACK` says "callers do not assume it" for a contract-post fallback, but the caller's constraints assume the post) `[CT]`
@@ -681,22 +639,6 @@
 #### Next action
 
 **DECIDE:** Whether the warning text changes to say callers assume the post (the trust-report reading), or callers stop assuming a post that fell back for this cause. Measure first which fallback causes print the "do not assume" text.
-
-### BYTES-WHOLE-EQ-1
-
-**BYTES-WHOLE-EQ-1** (a whole-value `=` post over `bytes` falls back with a different cause and a different caller treatment when the body names no byte operation) `[CT]`
-
-**Group:** G1 (P1) — The verdict: soundness and disclosure · **Marker:** DECIDE · **Filed:** 2026-11-16
-
-#### Status
-
-**OPEN.** Filed 2026-11-16 from the BYTE-IO step-3 witness W-13 ([`design/byte-io-proposal.md`](../design/byte-io-proposal.md), edge case 16). Measured on a build of `7c1a02fb`: `(def-shell same [b: bytes] -> bytes (post (= result b)) b)` falls back with `body-outside-fragment`, `Refused by: var`, "so its post is assumed and not proved". With a byte operation in the body, `(bytes-set b 0 1)`, the same post falls back with `contract-post-outside-fragment`, `Refused by: guard:whole-structure-eq`, as edge case 16 predicted. The cause is `arrGateActive`, which stays off when no byte operation is named. Both are sound; the reported cause and the caller-assumption wording differ (`FALLBACK-ASSUME-MSG-1`).
-
-**Evidence 2026-12-09** (Day 8 of the Advent of Code 2026 report, item I46; reproduced on v0.46.1). `(def-shell keep [o: bytes] -> bytes (post (= (bytes-length result) (bytes-length o))) o)` falls back with `Refused by: var`. Returning a copy, `(bytes-slice o 0 (bytes-length o))` or `(bytes-concat o (bytes-make 0 0))`, verifies, and with it a recursive fill that returns bytes verifies body-faithfully, termination included.
-
-#### Next action
-
-**DECIDE:** Whether `guard:whole-structure-eq` fires on the post alone, so the cause does not depend on the body, or edge case 16 is amended to state both outcomes.
 
 ### EFFECT-NULLARY-1
 
@@ -768,6 +710,28 @@
 
 **Evidence 2026-12-09** (Day 9 of the Advent of Code 2026 report, item I48; reproduced on v0.46.1, 9 s). A function whose only failing obligation is a descent condition (a measure built from a helper result whose post leaves one case open) is reported as an `abstraction-unsafe` fallback on an unrelated callee, not refuted; `--strict-verified-core` still fails it. Message side: `FALLBACK-ATTRIB-2`.
 
+**Merged 2026-12-23 from `CONE-DEF-DIRECTION-1`.** **OPEN.** Filed 2026-11-17 from the revised `CALL-RESULT-MARK-1` plan (its Risk 2), before implementation. Under Amendment Rev 2b, a recorded fact `r = Map_select(x, k)` links its symbols in both directions, so a read through a slice in D adds the let-bound index `k` to D, and a later goal over `k` keeps the mark. Witness G1 (`x = w − 1` bound by `let`, read twice from a slice) stays a fallback with exit 0; G1-P, the same program with the index a parameter, is refuted. Confirmed on the implementation (`7c2ee131`, shipped in v0.41.0): `g1_two_reads` stays a fallback and `g1_two_reads_param` is refuted. Precision, not soundness: the run-time check still stops the program with a named error. It mattered for `EXAMPLES-BYTES-1` (closed 2026-11-18), whose new modules avoid the shape: every index is a parameter or a linear term over parameters. `ABSTRACTION-RESULT-LEN-1` is the same question at the return position.
+
+**Evidence 2026-12-02** (external Advent of Code 2026 report on v0.43.1, reproduced on `562c5c7b`): (F1) The control-dependence direction has its own row: `ABSTRACTION-CTRL-DEP-1`.
+
+**Evidence 2026-12-14** (professor consult [`../design/b5-strlit-cone-consult.md`](../design/b5-strlit-cone-consult.md), F3, during AoC batch B5 step 6). Reading a definition `r = f(t1, t2)` of a fresh `r` in one direction only is a definitional extension only while `f` has a single application in the constraint. With two applications `r1 = f(a, b)` and `r2 = f(c, d)`, congruence gives `(a = c ∧ b = d) ⇒ r1 = r2`, so a model that forces `r1 ≠ r2` constrains the arguments, which may lie outside D: the reverse flow this row describes (Ackermann reduction; Bryant, German and Velev, TOCL 2001). A one-direction rule therefore needs the condition "exactly one application of the seed function in the scanned predicates of the constraint". B5 did not need it: a string literal's length became an exact length symbol instead (option (a′)), and the alias rule that closed `ABSTRACTION-RESULT-LEN-1` covers a returned result, not this row's `let`-bound index, which is a `Map_select` definition and not an alias ([`../design/b5-result-alias-consult.md`](../design/b5-result-alias-consult.md), F7).
+
+**Next action was:**
+
+**DECIDE:** language-team. Decide whether a definition `r = t` of a fresh binder links only in the direction `t → r`, so that `k` stays outside D; the realization rule of Rev 2b item 5 covers the byte-range fact on a D array. Witness pair G1 / G1-P. Until it ships, index a slice with a parameter or use the §13.12 callee pattern.
+
+**Merged 2026-12-23 from `ABSTRACTION-RESULT-LEN-1 residue (1)`.** **OPEN.** Filed 2026-12-14 as the residue of `ABSTRACTION-RESULT-LEN-1`, which AoC batch B5 closed for variable results (v0.49.0; [`design/b5-result-alias-consult.md`](../design/b5-result-alias-consult.md), F5, open question 1). Three shapes still fall back, exit 0, with `abstraction:app:<builtin>`: (1) a result that is an `ite` term (B4, `IF-ARG-1`) is not a variable, so it gets no alias; (2) a slice whose bound is a product, such as `(* w (- h 1))` in the Y4M `luma-plane` mutant M3, gets its length lemma rewritten by `MUL-VAR-1`, so there is no exact length definition to carry (cell M3 of `scripts/tests/test_examples_bytes_1.py`, operator amendment 4); (3) a `let` copy of a container is outside the fragment (B5-ALIAS N3 is tested on hand-built constraints). Each is a completeness gap, not a soundness gap.
+
+**Next action was:**
+
+**DECIDE:** language-team: whether an `ite` result gets a per-arm alias (each arm's constraint already holds its own `result = r`), and whether a lemma rewritten by `MUL-VAR-1` keeps an exact length symbol.
+
+**Merged 2026-12-23 from `TABULATE-RESULT-LEN-1`.** **OPEN.** Filed 2026-12-05 from the `IMAGE-LIB-1` plan (amendment 2026-12-01 (b), step 4 finding F-A), measured on llmll 0.43.0. In `ops.llmll` of [llmll-raster](https://github.com/machunter/llmll-raster), `invert` with `(bytes-tabulate (- (bytes-length buf) 1) at-px.invert-at buf w h c)` under `(post (= (bytes-length result) (bytes-length buf)))` exits 0, `asserted`, with `abstraction:app:bytes-tabulate`. `LLMLL.md` §5.3.4 says the length of a `bytes-tabulate` result is exact (`n`), so a failing check that reads only that length should be `refuted` (`ABSTRACTION-LEN-EXACT-1`). The L16 cell notes that `bytes-make` and `bytes-slice` do the same with a wrong result-length post; for `bytes-slice` that is `ABSTRACTION-RESULT-LEN-1` (the post goal is over the result binder, which equals the seed). The cause here is not measured. Fail-safe: the post is assumed, never `verified`. Pinned by cell L16 of `test_image_lib_1.py` in llmll-raster, which accepts `refuted_fns` of `[]` or `["invert"]`.
+
+**Next action was:**
+
+**MEASURE:** Find whether the result-binder link of `ABSTRACTION-RESULT-LEN-1` keeps the mark here; if it does, this row closes with that row's decision. Done when the L16 mutant is `refuted` (exit 1, `refuted_fns == ["invert"]`) and L16 asserts that.
+
 #### Next action
 
 **DECIDE:** language-team, with `CONE-DEF-DIRECTION-1`. Whether a goal that is UNSAFE on both branches of a guard over a marked binder, so that its counterexample does not depend on the binder, is reported `refuted`.
@@ -776,15 +740,17 @@
 
 **STRICT-VERIFY-GATE-1** (`--strict-verify` is called "the recommended serious-verify path" but exits 0 and prints `Effective coverage: 100%` when every post is assumed) `[CT][SPEC]`
 
-**Group:** G1 (P1) — The verdict: soundness and disclosure · **Marker:** DECIDE · **Filed:** 2026-12-02
+**Group:** G1 (P1) — The verdict: soundness and disclosure · **Marker:** PLAN · **Filed:** 2026-12-02
 
 #### Status
 
 **OPEN.** Filed 2026-12-02 from an external Advent of Code 2026 report on v0.43.1 (items F1, and a finding of the reproduction), reproduced on a stack build of `562c5c7b` with liquid-fixpoint 0.9.6.3.7. `verify --help`: "Sugar for --trust-report --weakness-check --spec-coverage --cdp — the recommended serious-verify path". On a function whose post is assumed it prints `Verified: 0`, `Asserted: 1`, `Effective coverage: 100% (1/1)`, exit 0. Wrong programs for `ABSTRACTION-CTRL-DEP-1`, `FREEVAR-PARAM-1`, `ALIAS-TUPLE-RET-1`, `PATH-CAP-TERM-1` and `NOPOST-BODY-VC-1` all pass it; only `--strict-verified-core` fails them. The report's own agent guide told agents that `--strict-verify` proves helpers.
 
+**Marker corrected 2026-12-23.** Settled 2026-12-09 in [`design/verdict-promise-proposal.md`](../design/verdict-promise-proposal.md) Rev 1, section 2.
+
 #### Next action
 
-**DECIDE:** language-team. Whether `--strict-verify` fails on an assumed post, or keeps reporting and changes its help text and the coverage figure so that an assumed post does not count as covered.
+**PLAN:** Report specified and proved coverage separately and say that the flag is not a gate; settle the exit status with `VERIFY-ASSUMED-EXIT-1` first.
 
 ### ALIAS-TUPLE-RET-1
 
@@ -844,20 +810,6 @@
 
 **PLAN:** When a refute-only copy refutes a function, say so in the `W-BODY-FALLBACK` text (the refutation was found through the callee pre's prefix) and mark the `call-pre unchecked` line `(refuted)`; update the W2-a cell.
 
-### PBT-CALLEE-POST-1
-
-**PBT-CALLEE-POST-1** (`llmll test` does not check a callee's `post`, so a property can pass on a run the built program stops with a post violation) `[CT][SPEC]`
-
-**Group:** G1 (P1) — The verdict: soundness and disclosure · **Marker:** DECIDE · **Filed:** 2026-12-02
-
-#### Status
-
-**OPEN.** Filed 2026-12-02 from `PBT-CALLEE-PRE-1`: Part B of [`design/pbt-callee-pre-proposal.md`](../design/pbt-callee-pre-proposal.md), recommended there, was cut by the user for cost. Pre checking alone made `llmll test` over the 121-property census about 1.8× slower (alternating runs: 16–17 s to 29.5–30 s; `day02-c` 5 s to 13 s), past the plan's 50% cut line. Under `--contracts=full` a callee post that fails stops the built program (§4.4.2), so today a property can pass on such a run.
-
-#### Next action
-
-**DECIDE:** whether the parity is worth the cost. Measure first: post evaluation cost per call on the same census, and whether caching a callee's pre/post per argument tuple recovers the step-2 slowdown.
-
 ### PBT-REFINE-ARG-1
 
 **PBT-REFINE-ARG-1** (`llmll test` passes and records evidence when a call breaks a refined parameter or return type) `[CT][SPEC]`
@@ -868,23 +820,15 @@
 
 **OPEN.** Filed 2026-12-19 from the probes of [`design/value-param-types-proposal.md`](../design/value-param-types-proposal.md), measured on a clean build of `ee9f1266` (v0.49.0). With `(type Small (where [i: int] (and (>= i 0) (<= i 9))))`, `(def-shell by-type [i: Small] -> int (post (>= result 0)) i)` and `(def-shell ret-type [i: int] -> Small (post (= result i)) i)`, the properties `(= (by-type 50) 50)` and `(= (ret-type 50) 50)` both pass, and two witnesses are recorded. The twin of `by-type` with the same condition as an explicit `pre` is skipped: `1000 of 1000 samples outside the pre of by-pre`. Refined types are erased at run time (`LLMLL.md` §3.4.5, verify-or-trust), so a built program does not stop either. Related: `REFINED-PARAM-UNCHECKED-1` (the same difference in `verify`), `PBT-CALLEE-POST-1` (explicit posts) and `PBT-CODEGEN-REFINE-1` (generated values only).
 
+**Merged 2026-12-23 from `PBT-CALLEE-POST-1`.** **OPEN.** Filed 2026-12-02 from `PBT-CALLEE-PRE-1`: Part B of [`design/pbt-callee-pre-proposal.md`](../design/pbt-callee-pre-proposal.md), recommended there, was cut by the user for cost. Pre checking alone made `llmll test` over the 121-property census about 1.8× slower (alternating runs: 16–17 s to 29.5–30 s; `day02-c` 5 s to 13 s), past the plan's 50% cut line. Under `--contracts=full` a callee post that fails stops the built program (§4.4.2), so today a property can pass on such a run.
+
+**Next action was:**
+
+**DECIDE:** whether the parity is worth the cost. Measure first: post evaluation cost per call on the same census, and whether caching a callee's pre/post per argument tuple recovers the step-2 slowdown.
+
 #### Next action
 
 **DECIDE:** Whether `llmll test` treats a refined parameter type as a callee `pre` and a refined return type as a callee `post`, or whether the report says that it does not check them. Decide it together with `PBT-CALLEE-POST-1`.
-
-### PBT-PRE-NESTED-1
-
-**PBT-PRE-NESTED-1** (a pre that halts while it is evaluated discards the sample, though the built program stops there) `[CT][SPEC]`
-
-**Group:** G1 (P1) — The verdict: soundness and disclosure · **Marker:** DECIDE · **Filed:** 2026-12-02
-
-#### Status
-
-**OPEN.** Filed 2026-12-02 from the `PBT-CALLEE-PRE-1` soundness-adversary pass (probe p08, LOW). A pre that calls a user function whose own pre fails is Stuck by the settled rule ("a pre is never blamed for its own partiality"), so the sample is a discard; the built program `(g8 2)` exits 1. The rule errs toward a discard, never toward false evidence, but the sample is lost silently.
-
-#### Next action
-
-**DECIDE:** blame the function whose pre called the failing callee, or keep the discard and count it in the skip reason.
 
 ### PBT-GEN-MAP-1
 
@@ -899,20 +843,6 @@
 #### Next action
 
 **PLAN:** draw map parameters as `map-put` chains over `map-empty` (sizes 0..n), with a cell that a `map[int,int]` sample is a map.
-
-### LEGACY-SHORTCIRCUIT-1
-
-**LEGACY-SHORTCIRCUIT-1** (the legacy evaluator behind `evalContract` and `DivergenceCheck` evaluates both operands of `and`, `or` and `=>`) `[CT]`
-
-**Group:** G1 (P1) — The verdict: soundness and disclosure · **Marker:** DECIDE · **Filed:** 2026-12-02
-
-#### Status
-
-**OPEN.** Filed 2026-12-02 from `PBT-CALLEE-PRE-1`. `4d6dc9d8` made `and`/`or`/`=>` short-circuit in PBT mode only; legacy mode stays eager so its output does not move. `LLMLL.md` §13.3 and the built program short-circuit. In legacy mode a guarded-out partial call makes the whole expression not reduce (`Nothing`) where the built program has a value.
-
-#### Next action
-
-**DECIDE:** short-circuit legacy mode too (measure `DivergenceCheck` and `evalContract` output before and after), or document the drift.
 
 ### VERIFY-REFUTED-SIBLING-1
 
@@ -942,20 +872,6 @@
 
 **MEASURE:** Name the limit that refuses `blur-at`. Then measure whether raising it changes any verdict in the `MUL-VAR-1` and `DIV-VAR-1` witness tables or the fallback census, and what it costs in time and memory on `at-blur`. Done when `blur-at` is `covered` under the default solver limits, or this row records the limit and why raising it is unsafe or too costly.
 
-### TABULATE-RESULT-LEN-1
-
-**TABULATE-RESULT-LEN-1** (a `bytes-tabulate` one byte short under a length post falls back with exit 0 instead of being refuted) `[CT]`
-
-**Group:** G1 (P1) — The verdict: soundness and disclosure · **Marker:** MEASURE · **Filed:** 2026-12-05
-
-#### Status
-
-**OPEN.** Filed 2026-12-05 from the `IMAGE-LIB-1` plan (amendment 2026-12-01 (b), step 4 finding F-A), measured on llmll 0.43.0. In `ops.llmll` of [llmll-raster](https://github.com/machunter/llmll-raster), `invert` with `(bytes-tabulate (- (bytes-length buf) 1) at-px.invert-at buf w h c)` under `(post (= (bytes-length result) (bytes-length buf)))` exits 0, `asserted`, with `abstraction:app:bytes-tabulate`. `LLMLL.md` §5.3.4 says the length of a `bytes-tabulate` result is exact (`n`), so a failing check that reads only that length should be `refuted` (`ABSTRACTION-LEN-EXACT-1`). The L16 cell notes that `bytes-make` and `bytes-slice` do the same with a wrong result-length post; for `bytes-slice` that is `ABSTRACTION-RESULT-LEN-1` (the post goal is over the result binder, which equals the seed). The cause here is not measured. Fail-safe: the post is assumed, never `verified`. Pinned by cell L16 of `test_image_lib_1.py` in llmll-raster, which accepts `refuted_fns` of `[]` or `["invert"]`.
-
-#### Next action
-
-**MEASURE:** Find whether the result-binder link of `ABSTRACTION-RESULT-LEN-1` keeps the mark here; if it does, this row closes with that row's decision. Done when the L16 mutant is `refuted` (exit 1, `refuted_fns == ["invert"]`) and L16 asserts that.
-
 ### IMAGE-SOLVER-MEM-1
 
 **IMAGE-SOLVER-MEM-1** (verifying and refuting the image library's `at` generators needs more than the default 2048 MB of solver memory) `[CT]`
@@ -966,37 +882,15 @@
 
 **OPEN.** Filed 2026-12-05 from the `IMAGE-LIB-1` plan (amendments 2026-11-30, item 2, and 2026-12-02), measured on z3 4.15.4. (1) The seven `at` generators that verify did not fit as one module: six of them stopped at the default (peak 2087 MB after 91 s), and all seven needed `--solver-mem-mb 12288` and 230 s. Each verifies alone, so the library splits them into five modules. (2) `resize-at` alone peaks at 1.90 to 2.06 GB, so `solver-limits.txt` in [llmll-raster](https://github.com/machunter/llmll-raster) raises its limit to 4096 MB. (3) A wrong `crop-at` body that changes only the row stride peaks at 2.05 to 2.48 GB before it is refuted; at the default it stops with exit 5 and nothing proved. Cell L9 of `test_image_lib_1.py` in llmll-raster runs it with `--solver-mem-mb 4096` (`L9_TEST_LIMITS`). Fail-safe: a stopped run proves nothing. In the sampled mutant run, 10 of the 176 covered-function mutants stopped at a resource limit and count against the refutation rate (`RATE.json` in llmll-raster). (4) PNG-FILTER-1 (llmll-raster, 2026-12-15, llmll 0.48.0, z3 4.15.4): the Paeth filter generator `paeth-at` in `at-paeth.llmll` does not verify at the default limits. Four fills in two sandboxes each stopped at liquid-fixpoint's memory limit (about 2.2 GB after 87 to 93 s), and so does the constant body `4`, so the cost comes from the post (its well-definedness obligations dominate the constraint file), not from a body. With `--solver-mem-mb 16384 --time-limit 1500` the same contract verifies exact in 791 s at 6.27 GB; three splits of the body each stopped at the default. A `bytes-tabulate` over `paeth-at` in `pngfilt.filter` gave no verdict in 900 s (417 to 545 MB), a time cost rather than a memory one. The four other PNG generators, with smaller posts of the same index arithmetic, verify in 15 s or less. Evidence: `fills/hole-log.jsonl` and `fills/HOLES.md` in llmll-raster; `paeth-at` stays a typed hole.
 
-#### Next action
+**Merged 2026-12-23 from `TABULATE-GEN-COST-1`.** **OPEN.** Filed 2026-12-15 from llmll-raster PNG-FILTER-1 step 5 (llmll 0.48.0, z3 4.15.4), split out of [IMAGE-SOLVER-MEM-1](#image-solver-mem-1) item (4), which records the memory side. `pngfilt.filter` builds its output with a `bytes-tabulate` over the Paeth generator `paeth-at`. Measured while planning, `filter` gave no verdict in 900 s at 417 to 545 MB: a time cost, not a memory one. `paeth-at` alone verifies exact at raised limits (791 s, 6.27 GB at `--solver-mem-mb 16384`). The four other PNG generators, whose posts are smaller, verify inside tabulates in 15 s or less. Fail-safe: a stopped run proves nothing. Evidence: `loop-runs/png-filter-1` plan table and step-5 report (outside the repository); `fills/hole-log.jsonl` in llmll-raster.
 
-**MEASURE:** Profile the `.fq` of `at-resize`, of `at-crop` with the L9 mutant, and of `at-paeth` with the body `4`: which constraints, and which product or division facts, drive the peak, and whether the cost grows with the number of functions in one file or the size of one post. Done when L9 passes at the default limit, `solver-limits.txt` lists no module and `paeth-at` verifies at the default, or this row records why the cost is inherent.
-
-### TABULATE-GEN-COST-1
-
-**TABULATE-GEN-COST-1** (a `bytes-tabulate` over a generator with a large `post` gives no verdict in 900 s, though the generator alone verifies at raised limits) `[CT]`
-
-**Group:** G1 (P1) — The verdict: soundness and disclosure · **Marker:** MEASURE · **Filed:** 2026-12-15
-
-#### Status
-
-**OPEN.** Filed 2026-12-15 from llmll-raster PNG-FILTER-1 step 5 (llmll 0.48.0, z3 4.15.4), split out of [IMAGE-SOLVER-MEM-1](#image-solver-mem-1) item (4), which records the memory side. `pngfilt.filter` builds its output with a `bytes-tabulate` over the Paeth generator `paeth-at`. Measured while planning, `filter` gave no verdict in 900 s at 417 to 545 MB: a time cost, not a memory one. `paeth-at` alone verifies exact at raised limits (791 s, 6.27 GB at `--solver-mem-mb 16384`). The four other PNG generators, whose posts are smaller, verify inside tabulates in 15 s or less. Fail-safe: a stopped run proves nothing. Evidence: `loop-runs/png-filter-1` plan table and step-5 report (outside the repository); `fills/hole-log.jsonl` in llmll-raster.
-
-#### Next action
+**Next action was:**
 
 **MEASURE:** Profile the `.fq` of `pngfilt.filter` with `paeth-at` verified: whether the tabulate site re-expands the generator's `post` per index instead of citing it once, and how the time grows with the post's size. Done when `filter` over `paeth-at` gets a verdict within its module's limits, or this row records why the cost is inherent.
 
-### B1-PIN-GAPS-1
-
-**B1-PIN-GAPS-1** (two behaviours the AoC batch B1 changed have no test: `patch --require-proof` refusing a false `letrec`, and three masked mutants of `importBodyVCFns`) `[CT]`
-
-**Group:** G1 (P1) — The verdict: soundness and disclosure · **Marker:** PLAN · **Filed:** 2026-12-08
-
-#### Status
-
-**OPEN.** Filed 2026-12-08 from the soundness-adversary pass on AoC batch B1 (ADV-B1-1, step 1; F2, step 4); behaviour correct, test gap only. (1) `patch --require-proof` accepted a `letrec` with a false post before `STRICT-LETREC-1`, and now refuses it; no test pins the refusal, so a change that records the letrec fallback for the strict gate only would bring the false acceptance back. (2) Three mutants of `importBodyVCFns` (`ProgramGraph.hs`) survive because an import not at a positive tier is already in `import_assumed_fns`, which fails `✅`, `all_proved` and the strict gate first.
-
 #### Next action
 
-**PLAN:** Add a `patch --require-proof` cell over the `L3` letrec fixture of `scripts/tests/test_aoc_b1.py`, and a unit cell that calls `importBodyVCFns` directly on a cache whose import is verified but not body-faithful.
+**MEASURE:** Profile the `.fq` of `at-resize`, of `at-crop` with the L9 mutant, and of `at-paeth` with the body `4`: which constraints, and which product or division facts, drive the peak, and whether the cost grows with the number of functions in one file or the size of one post. Done when L9 passes at the default limit, `solver-limits.txt` lists no module and `paeth-at` verifies at the default, or this row records why the cost is inherent.
 
 ### IMPORT-CONTRACT-ROOT-1
 
@@ -1040,20 +934,6 @@
 
 **MEASURE:** Find why this match is translated instead of falling back as a recursive sum, then decide between the fallback the spec names and a value binder for the recursive case.
 
-### B2A-PIN-GAPS-1
-
-**B2A-PIN-GAPS-1** (twelve adversary cells of AoC batch B2a run in no CI step, and two code paths it changed have no direct test) `[CT]`
-
-**Group:** G1 (P1) — The verdict: soundness and disclosure · **Marker:** PLAN · **Filed:** 2026-12-08
-
-#### Status
-
-**OPEN.** Filed 2026-12-08 from the soundness-adversary pass on AoC batch B2a (step 3 F1, step 5 F1-F5); behaviour correct, test gap only. (1) `scripts/tests/test_aoc_b2a_sa_chain.py` (6 cells), `test_aoc_b2a_adv_closure.py` (2) and `test_aoc_b2a_adv_mutants.py` (4) kill mutants M01, M03, M14, M17, M24 and the alias-chain mutant, but no `version-gate.yml` step pins them. (2) The backup filters of `fqDropData` and the routing pass (mutants M02, M05, M07, M08, M09) survive end to end, because routing removes every touching constraint first. (3) The `SCRUT-IF-FREEVAR-1` edit in `buildOpaqueSumBranch` cannot be reached (its scrutinee is always a source parameter), and `B2A-IF-4` is described as testing it while it tests the `bodyToPredM` Result clause.
-
-#### Next action
-
-**PLAN:** Pin the three files in a CI step, add an hspec unit cell that calls `fqDropData` on a hand-built `FQFile`, and remove the unreachable edit or say in its comment that it cannot be reached.
-
 ### ADT-CARRIER-SORT-1
 
 **ADT-CARRIER-SORT-1** (a sum recursive through a pair or `Result` carrier gets a collapsed field sort, so a function that builds its recursive arm cannot verify) `[CT]`
@@ -1067,20 +947,6 @@
 #### Next action
 
 **PLAN:** Compute the carrier field sort alias-aware, so `(| Node (int, Tree))` emits `(Pair2 int Tree)` and `(| Node Result[Tree, string])` a sort that carries `Tree`, then remove the B2b step-3 firewall and flip ACR-7 and ACR-10 to body-faithful. Must-fail twins for each carrier; the soundness adversary checks that a reflected constructor term and the field sort agree.
-
-### CHECK-FIXED-1
-
-**CHECK-FIXED-1** (a `check` whose property ignores its `for-all` variable runs once per sample, and a guard such as `(= k 0)` meant to run it once is vacuous) `[CT]`
-
-**Group:** G1 (P1) — The verdict: soundness and disclosure · **Marker:** DECIDE · **Filed:** 2026-12-09
-
-#### Status
-
-**OPEN.** Filed 2026-12-09 from the Advent of Code 2026 report (Days 6-9, `LLMLL-FEEDBACK.md` section L), reproduced on v0.46.1 (`b5747717`) on 2026-12-09; item I37. The evaluator runs 100 samples (`nSamples = 100`, `PBT.hs:357`; the report said 1000): fixed-input checks took 50 s to 6 min per agent stage. A check guarded by `(if (= k 0) body true)` with a mutated expected value passed on 2 of 12 seeds (4..15), because `k = 0` is not always sampled, and it records `tested` evidence. Near `PBT-VACUITY-1` and `TEST-FUEL-1` (batch B8b).
-
-#### Next action
-
-**DECIDE:** Decide between a fixed-case `check` form that runs once and a sampler that always draws boundary values (0, 1, -1) first; in both, report how many samples a guarded property exercised.
 
 ### PAYLOAD-INTRO-PATH-1
 
@@ -1096,20 +962,6 @@
 
 **PLAN:** Emit the payload obligation inside the caller's body VC, under the call's path condition and pre, so a correct construction verifies and a wrong one is refuted; then drop the `payload-sub-blind` routing and restore `forward-bad` to REFUTED.
 
-### PAYLOAD-NESTED-RETURN-1
-
-**PAYLOAD-NESTED-RETURN-1** (a refined payload nested inside an unrefined payload arm is not checked at a sum or `Result` return) `[CT]`
-
-**Group:** G1 (P1) — The verdict: soundness and disclosure · **Marker:** PLAN · **Filed:** 2026-12-11
-
-#### Status
-
-**OPEN, low.** Filed 2026-12-11 from the soundness-adversary quick pass on AoC batch B2c (step 1, F2), pre-existing. `PAYLOAD-RETURN-CHECK-1` (v0.47.1) checks the payload of the returned constructor only. With `Box = (| B Pos) (| E)`, `(type W (| W1 Box) (| W0))` and `(def-shell mw [n: int] -> W (post true) (W1 (B 0)))` is SAFE, and so is `(def-shell mo [n: int] -> Result[Box, int] (post true) (ok (B 0)))`. No consumer assumes the inner refinement today: a match that unwraps `W1` or `Success` and uses the inner `Box` falls back (`match-payload-sort`, `payload-return`, `payload-sub`), so no false `verified` follows. Proposed cell: `test_advq_nested_refined_payload_return_checked` (strict xfail), in `loop-runs/aoc-b2c/step-1/attempt-2/adversary-quick/tests/`.
-
-#### Next action
-
-**PLAN:** Extend the return check to constructors nested in a payload, before any consumer assumes the inner refinement.
-
 ### NULLARY-UPPER-CALL-1
 
 **NULLARY-UPPER-CALL-1** (a zero-argument call `(K)` to an uppercase function in a contract prints as a constructor symbol and stops the solver) `[CT]`
@@ -1123,20 +975,6 @@
 #### Next action
 
 **PLAN:** Give a constructor reference its own marker term, so an uppercase zero-argument head that is not a constructor takes the ordinary call path; the strict `xfail` then passes.
-
-### CALLEE-PRE-CTOR-EQ-1
-
-**CALLEE-PRE-CTOR-EQ-1** (a callee `pre` that compares a payload-sum parameter with a nullary constructor is not rewritten at the call as the post now is) `[CT]`
-
-**Group:** G1 (P1) — The verdict: soundness and disclosure · **Marker:** MEASURE · **Filed:** 2026-12-10
-
-#### Status
-
-**OPEN.** Filed 2026-12-10 from the AoC batch B2b plan (D1, review B3). `CALLEE-POST-CTOR-EQ-1` rewrites a callee post `(= p C)` at a call with a constructor literal or a matched parameter; the pre form `(pre (= p C))` is not rewritten. The planning measurement (M10) showed v0.46.1 refutes the wrong calls; correct calls were not measured.
-
-#### Next action
-
-**MEASURE:** Run correct and wrong calls against a callee `(pre (= p C))` over a payload sum; if correct calls are refuted or fall back, apply the step-6 rewrite to the pre.
 
 ### CALLEE-POST-CTOR-TERM-1
 
@@ -1167,54 +1005,6 @@
 #### Next action
 
 **PLAN:** Print a type name through the same mangling as other names, so a dashed local type sorts; keep the collision check for `B-t` beside `B_t`.
-
-### VERIFY-DESTR-LET-HANG-1
-
-**VERIFY-DESTR-LET-HANG-1** (a pair-destructuring `let` can hang `verify` with no solver process) `[CT]`
-
-**Group:** G1 (P1) — The verdict: soundness and disclosure · **Marker:** MEASURE · **Filed:** 2026-12-10
-
-#### Status
-
-**OPEN.** Filed 2026-12-10 from the AoC batch B2b plan (M13). `(def-shell f [n: int] -> int (post (>= result 0)) (let [((pair oct b) (pair n n))] (if (>= oct 0) oct 0)))` does not finish `verify`: killed after more than 6 minutes on v0.46.1 with no solver process, and stopped by a 60 s timeout on v0.47.0 (2026-12-10). The uppercase twin hung the same way, so the name is not the cause.
-
-**Evidence 2026-12-11** (AoC batch B4 adversary passes, steps 4 and 5; pre-existing). Two more witnesses hang on v0.47.1 and on the B4 branch, with `llmll` at 100% CPU and no solver process, while `llmll check` returns at once: the int-only `(def-shell pl3 [o: int] -> int (post (= result o)) (let [((pair b n) (pair o 1))] b))` (stopped at 40 s on both), and a pair pattern that shadows a map parameter in front of a map-returning tail `if`, `(let [[(pair g x) (pair h 1)]] (if c g (put1 g k d)))` (stopped after more than 2 minutes). `(let [[(pair a x) (pair h 1)]] a)` returns on v0.47.1.
-
-**Evidence 2026-12-14** (AoC batch B5, the step 9 full adversary pass, F5, and its recheck; pre-existing on v0.48.0). A refutable `let` pattern in a direct body hangs `verify` the same way, with no solver process, and `--time-limit` does not apply: `(def-shell g [r: Result[int, string]] -> int (post (= result 5)) (let [[(Success v) r]] 5))` printed nothing for more than 3 minutes on the B5 branch, and `(let [[(pair a 0) (pair y y)]] a)` ran for at least 60 s (one run 6 minutes). It fails closed. The B5 hand-offs asked for a row of its own; it is recorded here because the construct (a destructuring `let` pattern) and the symptom are the same.
-
-#### Next action
-
-**MEASURE:** Find the loop (emitter or checker) with a profile or a stack sample, then fix it or refuse the shape at check.
-
-### B2B-ADV-RESIDUE-1
-
-**B2B-ADV-RESIDUE-1** (adversary cells of AoC batch B2b run in no CI step, two backup guards cannot be reached, and a match on a call in an operator argument falls back) `[CT]`
-
-**Group:** G1 (P1) — The verdict: soundness and disclosure · **Marker:** PLAN · **Filed:** 2026-12-10
-
-#### Status
-
-**OPEN, low.** Filed 2026-12-10 from the soundness-adversary passes on AoC batch B2b; behaviour correct or fails safe. (1) The adopted files `test_aoc_b2b_adv_s2.py`, `test_aoc_b2b_adv_s7.py`, `test_aoc_b2b_s3_extra.py`, `test_aoc_b2b_adv9_bound_head.py` and the `test_aoc_b2b_adv_s9*.py` files are in no `version-gate.yml` step. (2) The step-6 guard `not (callerBound c')` in `desugarCallCtorEq` and the `bodyToPredM` bound-head guard survive deletion end to end, because `checkBinderNames` and the `%` refusal stop every program first (the second is killed by hspec B2B-ADV-S9-BH-1 only); the proposed unit cell for the first needs `desugarCallCtorEq` and `CallCtorEqCtx(..)` exported. (3) The `CALLEE-POST-CTOR-EQ-1` (b) rewrite keys on the syntactic scrutinee name, so a parameter matched only after a `let` shadows it gives `q$tag` and falls back with `W-FQ-FREEVAR` (fails safe). (4) A `match` on an enum call inside an operator argument, `(+ (match (mode-free x) …) …)`, falls back (`Refused by: match`); the `let`-bound form verifies. **Evidence 2026-12-11** (AoC batch B2c adversary passes; behaviour correct): (5) four mutants of the B2c code survive the suite and cannot be reached end to end, because an earlier check removes their input: `RootCall` guard removed in the call-site alias rule (a `let` alias of a sum parameter is refused first, `Refused by: let`); the outer `_ -> Nothing` of `classifyReturnLeaf` (no other leaf shape reaches it); R1 in the call-site rule and in `callRetRefs` (R3 excludes a function-typed parameter, whose contract has no post); `returnPayloadUnplaced` dropped from the path-loop guard (no return constraint is emitted for an unplaced path, and the fallback still fires). Unit cells that call `classifyReturnLeaf` and `payloadSourceReflexive` directly would kill them. `test_aoc_b2c_adv_s2.py` is in no CI step either.
-
-#### Next action
-
-**PLAN:** Pin the adopted files in a CI step, export the step-6 helper and add its unit cell, key the (b) rewrite on the binder, and lower a call match in an operator argument.
-
-### B4-ADV-RESIDUE-1
-
-**B4-ADV-RESIDUE-1** (residue of AoC batch B4 that fails safe: adversary cells in no CI step, two solver errors, an `unclassified` fallback label, and a clause `if` over two variables that falls back) `[CT]`
-
-**Group:** G1 (P1) — The verdict: soundness and disclosure · **Marker:** PLAN · **Filed:** 2026-12-11
-
-#### Status
-
-**OPEN, low.** Filed 2026-12-11 from the soundness-adversary passes on AoC batch B4 (loop run `aoc-b4`) and its doc pass; every item gives a fallback or no verdict, never a wrong one. (1) `scripts/tests/test_adv7_b4.py` (2 cells, the step 7 full pass) is in no `version-gate.yml` step. (2) New in B4 (step 3, F1): an int-valued `match` as an arm of a clause `if` reflects as a bool term, so `clauseIfSort` decides the arm bool and the join is built over int terms; `(def-shell mm [o: Opt y: int g: bool] -> int (post (>= (if g (match o ((Some v) v) ((None) 0)) y) 0)) 0)` gives `SOLVER ERROR` (`Sort mismatch`), where v0.47.1 fell back with `Refused by: if`. The root is older: a bare int `match` in a post already gives `SOLVER ERROR` on v0.47.1. (3) New in B4 (step 4, F1): a map-parameter leaf beside a call to a map callee with no contract falls back with cause `mixed-map-tail` and `Refused by: unclassified` (`nopost_callee_leaf.llmll`); v0.47.1 said `body-outside-fragment`, `Refused by: if`. (4) Pre-existing (step 1 recheck, R1): `(let [(a "ab") (b a)] (string-length b))` gives `SOLVER ERROR` (`Cannot unify`) on v0.47.1 and on the branch. `STRLIT-LET-FACT-1` sorts a `let` bound to a string literal at `Str`; a `let` bound to a string variable still gets `int` from `predSortOf`. (5) By design (plan D7): a clause `if` whose two arms are bare variables is not sorted, so AoC B3, `(def mx [a: int b: int] -> int (post (= result (if (> a b) a b))) (if (> a b) a b))`, still falls back with `contract-post-outside-fragment`, `Refused by: if` (measured 2026-12-12 on the branch build); `(post (= result (max a b)))` verifies. (6) Pre-existing (step 7 observation): `llmll test` accepts `(Success 0)` as a value in a `check`, while `verify` and `check` refuse it ("usable only as a match pattern"). The step 7 surviving mutants (ADV7-F1, ADV7-F2) are killed by the adopted cells C-1b, G-2b, G-4b and `test_adv7_b4.py`.
-
-**Update 2026-12-19** (AoC soundness batch S1, v0.50.0). Item (1) is done: `test_adv7_b4.py` is pinned (`29e5cfc1`). Item (2) is done: `mm` falls back with `Refused by: match` (`90f3299b`, cell `test_cm_b4_if_int_match`). Items (3) to (6) stay open.
-
-#### Next action
-
-**PLAN:** Keep the `Str` sort for a `let` bound to a string variable, name the construct in a `mixed-map-tail` fallback, and sort two variable arms of a clause `if` from their declared types.
 
 ### BUILTIN-REFINED-SIG-1
 
@@ -1318,34 +1108,6 @@
 
 **PLAN:** Fall back only when an arm reads the payload binder, or mark only the arms that need the fact.
 
-### B5-ADV-RESIDUE-1 residue (7)
-
-**B5-ADV-RESIDUE-1 residue (7)** (a lambda argument of a list builtin that is not total sends the whole function to fallback) `[CT]`
-
-**Group:** G1 (P1) — The verdict: soundness and disclosure · **Marker:** PLAN · **Filed:** 2026-12-19
-
-#### Status
-
-**OPEN, low.** Filed 2026-12-19 when `B5-ADV-RESIDUE-1` closed for items 1 to 6 ([Closed record](closed-rows.md)). A completeness limit, never a wrong verdict: a lambda argument of `list-map`, `list-filter` or `list-sort-by` that holds a partial builtin makes the function fall back (`LAMBDA-BODY-OBLIG-1`).
-
-#### Next action
-
-**PLAN:** Translate the lambda's call-pres, or list them as `call-pre unchecked`, instead of falling back.
-
-### S1-ADV-RESIDUE-1
-
-**S1-ADV-RESIDUE-1** (residue of AoC soundness batch S1 that fails safe: four solver errors, three extra fallbacks, an imprecise label and an outdated message) `[CT]`
-
-**Group:** G1 (P1) — The verdict: soundness and disclosure · **Marker:** PLAN · **Filed:** 2026-12-19
-
-#### Status
-
-**OPEN, low.** Filed 2026-12-19 from the AoC soundness batch S1 (loop run `aoc-sound1`); every item gives a fallback, a solver error or an imprecise text, never a wrong verdict, and items 1 to 4 and 6 are pre-existing on v0.49.0. Items 1 to 4 and 8 were measured again on `ccfc037c`. (1) `ADV12-STR-PAYLOAD`: a `match` that binds a refined string payload, `(type S (where [s: string] (> (string-length s) 0)))` in `(type R (| K S) (| N))`, gives SOLVER ERROR. (2) A function that returns a refined string, `-> Ne` with a post on `string-length`, gives SOLVER ERROR. (3) `ADV11-BOOLMAP-GUARD`: a body guard that reads a `map[int,bool]` value, `(if (map-get m k) 1 0)`, gives SOLVER ERROR; the call-site form is closed. (4) `ADV13-RENAME-CAPTURE`: a refinement whose `match` binder has the name of the function's parameter, `(type A (where [v: Result[int, int]] (match v ((Success p) (and (> p 0) (is-ok v))) ((Error e) false))))` on a parameter `p: A`, gives SOLVER ERROR at a call. (5) A clause `match` whose arms are all bool variables falls back; v0.49.0 decided it. (6) `ADV13-INTBUILTIN-SCOPE`: a binder `min`, `max` or `abs` blocks that builtin in the whole clause or body, also outside the binder's scope. (7) `ADV10S1-EOP-OPERAND-FALLBACK`: `(let [[and false]] (and and true))` falls back; v0.49.0 proved it. (8) The top-level `builtin-redefinition` message still says "A parameter or let binding may shadow it", which is true only of a plain value. (9) `F8-LABEL`: some fallbacks through a local binder name `let` and not the call.
-
-#### Next action
-
-**PLAN:** Sort refined string payloads and returns, and a bool map read in a body guard; rename the refinement's binders before substitution; scope `markIntBuiltins`; correct the message and its copy in `LLMLL.md` §8.5.
-
 ## G2 (P1) — Crash-freedom of built programs
 
 **Three open rows since 2026-12-14**, when `RESULT-LIT-ARM-EXHAUST-1` was filed from AoC batch B5 (step 9). Before that, two open rows since 2026-11-16, when `DELEGATE-RUN-1` was filed from the PL-claims documentation audit. Before that, one open row since 2026-11-03, when `PRE-FAIL-EXIT-1` was filed from the FFI buffer record. Before that, no open rows since 2026-10-31, when `XMOD-POST-RT-1` closed (see [Closed `[CT]` rows](../compiler-team-roadmap.md#closed-ct-rows-moved-out-of-active-items-2026-08-09)). Earlier that day there was one, when `XMOD-POST-RT-1` was filed from the Netpbm codec builds. Before that there were none from 2026-10-24, when `INT-INDEX-WRAP-1` and `EXIT-STATUS-DOC-1` closed (see [Closed `[CT]` rows](../compiler-team-roadmap.md#closed-ct-rows-moved-out-of-active-items-2026-08-09)), and none from 2026-10-13, when `RESULT-CTOR-RRW` closed by design, until `INT-INDEX-WRAP-1` was filed on 2026-10-22. A new row enters when `check` passes and a built program crashes, hangs, or runs with a state it did not declare.
@@ -1394,6 +1156,20 @@
 
 ## G3 (P2) — One verdict across `check`, `build` and diagnostics
 
+### INPUT-CONTRACT-1
+
+**INPUT-CONTRACT-1** (a program cannot state and check what it assumes about its input, and proofs do not show a wrong assumption) `[SPEC]`
+
+**Group:** G3 (P2) — One verdict across `check`, `build` and diagnostics · **Marker:** MEASURE · **Filed:** 2026-12-23
+
+#### Status
+
+**OPEN.** Filed 2026-12-23 from a proposal written by the Advent of Code 2026 project (`LLMLL-PROPOSAL-INPUT-CONTRACTS.md` in that project), which had not been triaged. It reports that the errors that threatened an answer came from shared assumptions about the input, which neither proofs nor agreement tests caught.
+
+#### Next action
+
+**MEASURE:** Count which of its cases a run-time check of a parsed input would have caught, before any design. Triage after the verifier on/off test.
+
 ### RESERVED-NAME-1 residue (2)
 
 **RESERVED-NAME-1 residue (2)** (a `Main.hs` harness local can capture a top-level function of the same name) `[CT]`
@@ -1435,20 +1211,6 @@
 #### Next action
 
 **MEASURE:** For each closed object, build a witness with one misspelled key and record whether `check` or `verify` output changes; census the committed corpus for undeclared keys by node type. A node whose dropped key changes a verdict is the next to reject. The document root waits on the `_`-prefixed extension-namespace decision in that proposal's §5.4.
-
-### FFI-SIG-TABLE-1
-
-**FFI-SIG-TABLE-1** (`check` cannot see whether a Tier 1 export exists or what its type is) `[CT]`
-
-**Group:** G3 (P2) — One verdict across `check`, `build` and diagnostics · **Marker:** DECIDE · **Filed:** 2026-10-20
-
-#### Status
-
-**OPEN.** Filed 2026-10-20 from [`design/ffi-tier1-proposal.md`](../design/ffi-tier1-proposal.md) Rev 2 (D7). Under FFI-TIER1-1 a misspelled export and a declared type the export does not instantiate pass `check` and fail `build`.
-
-#### Next action
-
-**DECIDE:** A pinned table of the nine modules' export types for resolver `lts-22.43`, read by `check`, so both gaps become `check` errors. Decide how the table is generated and kept in step with the resolver.
 
 ### FFI-XMOD-DUP-1
 
@@ -1535,6 +1297,14 @@
 #### Status
 
 **OPEN.** Filed 2026-10-31 from the `XMOD-POST-RT-1` plan. No build path loads the entry module's `.verified.json`; the stripped set is the union of imported statuses only (`Main.hs`). A `verified`, body-faithful entry function keeps its `post` guard under `unproven`. This errs in the safe direction: the cost is speed, not trust.
+
+**Merged 2026-12-23 from `CONTRACTS-ENTRY-STRIP-1`.** **OPEN.** Filed 2026-11-03 from [`design/clause-welldef-proposal.md`](../design/clause-welldef-proposal.md) Rev 1 (D1). `LLMLL.md:637` says the rule is the same for every module in the closure. Measured: `inc`, with post `(= result (+ n 1))`, is verified and body-faithful, and its post check stays in the generated code of a one-module program. The same function in an imported module is stripped. `instrumentClosure` (`Contracts.hs:182`) builds its status map from the imported environments only.
+
+**Evidence 2026-12-03** (Day 3 of the external Advent of Code 2026 report, reproduced on `c019d1b4`): (I11) the post check after a proved recursive call keeps every proved loop from being a tail call; measured cost and the related `pre` cost are on `CONTRACTS-NONE-1`.
+
+**Next action was:**
+
+**PLAN:** Build the status map from the entry module too, so a verified entry-module `post` is stripped as an imported one is. Ships after `CLAUSE-WELLDEF-1`: today this drift keeps the run-time check of an ill-defined entry-module post, so such a program at least stops; this fix alone would strip that post silently.
 
 #### Next action
 
@@ -1667,22 +1437,6 @@
 #### Next action
 
 **PLAN:** Pass the declared return type down through `let`, `if` and `match` to a hole in tail position, for the sketch only, so that inference and its messages do not change for a program without holes. Test: the nine functions of this record each give the declared type, and a hole that is not in tail position gives none that is wrong.
-
-### CONTRACTS-ENTRY-STRIP-1
-
-**CONTRACTS-ENTRY-STRIP-1** (`--contracts=unproven` keeps the run-time check of a verified `post` in the entry module) `[CT][SPEC]`
-
-**Group:** G3 (P2) — One verdict across `check`, `build` and diagnostics · **Marker:** PLAN · **Filed:** 2026-11-03
-
-#### Status
-
-**OPEN.** Filed 2026-11-03 from [`design/clause-welldef-proposal.md`](../design/clause-welldef-proposal.md) Rev 1 (D1). `LLMLL.md:637` says the rule is the same for every module in the closure. Measured: `inc`, with post `(= result (+ n 1))`, is verified and body-faithful, and its post check stays in the generated code of a one-module program. The same function in an imported module is stripped. `instrumentClosure` (`Contracts.hs:182`) builds its status map from the imported environments only.
-
-**Evidence 2026-12-03** (Day 3 of the external Advent of Code 2026 report, reproduced on `c019d1b4`): (I11) the post check after a proved recursive call keeps every proved loop from being a tail call; measured cost and the related `pre` cost are on `CONTRACTS-NONE-1`.
-
-#### Next action
-
-**PLAN:** Build the status map from the entry module too, so a verified entry-module `post` is stripped as an imported one is. Ships after `CLAUSE-WELLDEF-1`: today this drift keeps the run-time check of an ill-defined entry-module post, so such a program at least stops; this fix alone would strip that post silently.
 
 ### MOD-SPELLING-1
 
@@ -1874,15 +1628,17 @@
 
 **CHECK-FRAGMENT-1** (a lambda-free `def` passes `check` and then falls back in `verify`) `[CT][SPEC]`
 
-**Group:** G3 (P2) — One verdict across `check`, `build` and diagnostics · **Marker:** DECIDE · **Filed:** 2026-12-02
+**Group:** G3 (P2) — One verdict across `check`, `build` and diagnostics · **Marker:** PLAN · **Filed:** 2026-12-02
 
 #### Status
 
 **OPEN.** Filed 2026-12-02 from an external Advent of Code 2026 report on v0.43.1 (items B11), reproduced on a stack build of `562c5c7b` with liquid-fixpoint 0.9.6.3.7. `check` exits 0, then `verify` falls back for nested projections, bool-valued bodies, `if` guards over `string-length` and pair-payload matches; `--strict-verified-core` exits 1. Users read `def` as the verified core and expect `check` to refuse anything outside it. Cousin: `MOD-SPELLING-1`.
 
+**Marker corrected 2026-12-23.** Settled 2026-12-09 in [`design/verdict-promise-proposal.md`](../design/verdict-promise-proposal.md) Rev 1, section 3.
+
 #### Next action
 
-**DECIDE:** language-team. Whether `check` runs the fragment classifier on a `def` and errors, warns or stays silent.
+**PLAN:** `check` prints the warning `W-DEF-FALLBACK` when a `def` will fall back.
 
 ### REPL-EVAL-1
 
@@ -2050,6 +1806,14 @@
 
 **OPEN.** Filed 2026-12-06 from the AoC batch 4 plan (M2), measured on `62cc7400` and reproduced on the batch-4 tip (`51e5bec1`). Two modules that each declare a constructor `Red`, imported together: `check` exits 1 (`duplicate top-level definition 'Red': constructor declared in ma and in mb`), and `test` runs the property, passes it and exits 0. Since `PBT-XMOD-CTOR-1` the evaluator receives both declarations and matches constructors by name, so such a closure evaluates. It cannot build, so no built program disagrees with it.
 
+**Merged 2026-12-23 from `TEST-TYPECHECK-1`.** **OPEN, low.** Filed 2026-12-10 from the soundness-adversary pass on AoC batch B2b (step 2, LOW-1), pre-existing. `(check "c" (for-all [Oct: int] …))` beside a constructor `Oct`, and a plainly ill-typed body, both pass `llmll test` (exit 0, a PBT witness recorded) while `check`, `verify` and `build` refuse them. No wrong `verified` was found: `verify` refuses at check before it reads the sidecar. Related: `TEST-BUILD-SCOPE-1`.
+
+**Evidence 2026-12-19** (AoC soundness batch S1). The new `builtin-redefinition` rule is bypassed the same way: a file whose function takes `[first: (fn [int] -> int)]` is refused by `check`, and `llmll test` runs its property and passes it (measured on `ccfc037c`).
+
+**Next action was:**
+
+**PLAN:** Run `checkStatements` on the `test` path before properties run, as `TEST-BUILD-SCOPE-1` plans for the build-scope check.
+
 #### Next action
 
 **PLAN:** Run R1 (`BuildScope.checkBuildScope`) in `llmll test` before any property, and fail as `check` does.
@@ -2124,22 +1888,6 @@
 
 **DECIDE:** Refuse a lowercase constructor in both front ends (the schema's rule), or widen the schema pattern.
 
-### TEST-TYPECHECK-1
-
-**TEST-TYPECHECK-1** (`llmll test` does not type-check, so a program that `check` refuses still runs and records a PBT witness) `[CT]`
-
-**Group:** G3 (P2) — One verdict across `check`, `build` and diagnostics · **Marker:** PLAN · **Filed:** 2026-12-10
-
-#### Status
-
-**OPEN, low.** Filed 2026-12-10 from the soundness-adversary pass on AoC batch B2b (step 2, LOW-1), pre-existing. `(check "c" (for-all [Oct: int] …))` beside a constructor `Oct`, and a plainly ill-typed body, both pass `llmll test` (exit 0, a PBT witness recorded) while `check`, `verify` and `build` refuse them. No wrong `verified` was found: `verify` refuses at check before it reads the sidecar. Related: `TEST-BUILD-SCOPE-1`.
-
-**Evidence 2026-12-19** (AoC soundness batch S1). The new `builtin-redefinition` rule is bypassed the same way: a file whose function takes `[first: (fn [int] -> int)]` is refused by `check`, and `llmll test` runs its property and passes it (measured on `ccfc037c`).
-
-#### Next action
-
-**PLAN:** Run `checkStatements` on the `test` path before properties run, as `TEST-BUILD-SCOPE-1` plans for the build-scope check.
-
 ### LET-REBIND-TYPE-1
 
 **LET-REBIND-TYPE-1** (a name bound twice at different types in one `let` keeps its first type at `check`) `[CT]`
@@ -2183,34 +1931,6 @@
 **PLAN:** Hash the same form in both places, and give the evaluator's list cells a head no program can bind.
 
 ## G4 (P2) — Command, Response and replay
-
-### RESP-FACT-2
-
-**RESP-FACT-2** (a second and a third declared fact, to measure the marginal cost of the `RESP-FACT-1` mechanism) `[CT][SPEC]`
-
-**Group:** G4 (P2) — Command, Response and replay · **Marker:** PLAN · **Filed:** 2026-09-05
-
-#### Status
-
-**OPEN.** Filed 2026-09-05 by user adjudication of the language-team review of two outside readings. `RESP-FACT-1` shipped one fact for one builtin after six proposal revisions, five professor rounds, three syntactic rules and an export condition. `CMD-A` is the recorded target that retires its delivery rule. Whether to keep paying down the interim or move `CMD-A` up is decidable by one experiment: declare a second and a third fact and count what each needs. Candidate: `wasi.fs.sha256 : string -> Command` ([`TypeCheck.hs`](../../compiler/src/LLMLL/TypeCheck.hs) `builtinEnv`) answers an `RText` of length 64, a fact `FACT-AG-LEN` would consume.
-
-#### Next action
-
-**PLAN:** Declare the second fact. If it is one row in the fact table and no new delivery rule, declare the third and keep the interim. If it needs a new rule, stop and move `CMD-A` from recorded target to scheduled. Record the count in this row either way
-
-### BYTES-READ-RANGE-1
-
-**BYTES-READ-RANGE-1** (no read of `len` bytes at an offset of a file) `[CT][SPEC]`
-
-**Group:** G4 (P2) — Command, Response and replay · **Marker:** DECIDE · **Filed:** 2026-11-04
-
-#### Status
-
-**OPEN.** Filed 2026-11-04 from [`design/ffi-buffer-proposal.md`](../design/ffi-buffer-proposal.md) Rev 3. A program reads a whole file as `RBytes`; random frame access in a clip larger than memory has no read primitive (`examples/y4m/FRICTION.md` F2, F3). Not needed for a clip that fits in memory once the kernel ships.
-
-#### Next action
-
-**DECIDE:** Whether to add a ranged read as `RBytes`. Trigger: the first program over a file larger than memory, or a measured cost of whole-file reads for random frame access.
 
 ## G5 (P2) — Capability enforcement
 
@@ -2290,15 +2010,17 @@
 
 **SAME-FILE-DEF-1** (a `def` cannot call another `def` from the same file until a `verify` run has recorded it) `[CT][SPEC]`
 
-**Group:** G6 (P3) — Module system · **Marker:** DECIDE · **Filed:** 2026-12-02
+**Group:** G6 (P3) — Module system · **Marker:** PLAN · **Filed:** 2026-12-02
 
 #### Status
 
 **OPEN.** Filed 2026-12-02 from an external Advent of Code 2026 report on v0.43.1 (items B1), reproduced on a stack build of `562c5c7b` with liquid-fixpoint 0.9.6.3.7. The STRICT-SIBLING disposition (settled 2026-07-12, [`strict-sibling-disposition.md`](../archive/shipped-design-specs/strict-sibling-disposition.md)) declined same-run admission with a reopening trigger. Evidence: three of three report agents made the caller a `def-shell` instead; `check` passes or fails by command history (after a `verify` of the callee the same file passes, and the sidecar is hash-aware); the suggestion "Move 'lt' to its own module" does not fit a single-file program; the error repeats once per call site (`CORE-SYNTAX-MSG-1`).
 
+**Marker corrected 2026-12-23.** Settled 2026-12-09 in [`design/verdict-promise-proposal.md`](../design/verdict-promise-proposal.md) Rev 1, section 4.
+
 #### Next action
 
-**DECIDE:** language-team. Whether this meets the STRICT-SIBLING reopening trigger. If not, make the error name the `def-shell` idiom and the `verify`-first staging.
+**PLAN:** Let a `def` call a `def` of the same file, as the settled design says.
 
 ### VERIFY-BASENAME-RESOLVE-1
 
@@ -2329,90 +2051,6 @@
 #### Next action
 
 **PLAN:** Step 4 of the BYTE-IO ship order, in either order with `FFI-BYTES-1`. `bit-and` becomes one uninterpreted function `band` with the facts `0 ≤ band ≤ a` and `band ≤ b`, and one width fact for each `w` whose `2^w` or `2^w − 1` is a ground constant in the function's contract; `bit-or` and `bit-xor` become exact linear terms over `band`. QF-LIA + UF. Depends on `BITWISE-1` and `ABSTRACTION-VERDICT-1`.
-
-### PLATFORM-1
-
-**PLATFORM-1** (nothing reports the host platform or operating system name) `[CT]`
-
-**Group:** G7 (P3) — WASI and builtin surface · **Marker:** DECIDE · **Filed:** 2026-08-16
-
-#### Status
-
-**OPEN**, filed 2026-08-16 by TOOL-RFC-006's port, which spawns `/usr/bin/uname` with `["-s"]` and tests the answer for `Darwin` because no name in the language reports the host. **Dispositioned SHAPES**: the port proceeds, and the language forced a design it would not otherwise have. [`build_smoke.sh`](../../scripts/build_smoke.sh) branches on `uname -s` in its FS-ENCODING-1 stage and prints NOT EXERCISED on Darwin, where GHC resolves UTF-8 whatever `LC_ALL` says, so the stage's encoding claim is untestable there; the port must reproduce that verdict, so it needs the platform. **THE NEGATIVE TEST WAS RUN BEFORE FILING, and two compositions were checked and rejected**, which is the correction at [`design/llmll-tooling-campaign.md`](../design/llmll-tooling-campaign.md) §5: read the builtin list, then check whether the operation COMPOSES from what is there, before filing an absence. (a) `wasi.env.get` shipped at v0.15.0 and READS a variable, but no exported environment variable names the platform portably. (b) `stack path --local-install-root` answers `aarch64-osx` on Darwin and `x86_64-linux` on Linux, and [`buildsmoke.llmll`](../../tools/build-smoke/buildsmoke.llmll) ALREADY holds that string for another reason, so this composition costs no new spawn. It is rejected because a test on it must default to NOT EXERCISED to fail in the safe direction, which INVERTS the subject's polarity (the subject treats Darwin as the exception and every other platform as honouring the locale) and so diverges from the reference on any platform that is neither Darwin nor Linux. **A probe of the fixture is not the answer, and the subject says so itself**: `build_smoke.sh` refuses to discriminate by probing, and gives the reason in its own comment, that after the encoding fix the program behaves identically under both locales by construction, so nothing the fixture can print distinguishes them
-
-#### Next action
-
-**DECIDE:** A language-level platform or host name, in the shape of the existing `wasi.env.get`; or a decision that spawning `uname` is the permanent answer for this class. **The spawn owes this row rather than passing unseen**: under the amended gap discipline at [`design/llmll-tooling-campaign.md`](../design/llmll-tooling-campaign.md) §5, "A spawned utility is a workaround, and the FFI bar does not catch it", a spawned program that does work the language should do owes a row, and a zero-FFI count cannot see it. Found by [`design/tool-rfc-006-build-smoke.md`](../design/tool-rfc-006-build-smoke.md) §5
-
-### FFI-NARROW-1
-
-**FFI-NARROW-1** (an `int` cannot be passed where a Tier 1 export takes `Int`) `[CT][SPEC]`
-
-**Group:** G7 (P3) — WASI and builtin surface · **Marker:** DECIDE · **Filed:** 2026-10-20
-
-#### Status
-
-**OPEN.** Filed 2026-10-20 from [`design/ffi-tier1-proposal.md`](../design/ffi-tier1-proposal.md) Rev 3. Narrowing `Integer` to `Int` is partial, so Rev 3 D10 refuses `hs-int` in an argument (E18); `Data.Text.take` and `justifyLeft` stay unreachable.
-
-#### Next action
-
-**DECIDE:** A range `pre` derived from the boundary type, as `bytesLenParamPre` derives a length, discharged at a `def-shell` call site (needs `SHELL-CALL-PRE-1`); or a run-time range check that answers through `Result`. Does not depend on `FFI-CONTRACT-1`.
-
-### FFI-OPAQUE-1
-
-**FFI-OPAQUE-1** (Tier 1 cannot hold a Haskell value that has no LLMLL type) `[CT][SPEC]`
-
-**Group:** G7 (P3) — WASI and builtin surface · **Marker:** DECIDE · **Filed:** 2026-10-20
-
-#### Status
-
-**OPEN.** Filed 2026-10-20 from [`design/ffi-tier1-proposal.md`](../design/ffi-tier1-proposal.md) Rev 3. `Day`, `Vector`, `Value` and lazy `ByteString` have no LLMLL counterpart, so `time`, `vector` and `aeson` reach nothing even with D10 (reach table, D8). **Noted 2026-10-21** by the v0.30.10 real-program probe of 2026-10-21 (three CLI tools written from the docs: a CSV reporter, a log analyser and a duplicate-file finder): `Data.Time.isLeapYear` (`Year = Integer`) builds and runs on v0.30.10, so `time` reaches one export; everything over `Day` still needs this row.
-
-#### Next action
-
-**DECIDE:** Sealed handle types: an LLMLL name for a Haskell type that a program can hold, pass and give back to interface functions, but not inspect. `FFI-DETERM-GATE-1` ships with or before this row: `Vector` makes the `Data.Vector.unsafe*` exports reachable.
-
-### FFI-TIER2-1
-
-**FFI-TIER2-1** (Tier 2 C imports, built properly) `[CT][SPEC]`
-
-**Group:** G7 (P3) — WASI and builtin surface · **Marker:** PLAN · **Filed:** 2026-10-31
-
-#### Status
-
-**OPEN.** Filed 2026-10-31 from [`design/ffi-determinism-proposal.md`](../design/ffi-determinism-proposal.md) Rev 1, Part 7. `FFI-TIER2-REFUSE-1` refuses `c.*` at `check`, because no `c.*` program builds. This row is the work that lifts the refusal. Workaround: a `haskell.*` Tier 1 import or a `wasi.*` builtin. No tracked program imports `c.*`.
-
-#### Next action
-
-**PLAN:** Answered 2026-11-04 by [`design/ffi-buffer-proposal.md`](../design/ffi-buffer-proposal.md) Rev 3: Tier 2 is built as the kernel convention, `FFI-KERNEL-1`, not as a general C type mapping, which is refused by design. This row closes when `FFI-KERNEL-1` ships, on the kernels-only scope.
-
-### FFI-KERNEL-1
-
-**FFI-KERNEL-1** (a native C kernel over byte buffers) `[CT][SPEC]`
-
-**Group:** G7 (P3) — WASI and builtin surface · **Marker:** PLAN · **Filed:** 2026-11-04
-
-#### Status
-
-**OPEN.** Filed 2026-11-04 from [`design/ffi-buffer-proposal.md`](../design/ffi-buffer-proposal.md) Rev 3. The Y4M probe measured 1.8–2.5 µs per input byte for an LLMLL-native pixel loop (`examples/y4m/FRICTION.md` F2); Tier 1 `bytes` alone does not unblock the use case (Part 2).
-
-#### Next action
-
-**PLAN:** Parts 3–5 of the record, and Part 1 (the `bytesLen ≤ 2^63−1` bound, the upper half of `measure-nonneg`) if `BYTES-UNSIZED-1` does not ship it. A `c.*` import with `kernels` is lifted from `ffi-tier2-refused`. Inputs are pinned and read-only, the output is fresh, and every length relation is a checked `pre`. The `out-len ≤ 2^63−1` obligation falls back on failure. `#include` takes an allowlist of standard C headers. Depends on `BYTES-UNSIZED-1`, then `FFI-BYTES-1`. Closes `FFI-TIER2-1` at ship.
-
-### FFI-DETERM-GATE-1
-
-**FFI-DETERM-GATE-1** (nothing stops Tier 1 growth from reaching a nondeterministic export at a pure type) `[CT][SPEC]`
-
-**Group:** G7 (P3) — WASI and builtin surface · **Marker:** PLAN · **Filed:** 2026-10-31
-
-#### Status
-
-**OPEN.** Filed 2026-10-31 from [`design/ffi-determinism-proposal.md`](../design/ffi-determinism-proposal.md) Rev 1, Part 8. `CALL-CONGRUENCE-1` trusts every Tier 1 export as deterministic. A `ghc -e ':browse'` sweep over the nine D5 modules in `lts-22.43` finds no nondeterministic export that is reachable today. `Data.Vector` exports `unsafeIndex`, `unsafeHead`, `unsafeLast` and others, whose out-of-bounds use reads undefined memory. They become reachable when `FFI-OPAQUE-1` gives `Vector` a boundary type.
-
-#### Next action
-
-**PLAN:** Ships with or before `FFI-OPAQUE-1`, or before any change to the D5 module set. Add a per-export denylist in `Ffi.hs` that refuses `Data.Vector.unsafe*` by name at `check`; `ffi-name-unmappable` is the precedent for a refusal by name. Run the denylist before the type check, so the fixture works before `FFI-OPAQUE-1`. Add one sentence to D5 in [`design/ffi-tier1-proposal.md`](../design/ffi-tier1-proposal.md), by amendment note: a package or boundary type added to Tier 1 carries a determinism review of the exports it makes reachable. Fixture: a `haskell.vector` entry that maps to `unsafeIndex` is refused at `check` by name.
 
 ### DECIMAL-1
 
@@ -2470,20 +2108,6 @@
 
 **DECIDE:** Whether child output can return as a value (a `Response` carrying the text, or bytes once `BYTES-UNSIZED-1` ships), or whether a temporary-file builtin ships, and how either is replayed.
 
-### GENERICS-2
-
-**GENERICS-2** (generic `def` and the generic-proof-first hybrid) `[CT][SPEC]`
-
-**Group:** G7 (P3) — WASI and builtin surface · **Marker:** DECIDE · **Filed:** 2026-10-24
-
-#### Status
-
-**OPEN.** Filed 2026-10-24 from [`design/generics-proposal.md`](../design/generics-proposal.md) Rev 1 (deferred from v1) and its folded professor review, answer to question 1. `GENERICS-1` shipped in v0.33.0.
-
-#### Next action
-
-**DECIDE**, after `GENERICS-1`: generic `def` with a check-time admission gate keyed per instance; and the hybrid that tries the generic proof first, at an uninterpreted sort, specializing only where it fails, under the review's three side conditions (the emitter commutes with substitution; `compare` axioms hold at every `ord` type, kept quantifier-free as sealed axioms with TRUST-AXIOM rows; refinement aliases as type arguments covered by the abstract-refinement argument).
-
 ### AND-NARY-1
 
 **AND-NARY-1** (`and` and `or` take exactly two arguments and there is no `cond`) `[CT][SPEC]`
@@ -2517,20 +2141,6 @@
 #### Next action
 
 **PLAN:** Decided 2026-11-02 by the user: add `list-take`, `list-drop` and `list-split-at`, with Haskell `take`/`drop` semantics for an out-of-range `n` (a negative `n` takes nothing and drops nothing; an `n` past the end takes all and drops all), and length facts `listLen(take n xs) = max(0, min(n, listLen xs))` and `listLen(drop n xs) = max(0, listLen xs - max(0, n))`; `list-split-at` returns the pair of both. The length facts go through the same path as `LIST-LEN-AXIOM-1`. Out of scope: `zip`, enumerate and take-while (no consumer needs them as builtins yet), and O(1) indexing, which belongs to `BYTES-UNSIZED-1` for byte data. Acceptance: the three builtins in `LLMLL.md` §13 and the builtin table, a contract over each length fact verifies, PBT parity, and the Y4M `drop-bytes` helper replaced by `list-drop` with its post still proved.
-
-### MUL-SLACK-1
-
-**MUL-SLACK-1** (the product facts still cost more as `.fq` text grows at the pair limit, and a certificate schema that could prove more is unmeasured) `[CT]`
-
-**Group:** G7 (P3) — WASI and builtin surface · **Marker:** MEASURE · **Filed:** 2026-11-07
-
-#### Status
-
-**OPEN.** Filed 2026-11-07 at the settlement of [`design/mul-var-proposal.md`](../design/mul-var-proposal.md) Rev 3, which proposed it as a measurement only, outside the `MUL-VAR-1` release. The stall that gave this row most of its reason is explained by parenthesis depth (`FQ-ARITH-FLAT-1`). What remains: at the 64-pair limit one constraint costs 20.3 CPU s and 2.0 MB of `.fq` text, on script-built VCs. The slack schema with 186173 instances, from the MUL-VAR-1 Rev 2 review, proved W14, W20 and W25 in z3.
-
-#### Next action
-
-**MEASURE:** The cost of the slack schema under flat printing, on the MUL-VAR-1 witness table. If it is affordable, it gives a statable certificate class that could reach W14 and Y5, which the settled fact set does not prove.
 
 ### CONCAT-MANY-BUILD-1
 
@@ -2600,9 +2210,11 @@
 
 **OPEN.** Filed 2026-12-09 from the Advent of Code 2026 report (Days 6-9, `LLMLL-FEEDBACK.md` section L), reproduced on v0.46.1 (`b5747717`) on 2026-12-09; item I45. `(post (= (+ result result) (* k (- k 1))))` falls back, and so does an even/odd split whose post is a linear multiple of the body's own product; the product facts do not distribute a product over a variable plus a literal (`k*(k-1) = k*k - k`). Day 7's elimination identities verified because they matched the body's products term for term. Near `MUL-SLACK-1`.
 
+**Marker corrected 2026-12-23.** Narrowed: on v0.52.0 the triangular forms of this row verify and a wrong one is refuted ([review](../design/assessment-2026-12/roadmap-and-language.md)); the even/odd split still falls back.
+
 #### Next action
 
-**MEASURE:** Measure which product shapes the product facts prove, then decide between distributing over a literal offset and documenting the limit.
+**MEASURE:** Measure why an even/odd split whose post is a linear multiple of the body's product still falls back.
 
 ### BYTES-ARRAY-DOC-1
 
@@ -2633,20 +2245,6 @@
 #### Next action
 
 **PLAN:** Refuse a `wasi.*` interface entry named like a builtin (`builtin-redefinition`), as D7 does for `def-interface` methods.
-
-### DLTOJSON-PARTIAL-1
-
-**DLTOJSON-PARTIAL-1** (`dlToJSON` is non-exhaustive and would crash rather than diagnose) `[CT]`
-
-**Group:** G8 (P4) — Instruments over the repository · **Marker:** PLAN · **Filed:** 2026-09-09
-
-#### Status
-
-**OPEN, latent.** Filed 2026-09-09 when a new `TRUST-CC-1` test called `VerifiedCache.dlToJSON` over every `DisplayLevel` and hit `PatternMatchFail`. The function has no `DLTestedJoint` clause. Pre-existing on `main` and **currently unreachable**: `reclassifyJointOnly` sets `DLTestedJoint` inside `buildTrustReport` for the report only, and `pbtTrustWriteback` writes `DLTested n`, so no joint record reaches `saveVerified`. The test was scoped to the writable levels rather than made to pass over the partiality.
-
-#### Next action
-
-**PLAN:** decide the intended behaviour before adding a clause. Either joint evidence is persistable, and `dlToJSON` / `dlFromJSON` gain a `tested-joint` wire form plus a sidecar-schema note; or it is deliberately report-only, and the function should say so with an explicit error naming the reason instead of falling off the end of the pattern match. A `PatternMatchFail` is the one outcome neither reading wants
 
 ### TOTP-CHECK-1
 
@@ -2692,62 +2290,6 @@
 
 **DECIDE:** Decide the return shape: a `Result` over the read, or an explicit absent/empty distinction inside the existing shape. Then the gate, which needs an **unreadable** hub and not an empty one; those are different fixtures, and conflating them is how this class survives its own test
 
-### NORM-CLAIM-1 residue (1)
-
-**NORM-CLAIM-1 residue (1)** (the LLMLL port of DRIFT-CT-3 is owed) `[CT]`
-
-**Group:** G8 (P4) — Instruments over the repository · **Marker:** PLAN
-
-#### Status
-
-**OPEN.** Residue of `NORM-CLAIM-1` (SHIPPED v0.20.0; the full record moved to [Closed `[CT]` rows](../compiler-team-roadmap.md#closed-ct-rows-moved-out-of-active-items-2026-08-09) on 2026-09-07). The reference gate `scripts/norm_claims_gate.py` and its 16-cell mutation cover run in `spec-roundtrip` as `DRIFT-CT-3`; the campaign's port rule owes the LLMLL port.
-
-#### Next action
-
-**PLAN:** ship the port as the campaign's three artifacts (shell reference, LLMLL port under `tools/`, differential cover) in `spec-roundtrip`; it must re-run on row closure, not only on row opening.
-
-### SRC-CITE-DRIFT-1
-
-**SRC-CITE-DRIFT-1** (no gate catches an incorrect cross-file source citation in a compiler comment) `[CT]`
-
-**Group:** G8 (P4) — Instruments over the repository · **Marker:** DECIDE
-
-#### Status
-
-**OPEN.** Routed 2026-09-05 from [`design/resp-fact-proposal.md`](../design/resp-fact-proposal.md) §16 item 6, which named one incorrect comment. A sweep of `compiler/src` on 2026-09-05 found **nine**, and `d5dd5a8` had itself moved `TypeCheck.hs` by one line at the import and by twelve more at `checkStatements`, which is what made several of them incorrect. All nine are repaired at v0.17.0 by naming the construct instead of the line. Nothing prevents recurrence: `DRIFT-DOC-4` lints prose citations under `docs/` and does not read source comments. **THE ROW NAMED ONE POPULATION AND THERE ARE AT LEAST TWO.** A sweep of THIS FILE's Active Items span on 2026-09-21 resolved every `File.hs:NNN` citation against the tree: **22 of 22 were incorrect and none pointed at its construct**, with drifts from 4 to 1442 lines. All 22 are repaired by naming the construct. `DRIFT-DOC-4` does not catch them either, because it resolves the PATH and exempts a line number inside a backticked path, so a citation that resolves to a real file passes while pointing at the wrong line of it. Past-tense records (Shipped Releases, Closed `[CT]` rows, Resolved cross-cutting items) were left alone by that sweep and are still unswept by design.
-
-#### Next action
-
-**DECIDE:** Decide whether to gate this or to keep it a convention. A gate is cheap to state (resolve every `File.hs:NNN` in a comment and fail when the target does not contain an expected token) and hard to make precise, because the correct target is a construct and not a line. The alternative is a written rule: cite the construct, never the line.
-
-### FRONTMATTER-GATE-1
-
-**FRONTMATTER-GATE-1** (no gate checks that a design doc's frontmatter is well-formed YAML) `[CT]`
-
-**Group:** G8 (P4) — Instruments over the repository · **Marker:** PLAN
-
-#### Status
-
-**OPEN**, found at v0.14.94 by breaking one and watching every gate stay green. **Executed rather than read off the source:** rewriting [`tool-ll-RESTART.md`](../design/tool-ll-RESTART.md)'s `status:` block embedded double quotes inside its double-quoted YAML scalar, terminating the string early and making the frontmatter unparseable. `doc_archive_gate.sh` (DRIFT-DOC-3), `doc_path_lint.py` (DRIFT-DOC-4) and [`test_tool_rfc_standard.py`](../../scripts/tests/test_tool_rfc_standard.py) all reported **PASS** against the broken file. **Two readers touch frontmatter and neither parses YAML:** DRIFT-DOC-3 extracts `archive-disposition` with an awk line match scoped to the block, and `_frontmatter` uses `re.match(r"^(\w+):\s*(.*)$", line)` with a `.strip('"')`. **The failure is invisible rather than wrong, and that is the precise shape:** probed on a synthetic malformed block, `_frontmatter` still returns `tool_state='oracle'` and a usable `status`, so the TOOL-RFC gate would pass an RFC no YAML consumer could read, without degrading any value it checks. Fails OPEN. **Census taken, on the `TOOL-ENCODING-1` precedent:** **67 of 318** tracked `.md` files carry frontmatter (42 `docs/design/`, 12 `archive/shipped-design-specs/`, 3 `archive/professor-reviews/`, 6 doc-archive fixtures) and **zero are currently unparseable**, which is why this has never fired. That row's lesson applies unchanged: the question is not whether the population is empty but whether it is where anything checks, and here nothing checks at all. The bite is that `tool-ll-RESTART.md` is the one file the campaign tells the next session to read FIRST, and it can be corrupted with every gate green
-
-#### Next action
-
-**PLAN:** Add YAML well-formedness as a gate over the 67-file frontmatter population. PyYAML **6.0.1 is already available** to the harness and no script in `scripts/` imports it today (`grep -rln "import yaml" scripts/` exits 1), so the cost is one import rather than a dependency. It ships as **DRIFT-DOC-5** on the existing four-gate naming and belongs in the **banner job**, which needs no compiler. **The gate is the part with no precedent, and a passing run proves nothing here:** the in-tree unparseable population is zero, so the check must be mutation-checked against a deliberately malformed fixture or it is a green light over an empty set, which is `versiongate.llmll`'s vacuous `--strict-verified-core` pass one directory over. Whether the two line-oriented readers should ALSO move to a real parser is a separate call and deliberately not pre-empted: they work today, and replacing them is a behaviour change with its own blast radius
-
-### RECORD-FRESH-1
-
-**RECORD-FRESH-1** (a live record's next pointer can be falsified by a commit that never touches the record) `[CT]`
-
-**Group:** G8 (P4) — Instruments over the repository · **Marker:** PLAN
-
-#### Status
-
-**OPEN**, drafted 2026-09-10 at [`design/record-fresh-1-proposal.md`](../design/record-fresh-1-proposal.md), measured rather than argued. [`design/driver-ll-phase4-RESTART.md`](../design/driver-ll-phase4-RESTART.md)'s frontmatter `status:` is the first thing a restarting session reads, and it has been corrected **three times for one defect** (`196969a`, `ea41731`, `ce6c830`). **The obvious rule is REFUTED twice over:** a co-edit requirement (the body changes, so `status:` must change) fires **119 times in 180 days** over the 88 status-bearing documents, and it is aimed at the wrong event. The driver record's status line was edited in **17 of the 28** commits that touched it in five weeks, and **two of the three failures came from commits that never touched the file at all**; the third was `ecaf418`, the 4f merge, which changed `tools/llmll-driver/` and went nowhere near `docs/design/`. A diff-reading rule cannot see the commit that does the damage. **F-002 bounds the design:** a self-attestation channel admits no per-instance oracle and a `Status:` line is that channel ([`design/archive-organization-proposal.md`](../design/archive-organization-proposal.md):71-72), so the prose is not gateable and the proposal does not try to gate it. Found while drafting and NOT routed: that same document cites F-002 as `LLMLL.md`:708 while the construct it means sits at :740, a second copy drifted from its source inside the document that argues such copies need a maintaining mechanism, and `DRIFT-DOC-4` resolves path existence rather than line meaning
-
-#### Next action
-
-**PLAN:** ships as **DRIFT-DOC-6** in the banner job, **sequenced after `FRONTMATTER-GATE-1` and not before it**: a `verified-against` frontmatter key of path and head pairs, asserted by `git log -1 --format=%h -- <path>`, because a stamp nothing parses is a stamp nothing checks. Opt-in by the key's presence, three files on day one; covering all 88 status-bearing documents is the wrong scope, the defect concentrating in `tool-ll-RESTART.md` (28 body-without-status touches in 180 days), `llmll-tooling-campaign.md` (18) and `driver-ll-phase4-RESTART.md` (10). **Replayed against the three failures: 2 of 3 fire with one stamped path, and 3 of 3 only if the stamp list covers every path the record's claims range over, which nothing forces.** The gate decides freshness for declared paths and decides nothing about undeclared ones, which is its disclosure rather than a defect to repair. The cover needs five negative controls, among them a gate-removed cell and an empty-`git log` cell, on the `DRIFT-DOC-5` precedent that a passing run over a zero-population tree proves nothing
-
 ### JSON-TESTSUITE-1
 
 **JSON-TESTSUITE-1** (differential-test the JSON parser against `nst/JSONTestSuite`) `[CT]`
@@ -2761,92 +2303,6 @@
 #### Next action
 
 **PLAN:** The parser ships at the `asserted` tier over agent-authored input and its only oracle is a ten-case hand-written battery in [`../scripts/build-smoke/capproc_exec.llmll`](../../scripts/build-smoke/capproc_exec.llmll). The standard ~318-case corpus needs a decision first: the parser exists only as codegen preamble **text**, so a differential run against `aeson` (already a compiler dependency, free to the generated closure) needs either a second copy of the parser inside the compiler or one GHC build per case.
-
-### SPEC-LAYOUT-1
-
-**SPEC-LAYOUT-1** (every hspec block appended after one describe reports under it) `[CT]`
-
-**Group:** G8 (P4) — Instruments over the repository · **Marker:** PLAN
-
-#### Status
-
-**OPEN, cosmetic.** Found 2026-09-05 while adding `FALLBACK-REASON-CONST-1`'s block: hspec reports it, and `RESP-FACT-1`'s block before it, under "v0.3.3 Agent Orchestration". A `do` at the same indentation as its `describe` swallows every later block under NondecreasingIndentation. Verdicts are unaffected; the path in a failure message is wrong.
-
-#### Next action
-
-**PLAN:** Indent the swallowed tail or close the describe, a one-line layout fix. Count the top-level groups before and after
-
-### TOOL-ORACLE-1 residue (1)
-
-**TOOL-ORACLE-1 residue (1)** (three ports prove only the exit status of their adjudicator, not token to verdict) `[CT]`
-
-**Group:** G8 (P4) — Instruments over the repository · **Marker:** PLAN
-
-#### Status
-
-**OPEN.** Residue of `TOOL-ORACLE-1` (SHIPPED 2026-08-19; the full record moved to [Closed `[CT]` rows](../compiler-team-roadmap.md#closed-ct-rows-moved-out-of-active-items-2026-08-09) on 2026-09-07). `side-of`, `reports?` and `fsenc-verdict` carry token-to-verdict contracts; doc-claims, refute-crux and version-gate prove an `int -> int` clamp, because none of the three has a token-to-verdict function factored out. Neither port's ORDER of checks is proved and no recognizer is (`STRLIT-BODY-1`).
-
-#### Next action
-
-**PLAN:** extract a token-to-verdict function in each of the three ports and give it a contract with a refuting case. This restructures a live gate; for doc-claims and refute-crux the shell reference is deleted, so only a self-cover can grade it. Lowest in G8.
-
-### CENSUS-PRE-1
-
-**CENSUS-PRE-1** (`contract-pre-outside-fragment` reads 0 tree-wide while `pre` clauses do leave `Σ_auto`, and three of nine construct labels name a container rather than the refused term) `[CT]`
-
-**Group:** G8 (P4) — Instruments over the repository · **Marker:** PLAN · **Filed:** 2026-09-10
-
-#### Status
-
-**OPEN.** Filed 2026-09-10 by `FRAGMENT-BASIS-1`, routed to the instrument per its §11 ([`design/fragment-basis-1-proposal.md`](../design/fragment-basis-1-proposal.md) §4.7(b), §8 item 13, §9.6). **Two defects, one instrument.** FIRST, the pre-side count is a floor and not a measurement: [`../examples/orchestrator_walkthrough/auth_module_filled.ast.json`](../../examples/orchestrator_walkthrough/auth_module_filled.ast.json) gives `login-handler` the clause `(pre (not (string-empty? password)))`, and `string-empty?` is boolean-builtin class, outside `Σ_auto` per [`../LLMLL.md`](../../LLMLL.md) §5.3.5; the census reports that function as `no-post`, because a function with no post has no goal and nothing refuses. [`../examples/hangman_json_verifier/hangman.ast.json`](../../examples/hangman_json_verifier/hangman.ast.json) gives `apply-guess` the clause `(pre (<= (state-wrong-count state) (state-max-wrong state)))`, two calls to user functions; `apply-guess` is one of `CENSUS-POP-1`'s 87 unaccounted functions, and `state-max-wrong` is instead reported as a body escape on `app:second`. **So the contract-side escape count of 2 is a FLOOR, and the count of 2 that `FRAGMENT-BASIS-1` used to record Lever B as unevidenced supports that conclusion only because both entries are user-function calls, not because 2 is the demand.** SECOND, the container-form construct labels: the histogram names an enclosing `let`, `if` or `match` for three of nine body escapes, so for those three it does not identify the refused term, which limits its use as a fragment-width instrument
-
-#### Next action
-
-**PLAN:** Report a `pre` clause that leaves `Σ_auto` under its own label, whether or not the function carries a post, so the pre channel is measured rather than inferred from silence. Descend through `let`, `if` and `match` to the minimal refused sub-term instead of naming the container. Target: [`../scripts/fallback_census.py`](../../scripts/fallback_census.py) and the emitter's `body_fallback_constructs` reporting. Depends on nothing; overlaps `CENSUS-POP-1` in the same file, so plan the two together or the second rewrites the first
-
-### CENSUS-POP-1
-
-**CENSUS-POP-1** (the body-faithful census histogram is not a partition of its own function population) `[CT]`
-
-**Group:** G8 (P4) — Instruments over the repository · **Marker:** PLAN · **Filed:** 2026-09-10
-
-#### Status
-
-**OPEN.** Filed 2026-09-10 by `FRAGMENT-BASIS-1`'s adjudication, which routed it here because it is an instrument defect and not a fragment question ([`design/fragment-basis-1-proposal.md`](../design/fragment-basis-1-proposal.md) §4.7(a), §9.2, §11).
-
-**Measured over the 17 example files: `fn_kinds` declares 156 functions and only 69 appear in either `body_faithful` or `body_fallback_causes`. The other 87 appear in NEITHER.** A four-function probe isolates the rule and is reproducible as written: `(def typed-int [x: int] (+ x 1))` reports `no-post`; `(def untyped [x] (+ x 1))` reports nothing; `(def-shell typed-list [xs: list[int]] (list-length xs))` reports nothing; `(def-shell untyped-shell [xs] 0)` reports nothing. Adding a post to the list-typed function makes it appear, as body-faithful. **So the reported `no-post` count of 54 is a FLOOR**: the uncontracted population of those files is 141 of 156, which is 90 percent, and the instrument reports 54 of them. **The ratio 0.9844 is NOT affected** and neither is the strict-pass ratchet: every posted function checked is accounted for. What is affected is any claim about what the corpus does or does not express, and this was the fourth reading of the histogram and the first to check whether the buckets sum to the population
-
-#### Next action
-
-**PLAN:** Make the histogram a partition of `fn_kinds`, or state in [`../scripts/fallback-census/README.md`](../../scripts/fallback-census/README.md) which population each bucket covers and why the remainder is excluded. Either answer is acceptable; silence is not, because the gap is invisible in the output. **Until it lands, this row BLOCKS reading the histogram as a corpus measurement**, which the census README's reading rule already records. Target: [`../scripts/fallback_census.py`](../../scripts/fallback_census.py). Cover: [`../scripts/tests/test_fallback_census.py`](../../scripts/tests/test_fallback_census.py), which owes a cell asserting the buckets sum to the declared population
-
-### HOLE-KIND-PIN-1
-
-**HOLE-KIND-PIN-1** (the sibling fill-status predicate has one exception arm and four constructors reaching its catch-all; the exception set is pinned by no test) `[CT]`
-
-**Group:** G8 (P4) — Instruments over the repository · **Marker:** PLAN · **Filed:** 2026-09-10
-
-#### Status
-
-**OPEN, and this is a REGRESSION PIN rather than a live defect. Nothing is wrong today and the row says so.** Filed 2026-09-10 from [`design/driver-ll-phase4-RESTART.md`](../design/driver-ll-phase4-RESTART.md) §10, and **it supersedes that bullet, which overstates the gap in one direction and which an earlier refresh the same day understated in another.** `bodyUnfilled` in [`../compiler/src/LLMLL/Checkout.hs`](../../compiler/src/LLMLL/Checkout.hs) decides a SIBLING function's `feStatus` in the checkout brief, "filled" against "unfilled", as `any (isUnfilled . holeKind) (collectHolesExprPath "" "" body)` with `isUnfilled HProofRequired{} = False` and `isUnfilled _ = True`. **The catch-all is deliberate, documented, and fails SAFE.** The comment above it names `HProofRequired` as "the ONE exception", justifies it as a terminal annotation that is documented non-blocking and legal in pre/post position where there is no body, and then names all four other constructors as belonging on the other side: `HDelegate` and `HDelegateAsync` ("behaviour is an agent's, at runtime") and `HDelegatePending` and `HConflictResolution` ("mid-protocol states"). It further explains why the predicate is not phrased as a negation of `holeStatus'`, whose own catch-all would collapse `HNamed` in with `HProofRequired`. A `HoleKind` added later inherits "unfilled", which is the conservative answer. **The behaviour is CORRECT and was measured, not inferred**, for `HDelegate`: a three-function source emitted to JSON-AST and checked out at the named hole returns `really-filled -> filled`, `target -> hole`, `deleg-sib -> unfilled`, where `deleg-sib`'s body is `(?delegate @helper-agent "..." -> int)`, at `brief_version` 0.12.3. **What is missing is the pin, not the behaviour.** [`../compiler/test/Spec.hs`](../../compiler/test/Spec.hs) DC-8b, DC-8c and DC-8e pin `HNamed` as "unfilled", including holes nested under a `let` and in an `if` arm; DC-8d pins `HProofRequired` as "filled", the one non-catch-all arm. **No test pins any of the four others against this predicate.** `HDelegate` and `HDelegateAsync` do appear in `Spec.hs`, but only in tests of `emitExpr`, `EAwait` typing, hole pointers and `holeKindLabel`, none of which reaches `buildCheckoutFuncs` or `bodyUnfilled`; the earlier "two of four are covered" reading counted the constructors' presence in the file rather than their coverage of this predicate
-
-#### Next action
-
-**PLAN:** Pin the exception set at exactly `{HProofRequired}`. **The severity comes from one place only:** the checkout brief is the sole information channel to a fill agent, and a sibling reading "filled" while its body is unwritten is precisely the defect `HOLE-STATUS-SIBLING` was filed to fix, which DC-8b's own comment records as the pre-fix reading. A future edit adding an arm returning `False` for, say, `HDelegate` would flip a delegate-bodied sibling back to "filled" and **no test would fail**. **Two test shapes are needed, because the constructors are not equally reachable.** `HDelegate` and `HDelegateAsync` are parser-reachable and take ordinary source fixtures alongside DC-8b to DC-8e. `HDelegatePending` and `HConflictResolution` are **not produced by any parser**: they are mid-protocol states created by the checkout and patch lifecycle, so their cells must construct the `Expr` directly in Haskell. Both already carry explicit arms elsewhere (`holeStatus'` classifies each `Blocking`, and `holeKindLabel`, `holeDesc`, `holeKindTag`, `holeToJson` and `emitHole` each match them by name), so this predicate is the only place they fall through. No behaviour change and no language change: this adds test cells only
-
-### SCHEMA-TRUTH-1 residue (1)
-
-**SCHEMA-TRUTH-1 residue (1)** (the 28 `description` strings in the JSON-AST schema that state a rule are pinned by nothing) `[CT]`
-
-**Group:** G8 (P4) — Instruments over the repository · **Marker:** PLAN
-
-#### Status
-
-**OPEN.** Residue of `SCHEMA-TRUTH-1` (parts 2 and 3 SHIPPED v0.26.7, commit `3fb8c4e`; the full record moved to [Closed `[CT]` rows](../compiler-team-roadmap.md#closed-ct-rows-moved-out-of-active-items-2026-08-09) on 2026-09-26). Part 4 of [`design/schema-truth-proposal.md`](../design/schema-truth-proposal.md) was DEFERRED at adjudication on 2026-09-14 because its value depended on part 3 existing; part 3 now exists, as `scripts/tests/test_schema_valid_1.py`. The three small decisions the proposal names also stay open and block nothing: the five `compiler/examples/sketch/` documents at `0.2.0`, root `_fixture_note` on three scaffold templates, and root `module`/`types` on the ERC-20 benchmark documents (4 measured on v0.26.7, not 2).
-
-#### Next action
-
-**PLAN:** pin the 28 rule-stating descriptions on the `DRIFT-CT-3` mechanism, as the proposal §6 states: a marker per description, a registry row with pinned text and a disposition. The other 125 descriptions describe shape and stay unpinned.
 
 ### MARKER-STALE-1
 
@@ -2863,20 +2319,6 @@
 #### Next action
 
 **PLAN:** add one Active Items invariant to the banner job: a row whose status cell does not begin `OPEN` must not begin its Next Action cell with `DECIDE:`, `PLAN:`, `MEASURE:` or `DOC:`, and carries a past-tense marker instead (`DECIDED`, `MEASURED`, `PLANNED`, `DOCUMENTED`). `CONSOLE-INIT-1` (v0.23.6) is the precedent for the past-tense form, and the rule needs no allowlist for history rows because a history row takes the past-tense form too. The table parse already exists in [`scripts/norm_claims_gate.py`](../../scripts/norm_claims_gate.py). **Sequenced after `FRONTMATTER-GATE-1`** (DRIFT-DOC-5) and beside `RECORD-FRESH-1` (DRIFT-DOC-6), which share that job. **A passing run proves nothing once the two rows above are corrected**, so the check needs a mutation cell on a deliberately stale marker, which is the requirement `FRONTMATTER-GATE-1` states for itself
-
-### PATHLINT-UNREAD-1
-
-**PATHLINT-UNREAD-1** (path-lint builds values it never reads, and call-by-value computes them) `[CT]`
-
-**Group:** G8 (P4) — Instruments over the repository · **Marker:** MEASURE · **Filed:** 2026-09-30
-
-#### Status
-
-**OPEN**, filed 2026-09-30 from the `EVAL-STRICT-1` implementation ([`design/eval-strict-1-implementation-plan.md`](../design/eval-strict-1-implementation-plan.md), deviation 5). Measured on v0.27.0, alone on the machine: the path-lint live run takes 11.6 to 12.1 s against 8.7 s on v0.26.17, with byte-identical output. With every result forcer disabled in the generated code it takes 10.3 s; disabling any one kind of forcer saves nothing, and peak memory falls (155 MB against 197 MB).
-
-#### Next action
-
-**MEASURE:** find which values `tools/doc-path-lint/pathlint.llmll` builds and never reads, and whether the tool or a builtin should change.
 
 ### PERF-TEXT-1
 
@@ -3374,3 +2816,650 @@ A caller post that needs a kernel fact other than length.
 
 A kernel that needs a native library that cannot be copied into the source file.
 
+### FFI-CONTRACT-1
+
+**FFI-CONTRACT-1** (a Tier 1 interface entry carries no contract) `[CT][SPEC]`
+
+**Group:** G1 (P1) — The verdict: soundness and disclosure · **Marker:** DECIDE · **Filed:** 2026-10-20
+
+#### Status
+
+**PARKED 2026-12-23** by the roadmap triage ([`design/assessment-2026-12.md`](../design/assessment-2026-12.md)). The text below is unchanged.
+
+**OPEN.** Filed 2026-10-20 from [`design/ffi-tier1-proposal.md`](../design/ffi-tier1-proposal.md) Rev 2.
+
+#### Next action
+
+**DECIDE:** `pre` and `post` on interface entries, assumed at call sites and listed in `ffi_assumptions`. First example, from Rev 3 E24: `Data.Text.splitOn` calls `error` on an empty separator, so its entry wants `(pre (not (= sep "")))`.
+
+#### Trigger
+
+A filed row, design doc or findings file that names a program needing this
+
+### FFI-UNINTERP-1
+
+**FFI-UNINTERP-1** (a pure Tier 1 function keeps its caller out of the strict core) `[CT][SPEC]`
+
+**Group:** G1 (P1) — The verdict: soundness and disclosure · **Marker:** DECIDE · **Filed:** 2026-10-20
+
+#### Status
+
+**PARKED 2026-12-23** by the roadmap triage ([`design/assessment-2026-12.md`](../design/assessment-2026-12.md)). The text below is unchanged.
+
+**OPEN.** Filed 2026-10-20 from [`design/ffi-tier1-proposal.md`](../design/ffi-tier1-proposal.md) Rev 2. Under FFI-TIER1-1 a `def` that calls an interface function is refused by `check` (`core-membership-violation`, E9), with or without `--strict-verified-core`.
+
+#### Next action
+
+**DECIDE:** Admit a pure FFI function as an uninterpreted symbol under a disclosed totality assumption. **Noted 2026-10-31** ([`design/ffi-determinism-proposal.md`](../design/ffi-determinism-proposal.md) Rev 1, Part 6): admission keeps the binder-only Ackermann form of `CALL-CONGRUENCE-1`. An axiom form over a partial function brings a totality obligation that congruence does not need.
+
+#### Trigger
+
+A filed row, design doc or findings file that names a program needing this
+
+### FFI-OPAQUE-1
+
+**FFI-OPAQUE-1** (Tier 1 cannot hold a Haskell value that has no LLMLL type) `[CT][SPEC]`
+
+**Group:** G7 (P3) — WASI and builtin surface · **Marker:** DECIDE · **Filed:** 2026-10-20
+
+#### Status
+
+**PARKED 2026-12-23** by the roadmap triage ([`design/assessment-2026-12.md`](../design/assessment-2026-12.md)). The text below is unchanged.
+
+**OPEN.** Filed 2026-10-20 from [`design/ffi-tier1-proposal.md`](../design/ffi-tier1-proposal.md) Rev 3. `Day`, `Vector`, `Value` and lazy `ByteString` have no LLMLL counterpart, so `time`, `vector` and `aeson` reach nothing even with D10 (reach table, D8). **Noted 2026-10-21** by the v0.30.10 real-program probe of 2026-10-21 (three CLI tools written from the docs: a CSV reporter, a log analyser and a duplicate-file finder): `Data.Time.isLeapYear` (`Year = Integer`) builds and runs on v0.30.10, so `time` reaches one export; everything over `Day` still needs this row.
+
+#### Next action
+
+**DECIDE:** Sealed handle types: an LLMLL name for a Haskell type that a program can hold, pass and give back to interface functions, but not inspect. `FFI-DETERM-GATE-1` ships with or before this row: `Vector` makes the `Data.Vector.unsafe*` exports reachable.
+
+#### Trigger
+
+A filed row, design doc or findings file that names a program needing this
+
+### FFI-NARROW-1
+
+**FFI-NARROW-1** (an `int` cannot be passed where a Tier 1 export takes `Int`) `[CT][SPEC]`
+
+**Group:** G7 (P3) — WASI and builtin surface · **Marker:** DECIDE · **Filed:** 2026-10-20
+
+#### Status
+
+**PARKED 2026-12-23** by the roadmap triage ([`design/assessment-2026-12.md`](../design/assessment-2026-12.md)). The text below is unchanged.
+
+**OPEN.** Filed 2026-10-20 from [`design/ffi-tier1-proposal.md`](../design/ffi-tier1-proposal.md) Rev 3. Narrowing `Integer` to `Int` is partial, so Rev 3 D10 refuses `hs-int` in an argument (E18); `Data.Text.take` and `justifyLeft` stay unreachable.
+
+#### Next action
+
+**DECIDE:** A range `pre` derived from the boundary type, as `bytesLenParamPre` derives a length, discharged at a `def-shell` call site (needs `SHELL-CALL-PRE-1`); or a run-time range check that answers through `Result`. Does not depend on `FFI-CONTRACT-1`.
+
+#### Trigger
+
+A filed row, design doc or findings file that names a program needing this
+
+### FFI-KERNEL-1
+
+**FFI-KERNEL-1** (a native C kernel over byte buffers) `[CT][SPEC]`
+
+**Group:** G7 (P3) — WASI and builtin surface · **Marker:** PLAN · **Filed:** 2026-11-04
+
+#### Status
+
+**PARKED 2026-12-23** by the roadmap triage ([`design/assessment-2026-12.md`](../design/assessment-2026-12.md)). The text below is unchanged.
+
+**OPEN.** Filed 2026-11-04 from [`design/ffi-buffer-proposal.md`](../design/ffi-buffer-proposal.md) Rev 3. The Y4M probe measured 1.8–2.5 µs per input byte for an LLMLL-native pixel loop (`examples/y4m/FRICTION.md` F2); Tier 1 `bytes` alone does not unblock the use case (Part 2).
+
+**Merged 2026-12-23 from `FFI-TIER2-1`.** **OPEN.** Filed 2026-10-31 from [`design/ffi-determinism-proposal.md`](../design/ffi-determinism-proposal.md) Rev 1, Part 7. `FFI-TIER2-REFUSE-1` refuses `c.*` at `check`, because no `c.*` program builds. This row is the work that lifts the refusal. Workaround: a `haskell.*` Tier 1 import or a `wasi.*` builtin. No tracked program imports `c.*`.
+
+**Next action was:**
+
+**PLAN:** Answered 2026-11-04 by [`design/ffi-buffer-proposal.md`](../design/ffi-buffer-proposal.md) Rev 3: Tier 2 is built as the kernel convention, `FFI-KERNEL-1`, not as a general C type mapping, which is refused by design. This row closes when `FFI-KERNEL-1` ships, on the kernels-only scope.
+
+#### Next action
+
+**PLAN:** Parts 3–5 of the record, and Part 1 (the `bytesLen ≤ 2^63−1` bound, the upper half of `measure-nonneg`) if `BYTES-UNSIZED-1` does not ship it. A `c.*` import with `kernels` is lifted from `ffi-tier2-refused`. Inputs are pinned and read-only, the output is fresh, and every length relation is a checked `pre`. The `out-len ≤ 2^63−1` obligation falls back on failure. `#include` takes an allowlist of standard C headers. Depends on `BYTES-UNSIZED-1`, then `FFI-BYTES-1`. Closes `FFI-TIER2-1` at ship.
+
+#### Trigger
+
+A filed row, design doc or findings file that names a program needing this
+
+### FFI-DETERM-GATE-1
+
+**FFI-DETERM-GATE-1** (nothing stops Tier 1 growth from reaching a nondeterministic export at a pure type) `[CT][SPEC]`
+
+**Group:** G7 (P3) — WASI and builtin surface · **Marker:** PLAN · **Filed:** 2026-10-31
+
+#### Status
+
+**PARKED 2026-12-23** by the roadmap triage ([`design/assessment-2026-12.md`](../design/assessment-2026-12.md)). The text below is unchanged.
+
+**OPEN.** Filed 2026-10-31 from [`design/ffi-determinism-proposal.md`](../design/ffi-determinism-proposal.md) Rev 1, Part 8. `CALL-CONGRUENCE-1` trusts every Tier 1 export as deterministic. A `ghc -e ':browse'` sweep over the nine D5 modules in `lts-22.43` finds no nondeterministic export that is reachable today. `Data.Vector` exports `unsafeIndex`, `unsafeHead`, `unsafeLast` and others, whose out-of-bounds use reads undefined memory. They become reachable when `FFI-OPAQUE-1` gives `Vector` a boundary type.
+
+#### Next action
+
+**PLAN:** Ships with or before `FFI-OPAQUE-1`, or before any change to the D5 module set. Add a per-export denylist in `Ffi.hs` that refuses `Data.Vector.unsafe*` by name at `check`; `ffi-name-unmappable` is the precedent for a refusal by name. Run the denylist before the type check, so the fixture works before `FFI-OPAQUE-1`. Add one sentence to D5 in [`design/ffi-tier1-proposal.md`](../design/ffi-tier1-proposal.md), by amendment note: a package or boundary type added to Tier 1 carries a determinism review of the exports it makes reachable. Fixture: a `haskell.vector` entry that maps to `unsafeIndex` is refused at `check` by name.
+
+#### Trigger
+
+A filed row, design doc or findings file that names a program needing this
+
+### FFI-SIG-TABLE-1
+
+**FFI-SIG-TABLE-1** (`check` cannot see whether a Tier 1 export exists or what its type is) `[CT]`
+
+**Group:** G3 (P2) — One verdict across `check`, `build` and diagnostics · **Marker:** DECIDE · **Filed:** 2026-10-20
+
+#### Status
+
+**PARKED 2026-12-23** by the roadmap triage ([`design/assessment-2026-12.md`](../design/assessment-2026-12.md)). The text below is unchanged.
+
+**OPEN.** Filed 2026-10-20 from [`design/ffi-tier1-proposal.md`](../design/ffi-tier1-proposal.md) Rev 2 (D7). Under FFI-TIER1-1 a misspelled export and a declared type the export does not instantiate pass `check` and fail `build`.
+
+#### Next action
+
+**DECIDE:** A pinned table of the nine modules' export types for resolver `lts-22.43`, read by `check`, so both gaps become `check` errors. Decide how the table is generated and kept in step with the resolver.
+
+#### Trigger
+
+A filed row, design doc or findings file that names a program needing this
+
+### RESP-FACT-2
+
+**RESP-FACT-2** (a second and a third declared fact, to measure the marginal cost of the `RESP-FACT-1` mechanism) `[CT][SPEC]`
+
+**Group:** G4 (P2) — Command, Response and replay · **Marker:** PLAN · **Filed:** 2026-09-05
+
+#### Status
+
+**PARKED 2026-12-23** by the roadmap triage ([`design/assessment-2026-12.md`](../design/assessment-2026-12.md)). The text below is unchanged.
+
+**OPEN.** Filed 2026-09-05 by user adjudication of the language-team review of two outside readings. `RESP-FACT-1` shipped one fact for one builtin after six proposal revisions, five professor rounds, three syntactic rules and an export condition. `CMD-A` is the recorded target that retires its delivery rule. Whether to keep paying down the interim or move `CMD-A` up is decidable by one experiment: declare a second and a third fact and count what each needs. Candidate: `wasi.fs.sha256 : string -> Command` ([`TypeCheck.hs`](../../compiler/src/LLMLL/TypeCheck.hs) `builtinEnv`) answers an `RText` of length 64, a fact `FACT-AG-LEN` would consume.
+
+#### Next action
+
+**PLAN:** Declare the second fact. If it is one row in the fact table and no new delivery rule, declare the third and keep the interim. If it needs a new rule, stop and move `CMD-A` from recorded target to scheduled. Record the count in this row either way
+
+#### Trigger
+
+A filed row, design doc or findings file that names a program needing this
+
+### RESP-FACT-OBLIG-1
+
+**RESP-FACT-OBLIG-1** (a declared response fact is on the trust entry but not in the obligation trust channel) `[CT][SPEC]`
+
+**Group:** G1 (P1) — The verdict: soundness and disclosure · **Marker:** DECIDE · **Filed:** 2026-10-21
+
+#### Status
+
+**PARKED 2026-12-23** by the roadmap triage ([`design/assessment-2026-12.md`](../design/assessment-2026-12.md)). The text below is unchanged.
+
+**OPEN.** Filed 2026-10-21 from the FFI-TRUST-OBLIG-1 documentation pass. `teAssumedFacts` (RESP-FACT-1; the trust report's `assumed_facts`) is set by `markAssumedFacts`, but `trustAssumptionRows` in [`TrustReport.hs`](../../compiler/src/LLMLL/TrustReport.hs) projects only builtin axioms, inherited axioms, ground facts and, since FFI-TRUST-OBLIG-1, `ffi_assumptions`. [`design/oblig-0-spec.md`](../design/oblig-0-spec.md) §4.3 does not say why `assumed_facts` is left out. Measured on the build of `3f8687da`: [`witness.llmll`](../../compiler/test/fixtures/resp-fact/witness.llmll) with a hole `?pad` added to `ran-step` gives a trust entry with one `assumed_facts` row and a hole obligation whose `trust_channel.assumptions` is `[]`.
+
+#### Next action
+
+**DECIDE:** Project `assumed_facts` into `trust_channel.assumptions` as a fifth kind, or state in §4.3 why the channel leaves it out and narrow what `[]` means.
+
+#### Trigger
+
+A filed row, design doc or findings file that names a program needing this
+
+### GENERICS-2
+
+**GENERICS-2** (generic `def` and the generic-proof-first hybrid) `[CT][SPEC]`
+
+**Group:** G7 (P3) — WASI and builtin surface · **Marker:** DECIDE · **Filed:** 2026-10-24
+
+#### Status
+
+**PARKED 2026-12-23** by the roadmap triage ([`design/assessment-2026-12.md`](../design/assessment-2026-12.md)). The text below is unchanged.
+
+**OPEN.** Filed 2026-10-24 from [`design/generics-proposal.md`](../design/generics-proposal.md) Rev 1 (deferred from v1) and its folded professor review, answer to question 1. `GENERICS-1` shipped in v0.33.0.
+
+#### Next action
+
+**DECIDE**, after `GENERICS-1`: generic `def` with a check-time admission gate keyed per instance; and the hybrid that tries the generic proof first, at an uninterpreted sort, specializing only where it fails, under the review's three side conditions (the emitter commutes with substitution; `compare` axioms hold at every `ord` type, kept quantifier-free as sealed axioms with TRUST-AXIOM rows; refinement aliases as type arguments covered by the abstract-refinement argument).
+
+#### Trigger
+
+A filed row, design doc or findings file that names a program needing this
+
+### PLATFORM-1
+
+**PLATFORM-1** (nothing reports the host platform or operating system name) `[CT]`
+
+**Group:** G7 (P3) — WASI and builtin surface · **Marker:** DECIDE · **Filed:** 2026-08-16
+
+#### Status
+
+**PARKED 2026-12-23** by the roadmap triage ([`design/assessment-2026-12.md`](../design/assessment-2026-12.md)). The text below is unchanged.
+
+**OPEN**, filed 2026-08-16 by TOOL-RFC-006's port, which spawns `/usr/bin/uname` with `["-s"]` and tests the answer for `Darwin` because no name in the language reports the host. **Dispositioned SHAPES**: the port proceeds, and the language forced a design it would not otherwise have. [`build_smoke.sh`](../../scripts/build_smoke.sh) branches on `uname -s` in its FS-ENCODING-1 stage and prints NOT EXERCISED on Darwin, where GHC resolves UTF-8 whatever `LC_ALL` says, so the stage's encoding claim is untestable there; the port must reproduce that verdict, so it needs the platform. **THE NEGATIVE TEST WAS RUN BEFORE FILING, and two compositions were checked and rejected**, which is the correction at [`design/llmll-tooling-campaign.md`](../design/llmll-tooling-campaign.md) §5: read the builtin list, then check whether the operation COMPOSES from what is there, before filing an absence. (a) `wasi.env.get` shipped at v0.15.0 and READS a variable, but no exported environment variable names the platform portably. (b) `stack path --local-install-root` answers `aarch64-osx` on Darwin and `x86_64-linux` on Linux, and [`buildsmoke.llmll`](../../tools/build-smoke/buildsmoke.llmll) ALREADY holds that string for another reason, so this composition costs no new spawn. It is rejected because a test on it must default to NOT EXERCISED to fail in the safe direction, which INVERTS the subject's polarity (the subject treats Darwin as the exception and every other platform as honouring the locale) and so diverges from the reference on any platform that is neither Darwin nor Linux. **A probe of the fixture is not the answer, and the subject says so itself**: `build_smoke.sh` refuses to discriminate by probing, and gives the reason in its own comment, that after the encoding fix the program behaves identically under both locales by construction, so nothing the fixture can print distinguishes them
+
+#### Next action
+
+**DECIDE:** A language-level platform or host name, in the shape of the existing `wasi.env.get`; or a decision that spawning `uname` is the permanent answer for this class. **The spawn owes this row rather than passing unseen**: under the amended gap discipline at [`design/llmll-tooling-campaign.md`](../design/llmll-tooling-campaign.md) §5, "A spawned utility is a workaround, and the FFI bar does not catch it", a spawned program that does work the language should do owes a row, and a zero-FFI count cannot see it. Found by [`design/tool-rfc-006-build-smoke.md`](../design/tool-rfc-006-build-smoke.md) §5
+
+#### Trigger
+
+A filed row, design doc or findings file that names a program needing this
+
+### BYTES-READ-RANGE-1
+
+**BYTES-READ-RANGE-1** (no read of `len` bytes at an offset of a file) `[CT][SPEC]`
+
+**Group:** G4 (P2) — Command, Response and replay · **Marker:** DECIDE · **Filed:** 2026-11-04
+
+#### Status
+
+**PARKED 2026-12-23** by the roadmap triage ([`design/assessment-2026-12.md`](../design/assessment-2026-12.md)). The text below is unchanged.
+
+**OPEN.** Filed 2026-11-04 from [`design/ffi-buffer-proposal.md`](../design/ffi-buffer-proposal.md) Rev 3. A program reads a whole file as `RBytes`; random frame access in a clip larger than memory has no read primitive (`examples/y4m/FRICTION.md` F2, F3). Not needed for a clip that fits in memory once the kernel ships.
+
+#### Next action
+
+**DECIDE:** Whether to add a ranged read as `RBytes`. Trigger: the first program over a file larger than memory, or a measured cost of whole-file reads for random frame access.
+
+#### Trigger
+
+A filed row, design doc or findings file that names a program needing this
+
+### MUL-SLACK-1
+
+**MUL-SLACK-1** (the product facts still cost more as `.fq` text grows at the pair limit, and a certificate schema that could prove more is unmeasured) `[CT]`
+
+**Group:** G7 (P3) — WASI and builtin surface · **Marker:** MEASURE · **Filed:** 2026-11-07
+
+#### Status
+
+**PARKED 2026-12-23** by the roadmap triage ([`design/assessment-2026-12.md`](../design/assessment-2026-12.md)). The text below is unchanged.
+
+**OPEN.** Filed 2026-11-07 at the settlement of [`design/mul-var-proposal.md`](../design/mul-var-proposal.md) Rev 3, which proposed it as a measurement only, outside the `MUL-VAR-1` release. The stall that gave this row most of its reason is explained by parenthesis depth (`FQ-ARITH-FLAT-1`). What remains: at the 64-pair limit one constraint costs 20.3 CPU s and 2.0 MB of `.fq` text, on script-built VCs. The slack schema with 186173 instances, from the MUL-VAR-1 Rev 2 review, proved W14, W20 and W25 in z3.
+
+#### Next action
+
+**MEASURE:** The cost of the slack schema under flat printing, on the MUL-VAR-1 witness table. If it is affordable, it gives a statable certificate class that could reach W14 and Y5, which the settled fact set does not prove.
+
+#### Trigger
+
+A filed row, design doc or findings file that names a program needing this
+
+### FQ-IF-NEST-1
+
+**FQ-IF-NEST-1** (solver cost doubles with each level of nested `if` in `.fq` text, and flat printing does not change it) `[CT]`
+
+**Group:** G1 (P1) — The verdict: soundness and disclosure · **Marker:** MEASURE · **Filed:** 2026-11-07
+
+#### Status
+
+**PARKED 2026-12-23** by the roadmap triage ([`design/assessment-2026-12.md`](../design/assessment-2026-12.md)). The text below is unchanged.
+
+**OPEN.** Filed 2026-11-07 from the `FQ-ARITH-FLAT-1` plan (engineer's measurement, liquid-fixpoint 0.9.6.3.7, one goal and no other content): a nested `(if c then x else 0)` costs 1.26 CPU s at depth 12, 4.92 at depth 14 and 20.02 at depth 16. The cause is the one `FQ-ARITH-FLAT-1` read in `Parse.hs`: `appliableExprP` parses each parenthesis level twice. That row's printing keeps these parentheses. Nested applications and nested `min` or `max` have the same cost. No tracked source is near it: the deepest nesting after P3 is 8.
+
+#### Next action
+
+**MEASURE:** Whether a printing change for `if` avoids the doubling. Otherwise the fix is upstream, in `appliableExprP` (read the expression once, then test for the comma); the plan recommends a liquid-fixpoint issue. The pin stays at 0.9.6.3.7 until a release carries a fix.
+
+#### Trigger
+
+A filed row or findings file that names a program, not a constructed witness, that hits this
+
+### FQ-QUAL-DUP-1
+
+**FQ-QUAL-DUP-1** (an auto-generated qualifier names `v` twice) `[CT]`
+
+**Group:** G1 (P1) — The verdict: soundness and disclosure · **Marker:** MEASURE · **Filed:** 2026-11-07
+
+#### Status
+
+**PARKED 2026-12-23** by the roadmap triage ([`design/assessment-2026-12.md`](../design/assessment-2026-12.md)). The text below is unchanged.
+
+**OPEN.** Filed 2026-11-07 from the `FQ-NAME-COLLIDE-1` implementation, on branch `fq-name-collide-1/refuse-clash`, unreleased. The implementation reports a qualifier of the form `Q_f_post_43(v, result, v)`; this was not reproduced here. The `FQ-NAME-COLLIDE-1` plan treats qualifiers as inert, because the emitted files have no kvar, so no qualifier is instantiated and no verdict depends on one.
+
+#### Next action
+
+**MEASURE:** Reproduce the qualifier, find the emission site, and check whether the solver accepts, rejects or renames a repeated parameter. Fix it before any change that introduces a kvar.
+
+#### Trigger
+
+A filed row or findings file that names a program, not a constructed witness, that hits this
+
+### DISCLOSURE-BINDER-1
+
+**DISCLOSURE-BINDER-1** (a trust-report axiom predicate names an internal binder when a builtin call is the argument of another) `[CT]`
+
+**Group:** G1 (P1) — The verdict: soundness and disclosure · **Marker:** MEASURE · **Filed:** 2026-11-09
+
+#### Status
+
+**PARKED 2026-12-23** by the roadmap triage ([`design/assessment-2026-12.md`](../design/assessment-2026-12.md)). The text below is unchanged.
+
+**OPEN.** Filed 2026-11-09 from the `FQ-ARITH-FLAT-1` trust-report decision; present on v0.38.0. `(def wr [b: bytes[8] i: int] -> int (pre (and (>= i 0) (< i 8))) (post (= result 0)) (- (bytes-get (bytes-set b i 1) i) (bytes-get (bytes-set b i 1) i)))` discloses `bytes-get` as `(result = (Map_select _bv_call_bytes_set_8 i))`. `collectBuiltinAxioms` (`compiler/src/LLMLL/FixpointEmit.hs`) renames the row's own result binder to `result` and no other, so the reader cannot connect `_bv_call_bytes_set_8` to the source. No verdict is affected.
+
+#### Next action
+
+**MEASURE:** How many corpus disclosures name an internal binder, and whether a rendering that names the source call (for example `(bytes-set b i 1)`) or a stable placeholder serves the reader.
+
+#### Trigger
+
+A filed row or findings file that names a program, not a constructed witness, that hits this
+
+### STR-PARAM-SORTENV-1
+
+**STR-PARAM-SORTENV-1** (a `string` or `list` parameter is not in the body sort environment; only the `if` guard classifier sees its sort) `[CT]`
+
+**Group:** G1 (P1) — The verdict: soundness and disclosure · **Marker:** MEASURE · **Filed:** 2026-12-11
+
+#### Status
+
+**PARKED 2026-12-23** by the roadmap triage ([`design/assessment-2026-12.md`](../design/assessment-2026-12.md)). The text below is unchanged.
+
+**OPEN, low.** Filed 2026-12-11 from AoC batch B4, step 6 (loop run `aoc-b4`, attempts 1 and 2). `buildSortEnv` admits scalar parameters only, so a `string` or `list` parameter has no sort in the body sort environment `se`. Attempt 1 seeded them into `se` (option (a)); the user chose option (b), which passes their sorts to the guard classifier only, and v0.48.0 ships (b). Attempt 2 measured that the main expected benefit of (a) does not exist: `strArgTerm` (`FixpointEmit.hs`) already translates a `string-code-at` read on a string variable that is absent from `se`, and `cr2` in `g2b.llmll` (the same read under an int guard) was body-faithful on v0.47.1. What else (a) would admit, and at what risk of a wrong sort, is not measured.
+
+#### Next action
+
+**MEASURE:** Re-measure what seeding `string` and `list` parameters into the body sort environment would admit, now that a `string-code-at` read translates without it, before any PLAN.
+
+#### Trigger
+
+A filed row or findings file that names a program, not a constructed witness, that hits this
+
+### PAYLOAD-NESTED-RETURN-1
+
+**PAYLOAD-NESTED-RETURN-1** (a refined payload nested inside an unrefined payload arm is not checked at a sum or `Result` return) `[CT]`
+
+**Group:** G1 (P1) — The verdict: soundness and disclosure · **Marker:** PLAN · **Filed:** 2026-12-11
+
+#### Status
+
+**PARKED 2026-12-23** by the roadmap triage ([`design/assessment-2026-12.md`](../design/assessment-2026-12.md)). The text below is unchanged.
+
+**OPEN, low.** Filed 2026-12-11 from the soundness-adversary quick pass on AoC batch B2c (step 1, F2), pre-existing. `PAYLOAD-RETURN-CHECK-1` (v0.47.1) checks the payload of the returned constructor only. With `Box = (| B Pos) (| E)`, `(type W (| W1 Box) (| W0))` and `(def-shell mw [n: int] -> W (post true) (W1 (B 0)))` is SAFE, and so is `(def-shell mo [n: int] -> Result[Box, int] (post true) (ok (B 0)))`. No consumer assumes the inner refinement today: a match that unwraps `W1` or `Success` and uses the inner `Box` falls back (`match-payload-sort`, `payload-return`, `payload-sub`), so no false `verified` follows. Proposed cell: `test_advq_nested_refined_payload_return_checked` (strict xfail), in `loop-runs/aoc-b2c/step-1/attempt-2/adversary-quick/tests/`.
+
+#### Next action
+
+**PLAN:** Extend the return check to constructors nested in a payload, before any consumer assumes the inner refinement.
+
+#### Trigger
+
+A filed row or findings file that names a program, not a constructed witness, that hits this
+
+### LEGACY-SHORTCIRCUIT-1
+
+**LEGACY-SHORTCIRCUIT-1** (the legacy evaluator behind `evalContract` and `DivergenceCheck` evaluates both operands of `and`, `or` and `=>`) `[CT]`
+
+**Group:** G1 (P1) — The verdict: soundness and disclosure · **Marker:** DECIDE · **Filed:** 2026-12-02
+
+#### Status
+
+**PARKED 2026-12-23** by the roadmap triage ([`design/assessment-2026-12.md`](../design/assessment-2026-12.md)). The text below is unchanged.
+
+**OPEN.** Filed 2026-12-02 from `PBT-CALLEE-PRE-1`. `4d6dc9d8` made `and`/`or`/`=>` short-circuit in PBT mode only; legacy mode stays eager so its output does not move. `LLMLL.md` §13.3 and the built program short-circuit. In legacy mode a guarded-out partial call makes the whole expression not reduce (`Nothing`) where the built program has a value.
+
+#### Next action
+
+**DECIDE:** short-circuit legacy mode too (measure `DivergenceCheck` and `evalContract` output before and after), or document the drift.
+
+#### Trigger
+
+A filed row or findings file that names a program, not a constructed witness, that hits this
+
+### PBT-PRE-NESTED-1
+
+**PBT-PRE-NESTED-1** (a pre that halts while it is evaluated discards the sample, though the built program stops there) `[CT][SPEC]`
+
+**Group:** G1 (P1) — The verdict: soundness and disclosure · **Marker:** DECIDE · **Filed:** 2026-12-02
+
+#### Status
+
+**PARKED 2026-12-23** by the roadmap triage ([`design/assessment-2026-12.md`](../design/assessment-2026-12.md)). The text below is unchanged.
+
+**OPEN.** Filed 2026-12-02 from the `PBT-CALLEE-PRE-1` soundness-adversary pass (probe p08, LOW). A pre that calls a user function whose own pre fails is Stuck by the settled rule ("a pre is never blamed for its own partiality"), so the sample is a discard; the built program `(g8 2)` exits 1. The rule errs toward a discard, never toward false evidence, but the sample is lost silently.
+
+#### Next action
+
+**DECIDE:** blame the function whose pre called the failing callee, or keep the discard and count it in the skip reason.
+
+#### Trigger
+
+A filed row or findings file that names a program, not a constructed witness, that hits this
+
+### DLTOJSON-PARTIAL-1
+
+**DLTOJSON-PARTIAL-1** (`dlToJSON` is non-exhaustive and would crash rather than diagnose) `[CT]`
+
+**Group:** G8 (P4) — Instruments over the repository · **Marker:** PLAN · **Filed:** 2026-09-09
+
+#### Status
+
+**PARKED 2026-12-23** by the roadmap triage ([`design/assessment-2026-12.md`](../design/assessment-2026-12.md)). The text below is unchanged.
+
+**OPEN, latent.** Filed 2026-09-09 when a new `TRUST-CC-1` test called `VerifiedCache.dlToJSON` over every `DisplayLevel` and hit `PatternMatchFail`. The function has no `DLTestedJoint` clause. Pre-existing on `main` and **currently unreachable**: `reclassifyJointOnly` sets `DLTestedJoint` inside `buildTrustReport` for the report only, and `pbtTrustWriteback` writes `DLTested n`, so no joint record reaches `saveVerified`. The test was scoped to the writable levels rather than made to pass over the partiality.
+
+#### Next action
+
+**PLAN:** decide the intended behaviour before adding a clause. Either joint evidence is persistable, and `dlToJSON` / `dlFromJSON` gain a `tested-joint` wire form plus a sidecar-schema note; or it is deliberately report-only, and the function should say so with an explicit error naming the reason instead of falling off the end of the pattern match. A `PatternMatchFail` is the one outcome neither reading wants
+
+#### Trigger
+
+A filed row that names a wrong decision or a missed defect caused by this
+
+### SPEC-LAYOUT-1
+
+**SPEC-LAYOUT-1** (every hspec block appended after one describe reports under it) `[CT]`
+
+**Group:** G8 (P4) — Instruments over the repository · **Marker:** PLAN
+
+#### Status
+
+**PARKED 2026-12-23** by the roadmap triage ([`design/assessment-2026-12.md`](../design/assessment-2026-12.md)). The text below is unchanged.
+
+**OPEN, cosmetic.** Found 2026-09-05 while adding `FALLBACK-REASON-CONST-1`'s block: hspec reports it, and `RESP-FACT-1`'s block before it, under "v0.3.3 Agent Orchestration". A `do` at the same indentation as its `describe` swallows every later block under NondecreasingIndentation. Verdicts are unaffected; the path in a failure message is wrong.
+
+#### Next action
+
+**PLAN:** Indent the swallowed tail or close the describe, a one-line layout fix. Count the top-level groups before and after
+
+#### Trigger
+
+A filed row that names a wrong decision or a missed defect caused by this
+
+### HOLE-KIND-PIN-1
+
+**HOLE-KIND-PIN-1** (the sibling fill-status predicate has one exception arm and four constructors reaching its catch-all; the exception set is pinned by no test) `[CT]`
+
+**Group:** G8 (P4) — Instruments over the repository · **Marker:** PLAN · **Filed:** 2026-09-10
+
+#### Status
+
+**PARKED 2026-12-23** by the roadmap triage ([`design/assessment-2026-12.md`](../design/assessment-2026-12.md)). The text below is unchanged.
+
+**OPEN, and this is a REGRESSION PIN rather than a live defect. Nothing is wrong today and the row says so.** Filed 2026-09-10 from [`design/driver-ll-phase4-RESTART.md`](../design/driver-ll-phase4-RESTART.md) §10, and **it supersedes that bullet, which overstates the gap in one direction and which an earlier refresh the same day understated in another.** `bodyUnfilled` in [`../compiler/src/LLMLL/Checkout.hs`](../../compiler/src/LLMLL/Checkout.hs) decides a SIBLING function's `feStatus` in the checkout brief, "filled" against "unfilled", as `any (isUnfilled . holeKind) (collectHolesExprPath "" "" body)` with `isUnfilled HProofRequired{} = False` and `isUnfilled _ = True`. **The catch-all is deliberate, documented, and fails SAFE.** The comment above it names `HProofRequired` as "the ONE exception", justifies it as a terminal annotation that is documented non-blocking and legal in pre/post position where there is no body, and then names all four other constructors as belonging on the other side: `HDelegate` and `HDelegateAsync` ("behaviour is an agent's, at runtime") and `HDelegatePending` and `HConflictResolution` ("mid-protocol states"). It further explains why the predicate is not phrased as a negation of `holeStatus'`, whose own catch-all would collapse `HNamed` in with `HProofRequired`. A `HoleKind` added later inherits "unfilled", which is the conservative answer. **The behaviour is CORRECT and was measured, not inferred**, for `HDelegate`: a three-function source emitted to JSON-AST and checked out at the named hole returns `really-filled -> filled`, `target -> hole`, `deleg-sib -> unfilled`, where `deleg-sib`'s body is `(?delegate @helper-agent "..." -> int)`, at `brief_version` 0.12.3. **What is missing is the pin, not the behaviour.** [`../compiler/test/Spec.hs`](../../compiler/test/Spec.hs) DC-8b, DC-8c and DC-8e pin `HNamed` as "unfilled", including holes nested under a `let` and in an `if` arm; DC-8d pins `HProofRequired` as "filled", the one non-catch-all arm. **No test pins any of the four others against this predicate.** `HDelegate` and `HDelegateAsync` do appear in `Spec.hs`, but only in tests of `emitExpr`, `EAwait` typing, hole pointers and `holeKindLabel`, none of which reaches `buildCheckoutFuncs` or `bodyUnfilled`; the earlier "two of four are covered" reading counted the constructors' presence in the file rather than their coverage of this predicate
+
+#### Next action
+
+**PLAN:** Pin the exception set at exactly `{HProofRequired}`. **The severity comes from one place only:** the checkout brief is the sole information channel to a fill agent, and a sibling reading "filled" while its body is unwritten is precisely the defect `HOLE-STATUS-SIBLING` was filed to fix, which DC-8b's own comment records as the pre-fix reading. A future edit adding an arm returning `False` for, say, `HDelegate` would flip a delegate-bodied sibling back to "filled" and **no test would fail**. **Two test shapes are needed, because the constructors are not equally reachable.** `HDelegate` and `HDelegateAsync` are parser-reachable and take ordinary source fixtures alongside DC-8b to DC-8e. `HDelegatePending` and `HConflictResolution` are **not produced by any parser**: they are mid-protocol states created by the checkout and patch lifecycle, so their cells must construct the `Expr` directly in Haskell. Both already carry explicit arms elsewhere (`holeStatus'` classifies each `Blocking`, and `holeKindLabel`, `holeDesc`, `holeKindTag`, `holeToJson` and `emitHole` each match them by name), so this predicate is the only place they fall through. No behaviour change and no language change: this adds test cells only
+
+#### Trigger
+
+A filed row that names a wrong decision or a missed defect caused by this
+
+### SRC-CITE-DRIFT-1
+
+**SRC-CITE-DRIFT-1** (no gate catches an incorrect cross-file source citation in a compiler comment) `[CT]`
+
+**Group:** G8 (P4) — Instruments over the repository · **Marker:** DECIDE
+
+#### Status
+
+**PARKED 2026-12-23** by the roadmap triage ([`design/assessment-2026-12.md`](../design/assessment-2026-12.md)). The text below is unchanged.
+
+**OPEN.** Routed 2026-09-05 from [`design/resp-fact-proposal.md`](../design/resp-fact-proposal.md) §16 item 6, which named one incorrect comment. A sweep of `compiler/src` on 2026-09-05 found **nine**, and `d5dd5a8` had itself moved `TypeCheck.hs` by one line at the import and by twelve more at `checkStatements`, which is what made several of them incorrect. All nine are repaired at v0.17.0 by naming the construct instead of the line. Nothing prevents recurrence: `DRIFT-DOC-4` lints prose citations under `docs/` and does not read source comments. **THE ROW NAMED ONE POPULATION AND THERE ARE AT LEAST TWO.** A sweep of THIS FILE's Active Items span on 2026-09-21 resolved every `File.hs:NNN` citation against the tree: **22 of 22 were incorrect and none pointed at its construct**, with drifts from 4 to 1442 lines. All 22 are repaired by naming the construct. `DRIFT-DOC-4` does not catch them either, because it resolves the PATH and exempts a line number inside a backticked path, so a citation that resolves to a real file passes while pointing at the wrong line of it. Past-tense records (Shipped Releases, Closed `[CT]` rows, Resolved cross-cutting items) were left alone by that sweep and are still unswept by design.
+
+#### Next action
+
+**DECIDE:** Decide whether to gate this or to keep it a convention. A gate is cheap to state (resolve every `File.hs:NNN` in a comment and fail when the target does not contain an expected token) and hard to make precise, because the correct target is a construct and not a line. The alternative is a written rule: cite the construct, never the line.
+
+#### Trigger
+
+A filed row that names a wrong decision or a missed defect caused by this
+
+### RECORD-FRESH-1
+
+**RECORD-FRESH-1** (a live record's next pointer can be falsified by a commit that never touches the record) `[CT]`
+
+**Group:** G8 (P4) — Instruments over the repository · **Marker:** PLAN
+
+#### Status
+
+**PARKED 2026-12-23** by the roadmap triage ([`design/assessment-2026-12.md`](../design/assessment-2026-12.md)). The text below is unchanged.
+
+**OPEN**, drafted 2026-09-10 at [`design/record-fresh-1-proposal.md`](../design/record-fresh-1-proposal.md), measured rather than argued. [`design/driver-ll-phase4-RESTART.md`](../design/driver-ll-phase4-RESTART.md)'s frontmatter `status:` is the first thing a restarting session reads, and it has been corrected **three times for one defect** (`196969a`, `ea41731`, `ce6c830`). **The obvious rule is REFUTED twice over:** a co-edit requirement (the body changes, so `status:` must change) fires **119 times in 180 days** over the 88 status-bearing documents, and it is aimed at the wrong event. The driver record's status line was edited in **17 of the 28** commits that touched it in five weeks, and **two of the three failures came from commits that never touched the file at all**; the third was `ecaf418`, the 4f merge, which changed `tools/llmll-driver/` and went nowhere near `docs/design/`. A diff-reading rule cannot see the commit that does the damage. **F-002 bounds the design:** a self-attestation channel admits no per-instance oracle and a `Status:` line is that channel ([`design/archive-organization-proposal.md`](../design/archive-organization-proposal.md):71-72), so the prose is not gateable and the proposal does not try to gate it. Found while drafting and NOT routed: that same document cites F-002 as `LLMLL.md`:708 while the construct it means sits at :740, a second copy drifted from its source inside the document that argues such copies need a maintaining mechanism, and `DRIFT-DOC-4` resolves path existence rather than line meaning
+
+#### Next action
+
+**PLAN:** ships as **DRIFT-DOC-6** in the banner job, **sequenced after `FRONTMATTER-GATE-1` and not before it**: a `verified-against` frontmatter key of path and head pairs, asserted by `git log -1 --format=%h -- <path>`, because a stamp nothing parses is a stamp nothing checks. Opt-in by the key's presence, three files on day one; covering all 88 status-bearing documents is the wrong scope, the defect concentrating in `tool-ll-RESTART.md` (28 body-without-status touches in 180 days), `llmll-tooling-campaign.md` (18) and `driver-ll-phase4-RESTART.md` (10). **Replayed against the three failures: 2 of 3 fire with one stamped path, and 3 of 3 only if the stamp list covers every path the record's claims range over, which nothing forces.** The gate decides freshness for declared paths and decides nothing about undeclared ones, which is its disclosure rather than a defect to repair. The cover needs five negative controls, among them a gate-removed cell and an empty-`git log` cell, on the `DRIFT-DOC-5` precedent that a passing run over a zero-population tree proves nothing
+
+#### Trigger
+
+A filed row that names a wrong decision or a missed defect caused by this
+
+### FRONTMATTER-GATE-1
+
+**FRONTMATTER-GATE-1** (no gate checks that a design doc's frontmatter is well-formed YAML) `[CT]`
+
+**Group:** G8 (P4) — Instruments over the repository · **Marker:** PLAN
+
+#### Status
+
+**PARKED 2026-12-23** by the roadmap triage ([`design/assessment-2026-12.md`](../design/assessment-2026-12.md)). The text below is unchanged.
+
+**OPEN**, found at v0.14.94 by breaking one and watching every gate stay green. **Executed rather than read off the source:** rewriting [`tool-ll-RESTART.md`](../design/tool-ll-RESTART.md)'s `status:` block embedded double quotes inside its double-quoted YAML scalar, terminating the string early and making the frontmatter unparseable. `doc_archive_gate.sh` (DRIFT-DOC-3), `doc_path_lint.py` (DRIFT-DOC-4) and [`test_tool_rfc_standard.py`](../../scripts/tests/test_tool_rfc_standard.py) all reported **PASS** against the broken file. **Two readers touch frontmatter and neither parses YAML:** DRIFT-DOC-3 extracts `archive-disposition` with an awk line match scoped to the block, and `_frontmatter` uses `re.match(r"^(\w+):\s*(.*)$", line)` with a `.strip('"')`. **The failure is invisible rather than wrong, and that is the precise shape:** probed on a synthetic malformed block, `_frontmatter` still returns `tool_state='oracle'` and a usable `status`, so the TOOL-RFC gate would pass an RFC no YAML consumer could read, without degrading any value it checks. Fails OPEN. **Census taken, on the `TOOL-ENCODING-1` precedent:** **67 of 318** tracked `.md` files carry frontmatter (42 `docs/design/`, 12 `archive/shipped-design-specs/`, 3 `archive/professor-reviews/`, 6 doc-archive fixtures) and **zero are currently unparseable**, which is why this has never fired. That row's lesson applies unchanged: the question is not whether the population is empty but whether it is where anything checks, and here nothing checks at all. The bite is that `tool-ll-RESTART.md` is the one file the campaign tells the next session to read FIRST, and it can be corrupted with every gate green
+
+#### Next action
+
+**PLAN:** Add YAML well-formedness as a gate over the 67-file frontmatter population. PyYAML **6.0.1 is already available** to the harness and no script in `scripts/` imports it today (`grep -rln "import yaml" scripts/` exits 1), so the cost is one import rather than a dependency. It ships as **DRIFT-DOC-5** on the existing four-gate naming and belongs in the **banner job**, which needs no compiler. **The gate is the part with no precedent, and a passing run proves nothing here:** the in-tree unparseable population is zero, so the check must be mutation-checked against a deliberately malformed fixture or it is a green light over an empty set, which is `versiongate.llmll`'s vacuous `--strict-verified-core` pass one directory over. Whether the two line-oriented readers should ALSO move to a real parser is a separate call and deliberately not pre-empted: they work today, and replacing them is a behaviour change with its own blast radius
+
+#### Trigger
+
+A filed row that names a wrong decision or a missed defect caused by this
+
+### PATHLINT-UNREAD-1
+
+**PATHLINT-UNREAD-1** (path-lint builds values it never reads, and call-by-value computes them) `[CT]`
+
+**Group:** G8 (P4) — Instruments over the repository · **Marker:** MEASURE · **Filed:** 2026-09-30
+
+#### Status
+
+**PARKED 2026-12-23** by the roadmap triage ([`design/assessment-2026-12.md`](../design/assessment-2026-12.md)). The text below is unchanged.
+
+**OPEN**, filed 2026-09-30 from the `EVAL-STRICT-1` implementation ([`design/eval-strict-1-implementation-plan.md`](../design/eval-strict-1-implementation-plan.md), deviation 5). Measured on v0.27.0, alone on the machine: the path-lint live run takes 11.6 to 12.1 s against 8.7 s on v0.26.17, with byte-identical output. With every result forcer disabled in the generated code it takes 10.3 s; disabling any one kind of forcer saves nothing, and peak memory falls (155 MB against 197 MB).
+
+#### Next action
+
+**MEASURE:** find which values `tools/doc-path-lint/pathlint.llmll` builds and never reads, and whether the tool or a builtin should change.
+
+#### Trigger
+
+A filed row that names a wrong decision or a missed defect caused by this
+
+### CENSUS-PRE-1
+
+**CENSUS-PRE-1** (`contract-pre-outside-fragment` reads 0 tree-wide while `pre` clauses do leave `Σ_auto`, and three of nine construct labels name a container rather than the refused term) `[CT]`
+
+**Group:** G8 (P4) — Instruments over the repository · **Marker:** PLAN · **Filed:** 2026-09-10
+
+#### Status
+
+**PARKED 2026-12-23** by the roadmap triage ([`design/assessment-2026-12.md`](../design/assessment-2026-12.md)). The text below is unchanged.
+
+**OPEN.** Filed 2026-09-10 by `FRAGMENT-BASIS-1`, routed to the instrument per its §11 ([`design/fragment-basis-1-proposal.md`](../design/fragment-basis-1-proposal.md) §4.7(b), §8 item 13, §9.6). **Two defects, one instrument.** FIRST, the pre-side count is a floor and not a measurement: [`../examples/orchestrator_walkthrough/auth_module_filled.ast.json`](../../examples/orchestrator_walkthrough/auth_module_filled.ast.json) gives `login-handler` the clause `(pre (not (string-empty? password)))`, and `string-empty?` is boolean-builtin class, outside `Σ_auto` per [`../LLMLL.md`](../../LLMLL.md) §5.3.5; the census reports that function as `no-post`, because a function with no post has no goal and nothing refuses. [`../examples/hangman_json_verifier/hangman.ast.json`](../../examples/hangman_json_verifier/hangman.ast.json) gives `apply-guess` the clause `(pre (<= (state-wrong-count state) (state-max-wrong state)))`, two calls to user functions; `apply-guess` is one of `CENSUS-POP-1`'s 87 unaccounted functions, and `state-max-wrong` is instead reported as a body escape on `app:second`. **So the contract-side escape count of 2 is a FLOOR, and the count of 2 that `FRAGMENT-BASIS-1` used to record Lever B as unevidenced supports that conclusion only because both entries are user-function calls, not because 2 is the demand.** SECOND, the container-form construct labels: the histogram names an enclosing `let`, `if` or `match` for three of nine body escapes, so for those three it does not identify the refused term, which limits its use as a fragment-width instrument
+
+#### Next action
+
+**PLAN:** Report a `pre` clause that leaves `Σ_auto` under its own label, whether or not the function carries a post, so the pre channel is measured rather than inferred from silence. Descend through `let`, `if` and `match` to the minimal refused sub-term instead of naming the container. Target: [`../scripts/fallback_census.py`](../../scripts/fallback_census.py) and the emitter's `body_fallback_constructs` reporting. Depends on nothing; overlaps `CENSUS-POP-1` in the same file, so plan the two together or the second rewrites the first
+
+#### Trigger
+
+A filed row that names a wrong decision or a missed defect caused by this
+
+### CENSUS-POP-1
+
+**CENSUS-POP-1** (the body-faithful census histogram is not a partition of its own function population) `[CT]`
+
+**Group:** G8 (P4) — Instruments over the repository · **Marker:** PLAN · **Filed:** 2026-09-10
+
+#### Status
+
+**PARKED 2026-12-23** by the roadmap triage ([`design/assessment-2026-12.md`](../design/assessment-2026-12.md)). The text below is unchanged.
+
+**OPEN.** Filed 2026-09-10 by `FRAGMENT-BASIS-1`'s adjudication, which routed it here because it is an instrument defect and not a fragment question ([`design/fragment-basis-1-proposal.md`](../design/fragment-basis-1-proposal.md) §4.7(a), §9.2, §11).
+
+**Measured over the 17 example files: `fn_kinds` declares 156 functions and only 69 appear in either `body_faithful` or `body_fallback_causes`. The other 87 appear in NEITHER.** A four-function probe isolates the rule and is reproducible as written: `(def typed-int [x: int] (+ x 1))` reports `no-post`; `(def untyped [x] (+ x 1))` reports nothing; `(def-shell typed-list [xs: list[int]] (list-length xs))` reports nothing; `(def-shell untyped-shell [xs] 0)` reports nothing. Adding a post to the list-typed function makes it appear, as body-faithful. **So the reported `no-post` count of 54 is a FLOOR**: the uncontracted population of those files is 141 of 156, which is 90 percent, and the instrument reports 54 of them. **The ratio 0.9844 is NOT affected** and neither is the strict-pass ratchet: every posted function checked is accounted for. What is affected is any claim about what the corpus does or does not express, and this was the fourth reading of the histogram and the first to check whether the buckets sum to the population
+
+#### Next action
+
+**PLAN:** Make the histogram a partition of `fn_kinds`, or state in [`../scripts/fallback-census/README.md`](../../scripts/fallback-census/README.md) which population each bucket covers and why the remainder is excluded. Either answer is acceptable; silence is not, because the gap is invisible in the output. **Until it lands, this row BLOCKS reading the histogram as a corpus measurement**, which the census README's reading rule already records. Target: [`../scripts/fallback_census.py`](../../scripts/fallback_census.py). Cover: [`../scripts/tests/test_fallback_census.py`](../../scripts/tests/test_fallback_census.py), which owes a cell asserting the buckets sum to the declared population
+
+#### Trigger
+
+A filed row that names a wrong decision or a missed defect caused by this
+
+### NORM-CLAIM-1 residue (1)
+
+**NORM-CLAIM-1 residue (1)** (the LLMLL port of DRIFT-CT-3 is owed) `[CT]`
+
+**Group:** G8 (P4) — Instruments over the repository · **Marker:** PLAN
+
+#### Status
+
+**PARKED 2026-12-23** by the roadmap triage ([`design/assessment-2026-12.md`](../design/assessment-2026-12.md)). The text below is unchanged.
+
+**OPEN.** Residue of `NORM-CLAIM-1` (SHIPPED v0.20.0; the full record moved to [Closed `[CT]` rows](../compiler-team-roadmap.md#closed-ct-rows-moved-out-of-active-items-2026-08-09) on 2026-09-07). The reference gate `scripts/norm_claims_gate.py` and its 16-cell mutation cover run in `spec-roundtrip` as `DRIFT-CT-3`; the campaign's port rule owes the LLMLL port.
+
+#### Next action
+
+**PLAN:** ship the port as the campaign's three artifacts (shell reference, LLMLL port under `tools/`, differential cover) in `spec-roundtrip`; it must re-run on row closure, not only on row opening.
+
+#### Trigger
+
+A filed row that names a wrong decision or a missed defect caused by this
+
+### TOOL-ORACLE-1 residue (1)
+
+**TOOL-ORACLE-1 residue (1)** (three ports prove only the exit status of their adjudicator, not token to verdict) `[CT]`
+
+**Group:** G8 (P4) — Instruments over the repository · **Marker:** PLAN
+
+#### Status
+
+**PARKED 2026-12-23** by the roadmap triage ([`design/assessment-2026-12.md`](../design/assessment-2026-12.md)). The text below is unchanged.
+
+**OPEN.** Residue of `TOOL-ORACLE-1` (SHIPPED 2026-08-19; the full record moved to [Closed `[CT]` rows](../compiler-team-roadmap.md#closed-ct-rows-moved-out-of-active-items-2026-08-09) on 2026-09-07). `side-of`, `reports?` and `fsenc-verdict` carry token-to-verdict contracts; doc-claims, refute-crux and version-gate prove an `int -> int` clamp, because none of the three has a token-to-verdict function factored out. Neither port's ORDER of checks is proved and no recognizer is (`STRLIT-BODY-1`).
+
+#### Next action
+
+**PLAN:** extract a token-to-verdict function in each of the three ports and give it a contract with a refuting case. This restructures a live gate; for doc-claims and refute-crux the shell reference is deleted, so only a self-cover can grade it. Lowest in G8.
+
+#### Trigger
+
+A filed row that names a wrong decision or a missed defect caused by this
+
+### SCHEMA-TRUTH-1 residue (1)
+
+**SCHEMA-TRUTH-1 residue (1)** (the 28 `description` strings in the JSON-AST schema that state a rule are pinned by nothing) `[CT]`
+
+**Group:** G8 (P4) — Instruments over the repository · **Marker:** PLAN
+
+#### Status
+
+**PARKED 2026-12-23** by the roadmap triage ([`design/assessment-2026-12.md`](../design/assessment-2026-12.md)). The text below is unchanged.
+
+**OPEN.** Residue of `SCHEMA-TRUTH-1` (parts 2 and 3 SHIPPED v0.26.7, commit `3fb8c4e`; the full record moved to [Closed `[CT]` rows](../compiler-team-roadmap.md#closed-ct-rows-moved-out-of-active-items-2026-08-09) on 2026-09-26). Part 4 of [`design/schema-truth-proposal.md`](../design/schema-truth-proposal.md) was DEFERRED at adjudication on 2026-09-14 because its value depended on part 3 existing; part 3 now exists, as `scripts/tests/test_schema_valid_1.py`. The three small decisions the proposal names also stay open and block nothing: the five `compiler/examples/sketch/` documents at `0.2.0`, root `_fixture_note` on three scaffold templates, and root `module`/`types` on the ERC-20 benchmark documents (4 measured on v0.26.7, not 2).
+
+#### Next action
+
+**PLAN:** pin the 28 rule-stating descriptions on the `DRIFT-CT-3` mechanism, as the proposal §6 states: a marker per description, a registry row with pinned text and a disposition. The other 125 descriptions describe shape and stay unpinned.
+
+#### Trigger
+
+A filed row that names a wrong decision or a missed defect caused by this
