@@ -1131,6 +1131,23 @@ jobs:
           grep -q ' 27 passed' "$RUNNER_TEMP/name-resolve-1.log" \
             || { echo "NAME-RESOLVE-1: expected 27 passed cells"; exit 1; }
 
+      # NAME-RESOLVE-1 release 1, adversary witnesses: evidence keys over quoted
+      # names and parameter-predicate scope (test_nr4_*, step 4); dependent and
+      # unreadable payload refinements, the parameter-predicate head scope, the
+      # s-expression contract text and the resolved protections (test_nr6_*,
+      # step 6). Needs fixpoint on PATH. Same skip and count guards as above.
+      - name: Run NAME-RESOLVE-1 adversary cells (pytest, needs the solver)
+        run: |
+          set -euo pipefail
+          SUBJECT="$(cd compiler && stack path --local-install-root)/bin/llmll"
+          LLMLL_BIN="$SUBJECT" python3 -m pytest scripts/tests/test_nr4_*.py scripts/tests/test_nr6_*.py -v -rs \
+            | tee "$RUNNER_TEMP/name-resolve-1-adv.log"
+          if grep -qE 'SKIPPED|XFAIL|XPASS' "$RUNNER_TEMP/name-resolve-1-adv.log"; then
+            echo "a NAME-RESOLVE-1 adversary cell skipped or xfailed; LLMLL_BIN and fixpoint must be present here"; exit 1
+          fi
+          grep -q ' 62 passed' "$RUNNER_TEMP/name-resolve-1-adv.log" \
+            || { echo "NAME-RESOLVE-1 adversary cells: expected 62 passed cells"; exit 1; }
+
       # AoC 2026 batch 4: POST-SELF-EQ-1 (PS), PBT-XMOD-CTOR-1 (PX),
       # ARM-CALL-FREEVAR-1 (AC). Needs fixpoint and stack on PATH. Same skip
       # and count guards as batch 3.
