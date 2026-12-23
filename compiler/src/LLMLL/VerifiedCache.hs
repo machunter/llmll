@@ -532,8 +532,13 @@ reservedCallerObligationsKey = "caller_obligations"
 -- "22" (LAMBDA-BYTES-LEN-1 step 3): a "21" sidecar can carry a false all-proved
 -- headline for a bytes[16] reaching a bytes[32] parameter in a lambda body
 -- (F1-F4), and lacks the length caller obligations. Every one is rechecked.
+-- "23" (NAME-RESOLVE-1 release 1): the verifier reads resolved builtin nodes,
+-- and every evidence key that prints a type moved. fallback -> verified or
+-- refuted: a call to a user function named rem is proved from its contract. A
+-- JSON-AST op node outside the schema is refused at load. Every sidecar is
+-- rechecked.
 checkerSoundnessVersion :: Text
-checkerSoundnessVersion = "22"
+checkerSoundnessVersion = "23"
 
 -- | SAFE-ARG: reserved top-level sidecar key carrying 'checkerSoundnessVersion'.
 reservedCheckerSoundnessKey :: Text

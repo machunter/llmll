@@ -3134,6 +3134,15 @@ emitFnConstraints opts srcFile freshCid freshBid addBind addConst0 addQuals
                       -- FALLBACK-ATTRIB-1: every assumed post is said.
                       addDiag (mkBodyFallbackWarning name
                                  (renderFallbackCause FallbackMixedMapTail) [] [])
+                  -- PAYLOAD-FACT-UNREAD (NAME-RESOLVE-1 step 6, Amendment 10): a
+                  -- match took a payload whose declared refinement has no
+                  -- reading here. A true post could need that fact, so the body
+                  -- VC would refute a correct function: whole fallback instead.
+                  else if readsUnreadPayload bvc
+                    then do
+                      addBodyFallback name FallbackBody ["payload-sub"]
+                      addDiag (mkBodyFallbackWarning name
+                                 (renderFallbackCause FallbackBody) ["payload-sub"] [])
                     else do
                     -- Warn at 257-4096
                     when (pathCount > 256) $
@@ -3236,7 +3245,7 @@ emitFnConstraints opts srcFile freshCid freshBid addBind addConst0 addQuals
                             [ classifyReturnLeaf aliases rt rpRoot
                                 (payloadSourceReflexive aliases params cenv
                                    (Map.keysSet (fnParamCallees aliases params))
-                                   rpCalls rpLets rt)
+                                   rpCalls rpLets (rt, Just))
                                 resultPred
                             | ((_, _, resultPred), _, _) <- taggedPaths ]
                         returnPayloadUnplaced = any isNothing returnPayloadPlans
@@ -3584,7 +3593,8 @@ emitFnConstraints opts srcFile freshCid freshBid addBind addConst0 addQuals
                     -- refinement-subtyping constraint (Vazou ICFP14; liquid-
                     -- fixpoint's native operation). Syntactic-reflexivity fast-
                     -- path: NO constraint when the arg's payload refinement equals
-                    -- the param's (the param-forwarding case). A forwarded-param
+                    -- the param's, both read in the caller's scope ('calleeRefAt';
+                    -- the param-forwarding case). A forwarded-param
                     -- arg sources p_arg from its declared type or refEnv. AoC B2c
                     -- (plan D3/D6): a call result (directly, or through let
                     -- aliases) is reflexive too when its callee is in cenv, is not
@@ -3621,7 +3631,7 @@ emitFnConstraints opts srcFile freshCid freshBid addBind addConst0 addQuals
                             forM_ (payloadArms aliases pt) $ \(armKey, payT) ->
                               case payloadRefinementR aliases payT of
                                 Nothing -> return ()
-                                Just (xbP, pParamE) -> do
+                                Just refP -> do
                                   -- PAYLOAD-INTRO-PATH-BLIND (step 9 run 5): a forwarded
                                   -- parameter's payload refinement is read from its
                                   -- DECLARED type (refEnv has no key for an inadmissible
@@ -3633,18 +3643,27 @@ emitFnConstraints opts srcFile freshCid freshBid addBind addConst0 addQuals
                                       mArgRef = case argPred of
                                         FQVar a -> declRef a <|> Map.lookup (a <> armKey) refEnv
                                         _       -> Nothing
-                                      reflexiveParam = case mArgRef of
-                                        Just (xbA, pA) -> renameVar xbA "v" pA == renameVar xbP "v" pParamE
-                                        Nothing        -> False
+                                      -- PAYLOAD-REFL-DEPENDENT: the callee's
+                                      -- refinement as it reads at THIS call. One that
+                                      -- names a callee parameter is compared only
+                                      -- after the call's arguments replace the
+                                      -- parameters, never as written. The type of a
+                                      -- function-typed parameter's own argument is
+                                      -- written in the caller's scope already.
+                                      atParam
+                                        | callee `Set.member` rpFnParams = Just
+                                        | otherwise = calleeRefAt (Set.fromList (map fst params)) cenv callee callArgs
+                                      mParamRef = atParam refP
+                                      reflexiveParam = fromMaybe False (sameRef <$> mArgRef <*> mParamRef)
                                       -- AoC B2c (plan D6): a CALL result, directly or through
                                       -- let aliases, whose callee passes D3 R1-R3 against the
                                       -- callee parameter's type. Only a CALL root: a let alias
                                       -- of a parameter, a constructor literal or a let-bound
                                       -- constructor stays blind, as on v0.47.0.
                                       reflexiveCall = case argPred of
-                                        FQVar a | RootCall _ <- rpRoot a ->
+                                        FQVar a | RootCall _ _ <- rpRoot a ->
                                           payloadSourceReflexive aliases params cenv
-                                            rpFnParams rpCalls rpLets pt a
+                                            rpFnParams rpCalls rpLets (pt, atParam) a
                                         _ -> False
                                       reflexive = reflexiveParam || reflexiveCall
                                       -- This constraint sees neither the body's path, its
@@ -3658,7 +3677,10 @@ emitFnConstraints opts srcFile freshCid freshBid addBind addConst0 addQuals
                                       blind = True
                                   unless reflexive $ do
                                     let psort    = typeToSort (resolveAliasTy aliases payT)
-                                        pParamFQ = fromMaybe FQTrue (exprToPredR (renameVar xbP "v" pParamE))
+                                        -- no reading at this call: nothing shows it
+                                        pParamFQ = case mParamRef of
+                                          Just (xbP, pP) -> fromMaybe FQFalse (exprToPredR (renameVar xbP "v" pP))
+                                          Nothing        -> FQFalse
                                         pArgFQ   = case mArgRef of
                                           Just (xbA, pA) -> fromMaybe FQTrue (exprToPredR (renameVar xbA "v" pA))
                                           Nothing        -> FQTrue
@@ -8209,7 +8231,12 @@ bodyToPredM env se cenv sccSet (ELet [(PVar v, _mType, rhs)] body) = do
   -- path above the leaf declares (let binders, branch binders, call results);
   -- an undecided sort, or any leaf whose body fails to translate, is a whole
   -- fallback (Applicative Maybe short-circuit).
-  let graftLeaves seAcc (SimpleVC lbs result) =
+  -- PAYLOAD-FACT-UNREAD: the walk also carries the unread payload refinements
+  -- ('unreadRefs') of the call results above the leaf, through the path's let
+  -- aliases to the grafted binder, so a match on it is marked and falls back.
+  (refG, _, _, _, _, _) <- ask
+  let graftLeaves = graftFrom (unreadRefs refG)
+      graftFrom reAcc seAcc (SimpleVC lbs result) =
         let seP = foldr (\lb m -> Map.insert (lbName lb) (lbSort lb) m) seAcc lbs
         in case leafSort seP result of
              Nothing  -> return Nothing
@@ -8218,16 +8245,19 @@ bodyToPredM env se cenv sccSet (ELet [(PVar v, _mType, rhs)] body) = do
                let env'' = Map.insert v rn env
                    se''  = Map.insert rn srt se
                    lb    = LetBinding rn srt result
-               mb <- bodyToPredM env'' se'' cenv sccSet body
+                   reP   = foldl (\re l -> Map.union (unreadAlias l re) re) reAcc (lbs ++ [lb])
+               mb <- local (\(re, a, b, c, d, e) -> (Map.union re (unreadAlias lb reP), a, b, c, d, e))
+                           (bodyToPredM env'' se'' cenv sccSet body)
                return (prependLBs (lbs ++ [lb]) <$> mb)
-      graftLeaves seAcc (BranchVC g bs t e) = do
+      graftFrom reAcc seAcc (BranchVC g bs t e) = do
         let seB = foldr (\(n, s, _) m -> Map.insert n s m) seAcc bs
-        mt <- graftLeaves seB t
-        me <- graftLeaves seB e
+        mt <- graftFrom reAcc seB t
+        me <- graftFrom reAcc seB e
         return (BranchVC g bs <$> mt <*> me)
-      graftLeaves seAcc (CallVC cal cargs cargEs mPre mPost pParts rVar rSort cont ck pu pp) = do
+      graftFrom reAcc seAcc (CallVC cal cargs cargEs mPre mPost pParts rVar rSort cont ck pu pp) = do
         let seC = Map.insert rVar rSort seAcc
-        mc <- graftLeaves seC cont
+            reC = Map.union (unreadRefs (callResultRefs (calleeRefAt (Map.keysSet env) cenv cal cargs) refG cal rVar)) reAcc
+        mc <- graftFrom reC seC cont
         return ((\k -> CallVC cal cargs cargEs mPre mPost pParts rVar rSort k ck pu pp) <$> mc)
   case mRhsVC of
     Nothing -> return Nothing
@@ -8282,12 +8312,13 @@ bodyToPredM env se cenv sccSet (ELet [(PVar v, _mType, rhs)] body) = do
       -- binder (the `_bv_` space, BV-NAME-RESERVE-1: never a parameter) is
       -- the same value, so it carries the same call-result payload
       -- refinements. Only call-result keys live under a `_bv_` root, so a
-      -- parameter alias gains nothing here (unchanged).
+      -- parameter alias gains no fact here (unchanged), only the mark of one
+      -- with no reading.
       (refL, _, _, _, _, _) <- ask
       let aliasRefs = case rhsPred of
             FQVar x | "_bv_" `T.isPrefixOf` x ->
               Map.fromList [ (renamed <> k, ref) | (k, ref) <- refsUnder x refL ]
-            _ -> Map.empty
+            _ -> unreadAlias lb refL
       -- Recurse on body with updated env
       mBodyVC <- local (\(re, a, b, c, d, e) -> (Map.union aliasRefs re, a, b, c, d, e))
                        (bodyToPredM env' se' cenv sccSet body)
@@ -8337,7 +8368,7 @@ bodyToPredM env se cenv sccSet (ELet [(PVar v, _mType, rhs)] body) = do
       -- callee). Keyed under rVar, they are read only by a match on this
       -- value, for each arm's payload binder, guarded by that arm's tag.
       (refE, _, _, _, _, _) <- ask
-      let seeded = callResultRefs refE cal rVar
+      let seeded = callResultRefs (calleeRefAt (Map.keysSet env) cenv cal callArgs) refE cal rVar
       mBodyVC <- local (\(re, a, b, c, d, e) -> (Map.union seeded re, a, b, c, d, e))
                        (bodyToPredM env' se' cenv sccSet body)
       case mBodyVC of
@@ -8688,8 +8719,8 @@ bodyToPredM env se cenv sccSet (EMatch scrutinee arms)
                 -- arms would make every env false, the call's own pre
                 -- obligation included.
                 callRef k = case scrutVC of
-                  CallVC { cvCallee = c, cvResultVar = rv } ->
-                    Map.lookup (rv <> k) (callResultRefs refC c rv)
+                  CallVC { cvCallee = c, cvArgs = as, cvResultVar = rv } ->
+                    Map.lookup (rv <> k) (callResultRefs (calleeRefAt (Map.keysSet env) cenv c as) refC c rv)
                   SimpleVC [] (FQVar rv) | "_bv_" `T.isPrefixOf` rv ->
                     Map.lookup (rv <> k) refC
                   _ -> Nothing
@@ -8699,11 +8730,12 @@ bodyToPredM env se cenv sccSet (EMatch scrutinee arms)
                 okRef  = armRef "$ok"  successRenamed (FQNot (FQVar guardVar))
                 errRef = armRef "$err" errorRenamed   (FQVar guardVar)
                 refFacts = [ p | p <- [okRef, errRef], p /= FQTrue ]
+                unread   = any (refUnread . callRef) ["$ok", "$err"]
                 matchBinders = [(guardVar, FQBool, FQTrue), (successRenamed, okSort, fst onBinders), (errorRenamed, errSort, snd onBinders)]
                 factConj = (if pathLocal then [fst armLinks, snd armLinks] else []) ++ refFacts
             mFactName <- if pathLocal || not (null refFacts) then Just <$> freshName "tagfact" else return Nothing
             let withFact vc = maybe vc (\fn -> prependLB (LetFact fn FQBool (FQAnd factConj)) vc) mFactName
-                branch = withFact (BranchVC (FQVar guardVar) matchBinders svc evc)
+                branch = markUnread unread (withFact (BranchVC (FQVar guardVar) matchBinders svc evc))
             case scrut of
              -- AoC B5, LIST-TAIL-MATCH-1 (plan D7): the builtin's 'CallVC',
              -- with the branch as its continuation. No pre (each is total).
@@ -8870,15 +8902,17 @@ buildOpaqueSumBranch env se cenv sccSet scrutVar tag1 (mp1, b1) (mp2, b2) = do
   let withFact vc = maybe vc (\fn -> prependLB (LetFact fn FQBool (FQAnd factConj)) vc) mFactName
   return $ case (mvc1, mvc2) of
     (Just vc1, Just vc2) ->
-      Just (withFact (BranchVC guardP
+      Just (markUnread unread (withFact (BranchVC guardP
                      ((tagVar, FQInt, rangeF) : binders1 ++ binders2)
-                     vc1 vc2))
+                     vc1 vc2)))
     _ -> Nothing
   where
+    unread = or [ refUnread mref | Just (_, _, mref) <- [mp1, mp2] ]
     -- COMP-4 (b): declare a payload at its DECLARED refinement (sound because the
     -- intro-side obligation makes every caller prove it); Nothing → FQTrue skolem
     -- (d-elim). A nullary arm binds nothing and declares no skolem. The caller
     -- guards the refinement by the arm's tag ('guardRef', PAYLOAD-REFINE-GUARD-1).
+    -- A refinement with no reading binds FQTrue too, and marks the tree ('unread').
     bindArm Nothing = return (env, se, [])
     bindArm (Just (v, s, mref)) = do
       r <- freshName v
@@ -9065,7 +9099,8 @@ buildOpaqueSumBranchN env se cenv sccSet scrutVar tags arms mWild = do
   let movedNullary = if moveLinks then nullaryLinks else []
       factConj     = testerFacts ++ movedNullary ++ concat [ ls | (_, _, ls, _) <- armVCs ]
   mFactName <- if null factConj then return Nothing else Just <$> freshName "tagfact"
-  let withFact vc = maybe vc (\fn -> prependLB (LetFact fn FQBool (FQAnd factConj)) vc) mFactName
+  let withFact vc = markUnread unread $
+        maybe vc (\fn -> prependLB (LetFact fn FQBool (FQAnd factConj)) vc) mFactName
   let allArmVCs = sequence [ mvc | (_, _, _, mvc) <- armVCs ]
       wildOk    = case mWild of
                     Nothing -> Just Nothing
@@ -9093,6 +9128,8 @@ buildOpaqueSumBranchN env se cenv sccSet scrutVar tags arms mWild = do
                                        vc1 inner)))
     _ -> return Nothing
   where
+    -- PAYLOAD-FACT-UNREAD: an arm's declared refinement has no reading.
+    unread = or [ refUnread mref | (_, Just (_, _, mref), _) <- arms ]
     bindArm Nothing = return (env, se, [])
     bindArm (Just (v, s, mref)) = do
       r <- freshName v
@@ -9268,14 +9305,175 @@ refsUnder r re =
 -- bound to @rv@ carries, from its callee's 'callRetRefKey' entries (present
 -- only for a callee that passes D3 R1-R3), keyed under @rv@ as the match
 -- clauses read a scrutinee's keys.
-callResultRefs :: RefEnv -> Name -> Name -> RefEnv
-callResultRefs re callee rv =
-  Map.fromList [ (rv <> k, ref) | (k, ref) <- refsUnder ("@ret:" <> callee) re ]
+--
+-- Each refinement is instantiated at the call ('calleeRefAt', the first
+-- argument) before the caller reads it. One that cannot be is kept as
+-- 'unreadRef', never dropped, so a match that takes the payload falls back
+-- (PAYLOAD-FACT-UNREAD). A let alias copies it with the other keys.
+callResultRefs :: ((Name, Expr) -> Maybe (Name, Expr)) -> RefEnv -> Name -> Name -> RefEnv
+callResultRefs atCall re callee rv =
+  Map.fromList [ (rv <> k, fromMaybe unreadRef (atCall ref))
+               | (k, ref) <- refsUnder ("@ret:" <> callee) re ]
 
-callResultCallees :: BodyVC -> Map Name Name
+-- ---------------------------------------------------------------------------
+-- PAYLOAD-FACT-UNREAD (NAME-RESOLVE-1 step 6, Amendment 10)
+--
+-- A declared payload refinement can lack a reading in two ways: the predicate
+-- is outside the fragment (@(< (abs s) 4)@), or it names a callee parameter
+-- whose argument is an expression ('instantiateRef' gives 'Nothing'). A match
+-- used to bind such a payload with no fact and stay body-faithful, so a correct
+-- function that needs the fact was REFUTED. The match now marks its tree, and
+-- the driver sends the owning function to fallback (construct payload-sub).
+-- ---------------------------------------------------------------------------
+
+-- | A refinement known to exist, with no reading at this call. A hole is
+-- outside 'exprToPredR' by construction, so 'refUnread' holds of it.
+unreadRef :: (Name, Expr)
+unreadRef = (payloadBinder, EHole (HNamed "payload%unread"))
+
+-- | A payload has a declared refinement and the solver cannot be given it.
+refUnread :: Maybe (Name, Expr) -> Bool
+refUnread = maybe False (isNothing . exprToPredR . snd)
+
+-- | The entries with no reading.
+unreadRefs :: RefEnv -> RefEnv
+unreadRefs = Map.filter (refUnread . Just)
+
+-- | The unread payload refinements a let alias @x = y@ passes on to @x@.
+unreadAlias :: LetBinding -> RefEnv -> RefEnv
+unreadAlias lb re = case lb of
+  LetBinding x _ (FQVar y) -> unreadRefs (Map.fromList [ (x <> k, ref) | (k, ref) <- refsUnder y re ])
+  _                        -> Map.empty
+
+-- | The marker's binder name. Never emitted: the driver withdraws the body VC
+-- first. No user or 'freshName' binder holds @%@.
+unreadMark :: Name
+unreadMark = "_bv_payload%unread"
+
+-- | Mark a match's tree when it took a payload whose refinement is unread.
+markUnread :: Bool -> BodyVC -> BodyVC
+markUnread unread vc
+  | unread    = prependLB (LetFact unreadMark FQBool FQTrue) vc
+  | otherwise = vc
+
+-- | Does a match anywhere in the tree take a payload with an unread refinement?
+readsUnreadPayload :: BodyVC -> Bool
+readsUnreadPayload (SimpleVC lbs _)     = any ((== unreadMark) . lbName) lbs
+readsUnreadPayload (BranchVC _ _ t e)   = readsUnreadPayload t || readsUnreadPayload e
+readsUnreadPayload vc@(CallVC {})       = readsUnreadPayload (cvContinuation vc)
+
+-- ---------------------------------------------------------------------------
+-- PAYLOAD-REFL-DEPENDENT (NAME-RESOLVE-1 step 6, Amendment 8 F2)
+--
+-- A payload refinement may name a parameter of the function whose signature it
+-- is written in: @r: Result[(where [s: int] (< s cap)), string]@. That @cap@ is
+-- the callee's, so the text means nothing in the caller until the call's
+-- arguments replace the callee's parameters. The caller used to compare it, and
+-- to assume it for a call's result, as written: a false proof whenever the
+-- caller had a @cap@ of its own. Every reader of ANOTHER function's payload
+-- refinement now goes through 'calleeRefAt'.
+-- ---------------------------------------------------------------------------
+
+-- | The binder an instantiated or compared refinement is written over. No user
+-- name holds @%@, so it cannot capture a parameter (one named @v@, say).
+payloadBinder :: Name
+payloadBinder = "payload%"
+
+-- | A refinement of a callee's signature, read at a call with these arguments.
+-- Closed (it names its own binder and nothing else): as written. Otherwise the
+-- callee's parameters are replaced by the arguments, when each one it names is
+-- given a variable or an integer literal and the predicate binds nothing
+-- itself. @Nothing@ for any other: the caller neither assumes it nor counts it
+-- as shown.
+--
+-- The first argument is the names in scope in the caller, for a predicate that
+-- applies a function: under a binder of that name the application would be read
+-- as a call through the binder, so it is not closed.
+instantiateRef :: Set.Set Name -> [(Name, FQPred)] -> (Name, Expr) -> Maybe (Name, Expr)
+instantiateRef callerNames actuals ref@(xb, p)
+  | headsOpen     = Nothing
+  | null openVars = Just ref
+  | bindsNames p  = Nothing
+  | otherwise     = do
+      sub <- traverse (\x -> (,) x <$> (lookup x actuals >>= atom)) openVars
+      Just (payloadBinder, substVars (Map.fromList ((xb, EVar payloadBinder) : sub)) p)
+  where
+    (vars, heads) = freeNames p
+    openVars  = nub [ x | x <- vars, x /= xb ]
+    headsOpen = any (\h -> h `Set.member` callerNames || isJust (lookup h actuals)
+                           || boundHeadTag `T.isPrefixOf` h) heads
+    atom (FQVar a) = Just (EVar a)
+    atom (FQLit n) = Just (ELit (LitInt n))
+    atom _         = Nothing
+
+-- | 'instantiateRef' for a callee of the contract environment. A callee with no
+-- entry gives nothing.
+calleeRefAt :: Set.Set Name -> ContractEnv -> Name -> [FQPred] -> (Name, Expr) -> Maybe (Name, Expr)
+calleeRefAt callerNames cenv callee args ref = do
+  (ps, _, _) <- Map.lookup callee cenv
+  instantiateRef callerNames (zip (map fst ps) args) ref
+
+-- | Two refinements read in ONE scope are the same predicate up to the binder.
+sameRef :: (Name, Expr) -> (Name, Expr) -> Bool
+sameRef (xA, pA) (xT, pT) = renameVar xA payloadBinder pA == renameVar xT payloadBinder pT
+
+-- | The free names of an expression: those used as a value and those applied.
+-- A builtin is a node, so it is neither.
+freeNames :: Expr -> ([Name], [Name])
+freeNames = go Set.empty
+  where
+    go bd e = case e of
+      EVar v         -> ([ v | v `Set.notMember` bd ], [])
+      EApp f as      -> ([], [ f | f `Set.notMember` bd ]) <> foldMap (go bd) as
+      EPrim _ _ as   -> foldMap (go bd) as
+      EIf a b c      -> foldMap (go bd) [a, b, c]
+      EPair a b      -> go bd a <> go bd b
+      EAwait a       -> go bd a
+      ELambda ps b   -> go (foldr (Set.insert . fst) bd ps) b
+      ELet bs b      -> goLet bd bs b
+      EMatch x arms  -> go bd x <> foldMap (\(q, a) -> go (bindPat q bd) a) arms
+      EDo steps      -> goDo bd steps
+      _              -> mempty
+    goLet bd [] b                  = go bd b
+    goLet bd ((q, _, x) : rest) b  = go bd x <> goLet (bindPat q bd) rest b
+    goDo _ []                      = mempty
+    goDo bd (st : rest)            = go bd (dsExpr st) <> goDo (maybe bd (`Set.insert` bd) (dsName st)) rest
+    bindPat q bd = case q of
+      PVar x            -> Set.insert x bd
+      PConstructor _ qs -> foldr bindPat bd qs
+      _                 -> bd
+
+-- | Does the expression hold a form that binds names, or a hole? 'substVars'
+-- does not go under one.
+bindsNames :: Expr -> Bool
+bindsNames e = case e of
+  EVar _       -> False
+  ELit _       -> False
+  EApp _ as    -> any bindsNames as
+  EPrim _ _ as -> any bindsNames as
+  EIf a b c    -> any bindsNames [a, b, c]
+  EPair a b    -> bindsNames a || bindsNames b
+  EAwait a     -> bindsNames a
+  _            -> True
+
+-- | Simultaneous substitution for value uses, in an expression that binds
+-- nothing ('bindsNames').
+substVars :: Map Name Expr -> Expr -> Expr
+substVars sub = go
+  where
+    go e = case e of
+      EVar v       -> Map.findWithDefault e v sub
+      EApp f as    -> EApp f (map go as)
+      EPrim p s as -> EPrim p s (map go as)
+      EIf a b c    -> EIf (go a) (go b) (go c)
+      EPair a b    -> EPair (go a) (go b)
+      EAwait a     -> EAwait (go a)
+      _            -> e
+
+callResultCallees :: BodyVC -> Map Name (Name, [FQPred])
 callResultCallees (SimpleVC _ _)     = Map.empty
 callResultCallees (BranchVC _ _ t e) = Map.union (callResultCallees t) (callResultCallees e)
-callResultCallees (CallVC c _ _ _ _ _ rv _ cont _ _ _) = Map.insert rv c (callResultCallees cont)
+callResultCallees (CallVC c as _ _ _ _ rv _ cont _ _ _) = Map.insert rv (c, as) (callResultCallees cont)
 
 -- | Every let binder of the tree ('LetBinding' only, never a 'LetFact'),
 -- mapped to its right-hand side.
@@ -9288,7 +9486,7 @@ letAliasRhs bvc = Map.fromList
 -- | Where a value's alias chain ends (D3).
 data AliasRoot
   = RootParam Name    -- ^ a parameter of the current function
-  | RootCall Name     -- ^ the result of a call to this callee
+  | RootCall Name [FQPred]  -- ^ the result of a call to this callee, with its arguments
   | RootCtor FQPred   -- ^ a let binder bound to a constructor term
   | RootNone          -- ^ anything else
   deriving (Show, Eq)
@@ -9296,11 +9494,11 @@ data AliasRoot
 -- | D3 root resolution: a call-result binder is a CALL root, a parameter a
 -- PARAM root, a let alias @x = y@ continues at @y@ (visited set; a self-equal
 -- binder stops), a let binder bound to an application is a CTOR root.
-aliasRoot :: Set.Set Name -> Map Name Name -> Map Name FQPred -> Name -> AliasRoot
+aliasRoot :: Set.Set Name -> Map Name (Name, [FQPred]) -> Map Name FQPred -> Name -> AliasRoot
 aliasRoot paramSet calls lets = go Set.empty
   where
     go seen x
-      | Just c <- Map.lookup x calls  = RootCall c
+      | Just (c, as) <- Map.lookup x calls = RootCall c as
       | x `Set.member` paramSet       = RootParam x
       | x `Set.member` seen           = RootNone
       | otherwise = case Map.lookup x lets of
@@ -9309,16 +9507,19 @@ aliasRoot paramSet calls lets = go Set.empty
           _                       -> RootNone
 
 -- | Does a value of type @src@ carry, for every refined payload arm of
--- @target@, the identical refinement (the v0.47.0 intro-loop comparison)?
-payloadArmsCarried :: AliasMap -> Type -> Type -> Bool
-payloadArmsCarried aliases target src = all carried
+-- @target@, the identical refinement (the v0.47.0 intro-loop comparison)? Each
+-- side comes with the reading of its refinements in the caller's scope
+-- ('calleeRefAt', or 'Just' for a type of the caller's own signature). A
+-- refinement with no such reading is not carried.
+payloadArmsCarried :: AliasMap -> (Type, (Name, Expr) -> Maybe (Name, Expr))
+                   -> (Type, (Name, Expr) -> Maybe (Name, Expr)) -> Bool
+payloadArmsCarried aliases (target, atTarget) (src, atSrc) = all carried
   [ (k, r) | (k, payT) <- payloadArms aliases target
            , Just r <- [payloadRefinementR aliases payT] ]
   where
-    carried (k, (xT, pT)) =
-      case lookup k (payloadArms aliases src) >>= payloadRefinementR aliases of
-        Just (xA, pA) -> renameVar xA "v" pA == renameVar xT "v" pT
-        Nothing       -> False
+    carried (k, refT) = fromMaybe False $ do
+      refA <- lookup k (payloadArms aliases src) >>= payloadRefinementR aliases >>= atSrc
+      sameRef refA <$> atTarget refT
 
 -- | D3: is the value named @x@ (resolved to its alias root) known to carry the
 -- payload refinements of @target@ already? A PARAM root by its declared type;
@@ -9326,19 +9527,22 @@ payloadArmsCarried aliases target src = all carried
 -- parameter) whose declared return type carries the same refinements (R2)
 -- and whose contract has a post (R3), so the callee's own body VC obliged its
 -- return (PAYLOAD-RETURN-CHECK-1). Every other root is not reflexive.
+-- @target@ comes with its reading in the caller's scope ('payloadArmsCarried').
 payloadSourceReflexive
   :: AliasMap -> [(Name, Type)] -> ContractEnv -> Set.Set Name
-  -> Map Name Name -> Map Name FQPred -> Type -> Name -> Bool
+  -> Map Name (Name, [FQPred]) -> Map Name FQPred
+  -> (Type, (Name, Expr) -> Maybe (Name, Expr)) -> Name -> Bool
 payloadSourceReflexive aliases params cenv fnParamNames calls lets target x =
-  case aliasRoot (Set.fromList (map fst params)) calls lets x of
-    RootParam p -> maybe False (payloadArmsCarried aliases target) (lookup p params)
-    RootCall c
+  case aliasRoot callerNames calls lets x of
+    RootParam p -> maybe False (\t -> payloadArmsCarried aliases target (t, Just)) (lookup p params)
+    RootCall c as
       | c `Set.member` fnParamNames -> False                      -- R1
       | Just (_, ct, Just rt) <- Map.lookup c cenv
       , isJust (contractPost ct)                                   -- R3
-      -> payloadArmsCarried aliases target rt                      -- R2
+      -> payloadArmsCarried aliases target (rt, calleeRefAt callerNames cenv c as)  -- R2
       | otherwise -> False
     _ -> False
+  where callerNames = Set.fromList (map fst params)
 
 -- | D5: what one return leaf owes. @Nothing@ = unplaced (the function falls
 -- back, construct @payload-return@); @Just []@ = nothing owed; otherwise one
@@ -9354,7 +9558,7 @@ classifyReturnLeaf aliases rt rootOf reflexive leaf = case leaf of
   FQVar x -> case rootOf x of
     RootCtor (FQApp sym args) -> ctorLeaf sym args
     RootParam _ | reflexive x -> Just []
-    RootCall _  | reflexive x -> Just []
+    RootCall _ _ | reflexive x -> Just []
     _ -> Nothing
   _ -> Nothing
   where

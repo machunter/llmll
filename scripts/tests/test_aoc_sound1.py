@@ -777,10 +777,10 @@ def test_mb_postbool(tmp_path):
 # --- checker_soundness_version 20 (plan step 7) -------------------------------
 
 def test_s1_stamp(tmp_path):
-    # A verified file's sidecar carries the AoC S1 stamp "20", so a v0.49.0
+    # A verified file's sidecar carries the current stamp "23", so a v0.49.0
     # sidecar (stamp "19") is revalidated.
     rc, d = _vj(tmp_path, _w(tmp_path, "direct_ok.llmll", DIRECT_OK))
     assert rc == 0, d
     assert d["all_proved"] is True, d
     side = json.loads((tmp_path / "direct_ok.llmll.verified.json").read_text())
-    assert side.get("checker_soundness_version") == "22", side
+    assert side.get("checker_soundness_version") == "23", side

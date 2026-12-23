@@ -350,3 +350,12 @@ def test_nr_result_binders(tmp_path, kind):
                                             "body_fallback_causes")}))
     assert seen[0] == seen[1]
     assert seen[0][0] == 0, seen
+
+
+# --- release 1 closure: checker_soundness_version 23 ---------------------------
+
+def test_nr_stamp(tmp_path):
+    rc, d, sv, _ = _verdict(tmp_path, REMP % 7, "remp")
+    assert (rc, sv) == (0, "safe"), d
+    side = json.loads((tmp_path / "remp.llmll.verified.json").read_text())
+    assert side.get("checker_soundness_version") == "23", side

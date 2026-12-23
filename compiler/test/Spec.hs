@@ -23911,10 +23911,11 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
       -- SCRUT-SHADOW-TAG-1 / PAYLOAD-REFINE-GUARD-1 to "13", BV-NAME-RESERVE-1
       -- to "14", AoC B2a to "15", AoC B2b to "16", AoC B2c to "17", AoC B4 to
       -- "18", AoC B5 to "19", AoC S1 to "20", LAMBDA-BYTES-LEN-1 to "21",
-      -- LAMBDA-BYTES-LEN-1 step 3 to "22" (pinned by T-V24); FS-13 pins "3" as
+      -- LAMBDA-BYTES-LEN-1 step 3 to "22", NAME-RESOLVE-1 to "23" (pinned by
+      -- T-V24); FS-13 pins "3" as
       -- discarded.
-      it "RF-P4 checker_soundness_version is \"22\" (LAMBDA-BYTES-LEN-1 step 3): a sidecar stamped \"1\" or \"2\" is discarded" $ do
-        checkerSoundnessVersion `shouldBe` "22"
+      it "RF-P4 checker_soundness_version is \"23\" (NAME-RESOLVE-1 release 1): a sidecar stamped \"1\" or \"2\" is discarded" $ do
+        checkerSoundnessVersion `shouldBe` "23"
         sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "2")]) `shouldBe` True
         sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "1")]) `shouldBe` True
 
@@ -29846,7 +29847,8 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
     -- step 5 past "9", DIV-POST-WD-EVIDENCE-1 past "10", DESCENT-SCC-1 step 2b
     -- past "11", SCRUT-SHADOW-TAG-1 / PAYLOAD-REFINE-GUARD-1 past "12",
     -- BV-NAME-RESERVE-1 past "13", AoC B2a past "14", AoC B2b past "15", AoC B2c
-    -- past "16", AoC B4 past "17", AoC B5 past "18", AoC S1 past "19" (T-V24 pins "20").
+    -- past "16", AoC B4 past "17", AoC B5 past "18", AoC S1 past "19",
+    -- LAMBDA-BYTES-LEN-1 past "20" and "21", NAME-RESOLVE-1 past "22" (T-V24 pins "23").
     it "AGP-9 a sidecar stamped \"5\" or \"7\" is discarded" $ do
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "5")]) `shouldBe` True
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "7")]) `shouldBe` True
@@ -30405,7 +30407,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
 
     it "A4 the writer emits the epoch member" $ do
       let js = BLC.unpack (encode liveComposedVersions)
-      js `shouldSatisfy` isInfixOf "\"checker_soundness_version\":\"22\""
+      js `shouldSatisfy` isInfixOf "\"checker_soundness_version\":\"23\""
 
     it "A5 proof_artifact_version is 0.4.0 (BYTES-TABULATE-1)" $
       proofArtifactVersion `shouldBe` "0.4.0"
@@ -32128,7 +32130,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
       r <- runSrc "(check \"short\" (for-all [b: bytes] (< (bytes-length b) 3)))"
       map pbtStatus (pbtResults r) `shouldBe` [PBTFailed]
       let cx = maybe "" id (pbtCounterexample (head (pbtResults r)))
-      T.count "\"cons\"" cx `shouldBe` 3
+      T.count "(cons " cx `shouldBe` 3
       cx `shouldSatisfy` T.isPrefixOf "b = "
 
   -- -----------------------------------------------------------------------
@@ -32373,8 +32375,8 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "10")]) `shouldBe` True
     it "T-V23 a sidecar stamped \"11\" (v0.44.0) is discarded (DESCENT-SCC-1 step 2b)" $
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "11")]) `shouldBe` True
-    it "T-V24 checker_soundness_version is \"22\" (LAMBDA-BYTES-LEN-1 step 3): a sidecar stamped \"12\", \"13\", \"14\", \"15\", \"16\" or \"17\" is discarded" $ do
-      checkerSoundnessVersion `shouldBe` "22"
+    it "T-V24 checker_soundness_version is \"23\" (NAME-RESOLVE-1 release 1): a sidecar stamped \"12\", \"13\", \"14\", \"15\", \"16\" or \"17\" is discarded" $ do
+      checkerSoundnessVersion `shouldBe` "23"
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "12")]) `shouldBe` True
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "13")]) `shouldBe` True
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "14")]) `shouldBe` True
@@ -32396,7 +32398,8 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
     it "T-V29 a sidecar stamped \"19\" is revalidated (AoC S1)" $ sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "19")]) `shouldBe` True
     it "T-V30 a sidecar stamped \"20\" (AoC S1) is revalidated (LAMBDA-BYTES-LEN-1)" $ sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "20")]) `shouldBe` True
     it "T-V31 a sidecar stamped \"21\" is revalidated (LAMBDA-BYTES-LEN-1 step 3)" $ sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "21")]) `shouldBe` True
-    it "T-V32 a sidecar stamped \"22\" is not revalidated" $ sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "22")]) `shouldBe` False
+    it "T-V32 a sidecar stamped \"22\" is revalidated" $ sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "22")]) `shouldBe` True
+    it "T-V33 a sidecar stamped \"23\" is not revalidated" $ sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "23")]) `shouldBe` False
 
   -- -----------------------------------------------------------------------
   -- BYTE-IO step 3, S6 (BYTES-READ-1): the sixth Response arm, RBytes. It sits
@@ -34504,6 +34507,28 @@ nameResolveSpec = describe "NAME-RESOLVE-1" $ do
         alone = checkOf [("y", TDependent "v" TInt (pr "v"))]
     nrRes [sib] `shouldBe` [sib]
     nrRes [alone] `shouldNotBe` [alone]
+
+  -- Amendment 8 (F1): an APPLIED head in the type of a parameter-list binder is
+  -- never one of the list's binders, as 'TypeCheck.checkBuiltinBinders' reads
+  -- it; a value use still is (pytest test_nr6_where_head_scope.py).
+  it "NR-RT-17 an applied head in a parameter's where is the builtin (WHERE-HEAD-SCOPE)" $ do
+    let raw n = TDependent "s" TInt (primOp B.BLt [EApp n [EVar "s"], EVar n])
+        res b = TDependent "s" TInt (primOp B.BLt [nrFa (B.builtinSpelling b) b [EVar "s"], EVar (B.builtinSpelling b)])
+        ps t  = [("abs", TInt), ("y", t)]
+        fn t  = nrShell "f" (ps t) (nrL 0)
+        lam t = ELambda (ps t) (EVar "y")
+        chk t = SCheck (Property "p" (ps t) (EVar "y") [])
+    nrRes [fn (raw "abs")] `shouldBe` [fn (res B.BAbs)]
+    nrRes [fn (TResult (raw "abs") TString)] `shouldBe` [fn (TResult (res B.BAbs) TString)]
+    nrIn [] (lam (raw "abs")) `shouldBe` lam (res B.BAbs)
+    nrRes [chk (raw "abs")] `shouldBe` [chk (res B.BAbs)]
+    -- resolvedViolations reads the same scopes
+    NRR.resolvedViolations Set.empty (lam (raw "abs")) `shouldBe` ["abs"]
+    NRR.resolvedViolations Set.empty (lam (res B.BAbs)) `shouldBe` []
+    -- an enclosing binder, and one inside the predicate, still hide the builtin
+    nrIn ["abs"] (lam (raw "abs")) `shouldBe` lam (raw "abs")
+    let inner = TDependent "s" TInt (ELambda [("abs", TInt)] (EApp "abs" [EVar "s"]))
+    nrRes [fn inner] `shouldBe` [fn inner]
 
   -- A2: FixpointEmit reads the resolved node. One row per builtin with an arm
   -- in 'exprToPredWD' or 'bodyToPredM': its program is body-faithful.

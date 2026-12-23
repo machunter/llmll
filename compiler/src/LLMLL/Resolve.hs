@@ -45,7 +45,12 @@
 -- the predicate is the parameter, not the builtin (hspec NR-RT-14, pytest
 -- test_nr4_where_param_scope.py). The type of a lambda or @for-all@ binder sees
 -- every binder of the same list, as a parameter's does (Amendment 6, hspec
--- NR-RT-16). A @let@ annotation sees the binders before it, and a type in a
+-- NR-RT-16). That holds for a VALUE use. An applied head @(f ...)@ in the
+-- type of a parameter, or of a lambda or @for-all@ binder, never means a binder
+-- of the same list: 'LLMLL.TypeCheck.checkBuiltinBinders' (@params@) reads those
+-- types without them, so @(abs s)@ under a parameter named @abs@ passes @check@
+-- as the builtin, and it is the builtin here too (Amendment 8, F1; hspec
+-- NR-RT-17, pytest test_nr6_where_head_scope.py). A @let@ annotation sees the binders before it, and a type in a
 -- hole sees the locals around it. 'resolveExprIn' and 'resolvedViolations'
 -- give a predicate the same scope: the given set, the enclosing binders and
 -- the predicate's binder.
@@ -84,11 +89,18 @@ newtype Resolved = Resolved { unResolved :: [Statement] }
 data Mode = ResolveAll | ResolveHeads
   deriving (Eq)
 
--- | The walk's context: the mode and the names in scope here.
+-- | The walk's context: the mode, the names in scope for a value use, and the
+-- names in scope for an applied head. The two sets differ only inside the type
+-- of a binder of a parameter list ('binderTypeCx').
 data Ctx = Ctx
   { cxMode  :: Mode
   , cxScope :: Set Name
+  , cxHeads :: Set Name
   }
+
+-- | A context with one scope for both uses.
+ctxOf :: Mode -> Set Name -> Ctx
+ctxOf m scope = Ctx m scope scope
 
 -- | The walk returns the rewritten tree and the names it resolved, in order.
 -- The pair is an 'Applicative' over the list monoid.
@@ -103,25 +115,25 @@ type W a = ([Name], a)
 resolveProgram :: [Statement] -> Resolved
 resolveProgram ss =
   let top = topLevelNames ss
-  in Resolved (map (snd . stmtW (Ctx ResolveAll top)) ss)
+  in Resolved (map (snd . stmtW (ctxOf ResolveAll top)) ss)
 
 -- | Resolve an expression whose free names in the given set are bound (a
 -- parameter list, a sort environment, the module's top-level names).
 resolveExprIn :: Set Name -> Expr -> Expr
-resolveExprIn scope = snd . exprW (Ctx ResolveAll scope)
+resolveExprIn scope = snd . exprW (ctxOf ResolveAll scope)
 
 -- | Resolve only application heads (plan P4): an 'EVar' stays as it is, so a
 -- value binder named like a builtin in an input whose scope is not known is
 -- not read as the builtin. Local binders inside the expression still shadow.
 resolveApplied :: Expr -> Expr
-resolveApplied = snd . exprW (Ctx ResolveHeads Set.empty)
+resolveApplied = snd . exprW (ctxOf ResolveHeads Set.empty)
 
 -- | Plan P8: the names of the table that an 'EApp' head or an 'EVar' of the
 -- expression uses while no enclosing local binder and no name of the given
 -- scope binds them. Empty for a resolved expression. Each occurrence is
 -- listed once, in walk order.
 resolvedViolations :: Set Name -> Expr -> [Name]
-resolvedViolations scope = fst . exprW (Ctx ResolveAll scope)
+resolvedViolations scope = fst . exprW (ctxOf ResolveAll scope)
 
 -- | Plan P8: the expression itself, checked when the environment variable
 -- @LLMLL_CHECK_RESOLVED@ is @1@ (hspec and CI set it). A builtin name that an
@@ -205,8 +217,9 @@ stmtW cx st = case st of
   where
     paramsW = traverse (\(x, t) -> (,) x <$> typeW cx t)
     -- A function's parameter and return types see every parameter (F3: the
-    -- verifier's scope for an inline predicate on a parameter).
-    sigW ps = traverse (\(x, t) -> (,) x <$> typeW (inner ps) t) ps
+    -- verifier's scope for an inline predicate on a parameter). An applied head
+    -- in a parameter type does not ('binderTypeCx').
+    sigW ps = bindersW cx ps
     inner ps = bindAll (map fst ps) cx
 
 -- | A contract: the pre side with the parameters in scope, the post side with
@@ -233,10 +246,9 @@ resultName = "result" -- spelling-ok: the post binder, not a builtin call
 propertyW :: Ctx -> Property -> W Property
 propertyW cx p =
   (\bs b -> p { propBindings = bs, propBody = b })
-    <$> traverse (\(x, t) -> (,) x <$> typeW inner t) (propBindings p)
+    <$> bindersW cx (propBindings p)
     <*> exprW inner (propBody p)
   where
-    -- a binder's type sees every binder of the list, as in 'stmtW' (sigW)
     inner = bindAll (map fst (propBindings p)) cx
 
 -- ---------------------------------------------------------------------------
@@ -267,11 +279,11 @@ typeW cx t = case t of
 exprW :: Ctx -> Expr -> W Expr
 exprW cx e = case e of
   EVar v
-    | cxMode cx == ResolveAll, Just b <- free v ->
+    | cxMode cx == ResolveAll, Just b <- free cxScope v ->
         ([v], EPrim (PSource b) (PrimSrc FormVar v) [])
     | otherwise -> pure e
   EApp f as
-    | Just b <- free f ->
+    | Just b <- free cxHeads f ->
         let (w, as') = traverse go as
         in (f : w, EPrim (PSource b) (PrimSrc FormApp f) as')
     | otherwise -> EApp f <$> traverse go as
@@ -286,14 +298,13 @@ exprW cx e = case e of
     EMatch <$> go sc
            <*> traverse (\(p, a) -> (,) p <$> exprW (bindAll (patVars p) cx) a) arms
   ELambda ps body ->
-    let inner = bindAll (map fst ps) cx  -- the binder types too (Amendment 6)
-    in ELambda <$> traverse (\(x, t) -> (,) x <$> typeW inner t) ps
-               <*> exprW inner body
+    ELambda <$> bindersW cx ps  -- a sibling binder is a value here (Amendment 6)
+            <*> exprW (bindAll (map fst ps) cx) body
   EDo steps      -> EDo <$> doW cx steps
   where
     go = exprW cx
-    free n | n `Set.member` cxScope cx = Nothing
-           | otherwise                 = builtinBySpelling n
+    free scope n | n `Set.member` scope cx = Nothing
+                 | otherwise               = builtinBySpelling n
 
 -- | @let@ binds in sequence: a binding's expression and annotation see the
 -- binders before it; the body sees them all.
@@ -330,7 +341,19 @@ holeW cx h = case h of
         <*> traverse (exprW cx) (delegateOnFailure sp)
 
 bindAll :: [Name] -> Ctx -> Ctx
-bindAll ns cx = cx { cxScope = foldr Set.insert (cxScope cx) ns }
+bindAll ns cx = cx { cxScope = foldr Set.insert (cxScope cx) ns
+                   , cxHeads = foldr Set.insert (cxHeads cx) ns }
+
+-- | The binders of a parameter list (a function's, a lambda's, a @for-all@'s).
+bindersW :: Ctx -> [(Name, Type)] -> W [(Name, Type)]
+bindersW cx ps = traverse (\(x, t) -> (,) x <$> typeW (binderTypeCx (map fst ps) cx) t) ps
+
+-- | The context of the types in a parameter list: every binder of the list is
+-- in scope for a value use (Amendment 5 F3, Amendment 6) and none for an applied
+-- head (Amendment 8 F1), the scope 'LLMLL.TypeCheck.checkBuiltinBinders' reads
+-- those heads in. A binder inside the predicate is in scope for both.
+binderTypeCx :: [Name] -> Ctx -> Ctx
+binderTypeCx ns cx = (bindAll ns cx) { cxHeads = cxHeads cx }
 
 patVars :: Pattern -> [Name]
 patVars p = case p of

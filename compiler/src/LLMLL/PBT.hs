@@ -81,6 +81,7 @@ import LLMLL.Ffi (FfiEntry(..), ffiEntriesOf, camelName)
 import LLMLL.BuildScope (stripModuleQualifiers, sourceBinder, longestModulePrefix)
 import LLMLL.CallGraph (extractRefs)
 import LLMLL.HoleAnalysis (extractCalls)
+import LLMLL.RespFact (renderExprS)
 
 -- ---------------------------------------------------------------------------
 -- Type-alias environment (OBLIG-PBT-2 / F-032)
@@ -962,7 +963,7 @@ formatExpr (ELit (LitString s)) = "\"" <> s <> "\""
 formatExpr (ELit (LitBool b))   = if b then "true" else "false"
 formatExpr (ELit LitUnit)       = "()"
 formatExpr (EVar n)             = n
-formatExpr other                = T.pack (show other)
+formatExpr other                = renderExprS other  -- never the Haskell form (REPR-LEAK-WEAKNESS)
 
 -- | Format a PBTResult as a human-readable summary.
 formatPBTResult :: PBTResult -> Text
