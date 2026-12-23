@@ -384,7 +384,8 @@ tools/
 | [`docs/README.md`](docs/README.md) | Reading guide to `docs/`: what to read first, and what is working material |
 | [`ROADMAP.md`](ROADMAP.md) | Public roadmap: what has shipped, what is next, deliberate boundaries |
 | [`experiments/README.md`](experiments/README.md) | Index of the experiments and their headline results |
-| [`docs/getting-started.md`](docs/getting-started.md) | Build guide + known-good patterns + schema versioning (single reference for agents) |
+| [`docs/agent-reference.md`](docs/agent-reference.md) | Short reference for an agent that writes LLMLL; every example is run in CI |
+| [`docs/getting-started.md`](docs/getting-started.md) | Build guide + known-good patterns + schema versioning |
 | [`docs/compiler-team-roadmap.md`](docs/compiler-team-roadmap.md) | Engineering backlog and shipped-releases history (current version in [CHANGELOG § Latest](CHANGELOG.md#Latest)) |
 | [`docs/llmll-ast.schema.json`](docs/llmll-ast.schema.json) | Machine-readable JSON-AST schema |
 | [`docs/UPDATE-PROTOCOL.md`](docs/UPDATE-PROTOCOL.md) | Doc canonical-sources table and per-change update matrix |
