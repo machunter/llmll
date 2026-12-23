@@ -4,6 +4,10 @@
    "passed": 19,
    "seconds": 3.0
   },
+  "test_agent_reference.py": {
+   "passed": 23,
+   "seconds": 13.9
+  },
   "test_ambig_tvar_1.py": {
    "passed": 4,
    "seconds": 48.8
