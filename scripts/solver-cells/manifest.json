@@ -1,0 +1,270 @@
+{
+ "cells": {
+  "test_abstraction_verdict_1.py": {
+   "passed": 19,
+   "seconds": 3.0
+  },
+  "test_ambig_tvar_1.py": {
+   "passed": 4,
+   "seconds": 48.8
+  },
+  "test_and_guard_pre_1.py": {
+   "passed": 5,
+   "seconds": 1.6
+  },
+  "test_aoc_b1_adv3.py": {
+   "passed": 1,
+   "seconds": 0.1
+  },
+  "test_aoc_b1_adv4.py": {
+   "passed": 6,
+   "seconds": 2.3
+  },
+  "test_aoc_b1_json.py": {
+   "passed": 3,
+   "seconds": 1.7
+  },
+  "test_aoc_b2a_adv_closure.py": {
+   "passed": 2,
+   "seconds": 0.3
+  },
+  "test_aoc_b2a_adv_mutants.py": {
+   "passed": 5,
+   "seconds": 1.1
+  },
+  "test_aoc_b2a_sa_chain.py": {
+   "passed": 6,
+   "seconds": 0.5
+  },
+  "test_aoc_b2b_adv9_bound_head.py": {
+   "passed": 4,
+   "seconds": 0.3
+  },
+  "test_aoc_b2b_adv_s2.py": {
+   "passed": 9,
+   "seconds": 0.2
+  },
+  "test_aoc_b2b_adv_s7.py": {
+   "passed": 7,
+   "seconds": 1.0
+  },
+  "test_aoc_b2b_adv_s9.py": {
+   "passed": 15,
+   "seconds": 2.4
+  },
+  "test_aoc_b2b_adv_s9_builtin_typename.py": {
+   "passed": 4,
+   "seconds": 0.8
+  },
+  "test_aoc_b2b_adv_s9_nullary_call.py": {
+   "passed": 0,
+   "seconds": 0.1,
+   "skips": {
+    "test_adv9_nullary_upper_call_in_contract_no_solver_error": "L4: zero-arity uppercase call printed as a constructor"
+   }
+  },
+  "test_aoc_b2b_adv_s9_payload_fwd_pathblind.py": {
+   "passed": 6,
+   "seconds": 0.6
+  },
+  "test_aoc_b2b_adv_s9_payload_intro.py": {
+   "passed": 19,
+   "seconds": 2.0
+  },
+  "test_aoc_b2b_adv_s9_payload_nonadmissible.py": {
+   "passed": 21,
+   "seconds": 2.0
+  },
+  "test_aoc_b2b_adv_s9_payload_pathblind.py": {
+   "passed": 32,
+   "seconds": 5.1
+  },
+  "test_aoc_b2b_adv_s9_pct.py": {
+   "passed": 7,
+   "seconds": 0.2
+  },
+  "test_aoc_b2b_adv_s9_respref_v.py": {
+   "passed": 1,
+   "seconds": 0.1
+  },
+  "test_aoc_b2b_adv_s9_result_ctor.py": {
+   "passed": 11,
+   "seconds": 0.7
+  },
+  "test_aoc_b2b_adv_s9_sortname.py": {
+   "passed": 9,
+   "seconds": 1.5
+  },
+  "test_aoc_b2b_adv_s9_wildarm_sites.py": {
+   "passed": 8,
+   "seconds": 0.5
+  },
+  "test_aoc_b2b_s3_extra.py": {
+   "passed": 3,
+   "seconds": 1.8
+  },
+  "test_aoc_b2c_adv_s2.py": {
+   "passed": 18,
+   "seconds": 3.3
+  },
+  "test_ast_name_dot_1_sites.py": {
+   "passed": 22,
+   "seconds": 1.4
+  },
+  "test_bitwise_char.py": {
+   "passed": 38,
+   "seconds": 72.8
+  },
+  "test_bytes_len_range_1.py": {
+   "passed": 2,
+   "seconds": 0.1
+  },
+  "test_bytes_set_len_ctor_sort.py": {
+   "passed": 13,
+   "seconds": 1.9
+  },
+  "test_call_congruence_1.py": {
+   "passed": 14,
+   "seconds": 2.0
+  },
+  "test_callee_post_unassumed_1.py": {
+   "passed": 18,
+   "seconds": 3.3
+  },
+  "test_clause_welldef_1.py": {
+   "passed": 17,
+   "seconds": 43.5
+  },
+  "test_collect_order_1.py": {
+   "passed": 15,
+   "seconds": 14.3
+  },
+  "test_determinacy_1.py": {
+   "passed": 19,
+   "seconds": 50.5
+  },
+  "test_div_wd_1_adversary3.py": {
+   "passed": 1,
+   "seconds": 0.2
+  },
+  "test_div_wd_1_adversary3b.py": {
+   "passed": 6,
+   "seconds": 0.6
+  },
+  "test_div_wd_1_adversary_s2.py": {
+   "passed": 4,
+   "seconds": 12.6
+  },
+  "test_div_wd_adv3.py": {
+   "passed": 5,
+   "seconds": 23.7
+  },
+  "test_fallback_attrib_1.py": {
+   "passed": 2,
+   "seconds": 0.3
+  },
+  "test_ffi_tier2_refuse.py": {
+   "passed": 4,
+   "seconds": 0.1
+  },
+  "test_fixpoint_upgrade_1.py": {
+   "passed": 4,
+   "seconds": 0.6,
+   "skips": {
+    "test_fq_out_stays_in_colon_form_on_old_solver": "the solver on PATH is 0.9.6.3.4 or later"
+   }
+  },
+  "test_float_lit_1.py": {
+   "passed": 5,
+   "seconds": 17.6
+  },
+  "test_fn_param_uf_1.py": {
+   "passed": 1,
+   "seconds": 21.8
+  },
+  "test_fn_shadow_1.py": {
+   "passed": 2,
+   "seconds": 11.0
+  },
+  "test_fq_arith_flat_1.py": {
+   "passed": 22,
+   "seconds": 6.1
+  },
+  "test_fq_name_collide_1.py": {
+   "passed": 24,
+   "seconds": 2.8
+  },
+  "test_fq_out_special_1.py": {
+   "passed": 13,
+   "seconds": 3.5
+  },
+  "test_fs_size_1.py": {
+   "passed": 10,
+   "seconds": 11.2
+  },
+  "test_generics_1.py": {
+   "passed": 19,
+   "seconds": 23.9
+  },
+  "test_int_index_wrap_1.py": {
+   "passed": 2,
+   "seconds": 43.9
+  },
+  "test_minmax_guard_1.py": {
+   "passed": 2,
+   "seconds": 0.4
+  },
+  "test_pair_alias_param_1.py": {
+   "passed": 4,
+   "seconds": 0.6
+  },
+  "test_pair_bool_comp_1.py": {
+   "passed": 2,
+   "seconds": 0.3
+  },
+  "test_pair_guard_proj_1.py": {
+   "passed": 2,
+   "seconds": 0.3
+  },
+  "test_pbt_eval_parity_1.py": {
+   "passed": 4,
+   "seconds": 0.1
+  },
+  "test_solver_guard.py": {
+   "passed": 5,
+   "seconds": 12.3
+  },
+  "test_xmod_post_rt_1.py": {
+   "passed": 5,
+   "seconds": 64.2
+  }
+ },
+ "harness_only": [
+  "test_build_smoke_parity.py",
+  "test_clause2_compare.py",
+  "test_codegen_capture_fd.py",
+  "test_console_init_1.py",
+  "test_doc_path_lint_ll.py",
+  "test_driver_ll_4a_cover.py",
+  "test_driver_ll_4b.py",
+  "test_driver_ll_4c.py",
+  "test_driver_ll_4d.py",
+  "test_driver_ll_4e.py",
+  "test_driver_ll_4f.py",
+  "test_driver_ll_a.py",
+  "test_driver_ll_a2.py",
+  "test_driver_ll_callers.py",
+  "test_driver_ll_stage_m.py",
+  "test_mul_var_1_differential.py",
+  "test_refute_crux_ll.py",
+  "test_rfc_coverage.py",
+  "test_rfc_pipeline_integration.py",
+  "test_rfc_to_implementation.py",
+  "test_solver_cells.py",
+  "test_spec_roundtrip.py",
+  "test_spelling_lint.py",
+  "test_tool_rfc_standard.py",
+  "test_version_gate.py",
+  "test_version_gate_ll.py"
+ ]
+}
