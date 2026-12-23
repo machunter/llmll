@@ -4,9 +4,9 @@
 
 <a id="Latest"></a>
 
-## Unreleased: names are resolved once (NAME-RESOLVE-1 release 1); two false proofs through names and payload refinements closed; a JSON-AST `op` node outside the schema is refused (breaking); `checker_soundness_version` 23 (2026-12-23)
+## v0.52.0: names are resolved once (NAME-RESOLVE-1 release 1); two false proofs through names and payload refinements closed; a JSON-AST `op` node outside the schema is refused (breaking); `checker_soundness_version` 23 (2026-12-23)
 
-**Not released. `checker_soundness_version` 22 → 23 and `pbtGeneratorTag` `gen5` → `gen6`: every
+**`checker_soundness_version` 22 → 23 and `pbtGeneratorTag` `gen5` → `gen6`: every
 sidecar and every `tested` record written by v0.51.0 or earlier is rechecked once. The JSON-AST
 schema, `trust_report_version`, `verify_json_version`, `proof_artifact_version` and
 `codegen_semantics_version` are unchanged. Breaking for JSON-AST input: an `op` node outside the 16
