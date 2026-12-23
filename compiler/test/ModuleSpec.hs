@@ -1,4 +1,5 @@
 {-# LANGUAGE OverloadedStrings #-}
+{-# LANGUAGE PatternSynonyms #-}
 -- |
 -- Module      : ModuleSpec
 -- Description : Module system tests (M-01 through M-07)
@@ -18,6 +19,7 @@ import qualified Data.Map.Strict as Map
 import qualified Data.Text as T
 
 import LLMLL.Syntax
+import TestPrim (pattern TOp)                                  -- NAME-RESOLVE-1 A1 (P7)
 import LLMLL.Parser (parseTopLevel)
 import LLMLL.TypeCheck
   ( typeCheckStrictWithCache, emptyEnv
@@ -81,8 +83,8 @@ defLogic name params mRet body =
 -- | Module A: defines f and g, no export restriction.
 modA_stmts :: [Statement]
 modA_stmts =
-  [ defLogic "f" [("x", TInt)] (Just TInt) (EOp "+" [EVar "x", ELit (LitInt 1)])
-  , defLogic "g" [("x", TInt)] (Just TInt) (EOp "+" [EVar "x", ELit (LitInt 2)])
+  [ defLogic "f" [("x", TInt)] (Just TInt) (TOp "+" [EVar "x", ELit (LitInt 1)])
+  , defLogic "g" [("x", TInt)] (Just TInt) (TOp "+" [EVar "x", ELit (LitInt 2)])
   ]
 
 modA_env :: ModuleEnv
@@ -92,8 +94,8 @@ modA_env = mkEnv ["modA"] modA_stmts
 modA_export_stmts :: [Statement]
 modA_export_stmts =
   [ SExport ["f"]
-  , defLogic "f" [("x", TInt)] (Just TInt) (EOp "+" [EVar "x", ELit (LitInt 1)])
-  , defLogic "g" [("x", TInt)] (Just TInt) (EOp "+" [EVar "x", ELit (LitInt 2)])
+  , defLogic "f" [("x", TInt)] (Just TInt) (TOp "+" [EVar "x", ELit (LitInt 1)])
+  , defLogic "g" [("x", TInt)] (Just TInt) (TOp "+" [EVar "x", ELit (LitInt 2)])
   ]
 
 modA_export_env :: ModuleEnv
@@ -102,7 +104,7 @@ modA_export_env = mkEnv ["modA_export"] modA_export_stmts
 -- | A second module that also exports f (for collision testing).
 modE_stmts :: [Statement]
 modE_stmts =
-  [ defLogic "f" [("y", TInt)] (Just TInt) (EOp "*" [EVar "y", ELit (LitInt 2)])
+  [ defLogic "f" [("y", TInt)] (Just TInt) (TOp "*" [EVar "y", ELit (LitInt 2)])
   ]
 
 modE_env :: ModuleEnv
@@ -327,10 +329,10 @@ moduleSpec = describe "Module System" $ do
   describe "M-08: PBT cross-module FuncEnv via (open ...)" $ do
     let plusOneStmt =
           defLogic "plus-one" [("n", TInt)] (Just TInt)
-            (EOp "+" [EVar "n", ELit (LitInt 1)])
+            (TOp "+" [EVar "n", ELit (LitInt 1)])
         timesTwoStmt =
           defLogic "times-two" [("n", TInt)] (Just TInt)
-            (EOp "*" [EVar "n", ELit (LitInt 2)])
+            (TOp "*" [EVar "n", ELit (LitInt 2)])
         checkProp desc body = SCheck (Property desc [] body [])
 
     it "M-08.1: (open imported) makes imported def-logic resolve in FuncEnv" $ do
@@ -341,7 +343,7 @@ moduleSpec = describe "Module System" $ do
             [ SImport (Import "imported" Nothing Nothing)
             , SOpen ["imported"] Nothing
             , checkProp "plus-one-of-1-is-2"
-                (EOp "=" [EApp "plus-one" [ELit (LitInt 1)], ELit (LitInt 2)])
+                (TOp "=" [EApp "plus-one" [ELit (LitInt 1)], ELit (LitInt 2)])
             ]
           cache  = mkCache [importedEnv]
           merged = assembleTestStatements localStmts cache
@@ -356,9 +358,9 @@ moduleSpec = describe "Module System" $ do
             [ SImport (Import "imported" Nothing Nothing)
             , SOpen ["imported"] (Just ["plus-one"])
             , checkProp "plus-one-passes"
-                (EOp "=" [EApp "plus-one" [ELit (LitInt 1)], ELit (LitInt 2)])
+                (TOp "=" [EApp "plus-one" [ELit (LitInt 1)], ELit (LitInt 2)])
             , checkProp "times-two-not-resolved"
-                (EOp "=" [EApp "times-two" [ELit (LitInt 3)], ELit (LitInt 6)])
+                (TOp "=" [EApp "times-two" [ELit (LitInt 3)], ELit (LitInt 6)])
             ]
           cache  = mkCache [importedEnv]
           merged = assembleTestStatements localStmts cache
@@ -380,9 +382,9 @@ moduleSpec = describe "Module System" $ do
             [ SImport (Import "imported" Nothing Nothing)
             , SOpen ["imported"] Nothing  -- "open all exports"
             , checkProp "plus-one-passes"
-                (EOp "=" [EApp "plus-one" [ELit (LitInt 1)], ELit (LitInt 2)])
+                (TOp "=" [EApp "plus-one" [ELit (LitInt 1)], ELit (LitInt 2)])
             , checkProp "times-two-not-exported"
-                (EOp "=" [EApp "times-two" [ELit (LitInt 3)], ELit (LitInt 6)])
+                (TOp "=" [EApp "times-two" [ELit (LitInt 3)], ELit (LitInt 6)])
             ]
           cache  = mkCache [importedEnv]
           merged = assembleTestStatements localStmts cache
@@ -401,7 +403,7 @@ moduleSpec = describe "Module System" $ do
             , SOpen ["imported"] Nothing
             , localF
             , checkProp "local-f-wins"
-                (EOp "=" [EApp "f" [], ELit (LitInt 0)])
+                (TOp "=" [EApp "f" [], ELit (LitInt 0)])
             ]
           cache  = mkCache [importedEnv]
           merged = assembleTestStatements localStmts cache
@@ -439,7 +441,7 @@ moduleSpec = describe "Module System" $ do
             , SOpen ["imported"] Nothing
             , localF
             , SCheck (Property "cross-mod" []
-                        (EOp "and" [EApp "f" [ELit (LitInt 1)], EApp "g" [ELit (LitInt 2)]])
+                        (TOp "and" [EApp "f" [ELit (LitInt 1)], EApp "g" [ELit (LitInt 2)]])
                         ["f", "g"])
             ]
           cache  = mkCache [importedEnv]
@@ -636,7 +638,7 @@ moduleSpec = describe "Module System" $ do
         body ["f", "x"] (EPair (lf (v "f")) (EApp "f" [v "x"]))
           `shouldBe` (["f'm", "x"], EPair (f (v "f'm")) (EApp "f'm" [v "x"]))
         -- a value use, and an operator argument
-        body ["f"] (EOp "+" [v "lib.f", v "f"]) `shouldBe` (["f'm"], EOp "+" [v "f", v "f'm"])
+        body ["f"] (TOp "+" [v "lib.f", v "f"]) `shouldBe` (["f'm"], TOp "+" [v "f", v "f'm"])
         -- no capture in the scope: nothing is renamed
         body ["f", "g"] (EPair (v "f") (EApp "lib.h" [v "g"])) `shouldBe` (["f", "g"], EPair (v "f") (EApp "h" [v "g"]))
         -- the import is named outside the binder's scope only
@@ -704,7 +706,7 @@ moduleSpec = describe "Module System" $ do
         let avoids e = fst (body ["f"] (EPair (lf (v "f")) e)) `shouldBe` ["f'm1"]
         avoids (v "f'm")
         avoids (EApp "f'm" [])
-        avoids (EOp "+" [v "f'm"])
+        avoids (TOp "+" [v "f'm"])
         avoids (EMatch (v "f") [(PVar "f'm", v "f")])
         avoids (ELet [(PVar "f'm", Nothing, v "f")] (v "f"))
         avoids (ELambda [int "f'm"] (v "f"))
@@ -801,7 +803,7 @@ moduleSpec = describe "Module System" $ do
   -- -----------------------------------------------------------------------
   describe "PBT-QUAL-1: qualified imports and helpers reach the PBT evaluator" $ do
     let withPost n ps body = SDefLogic n ps (Just TInt)
-          (Contract Nothing Nothing (Just (EOp ">=" [EVar "result", ELit (LitInt 0)]))
+          (Contract Nothing Nothing (Just (TOp ">=" [EVar "result", ELit (LitInt 0)]))
                     Nothing Nothing [] [])
           body
         prop desc body = SCheck (Property desc [] body [])
@@ -811,32 +813,32 @@ moduleSpec = describe "Module System" $ do
         statusOf merged = map pbtStatus . pbtResults <$> runPropertyTests merged
 
     it "PQ-1: a property over lib.f with (import lib) alone is evaluated and passes" $ do
-      let local = [importLib, prop "id" (EOp "=" [EApp "lib.f" [ELit (LitInt 3)], ELit (LitInt 3)])]
+      let local = [importLib, prop "id" (TOp "=" [EApp "lib.f" [ELit (LitInt 3)], ELit (LitInt 3)])]
       statusOf (assembleTestStatements local (mkCache [libEnv])) >>= (`shouldBe` [PBTPassed])
 
     it "PQ-2: a false property over lib.f fails rather than being skipped" $ do
-      let local = [importLib, prop "wrong" (EOp "=" [EApp "lib.f" [ELit (LitInt 3)], ELit (LitInt 4)])]
+      let local = [importLib, prop "wrong" (TOp "=" [EApp "lib.f" [ELit (LitInt 3)], ELit (LitInt 4)])]
       statusOf (assembleTestStatements local (mkCache [libEnv])) >>= (`shouldBe` [PBTFailed])
 
     it "PQ-3: an exported f that calls an unexported helper h is evaluated (helper closure)" $ do
-      let h   = defLogic "h" [("n", TInt)] (Just TInt) (EOp "+" [EVar "n", ELit (LitInt 1)])
+      let h   = defLogic "h" [("n", TInt)] (Just TInt) (TOp "+" [EVar "n", ELit (LitInt 1)])
           f   = defLogic "f" [("n", TInt)] (Just TInt) (EApp "h" [EVar "n"])
           env = mkEnv ["hl"] [SExport ["f"], h, f]
           local = [ SImport (Import "hl" Nothing Nothing), SOpen ["hl"] Nothing
-                  , prop "f is h" (EOp "=" [EApp "f" [ELit (LitInt 1)], ELit (LitInt 2)]) ]
+                  , prop "f is h" (TOp "=" [EApp "f" [ELit (LitInt 1)], ELit (LitInt 2)]) ]
       statusOf (assembleTestStatements local (mkCache [env])) >>= (`shouldBe` [PBTPassed])
 
     it "PQ-4: an unexported definition no forwarded body calls is still not forwarded" $ do
       let h   = defLogic "h" [("n", TInt)] (Just TInt) (EVar "n")
           env = mkEnv ["lib"] [SExport ["f"], idF, h]
-          local  = [importLib, prop "id" (EOp "=" [EApp "lib.f" [ELit (LitInt 1)], ELit (LitInt 1)])]
+          local  = [importLib, prop "id" (TOp "=" [EApp "lib.f" [ELit (LitInt 1)], ELit (LitInt 1)])]
           merged = assembleTestStatements local (mkCache [env])
       [ n | SDefLogic{defLogicName = n} <- merged ] `shouldBe` ["f"]
 
     it "PQ-5: writeback over a qualified, contracted lib.g keys the record lib.g" $ do
       let g     = withPost "g" [("x", TInt)] (EVar "x")
           env   = mkEnv ["lib"] [g]
-          local = [importLib, prop "g-nonneg" (EOp ">=" [EApp "lib.g" [ELit (LitInt 2)], ELit (LitInt 0)])]
+          local = [importLib, prop "g-nonneg" (TOp ">=" [EApp "lib.g" [ELit (LitInt 2)], ELit (LitInt 0)])]
           result = PBTResult 1 1 0 0 [PBTRun "g-nonneg" PBTPassed 100 Nothing Nothing]
           (m, _) = pbtTrustWriteback (const Nothing) local (mkCache [env]) result
       Map.keys m `shouldBe` ["lib.g"]
@@ -844,7 +846,7 @@ moduleSpec = describe "Module System" $ do
     it "PQ-6: a local definition still shadows an imported one of the same name" $ do
       let localF = defLogic "f" [("n", TInt)] (Just TInt) (ELit (LitInt 0))
           local  = [ importLib, SOpen ["lib"] Nothing, localF
-                   , prop "local wins" (EOp "=" [EApp "f" [ELit (LitInt 5)], ELit (LitInt 0)]) ]
+                   , prop "local wins" (TOp "=" [EApp "f" [ELit (LitInt 5)], ELit (LitInt 0)]) ]
       statusOf (assembleTestStatements local (mkCache [libEnv])) >>= (`shouldBe` [PBTPassed])
 
     -- PBT-XMOD-CTOR-1: the type declarations of the cached modules are
@@ -856,7 +858,7 @@ moduleSpec = describe "Module System" $ do
         clibStmts = either (error . show) id (parseTopLevel GrammarCoreInversion "clib.llmll" clibSrc)
         clibCache = mkCache [mkEnv ["clib"] clibStmts]
         pxLocal = [ SImport (Import "clib" Nothing Nothing)
-                  , prop "sc" (EOp "=" [EApp "clib.sc" [ELit (LitInt 3)], ELit (LitInt 3)]) ]
+                  , prop "sc" (TOp "=" [EApp "clib.sc" [ELit (LitInt 3)], ELit (LitInt 3)]) ]
         bodyB = TSumType [("A", Just TInt), ("O", Nothing)]
 
     it "PX-H1: a property over an imported function that builds an imported constructor is evaluated" $ do
@@ -877,7 +879,7 @@ moduleSpec = describe "Module System" $ do
           -- the map 'PBT.buildTypeAliasEnv' builds (Map.fromList, right-biased)
           aliasOf = Map.fromList [ (n, b) | STypeDef n b <- merged ]
       Map.lookup "B" aliasOf `shouldBe` Just TInt
-      let plain = [prop "p" (EOp "=" [ELit (LitInt 1), ELit (LitInt 1)])]
+      let plain = [prop "p" (TOp "=" [ELit (LitInt 1), ELit (LitInt 1)])]
       assembleTestStatements plain Map.empty `shouldBe` plain
 
     it "SV-1: importNeedsFile refuses a user-module import by name" $
@@ -1267,7 +1269,7 @@ moduleSpec = describe "Module System" $ do
     it "full: an imported letrec gets its post guard" $ do
       (ss, envs) <- xprLoad "main"
       let recS = SLetrec "rec-f" [("x", TInt)] (Just TInt)
-                   (Contract Nothing Nothing (Just (EOp ">=" [EVar "result", ELit (LitInt 0)]))
+                   (Contract Nothing Nothing (Just (TOp ">=" [EVar "result", ELit (LitInt 0)]))
                              Nothing Nothing [] [])
                    (EVar "x") (EVar "x")
           envs' = [ if mePath e == ["lib"] then e { meStatements = meStatements e ++ [recS] } else e

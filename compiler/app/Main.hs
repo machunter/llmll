@@ -78,6 +78,7 @@ import LLMLL.InvariantRegistry (defaultPatterns)
 import LLMLL.Checkout (checkoutHole, checkoutHoleWithContext, releaseHole, checkoutStatus, CheckoutToken(..), CheckoutContext(..), FuncEntry(..), buildScopeEntries, assembleAssumptions, buildCheckoutFuncs, collectTypeDefinitions, normalizePointer, checkoutHoleMulti, MultiCheckoutResult(..), DivergenceSession(..), DivergenceMember(..), sessionMembers, loadSessions)
 import LLMLL.PatchApply (applyPatch, applyPatchWithMode, PatchScopeMode(..), parsePatchRequest, PatchResult(..), VerifyUnavailable(..), PatchRequest(..), PatchOp(..), applyOps, hashFile)
 import LLMLL.RefineReuse (ReuseSuggestion(..), reuseRetrieval)
+import LLMLL.RespFact (renderExprS)
 import LLMLL.DivergenceCheck
   ( Fill(..), FillStatus(..), ClassifiedFill(..), DivergenceContext(..)
   , DivergenceReport(..), buildDivergenceReport, divergenceReportJson )
@@ -2625,8 +2626,8 @@ checkWeaknessCandidate gm lfBin _json typeDefs wc = do
         -- self-attested-visible via the trust report's over-annotation ratio
         -- (CDP.overAnnotationRatio), just not re-raised here.
         FQSafe | raiseLowDP (wcSpecEntropy wc) -> do
-          let preText  = fmap (T.pack . show) (wcPrecondition wc)
-              postText = fmap (T.pack . show) (wcPostcondition wc)
+          let preText  = fmap renderExprS (wcPrecondition wc)
+              postText = fmap renderExprS (wcPostcondition wc)
               diag     = mkSpecWeakness (wcFunctionName wc) (wcTrivialLabel wc) preText postText
           pure [diag]
         _ -> pure []  -- UNSAFE, error, or suppressed by annotation

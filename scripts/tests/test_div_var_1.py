@@ -223,8 +223,9 @@ def test_dv_w5_refusals_send_no_constraint(tmp_path: Path, name: str) -> None:
 @pytest.mark.parametrize("op", ["rem", "/", "mod"])
 def test_dv_rem_stays_refused_in_json_ast(tmp_path: Path, op: str) -> None:
     """JSON-AST spells an operator as `op`: `/` and `mod` by a variable verify,
-    and `rem` is not an operator. The emitter's own refusal, nonlinear:rem, is
-    the hspec cell DV-E-2."""
+    and `rem` is not one of the 16 schema operators, so the file is refused at
+    load (NAME-RESOLVE-1 D4). The emitter's own refusal, nonlinear:rem, is the
+    hspec cell DV-E-2."""
     v = lambda n: {"kind": "var", "name": n}
     e = lambda o, *a: {"kind": "op", "op": o, "args": list(a)}
     lit = lambda k: {"kind": "lit-int", "value": k}
@@ -241,7 +242,7 @@ def test_dv_rem_stays_refused_in_json_ast(tmp_path: Path, op: str) -> None:
     doc = _last_json(p.stdout)
     if op == "rem":
         assert p.returncode == 1, p.stdout
-        assert "unknown operator 'rem'" in [d["message"] for d in doc["diagnostics"]], p.stdout
+        assert "op 'rem' is not a JSON-AST operator" in doc["message"], p.stdout
     else:
         assert _verdict(doc, "f") == "verified", p.stdout
 

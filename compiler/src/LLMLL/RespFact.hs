@@ -95,6 +95,7 @@ import Data.Maybe (mapMaybe, fromMaybe)
 import Data.List (foldl', nub)
 
 import LLMLL.Syntax
+import LLMLL.Builtin (Builtin(BGe))  -- NAME-RESOLVE-1 A1
 import LLMLL.TypeAdmissibility (AliasMap, builtinAliases, resolveAliasTy, nullaryEnumArity, isScalarLike, aliasCtorNames, isCtorRef)
 import LLMLL.HoleAnalysis (buildCallGraph)
 
@@ -153,7 +154,7 @@ data RespFact = RespFact
 respFactTable :: Map (Name, Name) RespFact
 respFactTable = Map.fromList
   [ ( ("wasi.http.response", "RCode")
-    , RespFact (FactProgram 0) "v" (EOp ">=" [EVar "v", ELit (LitInt 100)]) )
+    , RespFact (FactProgram 0) "v" (primOp BGe [EVar "v", ELit (LitInt 100)]) )
   -- FS-STAT-1. The age is the FILESYSTEM's, not an argument the program passes,
   -- so there is no premise and the category is 'FactCodegen'.
   --
@@ -163,7 +164,7 @@ respFactTable = Map.fromList
   -- reporting maximal freshness to a liveness check (SKIP-SILENT-1's class).
   -- Changing that codegen branch INVALIDATES this row.
   , ( ("wasi.fs.stat", "RCode")
-    , RespFact FactCodegen "v" (EOp ">=" [EVar "v", ELit (LitInt 0)]) )
+    , RespFact FactCodegen "v" (primOp BGe [EVar "v", ELit (LitInt 0)]) )
   -- FS-SIZE-1. The size is the FILESYSTEM's, so the category is 'FactCodegen'.
   --
   -- THE FACT HOLDS BECAUSE ONLY A REGULAR FILE REACHES THIS ARM. The emitted
@@ -171,7 +172,7 @@ respFactTable = Map.fromList
   -- file's st_size is never negative. Changing that codegen branch (for example
   -- answering a directory's or a device's st_size) INVALIDATES this row.
   , ( ("wasi.fs.size", "RCode")
-    , RespFact FactCodegen "v" (EOp ">=" [EVar "v", ELit (LitInt 0)]) )
+    , RespFact FactCodegen "v" (primOp BGe [EVar "v", ELit (LitInt 0)]) )
   ]
 
 -- | Every @(arm, fact)@ the table declares for one builtin.
@@ -237,7 +238,8 @@ renderExprS = go
   where
     go (ELit l)       = lit l
     go (EVar n)       = n
-    go (EOp op as)    = sx op as
+    go (EPrim _ (PrimSrc FormVar n) _) = n
+    go (EPrim _ (PrimSrc _ op) as)     = sx op as
     go (EApp f as)    = sx f as
     go (EPair a b)    = "(pair " <> go a <> " " <> go b <> ")"
     go (EIf c t e)    = "(if " <> go c <> " " <> go t <> " " <> go e <> ")"
@@ -275,11 +277,11 @@ data FactRequest = FactRequest
   } deriving (Show, Eq)
 
 -- | The conjuncts of a clause, split over nested @and@ in either of the two
--- shapes it can have: @EOp "and"@ for a written @(and …)@ and for a
+-- shapes it can have: the operator node @and@ for a written @(and …)@ and for a
 -- multi-clause fold ('LLMLL.Parser.foldClauses'), and @EApp "and"@ for a
 -- JSON-AST @app@ node.
 conjuncts :: Expr -> [Expr]
-conjuncts (EOp  "and" as) = concatMap conjuncts as
+conjuncts (EPrim _ (PrimSrc FormOp "and") as) = concatMap conjuncts as
 conjuncts (EApp "and" as) = concatMap conjuncts as
 conjuncts e               = [e]
 
@@ -291,7 +293,7 @@ conjuncts e               = [e]
 -- spelling decides neither: an uppercase parameter is a variable.
 tagEquality :: Set Name -> Set Name -> Expr -> Maybe (Name, Name)
 tagEquality ctors bound e = case e of
-  EOp  "=" [a, b] -> pick a b
+  EPrim _ (PrimSrc FormOp "=") [a, b] -> pick a b
   EApp "=" [a, b] -> pick a b
   _               -> Nothing
   where
@@ -648,7 +650,7 @@ deliveredParams am tagTys stmts = go (Map.map (const Nothing) tracked)
                 , not (admits sc k a) ]
               Nothing -> []
         in here ++ concatMap (walk st sc) as
-      EOp _ as       -> concatMap (walk st sc) as
+      EPrim _ _ as       -> concatMap (walk st sc) as
       EPair a b      -> walk st sc a ++ walk st sc b
       EIf c t el     -> walk st sc c ++ walk st sc t ++ walk st sc el
       EAwait a       -> walk st sc a
@@ -975,7 +977,7 @@ substVar x r = go
   where
     go e = case e of
       EVar v | v == x -> r
-      EOp op as  -> EOp op (map go as)
+      EPrim pOp pSrc as  -> EPrim pOp pSrc (map go as)
       EApp f as  -> EApp f (map go as)
       EIf c t el -> EIf (go c) (go t) (go el)
       _          -> e
@@ -985,13 +987,13 @@ substVar x r = go
 evalClosedBool :: Expr -> Maybe Bool
 evalClosedBool e = case e of
   ELit (LitBool b) -> Just b
-  EOp "and" as  -> and <$> mapM evalClosedBool as
+  EPrim _ (PrimSrc FormOp "and") as  -> and <$> mapM evalClosedBool as
   EApp "and" as -> and <$> mapM evalClosedBool as
-  EOp "or" as   -> or <$> mapM evalClosedBool as
+  EPrim _ (PrimSrc FormOp "or") as   -> or <$> mapM evalClosedBool as
   EApp "or" as  -> or <$> mapM evalClosedBool as
-  EOp "not" [a] -> not <$> evalClosedBool a
+  EPrim _ (PrimSrc FormOp "not") [a] -> not <$> evalClosedBool a
   EApp "not" [a] -> not <$> evalClosedBool a
-  EOp op [a, b] -> cmp op a b
+  EPrim _ (PrimSrc FormOp op) [a, b] -> cmp op a b
   EApp op [a, b] -> cmp op a b
   _ -> Nothing
   where
@@ -1011,7 +1013,7 @@ evalClosedBool e = case e of
 evalClosedInt :: Expr -> Maybe Integer
 evalClosedInt e = case e of
   ELit (LitInt n) -> Just n
-  EOp op [a, b]   -> arith op a b
+  EPrim _ (PrimSrc FormOp op) [a, b]   -> arith op a b
   EApp op [a, b]  -> arith op a b
   _ -> Nothing
   where

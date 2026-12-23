@@ -548,7 +548,7 @@ harnessAssumptions stmts = consoleEntries ++ cliEntries ++ httpGetEntries
       where
         go e = case e of
           EApp f args     -> f == n || any go args
-          EOp _ args      -> any go args
+          EPrim _ _ args      -> any go args
           ELit _          -> False
           EVar v          -> v == n
           ELet binds b    -> any (\(_, _, x) -> go x) binds || go b
@@ -1931,7 +1931,8 @@ renderRequiresPredicate = go
   where
     go (ELit l)            = renderLit l
     go (EVar n)            = n
-    go (EOp op args)       = sexpr op args
+    go (EPrim _ (PrimSrc FormVar n) _)    = n
+    go (EPrim _ (PrimSrc _ op) args)      = sexpr op args
     go (EApp f args)       = sexpr f args
     go (EPair a b)         = "(pair " <> go a <> " " <> go b <> ")"
     go (EIf c t e)         = "(if " <> go c <> " " <> go t <> " " <> go e <> ")"

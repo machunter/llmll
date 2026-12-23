@@ -56,7 +56,7 @@ import LLMLL.ParserJSON (parseJSONASTValue)
 import LLMLL.TypeCheck (typeCheckWithCacheRet, emptyEnv)
 import LLMLL.LoadClosure (loadImportClosure)
 import LLMLL.Diagnostic (Diagnostic(..), DiagnosticReport(..), PatchOpInfo(..), rebaseToPatch)
-import LLMLL.Syntax (Statement(..), Contract(..), GrammarMode(..), ModuleCache, Type, normalizeDefStmt, Expr(..), varDivisions)
+import LLMLL.Syntax (Statement(..), Contract(..), GrammarMode(..), ModuleCache, Type, normalizeDefStmt, Expr(..), PrimSrc(..), PrimForm(..), varDivisions)
 import LLMLL.ObligationAssembly (exprToSExpr)
 import LLMLL.FixpointEmit (emitFixpointWithCache, EmitOptions(..), defaultEmitOptions, EmitResult(..), FallbackCause(..), renderFallbackCause, abstractedBuiltins, renderCallSite)
 import LLMLL.FixpointIR (FQFile(..))
@@ -829,7 +829,7 @@ calleePreUnmet stmts table failedIds =
                    []      -> Nothing
             _ -> Nothing
     opArgs x = case x of
-      EOp o' as  -> Just (o', as)
+      EPrim _ (PrimSrc FormOp o') as -> Just (o', as)
       EApp o' as -> Just (o', as)
       _          -> Nothing
     calleePreText callee =

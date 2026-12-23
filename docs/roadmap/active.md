@@ -1254,11 +1254,13 @@
 
 **OPEN.** Filed 2026-12-19 from the AoC soundness batch S1 (loop run `aoc-sound1`). Nine findings of that batch were one class, a name read by its spelling after a user binder took it: F1, `F8-PARAM-MOD`, `ADV9S1-JSON-BOOLOP`, `ADV10S1-JSON-OP-UNARY`, `ADV10B-FIRST-PARAM`, `ADV11-RESPFACT-SECOND`, `ADV11-MAP-PARAM`, `ADV12-IMPLICIT-CAPTURE` and H4 (a qualified name captured by a local binder). The batch closed each one and refused the shape at `check`, which stops the known cases and does not remove the cause. Design: [`design/name-resolve-proposal.md`](../design/name-resolve-proposal.md) Rev 1 DRAFT (resolve every name once after parsing; a closed `Builtin` sum), with the professor review [`design/name-resolve-review.md`](../design/name-resolve-review.md), "accept with changes".
 
+**Release 1 landed 2026-12-23** on branch `name-resolve-1/step-1` (unreleased; loop run `name-resolve-1`). Design [`design/name-resolve-proposal.md`](../design/name-resolve-proposal.md) Rev 3 SETTLED 2026-12-20 (D1 to D9). A0 `fe9253f4`: one builtin table, `LLMLL.Builtin`, and the spelling lint. A1 `e3c64d0d`, `4d39de14`, `4bb3cb5d`: the typed builtin node `EPrim`, the D4 refusal of a JSON `op` node outside the schema (closes `JSON-OP-LOWER-1`), the D7 refusal of an interface method named like a builtin, the resolver, and canonical type printing (`pbtGeneratorTag` `gen6`). A2 `df04fb96`: the verifier reads resolved nodes, so a user function `rem` is proved. Closure `63319109`: `checker_soundness_version` 23, with adversary fixes `KEY-NAME-QUOTE`, `PAYLOAD-REFL-DEPENDENT` (both false proofs present in earlier releases), the parameter-predicate head scope and the unread-payload fallback. Filed from it: `PAYLOAD-FACT-DROP-1`, `PAYLOAD-MATCH-UNUSED-1`, `WASI-IFACE-BUILTIN-1`, `SPELLING-LINT-SCOPE-1`, `TIMING-TEST-FLAKE-1`.
+
 **Evidence 2026-12-19** (review H9, the solver boundary, which the first phase leaves open). `sanitizeFQId` is not injective, so two names that print alike withdraw a constraint. The constraint value variable is `v` at many sites, and the emitter comments that a parameter `v` would be captured; no witness has been run. The emitter says `result` is reserved, and no rule refuses a parameter of that name outside a `pre`. And `.fq` keywords are not escaped: a value parameter named `mod`, `not`, `data`, `define`, `func`, `forall`, `exists`, `qualif`, `coerce`, `rewrite` or `autorewrite` stops the solver for the whole file (measured on `ccfc037c`).
 
 #### Next action
 
-**DECIDE:** language-team Rev 2 with the review folded in (H1 to H8), then the user decides D1 to D6, whether `result` is a reserved binder name, and whether an interface method may have a builtin's name.
+**PLAN:** Release 2: stages A3 (`Contracts`, `PBT`: the test evaluator, guarded clauses, list cells, `bytes#`) and A4 (`GuardClassifier`, `ObligationAssembly`, `HoleAnalysis`, `LeanTranslate`), and D6 (a parameter named `result`), each with its own plan.
 
 ### WEAKNESS-CAPTURE-1
 
@@ -1287,6 +1289,34 @@
 #### Next action
 
 **PLAN:** Declare the opaque result of such a call at its `Result` sort, or make the function fall back.
+
+### PAYLOAD-FACT-DROP-1
+
+**PAYLOAD-FACT-DROP-1** (a payload refinement fact is dropped with no mark, so a correct caller is refuted) `[CT]`
+
+**Group:** G1 (P1) — The verdict: soundness and disclosure · **Marker:** PLAN · **Filed:** 2026-12-23
+
+#### Status
+
+**OPEN.** Filed 2026-12-23 from NAME-RESOLVE-1 release 1, step 6 recheck (P2 to P4, HIGH, pre-existing on v0.51.0; loop run `name-resolve-1`, `step-6/attempt-4/recheck/report.md`). Never a false `verified`. Three shapes give `❌ REFUTED` on a program whose `llmll test` passes: (P2) a readable fact through an `if`-let, `(let [(r (if b (mk cap) (mk cap)))] (match r ...))`, because `graftFrom` carries only unread refinements; (P3) a callee with no `post`, `mk -> Result[(where [s: int] (< s 4)), string]`, because `callRetRefs` skips it (condition R3); (P4) a nested payload such as `Result[Result[(where ...), string], string]`, whose inner refinement is never keyed. Release 1 made the unreadable-fact case fall back (`payload-sub`); these three drop the fact before that mark.
+
+#### Next action
+
+**PLAN:** Decide, per shape, whether the fact is carried (a proof) or the function falls back with `payload-sub`; then mark or carry it at `graftFrom`, `callRetRefs` and the nested key. Witnesses in the recheck report.
+
+### PAYLOAD-MATCH-UNUSED-1
+
+**PAYLOAD-MATCH-UNUSED-1** (a function whose match does not use an unreadable payload falls back anyway) `[CT]`
+
+**Group:** G1 (P1) — The verdict: soundness and disclosure · **Marker:** PLAN · **Filed:** 2026-12-23
+
+#### Status
+
+**OPEN, low.** Filed 2026-12-23 from NAME-RESOLVE-1 release 1, step 6 recheck (L1; loop run `name-resolve-1`). Since release 1, `(match (mk (+ cap 7)) ((Success k) 1) ((Error e) 0))` with `post (>= result 0)` falls back (`payload-sub`) where v0.51.0 proved it, because the whole function falls back when a payload fact cannot be read. A true refutation elsewhere in the function is then lost too, reported with exit 0 and a warning. Sound; a completeness loss.
+
+#### Next action
+
+**PLAN:** Fall back only when an arm reads the payload binder, or mark only the arms that need the fact.
 
 ### B5-ADV-RESIDUE-1 residue (7)
 
@@ -1347,20 +1377,6 @@
 #### Next action
 
 **DECIDE:** Choose between a run-time dispatcher (a transport, a timeout, a type check of the reply) and narrowing §11.2 to compile-time delegation through checkout/patch, with `?delegate-async` refused at `build`. The documentation pass of 2026-11-16 states the current behaviour and cites this row.
-
-### JSON-OP-LOWER-1
-
-**JSON-OP-LOWER-1** (a JSON-AST `op` node that names a builtin codegen does not lower builds a program that computes something else) `[CT]`
-
-**Group:** G2 (P1) — Crash-freedom of built programs · **Marker:** PLAN · **Filed:** 2026-12-19
-
-#### Status
-
-**OPEN.** Filed 2026-12-19 from the AoC soundness batch S1 (loop run `aoc-sound1`), step 10 (`ADV10S1-JSON-OP-UNARY`). `{"kind":"op","op":"abs","args":[x]}` passes `check`, and `CodegenHs.emitOp` prints a unary operator node it does not know as its argument, so the program returns `x`. Since v0.50.0 `verify` falls back on such a node (`Refused by: app:abs`; v0.49.0 reported it proved), but `check`, `build` and `run` still accept it, and the `llmll test` evaluator applies the builtin. Other names (`first`, `max`) compute something else or do not build. The S-expression parser never writes such a node.
-
-#### Next action
-
-**PLAN:** Refuse an `op` node whose name is not an operator at load, or lower every builtin `op` node as its `app` form; `NAME-RESOLVE-1` decision D4 proposes both. The second changes programs that build today, so it raises `codegen_semantics_version`.
 
 ### RESULT-LIT-ARM-EXHAUST-1
 
@@ -2604,6 +2620,20 @@
 
 ## G8 (P4) — Instruments over the repository
 
+### WASI-IFACE-BUILTIN-1
+
+**WASI-IFACE-BUILTIN-1** (a `wasi.*` import interface entry may take a builtin's name and a wrong type) `[CT]`
+
+**Group:** G7 (P3) — WASI and builtin surface · **Marker:** PLAN · **Filed:** 2026-12-23
+
+#### Status
+
+**OPEN, low.** Filed 2026-12-23 from NAME-RESOLVE-1 release 1, step 4 adversary (F4, LOW, pre-existing; loop run `name-resolve-1`). `(import wasi.io (interface [[abs (fn [x: int] -> string)]]))` with `(def-shell f [x: int] -> string (post true) (abs x))` is `✅ SAFE` on v0.50.0 and on the branch: the wrong type for `abs` is accepted. The resolver and the verifier both read the builtin, so no false proof was found; the build was not tried. `Resolve.hs` states that no other top-level form can take a builtin's name, and this one can.
+
+#### Next action
+
+**PLAN:** Refuse a `wasi.*` interface entry named like a builtin (`builtin-redefinition`), as D7 does for `def-interface` methods.
+
 ### DLTOJSON-PARTIAL-1
 
 **DLTOJSON-PARTIAL-1** (`dlToJSON` is non-exhaustive and would crash rather than diagnose) `[CT]`
@@ -3021,6 +3051,34 @@
 **PLAN:** Make the script verify the imports first (or skip a missing `.verified.json`), and report a strict-core refusal as its own outcome, not as an UNEXPECTED verdict.
 
 ## Trigger-gated Parking Lot
+
+### SPELLING-LINT-SCOPE-1
+
+**SPELLING-LINT-SCOPE-1** (the builtin-spelling lint does not scan modules in subdirectories) `[CT]`
+
+**Group:** G8 (P4) — Instruments over the repository · **Marker:** PLAN · **Filed:** 2026-12-23
+
+#### Status
+
+**OPEN, low.** Filed 2026-12-23 from NAME-RESOLVE-1 release 1, step 1 adversary (LOW-1, LOW-2; loop run `name-resolve-1`). `scripts/spelling_lint.py` scans `compiler/src/LLMLL/*.hs` and `compiler/app/*.hs` only, so `compiler/src/LLMLL/Sub/X.hs` holding `x = "list-length"` passes; the `Builtin.hs` exclusion and the `BY_SPELLING_OK` list match on basename. No such module exists today. Two documented evasions also pass: rebuilding `builtinBySpelling` from `builtinSpelling`, and a `-- spelling-ok:` mark, which exempts every literal on its line.
+
+#### Next action
+
+**PLAN:** Use a recursive glob and match exclusions on the relative path; adopt `test_low1_subdir_module_literal_counted` from the step 1 adversary folder. Record the two evasions in the lint header.
+
+### TIMING-TEST-FLAKE-1
+
+**TIMING-TEST-FLAKE-1** (the hspec timing example "the decomposition idiom is linear" fails under load) `[CT]`
+
+**Group:** G8 (P4) — Instruments over the repository · **Marker:** PLAN · **Filed:** 2026-12-23
+
+#### Status
+
+**OPEN, low.** Filed 2026-12-23 from NAME-RESOLVE-1 release 1, step 6 attempt 2 (loop run `name-resolve-1`). `compiler/test/Spec.hs:16697` takes one sample per input size; the full gate measured a ratio of 9.02 against its limit of 8 and passed in five targeted reruns. The branch does not change the timed function.
+
+#### Next action
+
+**PLAN:** Take the best of several samples per size, or widen the limit, so one slow moment does not fail a full run.
 
 ### LEAN-GA
 

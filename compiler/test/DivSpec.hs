@@ -1,3 +1,4 @@
+{-# LANGUAGE PatternSynonyms #-}
 -- | DIV-VAR-1 step 1b: division and @mod@ by a divisor that is not ground, in
 -- the emitter (the clause arm, the body arm, the ANF hoist, the product pass),
 -- at each other reader of 'exprToPred', and in the native recheck. The pure
@@ -18,6 +19,7 @@ import qualified Data.Text.IO as TIO
 import System.Directory (findExecutable, listDirectory)
 
 import LLMLL.Syntax
+import TestPrim (pattern TOp)                                  -- NAME-RESOLVE-1 A1 (P7)
 import LLMLL.Diagnostic (Diagnostic(..))
 import LLMLL.Parser (parseTopLevel)
 import LLMLL.Feasibility (fqPredToSMT)
@@ -64,7 +66,7 @@ app :: Name -> [Expr] -> Expr
 app = EApp
 
 op :: Name -> [Expr] -> Expr
-op = EOp
+op = TOp
 
 intSe :: Map.Map Name FQSort
 intSe = Map.fromList [ (n, FQInt) | n <- ["x", "y", "d", "w", "c"] ]
@@ -151,7 +153,7 @@ divSpec = describe "DIV-VAR-1 step 1b: the emitter, the gates and the recheck" $
       exprToPredWD [] (op "/" [v "e", i 3]) `shouldBe` Just (FQBinArith FQDiv (FQVar "e") (FQLit 3), [])
       forM_ [ (op "/" [v "e", i 0], "nonlinear:/"), (op "mod" [v "e", i (-3)], "nonlinear:mod")
             , (op "/" [v "e", op "-" [i 0, i 2]], "nonlinear:/"), (app "mod" [v "e", op "-" [i 2, i 2]], "nonlinear:mod")
-            , (op "/" [v "e", op "/" [i 1, i 2]], "nonlinear:/"), (op "rem" [v "e", v "d"], "nonlinear:rem")
+            , (op "/" [v "e", op "/" [i 1, i 2]], "nonlinear:/"), (app "rem" [v "e", v "d"], "app:rem")
             , (app "quot" [v "e", v "d"], "app:quot") ] $ \(e, label) -> do
         exprToPred e `shouldBe` Nothing
         refusedConstructs (op "=" [v "result", e]) `shouldBe` [label]
@@ -209,8 +211,11 @@ divSpec = describe "DIV-VAR-1 step 1b: the emitter, the gates and the recheck" $
       snd (bodyToPredFrom 0 intSe Map.empty Set.empty (op "/" [v "x", i 0])) `shouldBe` Nothing
       snd (bodyToPredFrom 0 intSe Map.empty Set.empty (op "/" [v "x", i 2]))
         `shouldBe` Just (SimpleVC [] (FQBinArith FQDiv (FQVar "x") (FQLit 2)))
+      -- NAME-RESOLVE-1 A2: a parameter named mod is an ordinary function parameter, read like one named g
       er <- emitSrc "(module s (export f) (def-shell f [mod: (fn [int int] -> int) x: int d: int] -> int (pre (>= d 1)) (post (>= result 0)) (mod x d)))"
-      lookup "f" (erBodyFallbackCauses er) `shouldBe` Just FallbackBody
+      erG <- emitSrc "(module s (export f) (def-shell f [g: (fn [int int] -> int) x: int d: int] -> int (pre (>= d 1)) (post (>= result 0)) (g x d)))"
+      lookup "f" (erBodyFallbackCauses er) `shouldBe` Nothing
+      lookup "f" (erBodyFallbackCauses er) `shouldBe` lookup "f" (erBodyFallbackCauses erG)
       -- a let-bound name
       let letBound = ELet [(PVar "mod", Nothing, ELambda [("a", TInt)] (v "a"))] (app "mod" [v "x", v "d"])
       snd (bodyToPredFrom 0 intSe Map.empty Set.empty letBound) `shouldBe` Nothing
@@ -231,7 +236,7 @@ divSpec = describe "DIV-VAR-1 step 1b: the emitter, the gates and the recheck" $
             _ -> []
           isDiv e = case e of
             EApp o _ -> o `elem` ["/", "mod"]
-            EOp o _  -> o `elem` ["/", "mod"]
+            TOp o _  -> o `elem` ["/", "mod"]
             _        -> False
       -- both spellings: the parser's EOp `/` and EApp `mod`
       letRhs (norm (op "+" [op "/" [v "x", v "d"], i 1])) `shouldBe` [op "/" [v "x", v "d"]]
@@ -358,7 +363,7 @@ divSpec = describe "DIV-VAR-1 step 1b: the emitter, the gates and the recheck" $
       firstVarDivision (op "+" [op "/" [v "x", v "d"], app "mod" [v "x", v "y"]]) `shouldBe` Just (op "/" [v "x", v "d"])
       firstVarDivision (EIf (op ">" [app "mod" [v "x", v "d"], i 0]) (i 1) (i 0)) `shouldBe` Just (app "mod" [v "x", v "d"])
       firstVarDivision (op "+" [op "/" [v "x", op "+" [i 1, i 2]], op "/" [v "x", i 0]]) `shouldBe` Nothing
-      firstVarDivision (op "rem" [v "x", v "d"]) `shouldBe` Nothing
+      firstVarDivision (app "rem" [v "x", v "d"]) `shouldBe` Nothing
 
   describe "the recheck" $ do
     it "DV-R-1 the query prints (div e d) and (mod e d), with the symbols expanded and no division binder" $ do
@@ -512,7 +517,7 @@ divStep2Spec = describe "DIV-VAR-1 step 2: messages, holes and other callers" $ 
     isNonLinear (op "/" [v "x", i 0]) `shouldBe` True
     isNonLinear (op "mod" [v "x", op "-" [i 2, i 2]]) `shouldBe` True
     isNonLinear (op "/" [op "/" [v "x", i 0], v "d"]) `shouldBe` True   -- its operands are still scanned
-    isNonLinear (op "rem" [v "x", v "y"]) `shouldBe` True
+    isNonLinear (app "rem" [v "x", v "y"]) `shouldBe` True
     isNonLinear (op "/" [v "x", i 8]) `shouldBe` False
   it "DV-M-5 leanWorklistSelects takes abstraction:nonlinear:/ and nonlinear:/, and no longer a variable divisor by syntax" $ do
     let lin = op "+" [v "x", v "y"]
@@ -587,7 +592,7 @@ divStep2Spec = describe "DIV-VAR-1 step 2: messages, holes and other callers" $ 
         rnE e = case e of
           EVar n      -> EVar (rn n)
           EApp f as   -> EApp (rn f) (map rnE as)
-          EOp o as    -> EOp o (map rnE as)
+          TOp o as    -> TOp o (map rnE as)
           ELet bs b   -> ELet [ (p, t, rnE x) | (p, t, x) <- bs ] (rnE b)
           EIf c t f   -> EIf (rnE c) (rnE t) (rnE f)
           EMatch x as -> EMatch (rnE x) [ (p, rnE b) | (p, b) <- as ]

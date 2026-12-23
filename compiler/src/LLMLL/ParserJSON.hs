@@ -37,6 +37,7 @@ import qualified Data.Aeson.KeyMap as KM
 import qualified Data.Aeson.Key    as Key
 
 import LLMLL.Syntax
+import LLMLL.Builtin (Builtin(BAnd), builtinBySpelling, jsonOpBuiltins)  -- NAME-RESOLVE-1 A1
 import LLMLL.Diagnostic (Diagnostic(..), mkError)
 import LLMLL.FloatLit (classifyFloatLit, floatLitRangeMessage, floatLitRangeTag)
 import Data.Scientific (Scientific)
@@ -378,9 +379,15 @@ resolveClauseSide side mScalar mSrc (Just vs) = do
     []                 -> fail $ "contract-clause-shape: '" ++ side
                               ++ "_clauses' must contain at least one clause"
     [ProvClause e s]   -> pure (Just e, s, [])
-    _                  -> pure ( Just (foldl1 (\a b -> EOp "and" [a, b]) (map pcExpr cls))
+    _                  -> pure ( Just (foldl1 (\a b -> primOp BAnd [a, b]) (map pcExpr cls))
                                , Nothing
                                , cls )
+
+-- | NAME-RESOLVE-1 D4: the load refusal of a JSON-AST "op" node whose name is
+-- not one of the 16 schema operators.
+jsonOpRefusal :: Text -> Text
+jsonOpRefusal op =
+  "op '" <> op <> "' is not a JSON-AST operator. An \"op\" node takes one of: + - * / = != < > <= >= and or not mod => <=>. Write a builtin call as an \"app\" node: {\"kind\":\"app\",\"fn\":\"" <> op <> "\",\"args\":[...]}"
 
 -- | SRC-CONJ-1: fetch the three fields of one contract side and resolve them.
 contractSide :: Object -> Key.Key -> Key.Key -> Key.Key -> String
@@ -841,10 +848,19 @@ parseExpr = withObject "Expr" $ \o -> do
       args <- o .: "args" >>= mapM parseExpr
       pure $ EApp fn args  -- qualified apps stored as EApp with dotted name
 
+    -- NAME-RESOLVE-1 A1, decision D4: an "op" node takes exactly the 16 names
+    -- of the schema's ExprOp enum (docs/llmll-ast.schema.json,
+    -- 'LLMLL.Builtin.jsonOpBuiltins'). Any other name is refused here, at
+    -- load, so every JSON entry ('parseJSONAST' and 'parseJSONASTValue': file
+    -- load, patch, serve, hub) refuses it the same way. A builtin call is an
+    -- "app" node.
     "op" -> do
       op   <- o .: "op"
-      args <- o .: "args" >>= mapM parseExpr
-      pure $ EOp op args
+      case builtinBySpelling op of
+        Just b | b `elem` jsonOpBuiltins -> do
+          args <- o .: "args" >>= mapM parseExpr
+          pure $ EPrim (PSource b) (PrimSrc FormOp op) args
+        _ -> fail (T.unpack (jsonOpRefusal op))
 
     "pair" -> EPair
       <$> (o .: "fst" >>= parseExpr)

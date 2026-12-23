@@ -87,6 +87,7 @@ import Data.Aeson (Value(..), object, (.=), toJSON)
 import qualified Data.Aeson.Key as K
 import qualified Data.List as L
 
+import LLMLL.RespFact (renderExprS)
 import LLMLL.Syntax
   ( Expr(..), Literal(..), Type(..), Name, SpecEntropy(..) )
 import LLMLL.Contracts (FuncEnv, evalExprStaticWith, maxFuel)
@@ -378,7 +379,7 @@ renderExpr (ELit l)     = renderLit l
 renderExpr (EPair a b)  = "(pair " <> renderExpr a <> " " <> renderExpr b <> ")"
 renderExpr (EApp f as)  = "(" <> f <> T.concat (map ((" " <>) . renderExpr) as) <> ")"
 renderExpr (EVar v)     = v
-renderExpr e            = T.pack (show e)
+renderExpr e            = renderExprS e  -- never the Haskell form (REPR-LEAK-WEAKNESS)
 
 renderLit :: Literal -> Text
 renderLit (LitInt n)    = T.pack (show n)

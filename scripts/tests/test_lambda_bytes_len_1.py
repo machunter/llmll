@@ -18,7 +18,7 @@ precondition of its function, read from the emitter's own list
 function value, a fallback caller, `def-main`) is then reported as
 `call-pre unchecked`, so the programs that still verified SAFE through such a
 call (F1-F5) lose the clean headline and fail `--strict-verified-core`.
-checker_soundness_version "22".
+checker_soundness_version "23".
 
 Step 4 (operator decision 2026-12-21, replacing plan D3): an unannotated
 lambda parameter that its body does not mention is typed as an unconstrained
@@ -200,7 +200,7 @@ def test_stamp_22(tmp_path):
     rc, out = _cli(tmp_path, "verify", f)
     assert rc == 0, out
     side = json.loads((tmp_path / "p27_ok.llmll.verified.json").read_text())
-    assert side.get("checker_soundness_version") == "22", side
+    assert side.get("checker_soundness_version") == "23", side
 
 
 # --- step 3: a bytes[n] parameter's length is a declared pre -----------------

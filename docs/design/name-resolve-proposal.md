@@ -1,251 +1,393 @@
 ---
 name: name-resolve-proposal
 title: "NAME-RESOLVE-1: resolve every name once, so that no later stage reads a builtin by its spelling"
-status: "Rev 1, DRAFT 2026-12-18. Option 3 (a name-resolution pass) chosen by the user; this record designs it. No surface-language change and no JSON-AST schema change. Awaits user decisions D1 to D6."
-date: 2026-12-18
+status: "Rev 3, SETTLED 2026-12-20. Folds name-resolve-review.md (H1 to H13) and name-resolve-review-2.md (R2-1 to R2-9). Option 3 (a name-resolution pass) was chosen by the user. The user accepted D1 to D9 as recommended under 'Decisions for the user' (D2 deferred to after A7; D5 no)."
+date: 2026-12-20
 author: language-team
-rows: "NAME-RESOLVE-1 (G1, design row filed by the aoc-sound1 doc pass). Related: CLAUSE-SHADOW-BUILTIN-1 (G1, MEASURE), MOD-SPELLING-1 (G3, DECIDE), RESERVED-NAME-1 residue (2) (G3, MEASURE), B5-ADV-RESIDUE-1 item 4."
+rows: "NAME-RESOLVE-1 (G1, DECIDE). Closes JSON-OP-LOWER-1 and PBT-QUAL-STALE-1 item 2. Related: WEAKNESS-CAPTURE-1, S1-ADV-RESIDUE-1 items 6 and 7, TEST-TYPECHECK-1, MOD-SPELLING-1, RESERVED-NAME-1 residue (2), LAMBDA-BYTES-LEN-1, NOPOST-BODY-VC-1."
 consumers: [user, professor, compiler-engineer, soundness-adversary]
 ---
 
-# NAME-RESOLVE-1: resolve every name once, so that no later stage reads a builtin by its spelling
+# NAME-RESOLVE-1: resolve every name once
 
-> **Cite base.** Every `file:line` below is on branch `aoc-sound1/step-1` at commit `ee25fcf7` (step 12 committed). Step 13 was running when this record was written, so `FixpointEmit.hs` in the worktree had uncommitted edits and its line numbers will move. Paths are relative to `compiler/src/LLMLL/` unless they say otherwise.
+> **Cite base.** Code claims are about v0.50.0 (commit `72c1b7b3`), and cite functions and not lines. Items marked **measured** were run on the v0.50.0 binary on 2026-12-20. The Rev 3 probes are in the session scratchpad, directory nr2/r3. The indexed-types draft was read at its Rev 2 (uncommitted, main checkout).
 
 ## Restatement
 
-Builtins and user binders share one namespace, and each compiler stage decides "is this the builtin?" by comparing a `Text` with a string literal. A stage that forgets the binder scope reads a user binder as a builtin. A stage that writes a builtin head into user scope lets a user binder capture it. The aoc-sound1 batch found eight wrong-verdict bugs of this one class. This proposal designs option 3, which the user chose. One pass resolves each name once, to builtin, top-level or local. It records the result in the AST. Every later stage matches the resolved form and never a spelling. The surface language does not change.
+The compiler decides "is this the builtin?" by comparing text. It does so at about 300 places, and each one must also know which user names are in scope. The AoC soundness batch found nine bugs with this one cause, and several of them were false proofs.
+
+This proposal adds one pass that looks up each name once, just after parsing. It records the answer in the syntax tree. Later stages read the recorded answer and never the spelling. LLMLL programs do not change, except for a few that are refused today at a later stage, and JSON `op` nodes that the published schema already forbids.
+
+## Professor review log
+
+| Review | Reviewed | Verdict | Folded in |
+|---|---|---|---|
+| [name-resolve-review.md](name-resolve-review.md) | Rev 1, 2026-12-18 | Accept with changes (H1 to H13) | Rev 2 |
+| [name-resolve-review-2.md](name-resolve-review-2.md) | Rev 2, 2026-12-20 | Accept with changes; D4 and D9 change (R2-1 to R2-9) | Rev 3 |
+
+Both review files stay as they are. On settlement, both are ready for fold-and-archive.
+
+## What changed from Rev 2
+
+| Finding | Change in Rev 3 |
+|---|---|
+| R2-1, releases 1 and 2 bring back `ADV10S1-JSON-OP-UNARY` | **Closed by the new D4.** A1 refuses every `op` name outside the schema at load. A2 changes the verifier's reading after that, in the same release. Section 4, "Order check" |
+| R2-2, D4 contradicts the schema | **D4 changed** (user decision). Refuse, do not lower. The A6 lowering and the release-3 `codegen_semantics_version` increase are dropped |
+| R2-3, the 14 names have more readers | Every reader is listed with its step (section 4, "The 14 names"). The list was checked against the source and is longer than the review's. The lint gets a retired-spellings list. `spelledNames` loses each name at a stated step. The `consumed_guarantees` gap is closed in A2 |
+| R2-4, D9 and the indexed-types draft | **D9 changed** (user decision). Section 8 is rewritten against indexed-types Rev 2, with three items for that design |
+| R2-5, nodes built after resolution | New entry assertion at each migrated stage (section 4) |
+| R2-6, the walk skips clause lists | The walk is built on `travContract` (section 3) |
+| R2-7, six builtin constructors | They are not in `PSource`. They are constructors, with `Success` and `Error` (section 2) |
+| R2-8, D6 measured for two binder forms | **Measured** for lambda, `for-all` and `do` binders. No wrong verdict (section 7). D6 holds |
+| R2-9, `bytes#` | Reachable at load (measured). Capture not reproduced. A3 closes it with `PBytesVal` |
+
+**One difference from review 2.** R2-3 says that `spelledNames` must keep `==`, `/=`, `≠`, `≤`, `≥`, `%`, `^` and `**` until their last reader goes. These eight names cannot be a binder in either front end, so their entries protect nothing. They still leave at the stated step, for a simple rule (section 4).
+
+## What changed from Rev 1
+
+| Finding | Change in Rev 2 |
+|---|---|
+| H1, the `upgrade` bridge is unsound | **Removed.** Every place that builds a builtin node is converted in A1 |
+| H2, evidence hashes move | Accepted and declared: one move, in the first release (section 6) |
+| H3, A1 is larger than stated | Restated: one mechanical commit over 24 modules and the tests |
+| H4, a qualified name captured by a local binder | **Shipped in v0.50.0** (`stripModuleQualifiers` renames the binder). Out of scope here |
+| H5, a builtin used as a value | New form `FormVar` (section 2) |
+| H6, names inside types | The walk is specified (section 3) |
+| H7, A6 changes programs that build today | Superseded in Rev 3: no program that loads changes (D4) |
+| H8, guard flag in the wrong field | The guard is part of the operator, `PGuarded` |
+| H9, the solver boundary | Measured, and smaller than stated (section 7) |
+| H10, the 14 extra names | Partitioned by measurement. **The table needs no alias** (section 2) |
+| H11, the evaluator's lists | New internal operators for list cells (A3); `bytes#` added in Rev 3 |
+| H12, derived instances read the spelling | R3 is restated |
+| H13, `builtinBySpelling` as a new text match | The lint restricts its callers |
 
 ## Context located
 
-1. `Syntax.hs:137`: `type Name = Text`. `Syntax.hs:366-379`: `Expr`; `EApp Name [Expr]` and `EOp Name [Expr]` carry the head as text.
-2. `TypeCheck.hs:114-620`: `builtinEnv`, 150 entries, the only list of builtins. `TypeCheck.hs:2374-2377`: `spelledNames`, `builtinEnv` plus 14 names that some reader matches by spelling (`rem`, `^`, `**`, `%`, `==`, `/=`, `≠`, `≤`, `≥`, `runtime-error`, `cons`, `nil`, `Success`, `Error`).
-3. `TypeCheck.hs:2427` `checkBuiltinBinders` and `:2382` `builtinBinderError` (step 12): a function-typed or applied binder spelled like a builtin is the check error `builtin-redefinition`. `TypeCheck.hs:2569-2572`: a top-level definition spelled like a builtin is already refused. So a top-level user name never collides with a builtin.
-4. `FixpointEmit.hs:10887-10990`: `markCtorRefs`, `markBodyCtorRefs`, `calleeArmSkips`, `codegenBuiltinOp`, `boundHeadTag = "bound-head%"`, `markCtorRefsIn`. These rename bound heads to a spelling that no builtin arm matches. That is name resolution encoded in a string.
-5. `FixpointEmit.hs:6768` `fnParamCallees` and `:6760` `scopedContractEnv`: the binder scope that the verifier threads by hand.
-6. `CodegenHs.hs:4049` `buildRenameMap`, `:4097` `renameStatements`, `:3803` `spellingLoweredNames`: codegen already has a scope-aware rename. It is the nearest thing to a resolver in the compiler today.
-7. `Contracts.hs:683-824` `evalC`: the `llmll test` and PBT evaluator resolves at run time (environment, then user function, then builtin, `:741-772`).
-8. `PBT.hs:1127-1143` `canonicalExpr`: the evidence hash prints `(app <name>` and `(op <name>` from the spelling. `VerifiedCache.hs:527-528`: `checkerSoundnessVersion = "20"`.
-9. `BuildScope.hs:398-409` `descendExpr` and `:349` `stripModuleQualifiers`: the shared traversal ends in `_ -> pure e`. Across the compiler there are 216 such wildcard alternatives (grep `_ -> e`, `_ -> pure e`, `_ -> []`, `_ -> False` and similar; not all are over `Expr`).
-10. `Parser.hs:592-595` `foldClauses`, `:778` and `:1004-1012` (list literal and `string-concat` sugar), `:1064` `isOperator`, `:1274` `reservedWords`; `ParserJSON.hs:381` (clause fold), `:813` (list literal), `:913-921` (operator-symbol binder refusal). The parsers write builtin heads before any scope exists.
-11. `app/Main.hs:489-498` `parseSrc` / `parseSrcBS` and `Module.hs:239` `parseFile`: the three parse entry points. `app/Main.hs:813`: `--emit` writes `emitJsonAST` from a fresh parse. Checkout and patch work on the JSON value and parse again (`app/Main.hs:3314-3348`).
-12. `/Volumes/MindExt/llmll-worktrees/loop-runs/aoc-sound1/plan.md`, operator amendments 2 to 9: the eight findings, their witnesses and their fixes.
-13. `docs/roadmap/active.md`: CLAUSE-SHADOW-BUILTIN-1 (`:585`), RESERVED-NAME-1 residue (2) (`:1233`), MOD-SPELLING-1 (`:1481`). Each is one more instance of the class. This proposal subsumes CLAUSE-SHADOW-BUILTIN-1. It removes the cause of MOD-SPELLING-1 (an operator that parses as an application), but the grammar question in that row stays open. It does not address RESERVED-NAME-1 residue (2), which is a capture in the generated Haskell harness.
+1. `Syntax.hs`: `type Name = Text`; `EApp Name [Expr]`, `EOp Name [Expr]` and `EVar Name` hold text. `TDependent` holds expressions inside types. `Contract` holds the scalar `contractPre` and `contractPost` and the lists `contractPreClauses` and `contractPostClauses`; the scalar is the fold of the list.
+2. `TypeCheck.hs`: `builtinEnv`, 150 entries. Six are constructors: `RNone`, `RText`, `RCode`, `RErr`, `RList`, `RBytes`. `spelledNames` adds 14 more. `checkBuiltinBinders` is the step-12 refusal, and the only walk that already enters types. It reads only the scalar contract fields.
+3. `FixpointEmit.hs`: `markCtorRefsIn` with `boundHeadTag`, and the step-13 helper `joinClausePieces` with `compilerHeadTag`. Both put name resolution into a text prefix.
+4. `CodegenHs.hs`: `emitApp`, `emitOp`, `buildRenameMap`, `spellingLoweredNames`. `Contracts.hs`: `evalC`, `evalBuiltinApp`, `evalOp`, the `clause%` heads, the value tag `bytesValTag`.
+5. `BuildScope.hs`: `stripModuleQualifiers` (step 14) is a scope-aware walk over expressions. `travContract` visits both the scalar contract fields and the clause lists.
+6. `PBT.hs`: `canonicalExpr` is exact, but `canonicalParam` and `canonicalBinding` print types with `show`. `EvidenceKey.hs` does the same for parameters, returns and type declarations.
+7. Programs are parsed at these places: `Main.hs` (`parseSrc`, `parseSrcBS`, the REPL, checkout and patch), `Module.parseFile`, `Serve.hs`, `PatchApply.hs` and `HubQuery.hs`.
+8. Size on v0.50.0: Rev 2 counted 296 builtin names written as literals after `EApp` or `EOp` in 16 modules. Review 2 counted 230 in 19 modules with a different pattern. The lint states its own pattern and takes its baseline at A0 (section 4).
+9. `docs/llmll-ast.schema.json`, definition `ExprOp`: `op` is an enum of 16 names: `+ - * / = != < > <= >= and or not mod => <=>`. `ParserJSON.hs` does not check the enum.
+10. `ParserJSON.hs`, `binderNameAs`: a JSON name that is only symbols (`operatorSymbolName`) is refused, and so is a name with `%`, `$` or `.`. A name with `#` is accepted. The S-expression lexer (`Lexer.pWord`) reads letters, digits, `-`, `_`, `.` and `?` only.
+11. `LLMLL.md` §2.1 lists `result` as a reserved identifier. §8.5 states the binder rule of v0.50.0.
+12. `scripts/tests/test_adv10s1_json_op_unary_builtin.py` (the JSON `op` false proof) and the AoC fixture `scripts/tests/fixtures/aoc2026/verifier/a1_op.ast.json` (`first` as an `op` node, read by `scripts/tests/test_aoc_loops_pairs.py`) are the only repository files with a non-schema `op` name.
 
-No in-flight draft on this topic exists in `docs/design/`. `ctor-as-value-proposal.md` and the RESERVED-NAME-1 work are earlier, narrower fixes in the same area.
+### Findings
 
-**Drift (finding N1).** `spelledNames` (`TypeCheck.hs:2374`), `calleeArmSkips` (`FixpointEmit.hs:10922`), `codegenBuiltinOp` (`FixpointEmit.hs:10931`), `spellingLoweredNames` (`CodegenHs.hs:3803`), `isOperator` (`Parser.hs:1064`), `modeledBuiltins` (`Contracts.hs:1203`), `exactLengthBuiltins` (`AbstractionCone.hs:333`), the callee-exclusion list in `ObligationAssembly.collectContractedCalls` (`ObligationAssembly.hs:1119`) and the name list in `RefineReuse.hs:292` are nine hand-kept subsets of one fact. `Spec.hs` pins some of them against each other. The `collectContractedCalls` list is a literal copy of the pre-step-10 `calleeArmSkips` list and is not pinned. It is not a wrong verdict today, because `cenv` holds only user functions. It is the kind of copy that causes the next one.
+**N1. Nine hand-kept lists of builtin names** stand for properties of builtins: `spelledNames`, `calleeArmSkips`, `codegenBuiltinOp`, `spellingLoweredNames`, `isOperator`, `modeledBuiltins`, `exactLengthBuiltins`, the list in `collectContractedCalls`, and the list in `RefineReuse.hs`. Section 4 lists the other readers of the 14 extra names, with a step for each.
+
+**N2. An interface method with a builtin's name gives a program that is proved and does not build (measured).** The interface declares `[abs (fn [int] -> int)]` and a body calls `(abs x)`. `verify` reads the builtin and reports SAFE. Codegen calls the interface's Haskell class method, and GHC refuses it.
+
+**N3. `result` is reserved in the spec and not in the checker (measured).** A parameter named `result` passes `check`. `verify` then withdraws the function's proof (`W-FQ-NAME-COLLIDE`). A `let`, `match`, lambda, `for-all` or `do` binder named `result` gives correct verdicts (section 7).
+
+**N4. A user type may have the name of a builtin constructor (measured).** `(type RNone (where [x: int] (>= x 0)))` passes `check`. This matters for section 8, Z10.
 
 ## Design proposal
 
-### 1. The problem, with the batch's evidence
+### 1. The evidence
 
-A builtin is recognised by its spelling at about 300 sites (section 4). Each site must also know the binder scope to be correct. Most sites do not know it. The batch found the class in both directions.
+| Finding of the batch | What happened | Effect on v0.49.0 |
+|---|---|---|
+| F1, F8-PARAM-MOD, ADV9S1-JSON-BOOLOP, ADV11-MAP-PARAM, ADV11-RESPFACT-SECOND | The verifier read a user binder as the builtin | false proof |
+| ADV10S1-JSON-OP-UNARY | Verifier and codegen disagreed about a JSON `op` node | false proof, false refutation |
+| ADV10B-FIRST-PARAM | Codegen called the builtin instead of the binder | false refutation |
+| ADV12-IMPLICIT-CAPTURE | A user binder captured a name that the compiler wrote | false refutation |
+| H4 | A local binder captured `lib.f` | false proof |
 
-| Finding | Direction | Where the spelling was read or written | Effect on v0.49.0 | Patch in aoc-sound1 |
-|---|---|---|---|---|
-| F1 | binder read as builtin | `FixpointEmit.bodyToPredM` builtin arms (`:7080` ff.) and the ABSTRACTION name tests `builtinBinder` (`:9572`), `collectCallBinders` (`:9538`): a `let` or `match` binder of function type named `string-length`, `bytes-get`, ... | false ✅ | step 8: `markBodyCtorRefs` (`:10915`) renames every bound head to `bound-head%<name>` |
-| F8-PARAM-MOD | binder read as builtin | `FixpointEmit.bodyToPredM` callee arm guard (`:7168`) skipped the names `not and or * / mod rem ^ **` even for a key of `fnParamCallees` | false ✅ | step 9: `calleeArmSkips` (`:10922`); parameter heads in that set renamed |
-| ADV9S1-JSON-BOOLOP | binder read as builtin | `FixpointEmit.bodyToPredM` arms `EApp "not"/"and"/"or"` (`:7553-7570`), `lookupArithOp` / `lookupPredOp` arms (`:7469`, `:7479`), `EApp "*"` (`:7509`), and `GuardClassifier.classifyGuardM` (`:140`, `:194`, `:198`, `:209`): a JSON `app` through a parameter `not`/`and`/`or` | false ✅ | step 10: `markBodyCtorRefs` renames these parameter heads; `ParserJSON.hs:913-921` refuses operator-symbol binders |
-| ADV10S1-JSON-OP-UNARY | node read as builtin, codegen disagrees | `CodegenHs.emitOp` (`:2807`) emits a JSON `op` node it does not lower (`abs`, `first`, `max`) as its argument; the verifier read it as the builtin | false ✅, false refutation, ✅ on an unbuildable program | step 10: `codegenBuiltinOp` (`:10931`); other `op` names renamed in `markCtorRefsIn` (`:10958`) and fall back |
-| ADV10B-FIRST-PARAM | codegen emits builtin for a binder | `CodegenHs.emitApp "first"` / `"second"` (`:2706-2707`) ignore a parameter `first` | false refutation | step 11: `buildRenameMap` renames names in `spellingLoweredNames` (`:4068`) |
-| ADV11-MAP-PARAM | binder read as builtin | `FixpointEmit.mapRetChainC` (`:4484`) and `mapPairTermsBWith` (`:4300`) read a parameter `map-put` / `map-empty` as the builtin | false ✅ | step 12: `builtin-redefinition` refusal (`TypeCheck.hs:2427`) |
-| ADV11-RESPFACT-SECOND | binder read as builtin | `RespFact` `projDefs` (`:605`) and `isProjectedTag` (`:701-711`) read a binder `second` as the projection | false ✅ | step 12: the refusal, plus `spShadow` (`RespFact.hs:575`) for user-defined projection names |
-| ADV12-IMPLICIT-CAPTURE | compiler head captured by a binder | `FixpointEmit` writes `(and pre ref)`, `(= (bytes-length b) n)` in `paramRefinementPre` (`:10488`), `bytesLenParamPre` (`:10470`), `augmentContractPre` (`:10496`), `returnRefinementPost` (`:10549`), `bytesLenRetPost` (`:10530`), `augmentContractPost` (`:10558`), `payloadRefinement` (`:10400`); `markCtorRefs` (`:10887`) then renames them when a legal value binder is named `and` or `bytes-length` | false refutation; lost refutation | step 13 (running): one shared hygiene helper and a metamorphic sweep |
+v0.50.0 closes each one. The fixes are separate, and the next place that reads or writes a builtin's name is not protected.
 
-Each patch closes one reader or one writer. The next reader or writer is not closed. Step 12's refusal removes most binder-side inputs. It does not protect compiler-written heads (ADV12). It does not protect a stage that runs on a program `check` refused (`llmll test`, a filed gap). It does not protect nullary builtins read through `EVar`.
+### 2. The representation
 
-### 2. The resolved representation
-
-Five options were compared. Option C is recommended.
-
-**Option A. `newtype Name` that carries its resolution.** `data Name = Name { nameText :: Text, nameRes :: Resolved }`, with `data Resolved = RBuiltin Builtin | RTop QName | RLocal Text Int`. `Name` is used for every map key (`ContractEnv`, `TypeEnv`, `AliasMap`), every statement field and every type. With an `IsString Name` instance, every literal pattern still compiles and still matches by spelling, so nothing is gained. Without that instance, about 1,760 literal sites and every `Name`-keyed map break at once. **Rejected:** the largest change, and no step can ship alone.
-
-**Option B. Hygienic spelling.** The resolver renames each local binder whose spelling is a builtin to a spelling no builtin has (`and` becomes `and%L3`). No type changes and no site changes. This is what `bound-head%` and `buildRenameMap` already do in two stages. It closes the binder direction at once. It keeps ~300 string sites, nine hand-kept name sets, and alias lists such as `lookupPredOp "≥"`. Diagnostics, `canonicalExpr` and every name printer must strip the tag. A site that strips it for printing and then compares has the bug again. **Rejected as the end state.** Section 5 uses one part of it, the `legacy` view, as a bridge during migration.
-
-**Option C (recommended). A closed `Builtin` sum, and `EPrim` replaces `EOp`.**
+Rev 1 compared five options. The review agrees with option C, so the others are not repeated here.
 
 ```haskell
--- LLMLL/Builtin.hs (new): the single table.
-data Builtin = BAdd | BSub | BMul | BDiv | BMod | BEq | BNeq | BLt | BLe | BGt | BGe
-             | BAnd | BOr | BNot | BImplies | BIff
-             | BListLength | BListHead | ... | BFirst | BSecond | BPair
-             | BWasiFsRead | ...
-             | BCompare (Maybe CmpShape)       -- Specialize's compare%<shape>
-  deriving (Eq, Ord, Show, Generic)
+-- LLMLL/Builtin.hs (new): the single table
+data Builtin = BAdd | BSub | ... | BListLength | ... | BWasiFsRead   -- 144: the builtinEnv keys that are not constructors
 
-data PrimForm = FormApp | FormOp deriving (Eq, Ord, Show, Generic)
-data PrimSrc  = PrimSrc { psForm :: PrimForm, psSpelling :: Name }  -- as written
-  deriving (Eq, Ord, Show, Generic)
+data PrimOp
+  = PSource Builtin         -- a builtin that a program can name
+  | PGuarded Builtin        -- the clause form: one more argument, and it stops the run
+  | PClauseError            -- today "clause%runtime-error"
+  | PCompare CmpShape       -- Specialize's compare%<shape>
+  | PListCons | PListNil    -- list cells of the test evaluator
+  | PBytesVal               -- the byte-value tag of the test evaluator, today "bytes#"
 
-builtinSpelling :: Builtin -> Name            -- canonical spelling, total
-builtinBySpelling :: Name -> Maybe Builtin    -- aliases included: "≥", "==", "/=", "≠"
-builtinType :: Builtin -> Type                -- builtinEnv is derived from this
-builtinForm :: Builtin -> PrimForm            -- what the S-expression parser writes
--- plus attribute functions that replace the nine name sets:
--- isPredOp, arithOp, isLazyOp, isClauseGuarded, lengthLemma, ...
+data PrimForm = FormApp | FormOp | FormVar
+data PrimSrc  = PrimSrc { psForm :: PrimForm, psSpelling :: Name }   -- as written
+
+builtinBySpelling :: Name -> Maybe Builtin    -- one spelling for each builtin
+builtinSpelling   :: Builtin -> Name          -- its inverse
+builtinType       :: Builtin -> Type
+builtinCtors      :: Map Name Type            -- RNone, RText, RCode, RErr, RList, RBytes
+prim              :: Builtin -> [Expr] -> Expr
+
+-- builtinEnv = builtinType over all Builtin, plus builtinCtors: still 150 keys.
 
 -- Syntax.hs: EOp is renamed and retyped. EApp and EVar keep Name.
-data Expr = ... | EApp Name [Expr] | EPrim Builtin PrimSrc [Expr] | ...
-
-prim :: Builtin -> [Expr] -> Expr             -- how the compiler builds a node
-prim b = EPrim b (PrimSrc (builtinForm b) (builtinSpelling b))
+data Expr = ... | EApp Name [Expr] | EPrim PrimOp PrimSrc [Expr] | ...
 ```
 
-After resolution, these invariants hold:
+**Rules after resolution**
 
-- **R1.** Every builtin occurrence is an `EPrim`: an application, an operator node and a nullary builtin value alike.
-- **R2.** No `EApp f` and no `EVar x` has a builtin as its referent. `EApp` names a user function, an imported or FFI function, an interface method or a local binder.
-- **R3.** `psSpelling` is read only by printers: `canonicalExpr`, `AstEmit`, and diagnostic and trust-report rendering. Analysis reads only the `Builtin`.
+- **R1.** Every use of a builtin is an `EPrim`: a call, an operator, or a value.
+- **R2.** No `EApp` and no `EVar` refers to a builtin.
+- **R3.** No analysis decision depends on `PrimSrc`. Derived `Eq` and `Ord` do read it. There it only makes two keys different, as today, and never makes two different nodes equal.
+- **R4.** `EPrim op (PrimSrc FormVar _) []` is the builtin as a value, as in `(list-map xs string-length)`. An analysis that matches a call must check that the form is not `FormVar`. The exceptions are builtins with no parameters, such as `json-object`.
+- **R5.** `PGuarded`, `PClauseError`, `PCompare`, `PListCons`, `PListNil` and `PBytesVal` have no source spelling. `builtinBySpelling` never returns them.
+- **R6 (new, R2-7).** The six builtin constructors `RNone`, `RText`, `RCode`, `RErr`, `RList` and `RBytes` are not `Builtin` values. In expressions and in patterns they stay `Name`, as `Success` and `Error` do. Phase B gives all eight their identity.
 
-Why `EPrim` replaces `EOp` and is not a new constructor: every traversal in the compiler already has an `EOp` arm, so it descends into the arguments of an `EPrim`. A new constructor would fall into the 216 wildcard alternatives (Context 9), and a free-variable walk or binder walk would skip its arguments without an error. Retyping `EOp` makes every `EOp "<literal>"` pattern a type error. There is no `IsString Builtin` instance, so GHC lists those sites.
+**Why R6.** A pattern `PConstructor "RText" [..]` keeps its `Name`, because constructor patterns are Phase B. If the expression `(RText s)` became `EPrim`, an analysis would compare a `Builtin` with a `Name`. The test evaluator would also need a second value form for a `Response`. With R6 both sides use the same `Name`. A user cannot define these six as a function or a constructor, so step 2 of the lookup order meets them only as built-in constructors. The top-level refusal set does not change: it is still the 150 `builtinEnv` keys.
 
-**Option D. `EApp Head [Expr]` and `EVar Ref` with `data Ref = RBuiltin Builtin | RTop QName | RLocal Name Int | RCtor Name`.** This is option C plus local and constructor identity in one change. Every one of the 531 `EApp` lines and every `EVar` line in 28 modules must change in the same commit. **Not recommended as a first move.** Section 5 reaches it as Phase B, after Phase A has removed all literal `EApp` patterns. At that point the change of the head's type is mechanical (`calleeName`).
+**Why `EOp` is retyped and no constructor is added.** Many functions end with a catch-all case. A new constructor would fall into it silently. Retyping `EOp` makes GHC list every place.
 
-**Option E. Keep `Name` and add a side table** (`Map ExprId Resolved`). `Expr` has no node identity, so this needs ids on every node first. **Rejected.**
+**The 14 extra names.** Each one was tried as a JSON `op` and as an `app` node, or as a top-level function (measured):
 
-Comparison on the six criteria the brief names:
-
-| Criterion | A newtype Name | B hygienic spelling | **C Builtin + EPrim** | D full Head/Ref |
-|---|---|---|---|---|
-| Existing code that must change | ~all modules, at once | none at first; ~300 sites stay strings | ~300 literal sites and the `EOp` arms, one module at a time | all 531 `EApp` lines and the `EVar` lines, at once |
-| JSON-AST schema | none | none | none | none |
-| Generated nodes | `Name` with `RBuiltin` | builtin spelling (safe only if every binder is renamed) | `prim b args`; no scope can rename it | `EApp (RBuiltin b)` |
-| Diagnostics print source names | `nameText` | must strip tags everywhere | `psSpelling` as written; `EApp`/`EVar` unchanged | `refText` |
-| Evidence hash and sidecars | must exclude `nameRes` | moves for programs with such binders | unchanged by construction (`canonicalExpr` prints `psForm` and `psSpelling`) | unchanged if printers use source text |
-| Modules and qualified names | `RTop` carries the module | unchanged | unchanged in Phase A (`EApp "m.f"` stays a user name) | `RTop QName` |
-
-**Module imports and exports (option C).** A top-level user name is never spelled like a builtin (`TypeCheck.hs:2569`), in any module. So qualified names (`m.f`), open imports, exports and `ModuleEnv` contents are user names in every case. Phase A does not touch them. The dotted builtins (`wasi.fs.read`, ...) are whole spellings in the table. A user module path cannot begin with `wasi`, `haskell` or `c` (`Module.hs:63-67`), so a qualified user name never equals a dotted builtin spelling. Each module is resolved when it is loaded, against its own scope, so an imported module's cached statements are already resolved.
-
-### 3. Where the pass runs
-
-**Placement.** The pass is `LLMLL.Resolve.resolveProgram :: Scope -> [Statement] -> Resolved`, where `newtype Resolved = Resolved [Statement]`. It runs once per module, after parsing and before `TypeCheck`. It runs in the loader that `check`, `verify`, `build`, `test` and `serve` share. It does not run inside `parseTopLevel` or `parseJSONAST`, because `--emit` (`app/Main.hs:813`), checkout and patch must see the parse as written. A migrated stage takes `Resolved` (or the statements from it) in its entry type, so a caller cannot hand it an unresolved program by mistake.
-
-**Resolution order for a name `n` at a use site.** (1) A local binder in scope: parameter, `let`, `match` payload, lambda, `do` step, refinement binder (`TDependent`), `for-all` binder, and `result` inside a `post`. (2) A top-level name of this module, an import, an FFI entry or a constructor. (3) A builtin, by `builtinBySpelling`. (4) Otherwise unchanged; `TypeCheck` reports an unknown name as today. Steps (2) and (3) never compete for a function name, because top-level builtin spellings are refused. One exception is an interface method spelled like a builtin. `renameStatements` (`CodegenHs.hs:4104-4107`) treats a call as the builtin's only when the spelling is in `spellingLoweredNames`. The resolver states one rule: the builtin wins. Edge case 5 covers it.
-
-**Parser desugaring.** The parsers write builtin heads (`Parser.hs:595`, `:778`, `:1009-1012`; `ParserJSON.hs:381`, `:813`). They build them with `prim`, so they are already resolved and the resolver does not look them up in scope. This closes ADV11-CONCAT-SUGAR and ADV11-CLAUSE-FOLD-AND by construction. A parser operator node (`Parser.isOperator`, JSON `"kind":"op"`) is always the builtin. That is already the rule (plan amendment 4, item 2). So the parsers write `EPrim` for operator nodes. A JSON `op` node whose name is not a builtin has no `Builtin`. It is refused at load (decision D4).
-
-**TypeCheck.** `inferExpr` types `EPrim b` by `builtinType b`, so it no longer looks up builtins in `TypeEnv`. Step 12's `checkBuiltinBinders` stays (decided). It reads the binder list that the resolver reports and no longer repeats the scope walk. Its `literalLen` test of the `string-concat` sugar (`TypeCheck.hs:2453-2455`) is no longer needed, because sugar nodes are `EPrim`.
-
-**Generics.** `Specialize` (`Specialize.hs:107`) rewrites `compare` to `compare%int` and similar names. With option C it writes `prim (BCompare (Just shape))`. The emitter reads the shape and not a name suffix.
-
-**ANF and verifier-internal rewriting.** `aNormalizeBody` (`FixpointEmit.hs:6894`), `expandMapLets` (`:4607`), `desugarCtorValuesCov` (`:5224`) and `resolveQualCtors` (`:11009`) run inside `verify` on resolved bodies. The local names they introduce (`fat$arg`, `p$1`, `anf` temporaries) contain `$` or `%`, which no user name can contain, so these names do not collide with user names. They keep building `EApp` for user calls and use `prim` for builtins.
-
-**Holes, checkout and patch.** These work on the JSON value and parse again (`app/Main.hs:3314-3348`), so the loader resolves the patched program like any other. `Checkout.buildScopeEntries` prints source names; `EApp` and `EVar` keep them.
-
-**`llmll test` and PBT.** `Contracts.evalC` dispatches `EPrim b` on `b` and `EApp f` on the environment and the function table. This removes its run-time fallback from user name to builtin (`Contracts.hs:770-772`). That fallback is where `test` and `build` can disagree on a program that `check` refuses.
-
-### 4. Survey of the spelling-match sites
-
-Two measurements, made with a script over the `ee25fcf7` sources with comments removed. The builtin set is the 150 `builtinEnv` keys plus the 14 extra `spelledNames`.
-
-- **Head literals:** a builtin spelling as a string literal directly after `EApp` or `EOp`. This count is exact. It is 298 occurrences in total. The brief's figure of ~285 came from a similar pattern. Per-module figures differ a little (the brief had FixpointEmit 121, GuardClassifier 30), because the brief also counted `lookup*Op` equations and `emitApp` arms. Those are in the "dispatch" column here.
-- **All literals:** every builtin spelling as a string literal in code, 1,762 in total. This is an upper bound. It includes printers, the `builtinEnv` table itself and output text that happens to equal a builtin spelling (the solver's `mod`, Haskell `+`).
-
-| Module | Head literals | All literals | Kinds of match (dispatch = equation or case on a name; set = name list) | Difficulty |
-|---|---|---|---|---|
-| `FixpointEmit.hs` | 137 | 528 | `exprToPredWD` and `bodyToPredM` builtin arms; `mapRetChainC`, `mapPairTermsBWith`; ABSTRACTION name tests; generated clause heads (`:10470-10558`, `:10532`); `calleeArmSkips`, `codegenBuiltinOp`; 298 set entries (length, cone and congruence tables) | high: 11,486 lines, most bug sites |
-| `Contracts.hs` | 76 | 340 | `evalC`/`evalBuiltinApp`/`evalOp` interpreter dispatch (99 equations); runtime instrumentation (`wrapPreIn` `:333`, `clause%` heads `:440-445`); `modeledBuiltins` `:1203` | medium: a pure dispatch, `Builtin` cases fit it directly |
-| `GuardClassifier.hs` | 22 | 49 | `classifyGuardM` arms (`:64-223`); `lookupArithOp` (`:363`), `lookupPredOp` (`:397`) with alias spellings; `EOp`-to-`EApp` fold (`:209`) | low: 409 lines |
-| `RespFact.hs` | 17 | 35 | `seq-commands`, `first`/`second` projection readers (`:605`, `:702`, `:724-725`); fact templates built with `EOp ">="` (`:156-174`) | low; the user-defined projection names (`spShadow`) are Phase B |
-| `CodegenHs.hs` | 5 | 153 | `emitApp` equations (27), `esLazyOps` (`:4341`), `clauseGuardHelpers`, `spellingLoweredNames`, `buildRenameMap`; most other literals are emitted Haskell text | medium: the rename map must stay for Haskell reserved names |
-| `TypeCheck.hs` | 6 | 241 | `builtinEnv` table (moves to `Builtin.hs`); `spelledNames`; step-12 checks; a few inference special cases | low |
-| `Parser.hs` | 6 | 41 | sugar construction; `isOperator`; reserved words (legitimate surface) | low |
-| `ParserJSON.hs` | 3 | 7 | sugar construction; operator-symbol refusal (legitimate surface) | low |
-| `WeaknessCheck.hs` | 6 | 6 | head matches | low |
-| `LeanTranslate.hs` | 7 | 43 | head matches (`:157`); output table `("and", "∧")` (`:168`) | low |
-| `TrustReport.hs` | 3 | 7 | **construction** of `EApp "and"` joins (`:1436`, `:1446`, `:1478`) | low; generated-node site |
-| `Feasibility.hs` | 1 | 13 | **construction** `EApp "and"` (`:186`); solver output text | low |
-| `PBT.hs` | 4 | 10 | head matches; `canonicalExpr` (printer) | low |
-| `Syntax.hs` | 3 | 30 | `constArith` (`:1045-1123`) dispatch on `*`, `/`, `mod`, `rem` | low |
-| `ObligationAssembly.hs` | 0 | 37 | `==` tests on names; the copied exclusion list (`:1119`) | low |
-| `AbstractionCone.hs`, `ContainerLength.hs`, `RefineReuse.hs` | 0 | 51 | name-keyed tables (`exactLengthBuiltins`, the lemma table, `:292`) | low: become `Builtin` attributes |
-| `CallGraph.hs`, `Checkout.hs`, `HoleAnalysis.hs`, `Specialize.hs`, `TypeAdmissibility.hs` | 2 | 42 | head matches; display tables | low |
-| `Lexer.hs`, `AgentSpec.hs`, `Diagnostic.hs`, `DiagnosticFQ.hs`, `FixpointIR.hs`, `ProductRecheck.hs`, `ProductNF.hs`, `SpecCoverage.hs`, `JsonPointer.hs`, others | 0 | ~130 | surface tokens, agent-spec printing, solver and Haskell output text | none: legitimate |
-
-**Sites that keep the spelling.** Printers keep it: `canonicalExpr`, `AstEmit`, diagnostics, trust-report rendering (via `psSpelling`) and `AgentSpec` (via `builtinSpelling`). Surface recognition keeps it: `Lexer`, `Parser.reservedWords`, the JSON loader's name checks. Output text keeps it: emitted Haskell and `.fq` text such as `"(fst "` and the solver's `mod`. All other sites must move. That is every analysis decision and every name set that stands for a property of builtins.
-
-### 5. Migration plan
-
-**Bridges.** Two functions in `Resolve.hs` let one module migrate while the others have not:
-
-- `legacy :: Expr -> Expr` turns `EPrim b src as` with `psForm src == FormApp` back into `EApp (psSpelling src) as`. An unmigrated module applies it at its entry and sees what it sees today.
-- `upgrade :: Expr -> Expr` turns `EApp f as` into `prim b as` where `builtinBySpelling f = Just b`. A migrated module applies it to an expression that an unmigrated module built (for example a `TrustReport` join). It needs no scope. It is sound only on a program that passed `check`: step 12 guarantees that no applied binder there has a builtin spelling. Each use cites that precondition, and the adversary tests it.
-
-Both bridges are deleted in the last step. The lint (below) counts their call sites.
-
-**Gates.** The gate scaling rule holds: targeted gates on intermediate steps, one full pass at the final step of a release, no parallel gates. Phase A is meant to keep every verdict. The census, fixtures, examples and AoC-cores signature diffs against the v0.50.0 binary must show 0 changes, unless a step lists a move under its own name. The step-13 metamorphic sweep (`scripts/tests/test_adv12_value_binder_sweep.py`) runs at every step. It stays as the regression guard after the migration.
-
-**Lint (`scripts/builtin_spelling_lint.sh`).** The lint reads the spelling list from `LLMLL/Builtin.hs`. For each module it counts four things: a spelling literal after `EApp` or `EOp`; a spelling literal as an equation argument or case alternative; a spelling literal in an `==`, `/=` or `elem` test; and a list literal of two or more spellings. It skips `Builtin.hs`, `Lexer.hs`, and a line that ends with `-- spelling-ok: <reason>` (printers and output text). It compares the counts with `scripts/builtin-spelling-ratchet.txt` and fails if any module count rises. Each step lowers that module's count. At the end of Phase A, the count is 0 in every analysis module. CI runs the lint in the `version-gate` workflow. Decision D5 asks whether the lint needs an LLMLL port like `build_smoke.sh` has.
-
-**Phase A: builtins.**
-
-| Step | Content | Gate | What the adversary attacks | Patches that become removable |
-|---|---|---|---|---|
-| A0 | `LLMLL/Builtin.hs`: `data Builtin`, the table, attribute functions. `builtinEnv`, `spelledNames`, `calleeArmSkips`, `codegenBuiltinOp`, `spellingLoweredNames`, `isOperator`, `esLazyOps`, `exactLengthBuiltins` and `modeledBuiltins` (`Contracts.hs:1203`) are derived from the table. Pure refactor. | hspec pins each derived set equal to its old literal; targeted | a set that changed membership; an alias (`≥`, `==`) that maps to a different `Builtin` than the reader assumed | none (the sets are derived, not removed) |
-| A1 | `Resolve.hs` and the `Resolved` newtype. `EOp` is retyped and renamed `EPrim`. The parsers build sugar and operator nodes with `prim`. All consumers receive `legacy (resolve p)`. Lint with the baseline ratchet. | property over every corpus program: `legacy (resolve p)` equals `p` with operator nodes typed; `canonicalExpr` byte-equal for every definition; census 0 diffs; targeted | a binder form the resolver misses (refinement binder in a type alias, `for-all`, `do`, lambda, nested constructor payload, `decreases`, hole `on-failure`, interface law); `result` in a `post` beside a parameter `result`; a nullary builtin as `EVar`; a JSON program whose `app` and `op` forms differ | none |
-| A2 | `FixpointEmit` migrates. It takes `Resolved`. `exprToPredWD`, `bodyToPredM`, `mapRetChainC`, `mapPairTermsBWith`, ABSTRACTION name tests and ANF match `EPrim`. Generated clauses are built with `prim`. `classifyGuardM` is called through `legacy` until A4. | census, fixtures and examples 0 diffs; the sweep; the eight witnesses' files; full gate if A2 ends a release | a builtin arm that now never fires (silent coverage loss: a ✅ becomes fallback); a generated head built with `EApp` that `markCtorRefs` still renames; `upgrade` on an expression from `TrustReport` or `Feasibility`; a cached sidecar proved before A2 | `calleeArmSkips` and its `Spec.hs` pin; `codegenBuiltinOp`; the builtin part of `boundHeadTag` renaming in `markCtorRefsIn` (its uppercase-constructor part stays until B1); the step-13 hygiene helper in `FixpointEmit`; the spelling parts of `fnParamCallees` use (the `Set.notMember` tests at `:2201`, `:2825`); `fnParamCallees` itself stays, because it states that a function-typed parameter is an uninterpreted callee |
-| A3 | `Contracts` migrates: `evalC`, `evalBuiltinApp`, `evalOp` dispatch on `Builtin`; instrumentation builds `prim`; the `clause%` heads become a guarded-variant attribute of `Builtin` (decision D3). | `llmll test` and PBT outputs equal on the corpus; build-smoke; targeted | the evaluator and codegen disagree on a node (PBT counterexample replay); a `clause%` head that loses its guard | `clauseGuardTag` renaming (if D3 accepts); the run-time user-to-builtin fallback in `evalC` (`:770-772`) |
-| A4 | `GuardClassifier` migrates: `classifyGuardM` matches `EPrim`; `lookupArithOp` and `lookupPredOp` become `Builtin -> Maybe FQBinOp`; alias spellings are gone, because the resolver maps them to one `Builtin`. `ObligationAssembly.collectContractedCalls` drops its copied list. | 0 diffs; targeted | a guard alias that no longer classifies (`≠`, `/=`); the JSON `EOp`-to-`EApp` fold (`:209`) removed but one caller still relies on it | the alias equations in `lookupPredOp`; the list at `ObligationAssembly.hs:1119` |
-| A5 | `RespFact` migrates: projection and `seq-commands` readers match `EPrim BSecond` and others; fact templates use `prim`. | 0 diffs; RESP-FACT witnesses; targeted | a projection through a user-defined one-line def (`projDefs`), which is still name-based until B1 | the step-12 builtin-name half of `RespFact`'s binder checks |
-| A6 | `CodegenHs` migrates: `emitApp` and `emitOp` become one `emitPrim :: Builtin -> [Expr] -> Text`; `EApp` always emits a call of the named binding. | build-smoke; generated Haskell byte-identical on the corpus except files that list a reason; replay of every refutation witness; targeted | a binder emitted as a builtin, or a builtin emitted as a call (compare generated Haskell); a Haskell reserved-name collision that `spellingLoweredNames` used to hide | the `spellingLoweredNames` clause in `buildRenameMap` (`:4068`) and in `renameStatements` (`:4107`); `buildRenameMap` stays for Haskell reserved names and `a-b`/`a_b` collisions |
-| A7 | The rest: `TypeCheck` (`EPrim` typing; step-12 check reads the resolver's binder report), `WeaknessCheck`, `TrustReport` and `Feasibility` (joins built with `prim`), `PBT`, `LeanTranslate`, `Syntax.constArith`, `CallGraph`, `AbstractionCone`, `ContainerLength`, `RefineReuse`, `Specialize` (`BCompare shape`). Both bridges deleted. Ratchet at 0 for analysis modules. | full gate; the lint at 0; the sweep | an `upgrade` call left behind; a printer that prints a canonical spelling where the source wrote an alias; Lean output for an `EPrim` | `legacy`, `upgrade`; the step-13 helper in every module that still uses it |
-
-The order follows the brief: it is ordered by where the batch's bug sites were. Six of the eight findings had their reader or writer in `FixpointEmit`, so A2 removes the most bug sites. `GuardClassifier` is migrated after `Contracts` because `legacy` at the `classifyGuardM` call keeps A2 shippable alone. If the user wants fewer bridge calls, A4 can merge into A2.
-
-**Phase B: local and constructor identity (decision D2).** After Phase A, no analysis site matches a literal `EApp` head. Then `EApp Name` can become `EApp Callee` with `data Callee = CTop QName | CLocal Name Int | CCtor Name`, and `EVar` likewise. Most of the change is mechanical (`calleeName`).
-
-| Step | Content | Removable |
+| Names | Today | In the table? |
 |---|---|---|
-| B1 | `Callee` and the `EVar` reference type; the resolver numbers locals. | `scopedContractEnv` and `localBinderNames` (`FixpointEmit.hs:6760`, FN-SHADOW-1); the `bound` sets of `markCtorRefsIn`, `desugarCtorValuesCov` and `resolveQualCtors`; `boundHeadTag`; `RespFact.spShadow`; the RESULT-CTOR-CAPTURE and QU1 special cases, if the constructor namespace is resolved too |
-| B2 | Target names come from identity: `.fq` binder names and Haskell local names are derived from `CLocal n k` and not from the spelling. | ADV12-FQ-WORDS (a value binder `mod` or `not` written into `.fq` verbatim) and the capture risk in `stripModuleQualifiers` (`BuildScope.hs:349`, where `m.f` becomes `f` beside a local `f`) |
+| `==`, `/=`, `≠`, `≤`, `≥`, `%` | `verify` and `build` refuse `≥`, `==`, `/=`, `≠` and `%` as unknown. The S-expression lexer turns `≥` into `>=` first. No front end accepts any of the six as a binder | No. The arms that read them are dead after A1 and go |
+| `rem`, `^`, `**` | `rem` is refused as unknown when nothing defines it. A user function `rem` is legal, and a call to it loses its proof. `^` and `**` cannot be a binder in either front end | No. The user function then keeps its proof |
+| `cons`, `nil` | Legal as user functions, with correct results. The evaluator uses the same names for its lists | No. `PListCons` and `PListNil` replace them |
+| `runtime-error` | Legal as a user function, and codegen renames it correctly | No. `PClauseError` replaces it |
+| `Success`, `Error` | Constructors | No. They belong to Phase B |
 
-Phase B is a separate bug class (local versus top-level, and binder versus constructor). It has its own history (FN-SHADOW-1, UPPER-BINDER-VERIFY-1, RESULT-CTOR-CAPTURE). It ships only if the user decides to do it.
+So `builtinBySpelling` accepts the 144 non-constructor names. With the six constructors of R6, that is exactly the 150 names that a top-level definition or a constructor may not take today. No refusal has to grow for it.
 
-**Version stamps.** `canonicalExpr` output does not change by construction, so evidence hashes and cache keys do not move. `checker_soundness_version` (20 after aoc-sound1) is raised once, in the release that ships A2. A2 changes how the checker decides what a node means. Corpus neutrality is a measurement, not a proof, so a sidecar proved before A2 is not trusted after it (decision D1). `trust_report_version`, `verify_json_version`, `proof_artifact` and `codegen_semantics_version` stay. A6 may change generated Haskell only for programs that `check` refuses today. If any program that builds today computes a different result after A6, `codegen_semantics_version` is raised and the program is listed.
+### 3. The pass
 
-**Performance.** The pass is one traversal per module, linear in the AST, with an `O(log n)` scope lookup per name. Its cost is small compared with parsing and much smaller than one solver call. Later stages become slightly faster, because a `case` on a `Builtin` replaces `elem` scans over lists of 10 to 30 strings, which today run at every node in `bodyToPredM` and `classifyGuardM`. A `Builtin` with a derived `Ord` is a smaller map key than `Text`. Memory per node is unchanged except for the `PrimSrc` field on builtin nodes. The `PrimSrc` text is shared with the parsed spelling.
+`LLMLL.Resolve.resolveProgram` runs once for each module, after parsing and before `TypeCheck`. It returns `newtype Resolved = Resolved [Statement]`. A migrated stage takes `Resolved`, so a caller cannot give it an unresolved program. `--emit`, checkout and patch keep the tree as written, and then resolve their result like any other program.
+
+**Order for a name at a use.** (1) A local binder. (2) A top-level name, import, FFI entry or constructor, including the built-in constructors of R6. (3) A builtin. (4) Otherwise the name is unchanged, and `TypeCheck` reports it. Steps 2 and 3 never compete, except for interface methods (D7). Review 2 checked this claim against the source and agrees.
+
+**The scope walk.** It covers these binders: parameters, `let`, `match`, lambda, `do`, `where`, `for-all`, and `result` in a `post`. It covers these positions:
+
+- function bodies and property bodies
+- contracts, through `BuildScope.travContract`, so both the scalar fields and the clause lists are resolved (R2-6). `checkBuiltinBinders` visits only the scalar fields. The resolver must not copy that walk
+- types in signatures, aliases, constructor fields, `let` annotations, lambda parameters, interface signatures and delegate returns
+- `decreases` measures, interface laws and hole `on-failure` expressions
+
+**A type's predicate is resolved once, where the type is declared.** Its scope there is its own binder, the top-level names and the builtins. When the type is used later, a binder at that place cannot capture a builtin in the predicate.
+
+**A size-type use is a second type position (R2-4).** The indexed-types design adds uses such as `(Vec e (+ n 1))`, whose value arguments are expressions. These are resolved at the use, in the scope of the use: the parameters, the index variables and the constructors. This design does not add size types. It states the rule that their change must keep (section 8).
+
+**What the compiler writes.** Parsers and later stages build builtin nodes with `prim`. Such a node is never looked up, so no user binder can capture it. Names that the compiler invents keep characters that no program can write.
+
+**The step-12 check does not move before A6.** A list literal is written with `list-prepend`. Today `checkBuiltinBinders` refuses a program where a binder of that name would capture it. If that check read the resolved tree, it would no longer see the literal. Codegen, which is migrated only in A6, would still call the binder. So until A6 the check reads the `legacy` form.
+
+### 4. Migration
+
+**One bridge.** `legacy` turns an `EPrim` with `FormApp` back into `EApp`, and one with `FormVar` back into `EVar`. An unmigrated module applies it at its entry and reads the same tree as today. There is no bridge in the other direction.
+
+| Step | Content | Extra gate | The adversary attacks |
+|---|---|---|---|
+| **A0** | `Builtin.hs`. The nine lists of N1 come from the table, except the parts that the table section below assigns to later steps. The lint and its baseline | Each derived list equals the old one | A list that lost or gained a name |
+| **A1** | `Resolve.hs`; `EOp` becomes `EPrim` everywhere; every place that builds a builtin uses `prim`; `canonicalType`. The JSON loader refuses an `op` name outside the schema enum (D4) | The round trip below, on every program in the repository. For each `builtinEnv` name outside the 16, a JSON `op` node is refused at load | A binder form or a type position that the walk misses; a value use of a builtin; a JSON entry path that skips the enum check |
+| **A2** | `FixpointEmit`. The `rem`, `^` and `**` entries of the `collectContractedCalls` list | One must-fail mutation for each builtin arm. The ADV10S1 test. A user function `rem` with a false caller post is refuted | An arm that no longer fires, so that a proof becomes a fallback |
+| **A3** | `Contracts` and `PBT`: the test evaluator, the guarded clause forms, the list cells, the byte-value tag | `llmll test` output is the same on the corpus | Evaluator and codegen disagree; a guard is lost |
+| **A4** | `GuardClassifier`, `ObligationAssembly`, `HoleAnalysis`, `Syntax.isCoreBodySyntactic`, `LeanTranslate` | Same verdicts and same Lean output on the corpus | A guard that no longer classifies |
+| **A5** | `RespFact` | The RESP-FACT witnesses | A projection through a user function |
+| **A6** | `CodegenHs`; the step-12 check reads the resolved tree | Generated Haskell is the same, except for a list with a reason for each file | A binder emitted as a builtin, and the reverse |
+| **A7** | All other modules. `legacy` is deleted | Lint at 0 for analysis modules; the full pass | A remaining text match |
+
+**A1 is one large mechanical commit.** The rewrite is `EOp op as` to `EPrim _ (PrimSrc FormOp op) as`, so the old logic on `op` does not change. It must not use `builtinSpelling`. About 320 literals in existing tests change in the same way, which needs the user's approval (D8).
+
+**The `op` refusal (D4).** The check is in the JSON expression decoder that every JSON entry path uses: file load, patch, `Serve` and `HubQuery`. It refuses an `op` name that is not one of the 16 schema names. The message names the 16 names and says that a builtin call is written as an `app` node. The S-expression front end makes `op` nodes only for the 16 names (`Parser.isOperator`), so it needs no change. Two repository files change their expected results in A1. The ADV10S1 tests now expect the load refusal. The AoC fixture `a1_op.ast.json` is refused at load, and its test still passes, because it only asserts that the file is not verified.
+
+**Order check (R2-1).** The false proof of ADV10S1 needs two things: the verifier reads a non-schema `op` node as the builtin, and codegen still prints it as its argument. The verifier changes its reading in A2 (R3 then holds in `FixpointEmit`). The load refusal lands in A1. A1 and A2 ship together in release 1, and A1 comes first in the commit order. So from the first commit that changes the verifier's reading, no non-schema `op` node reaches any stage. Every one of the 16 schema names is computed correctly by `emitOp` on v0.50.0. So no release has a window in which the verifier and codegen read an `op` node differently.
+
+**The A1 gate.** For every program, `legacy (resolve p)` equals `p`, apart from operator nodes, which now have a type. This covers values (`FormVar`), both contract representations and the predicates inside types. The gate also compares the complete text that goes into each evidence hash, not only `canonicalExpr`. The only difference allowed there is the printing of types.
+
+**The entry assertion (R2-5).** The A1 gate checks only the resolver's output. Nodes that a stage builds later are not checked by it: the `and` joins in `TrustReport` and `Feasibility`, the `RespFact` templates, the `Contracts` instrumentation, and later the indexed-types elaboration. So each migrated stage asserts this at its entry: no `EApp` and no `EVar` has a table name unless an enclosing local binder binds it. While the step-12 refusal stands, a stronger form also holds for a program that passes `check`: no `EApp` head is a table name. The assertion runs in the test suite and in a debug build.
+
+| Stage | Assertion added in |
+|---|---|
+| `FixpointEmit` | A2 |
+| `Contracts`, `PBT` | A3 |
+| `GuardClassifier`, `ObligationAssembly` | A4 |
+| `RespFact` | A5 |
+| `CodegenHs` | A6 |
+
+`llmll test` does not run `check` (`TEST-TYPECHECK-1`). On that path the assertion uses the first form only.
+
+**The A2 gate.** "No verdict changes on the corpus" sees only the arms that the corpus uses. So for each builtin with an arm in `exprToPredWD` or `bodyToPredM`, name one fixture whose verdict changes when the arm is deleted. List each builtin that has none.
+
+**The 14 names: readers, steps and `spelledNames` (R2-3).** This list is a `grep` for the 14 names as Haskell string literals in `compiler/src/LLMLL/`, run on 2026-12-20. It confirms review 2's list and adds five places that it missed: `PBT.generateValue`, `PBT.unreducedReason`, `RespFact.evalClosedBool`, `Contracts.clauseErrorName` and the `cons` and `nil` cases of `Contracts`.
+
+| Module and function | Names read | What a user name gets today | Step |
+|---|---|---|---|
+| `FixpointEmit`: `wholeArrEqClause`, `boolMapClauseUnsafe`, `exprToPredWD` (equality and order cases), `isPureIfArm`, `strEqOperandVars` | `==`, `/=`, `≠`, `≤`, `≥` | Dead: no node has these names | A2 |
+| `FixpointEmit`: `bodyHasOverflowArith`, `exprToPredWD` (nonlinear case), `appLabel`, `bodyToPredM`, `calleeArmSkips` | `rem`, `^`, `**` | A user `rem` falls back (fails closed) | A2 |
+| `FixpointEmit.codegenBuiltinOp` | `%` | Dead | A2 |
+| `ObligationAssembly.collectContractedCalls` | `rem`, `^`, `**` | A user `rem` is dropped from `consumed_guarantees` and call-pre text | A2 (moved from A4) |
+| `Contracts`: `clauseGuardedOps`, `clauseErrorName`, `evalBuiltinApp` and the list helpers (`listE`, `consToList`, `foldCons` and others) | `%`, `runtime-error`, `cons`, `nil` | Evaluator tags | A3 |
+| `PBT`: `generateValue`, `unreducedReason` | `cons`, `nil` | The generator builds evaluator lists | A3 |
+| `GuardClassifier`: `classifyGuardM`, `lookupPredOp` | `rem`; `==`, `/=`, `≠`, `≤`, `≥` | Falls back (fails closed); dead | A4 |
+| `HoleAnalysis.isNonLinear` | `rem`, `^`, `**` | Flagged nonlinear (conservative) | A4 |
+| `Syntax.isCoreBodySyntactic` (`isLinearOp`) | `rem` | Treated as nonlinear (conservative) | A4 |
+| `LeanTranslate`: `binOps`, `nonlinearOps` | `==`, `/=`, `≠`, `≤`, `≥`; `rem`, `^`, `**` | Dead; treated as nonlinear | A4 |
+| `RespFact.evalClosedBool` | `/=` | Dead | A5 |
+| `CodegenHs`: `emitExpr`, `emitApp`, `emitOp`, `clauseGuardHelpers`, `spellingLoweredNames` | `runtime-error`, `%` | Renamed correctly; dead | A6 |
+| `TypeCheck.spelledNames` and `checkBuiltinBinders` | all 14 | The binder refusal | see below |
+
+Two literal matches are not readers. `CodegenHs.hsPreludeNames` holds the Haskell name `rem`, and it stays with a `-- spelling-ok` mark. `ParserJSON.binderNameAs` refuses `%` in a name, and it stays. `Success` and `Error` are Phase B and are not in this table.
+
+**When `spelledNames` loses each name.** A name leaves in the step that removes its last reader.
+
+| Names | Last reader goes in | Leaves `spelledNames` in |
+|---|---|---|
+| `cons`, `nil` | A3 | A3 |
+| `rem`, `^`, `**` | A4 | A4 |
+| `==`, `/=`, `≠`, `≤`, `≥`, `%` | A6 | A6 |
+| `runtime-error` | A6 | A6 |
+| `Success`, `Error` | Phase B | Phase B |
+
+For `^`, `**` and the six names of row 3, the entry protects nothing at any step: `ParserJSON.binderNameAs` refuses a name of symbols only, and `Lexer.pWord` cannot read one. They leave with their last reader so that the rule has no exception. The Spec.hs pins on `spelledNames` change in the same steps.
+
+**The `consumed_guarantees` gap.** A2 proves a call to a user function `rem`. Rev 2 left the `collectContractedCalls` list to A4. Then the release-1 trust report of a caller would omit a guarantee that its proof used. The verdict is correct, but the report is incomplete. Rev 3 moves the removal of `rem`, `^` and `**` from that list into A2. The list applies only to names in the contract environment, so the change affects only user functions with these names. The release-1 gate checks the trust report of a caller of a user `rem`.
+
+**What the patches of the batch lose, and when**
+
+| Removed | Step |
+|---|---|
+| `calleeArmSkips`, `codegenBuiltinOp`, `compilerHeadTag` and `joinClausePieces`, the builtin part of `boundHeadTag`, the `rem` entries of `collectContractedCalls` | A2 |
+| The `clause%` prefix; the fallback from a user name to a builtin while a test runs; the `bytes#` tag | A3 |
+| The rest of the copied list in `collectContractedCalls`; the dead alias cases | A4 |
+| The `spellingLoweredNames` part of `buildRenameMap` | A6 |
+
+`fnParamCallees` stays, because a function-typed parameter is still an opaque callee. The step-13 sweep test stays as the regression test. It gains five kinds of program: top-level functions named `rem`, `cons`, `nil` and `runtime-error`; interface methods; JSON `app` against `op`; a type predicate used under a binder with a builtin's name; and lambda, `for-all` and `do` binders named `result`.
+
+**The lint.** For each module it counts Haskell string literals whose text is in one of two sets, outside comments and outside lines marked `-- spelling-ok: <reason>`. It fails if a count rises. The first set is the table: the 144 builtin spellings and the six constructors. The second set is the retired spellings (D5): the 14 extra names, `bytes#`, and `result` where the code means the contract result. The pattern is fixed in the lint, and A0 records the baseline with it. The counts in Context 8 are not the baseline. The lint also fails if anything except `Resolve.hs` and the two parsers calls `builtinBySpelling`.
+
+### 5. Releases
+
+| Release | Steps | What a user sees |
+|---|---|---|
+| 1 | A0, A1, A2 | One recheck of saved proofs and test records. A JSON `op` node outside the 16 schema names is refused at load. A call to a user function `rem` is proved, and the trust report lists its guarantee |
+| 2 | A3, A4, A5 | `llmll test` handles a lambda parameter named `cons` |
+| 3 | A6, A7 | Nothing. The refactor is complete, and the lint is at 0 for analysis modules |
+
+Release 1 is the large one. It contains the verifier, where most of the bugs were. It rebases on `LAMBDA-BYTES-LEN-1` and `NOPOST-BODY-VC-1` if they land first (D9).
+
+### 6. Version stamps
+
+| Stamp | Change |
+|---|---|
+| `checker_soundness_version` | Increases in release 1. "No verdict changed on the corpus" is a measurement and not a proof |
+| `pbtGeneratorTag` | Increases in release 1. `canonicalType` changes the hash of every definition with a parameter, so all test records are made again once |
+| `codegen_semantics_version` | **No change** (Rev 3). No program that loads changes its output. If the A6 comparison shows a change in behavior, it increases there |
+| JSON-AST schema | No change. The loader now enforces the existing `ExprOp` enum |
+| Trust report, verify JSON, proof artifact | No change |
+
+A1 and A2 ship together so that users recheck once and not twice. No saved record rests on a refused `op` node. On v0.50.0 such a body, its `pre` and its callers' call-pre all fall back, and `evalOp` returns `Stuck` (measured by review 2).
+
+### 7. Phase B and the solver boundary
+
+Phase A closes the class for builtins. It does not cover two *user* names that clash, such as a local binder and a top-level function. Separate code handles those today, and no bug is known in it. Phase B would give each local binder and constructor its own identity, as GHC does. Its numbering must be deterministic and must never enter an evidence hash.
+
+The review's list for the solver file, measured again:
+
+| Item | Result on v0.50.0 |
+|---|---|
+| A program that writes a `_bv_` name | Closed. Both front ends refuse it |
+| A parameter named `v` | Not reproduced. Two programs, each with a correct and a wrong caller, gave the same verdicts as with the name `w` |
+| A parameter named `result` | Fails closed: the proof is withdrawn (N3, D6) |
+| Two names that print alike, such as `a-b` and `a_b` | Fails closed: the proof is withdrawn |
+| A parameter named `mod`, `not`, `data` and others | The solver stops for the whole file. It fails closed. Recorded on the roadmap row, not run again here |
+
+The last item is the most visible one, and it does not need Phase B. Escaping the solver's keywords when the file is printed is a small fix. *Recommended: file it as its own row.*
+
+**Binders named `result` (R2-8, measured).** Each probe had a correct function, a wrong function, and the same pair with the binder renamed as a control.
+
+| Binder form | `verify` | `llmll test` | Generated Haskell |
+|---|---|---|---|
+| Lambda parameter, in a `let` and in a `list-fold` | Falls back, as the control does | Wrong functions fail with a counterexample; correct ones pass | The lambda binds its own `result`; the post check reads the outer one |
+| `for-all` binding | Not applicable | The wrong property fails (`result = 0`), the correct one passes, as with the name `r` | Not applicable |
+| `do` step binder | Falls back (`contract-signature-outside-fragment`), as the control does | Not run | The step binder is inner; the post check reads the outer `result` |
+
+No form gave a wrong verdict. So the parameter is the only binder form that loses its proof, and D6 can refuse only it. One reading remains for the adversary: `RefineReuse.alphaRenameMap` may give a function `f [result: int]` and a function `g [x: int]` the same key (review 2, witness needed). D6 removes that case.
+
+### 8. Interaction with the indexed-types draft
+
+Another session is designing indexed types (`indexed-types-proposal.md`, Rev 2 draft, not committed). This section read that draft on 2026-12-20 and does not change it.
+
+**Order (D9, changed).** Indexed-types stage 1 now holds `LAMBDA-BYTES-LEN-1`, `NOPOST-BODY-VC-1` and `(impossible)`. Its §9 states that `LAMBDA-BYTES-LEN-1` is a false `SAFE` on v0.50.0. A known false proof must not wait for this refactor. So `LAMBDA-BYTES-LEN-1` and `NOPOST-BODY-VC-1` ship now, independent of this design, and release 1 rebases on them. `(impossible)` and indexed-types stage 3 (3a and 3b) start after release 1. Their stage 0 (hole rows) and stage 2 (agent test on prototypes) run in parallel with this work.
+
+**Items for the indexed-types design to adjust.** This design does not edit that file. Each item states the constraint that this design keeps.
+
+1. **I9 names a function that A2 deletes.** I9 says that the compiler joins clauses with `joinClausePieces`. A2 removes `joinClausePieces` and `compilerHeadTag`. After release 1 the rule is: the compiler builds the join with `prim BAnd`, so no binder can capture it. Until release 1 the v0.50.0 function stays. I9 should state the rule and not the function.
+2. **Z10 gives name resolution a job that Phase A does not do.** Z10 says that name resolution decides whether an argument of `(Name a b)` is a type or a value. Phase A resolves value names against builtins only. It does not resolve type names. The owner of that decision is `TypeCheck`, which knows the type declarations and the imports. The constraint that this design keeps: the resolver does not resolve such an argument as an expression before `TypeCheck` decides. Otherwise a user type named `RNone` (N4) would be read as the built-in constructor. After the decision, `TypeCheck` resolves each value argument with the resolver's expression function, in the scope of the use.
+3. **The walk position for a size-type use.** The predicate is resolved at the declaration, in the scope of Z2: its own name, its parameters and the builtins. The value arguments are resolved at the use, in the scope of the use: the parameters, the index variables and the constructors (Z3). The entry assertion of section 4 then also covers the elaboration's output, because the elaboration runs before the migrated stages.
+
+**The other rows of Rev 2 still hold.**
+
+| Their rule | Effect of this proposal |
+|---|---|
+| Z2: a size type's predicate uses only its own names and total builtins | Those builtins are `EPrim` from the declaration on. No binder at a use can capture them |
+| The compiler writes conditions such as `(= (list-length b) y)` | It must build them with `prim`. Otherwise a value parameter named `list-length` captures the head, which is ADV12 again |
+| I5: a binder may not hide a parameter that a generated condition uses | **Still needed.** It is a clash of two user names, which Phase A does not cover. Phase B would remove the reason for it |
+| `:index` variables exist in types and clauses, and not in bodies | The resolver gets one more binder form. This belongs to their change, and it is one place |
+| `(impossible)` is a new syntax node | Every function with a catch-all case must be checked for it. This proposal does not add that node |
+| Their one elaboration step runs after type checking | The order is: resolve, check, elaborate, then the other stages. The elaboration builds its terms with `prim` |
+| They add to the evidence key and change how types are printed | `canonicalType` is the place for it |
 
 ## Edge cases and degenerate inputs
 
-1. **Positive witness: a value binder named like a builtin beside a compiler-written head.** `(def-shell f [and: int b: bytes[4]] -> int (pre (>= and 0)) (post (>= result 0)) (bytes-get b 0))`. `augmentContractPre` joins the written pre with the implicit length pre as `(and (>= and 0) (= (bytes-length b) 4))`, and `markCtorRefs` renames the head `and`, because a parameter is named `and` (ADV12). After A2 the join is `prim BAnd [...]` and the length fact is `prim BBytesLength [...]`. `markCtorRefs` renames only `EApp` heads, so neither is renamed. The verdict equals the verdict with the binder renamed `x`. Channel: contract. Cite: `FixpointEmit.hs:10470-10558`, the step-13 sweep.
-2. **A nullary builtin value shadowed by a value binder.** `json-object` is a value, not a function (`TypeCheck.hs:611`). In `(let [(json-object 3)] (+ json-object 1))` the resolver makes the `EVar json-object` a local, because the `let` binds it. An unshadowed `json-object` becomes `EPrim BJsonObject`. No stage can read the local as the builtin value. Channel: type (it is an `int`). Cite: resolution order step (1).
-3. **A JSON `app` node for an operator.** `{"kind":"app","fn":"and","args":[...]}` with no binder `and` in scope. It resolves to `EPrim BAnd (PrimSrc FormApp "and")`. Analysis treats it as the operator. `canonicalExpr` prints `(app and ...` as today, so its hash does not move. With a function-typed parameter `and` in scope it is refused at `check` (step 12). Channel: type (refusal) or contract. Cite: `PBT.hs:1134-1135`, `TypeCheck.hs:2427`.
-4. **A JSON `op` node whose name is a builtin that codegen does not lower as an operator.** `{"kind":"op","op":"abs","args":[x]}`. Under option C it is `EPrim BAbs` and A6's `emitPrim` lowers it as `abs`, so the verifier and codegen agree. Today it falls back (ADV10S1). This is a verdict move from fallback to the correct verdict. It is listed at A6. A JSON `op` with a non-builtin name is refused at load (D4). Channel: contract. Cite: `FixpointEmit.hs:10931`, `CodegenHs.hs:2807`.
-5. **An interface method spelled like a builtin.** An interface declares a method named `list-length`, and a body calls `(list-length xs)`. The resolver makes the call the builtin, because `check` resolves no call to a method. Today codegen gives that answer only for names in `spellingLoweredNames` (`CodegenHs.hs:4104-4107`), so a method named like another builtin may be emitted as a call of the method. A1's equality property shows whether any corpus program has such a method. Spec is silent (gap — flag). Cite: resolution order step (3).
-6. **`result` in a `post` with a parameter named `result`.** The resolver binds `result` in a `post` as the implicit result binder, innermost. A parameter `result` is shadowed inside the `post` and is visible in the `pre` and the body. Today `TypeCheck.hs:2655` refuses `result` in a `pre`. Whether a parameter may be named `result` at all is not stated in `LLMLL.md`. Spec is silent (gap — flag). The resolver must keep today's behaviour, and A1's equality property checks that.
-7. **A program that `check` refuses, run by `llmll test`.** Today `evalC` falls back from a user name to a builtin at run time. After A3 a resolved `EApp` never reaches `evalBuiltinApp`, and `upgrade` is never applied on this path, because its precondition (the program passed `check`) does not hold. Channel: trust (the filed `llmll test` check-error gap). Cite: `Contracts.hs:770-772`.
+1. **Positive witness: a value binder with a builtin's name beside a compiler-written clause.** `(def-shell f [and: int b: bytes[4]] -> int (pre (>= and 0)) (post (>= result 0)) (bytes-get b 0))`. The compiler joins the length fact with `prim BAnd`. The verdict equals the one with the binder renamed. Channel: contract.
+2. **A shadowed builtin value.** `(let [[json-object 3]] (+ json-object 1))`. The use is the local. Without the `let`, it is `EPrim` with `FormVar`. Channel: type.
+3. **A builtin as an argument.** `(list-map xs string-length)` is `FormVar`, not a call with no arguments. It is proved today and stays proved (measured). Channel: contract.
+4. **A JSON `app` node for an operator.** `{"kind":"app","fn":"+"}` works today as the operator (measured). It becomes `EPrim` with `FormApp`, and `canonicalExpr` prints it as before. The schema enum restricts `op` nodes, not `app` nodes. Channel: contract.
+5. **A JSON `op` node outside the schema.** `{"kind":"op","op":"abs"}` is refused at load from A1. The message names the 16 legal names and the `app` form. Channel: type (load).
+6. **A user function named `rem`.** `(def-shell rem [a: int b: int] -> int (post (= result 7)) 7)` and a caller with the same post. Today the caller falls back (`nonlinear:rem`, measured). From A2 it is proved, and its trust report lists the guarantee. With `(post (= result 8))` in the caller it must be refuted. Channel: contract.
+7. **A type predicate used under a binder with a builtin's name.** `(type Short (where [s: string] (< (string-length s) 4)))`, used in a function with a parameter `string-length: int`. A wrong caller is refuted today (measured) and must stay refuted. Channel: contract.
+8. **A program that `check` refuses, run by `llmll test`.** A function-typed parameter named `first` is a local, so the evaluator calls the parameter. The gap that `llmll test` does not run `check` stays open (`TEST-TYPECHECK-1`). Channel: trust.
+9. **An interface method named `abs`** (N2). Refused by `check` if D7 is accepted. Channel: type.
+10. **A JSON function named `bytes#`.** It loads and passes `check` (measured). A call to it with a byte list, and a byte value passed through a user function, both gave correct `llmll test` results (measured), so no capture was reproduced. From A3 the evaluator tag is `PBytesVal`, and no name can meet it. Channel: trust (test evaluator).
+11. **A user type named `RNone`** (N4). It passes `check` today. Under R6 the expression `RNone` resolves at step 2. A size-type use `(T RNone)` is decided by `TypeCheck` (section 8, item 2). Channel: type.
+12. **A lambda parameter named `result`.** `(let [[g (fn [result: int] result)]] (g x))` under `(post (= result 5))`. `llmll test` refutes it, and the post check in generated code reads the outer `result` (measured). D6 does not refuse it. Channel: contract.
 
 ## Verification mapping
 
-This proposal introduces no proof obligation, no refinement predicate and no clause form. It changes which `.fq` constraints the existing translation emits only where today's emission was wrong: the eight findings, and edge cases 1 and 4. Every constraint it emits is one that `exprToPredWD` or `bodyToPredM` already emits for the same builtin, so the fragment is unchanged: QF-LIA where it is QF-LIA today, with the same nonlinear restrictions (`MUL-VAR-1`, `DIV-VAR-1`) and the same Lean routing (`LLMLL.md §5.3.3`, `§5.3.5`). The soundness claim of the proposal is a refinement-preservation claim about the compiler and not about a program. For a program that passes `check`, the resolved meaning of every name equals the meaning codegen gives it. A1's round-trip property, A6's byte-identical generated Haskell and the step-13 sweep are the executable forms of that claim.
+The proposal adds no proof obligation, predicate or clause form. Each constraint is one that the verifier already emits for the same builtin, so the fragment does not change (`LLMLL.md` §5.3.3 and §5.3.5), and nothing new goes to Lean. Programs that move from a fallback to a proof, such as edge case 6, use rules that exist today. The `op` refusal removes inputs; it adds no obligation.
+
+The claim to defend is about the compiler: for a program that passes `check`, each name means the same thing to the verifier, the evaluator and the generated code. The A1 round trip, the entry assertions, the A2 mutations, the A6 comparison of generated code and the sweep test check it.
 
 ## Affected surface
 
-1. New modules: `compiler/src/LLMLL/Builtin.hs` (the table) and `compiler/src/LLMLL/Resolve.hs` (the pass and the bridges).
-2. `Syntax.hs`: `EOp` becomes `EPrim Builtin PrimSrc [Expr]`; Phase B changes `EApp` and `EVar`.
-3. Every module in the section 4 table, in the order of section 5.
-4. `app/Main.hs` and `Module.hs`: the loader calls the resolver; the `--emit`, checkout and patch paths do not.
-5. `compiler/test/Spec.hs`: the derived-set pins (A0), the round-trip and hash properties (A1); the pins against `spelledNames` are replaced.
-6. `scripts/builtin_spelling_lint.sh`, `scripts/builtin-spelling-ratchet.txt`, and a step in `.github/workflows/version-gate.yml`.
-7. `LLMLL.md`: no change in Phase A. §14 gains one sentence: a name means the innermost binder, then a top-level or imported definition, then a builtin. That is today's rule stated once. Phase B adds nothing to the surface.
-8. `docs/llmll-ast.schema.json`: no change. If D4 is accepted, the loader refuses a JSON `op` node with a non-builtin name. The schema does not change, but the loader accepts fewer programs.
-9. No new builtin, construct, FFI tier or capability.
+1. New: `Builtin.hs` and `Resolve.hs` in `compiler/src/LLMLL/`, the lint with its count file and its retired-spellings list, and a CI step.
+2. `Syntax.hs`, and every module that uses `EOp`. Then each module in the order of section 4, including `HoleAnalysis.hs` and `LeanTranslate.hs` in A4.
+3. Every place that parses a program (Context 7). The JSON expression decoder in `ParserJSON.hs` gets the enum check.
+4. Tests: about 320 literals in `Spec.hs`, `ModuleSpec.hs` and `DivSpec.hs`. The ADV10S1 pytest file changes its expected results (section 4).
+5. `LLMLL.md` §8.5: one sentence. A name means the innermost binder, then a top-level or imported definition, then a builtin. With D6 and D7, also §2.1 and the interface section. The JSON-AST section states that the loader refuses an `op` name outside the enum.
+6. JSON-AST schema: no change. The loader accepts fewer files: those that the schema already refuses.
+7. No new builtin, syntax, FFI tier or capability.
 
 ## Risks and open questions
 
-1. **Silent coverage loss during migration.** Classification: verification-ergonomics. A migrated arm that never fires turns a ✅ into a fallback and does not fail any test that checks only soundness. Cite: section 5, A2. Effect: it complicates A2, and the census 0-diff gate catches it.
-2. **`upgrade` applied outside its precondition.** Classification: soundness. `upgrade` is sound only on a program that passed `check`. If it is applied in `llmll test`, in `serve` before `check`, or to a refused program, a binder can be read as a builtin again. Cite: section 5, bridges; edge case 7. Effect: it complicates A2 to A6. Each call cites the precondition, the adversary attacks it, and A7 deletes it.
-3. **Wildcard traversals.** Classification: soundness. Option C avoids the hazard by retyping `EOp`. Phase B changes the type of the `EApp` head and does not add a constructor, so it avoids it too. Any new constructor added later meets the 216 wildcards. Cite: Context 9. Effect: only at scale.
-4. **Size of A2.** Classification: scope. `FixpointEmit.hs` has 137 head literals and 298 set entries in 11,486 lines. Split A2 into A2a (translation readers) and A2b (generated clauses and patch removal) if one loop step cannot finish it. Effect: complicates the schedule.
-5. **Phase B may not pay for itself.** Classification: scope. Its bug class has had separate patches and few recent findings. Effect: it does not block Phase A (D2).
-6. **Spec gap on `result` as a parameter name** (edge case 6). Classification: spec-drift. Effect: it does not block; the resolver keeps today's behaviour.
+1. **A proof silently becomes a fallback in A2** (verification-ergonomics). The mutation for each arm and the corpus comparison are the protection. Complicates A2.
+2. **The walk misses a position** (soundness). A migrated stage then sees a builtin as a user name. Most such cases become a fallback. The round trip alone does not find this, because an unresolved name also survives it. The entry assertion of section 4 finds it at each migrated stage. Blocks A2 until that assertion exists.
+3. **A stage builds a node with text after resolution** (soundness, low). The entry assertion finds it. Most such cases fall back, so the effect is coverage.
+4. **The size of A1 and A2** (scope). A2 can be split into the parts that read and the parts that write clauses.
+5. **Conflicts with the indexed-types work** (scope). See D9 and section 8.
+6. **`FormVar` is forgotten in a match** (soundness). A value would be read as a call with no arguments. A helper that returns only complete calls reduces this. Complicates A2, A3 and A6.
+7. **`evalOp` has no `mod` case** (verification-ergonomics). `llmll test` returns `Stuck` on a JSON `op` `mod` node, and codegen computes it. No wrong verdict. A3 adds the case.
 
-## Open questions for the user (DECIDE)
+## Decisions for the user
 
-- **D1. Stamp.** Raise `checker_soundness_version` once, in the release that ships A2, even if the corpus shows 0 diffs? Recommendation: yes. Neutrality is a measurement, and a sidecar proved by the spelling-based checker should not be trusted by the resolved one.
-- **D2. Phase B.** Do Phase B (local and constructor identity, `Callee` heads, identity-derived `.fq` and Haskell names) after Phase A, or stop at Phase A? Recommendation: decide after A7. File B1 and B2 as rows now, with ADV12-FQ-WORDS and the `stripModuleQualifiers` capture risk as their evidence.
-- **D3. `clause%` heads.** Should the runtime clause guards (`Contracts.hs:440-445`, `CodegenHs` `clauseGuardHelpers`) become a guarded variant of each `Builtin` (`EPrim b` with a guard flag in `PrimSrc`), or keep their `clause%` spelling? Recommendation: make them a variant, in A3. They are the last head names built by string concatenation.
-- **D4. JSON `op` nodes.** Refuse a JSON `op` node whose name is not a builtin at load, and lower every builtin `op` node by its `Builtin` (edge case 4, a fallback-to-verdict move for `abs`, `first`, `max`)? Recommendation: yes for both. They follow from R1, and the second makes the verifier and codegen agree.
-- **D5. Lint port.** Must `scripts/builtin_spelling_lint.sh` have an LLMLL port, as `build_smoke.sh` and `version_gate.sh` have? Recommendation: no. The lint checks compiler sources and not LLMLL programs.
-- **D6. Merge A4 into A2.** Migrate `GuardClassifier` with `FixpointEmit`, which removes the `legacy` call at `classifyGuardM`, or keep the brief's order? Recommendation: keep the order, unless A2 is split anyway (risk 4). Then A2b and A4 can go together.
+- **D1. Recheck saved proofs and test records once, in release 1?** *Recommended: yes.* No change from Rev 2.
+- **D2. Phase B now, later or never?** *Recommended: decide after A7.* No known bug needs it. No change.
+- **D3. Make the guarded clause builtins part of the operator (`PGuarded`)?** *Recommended: yes, in A3.* No change.
+- **D4. Refuse a JSON `op` node whose name is not one of the 16 schema names, when the file is loaded, in A1 (release 1)?** *Recommended: yes* (accepted by the user, changed in Rev 3). The A6 lowering of builtin `op` nodes is dropped, and so is its `codegen_semantics_version` increase. The schema does not change. This closes R2-1 and `JSON-OP-LOWER-1`.
+- **D5. Does the lint need a version written in LLMLL?** *Recommended: no.* It checks Haskell sources. Rev 3 adds the retired-spellings list (section 4).
+- **D6. Enforce that `result` is reserved?** The spec says so, and `check` allows it as a binder. *Recommended: refuse it as a parameter only.* That is the case that loses its proof. The precondition of review 2 is met: lambda, `for-all` and `do` binders named `result` were measured and give correct verdicts (section 7). A `let`, `match`, lambda, `for-all` or `do` binder named `result` stays legal, and the spec then says so. One test fixture uses such a parameter. This breaks any user program that has one.
+- **D7. Refuse an interface method with a builtin's name?** *Recommended: yes.* A call to it is proved and then does not build (N2). No change.
+- **D8. May A1 edit about 320 literals in existing tests?** *Recommended: yes, with a script, and with no change to any expected result.* The ADV10S1 tests are the one exception, under D4. No other change.
+- **D9. Order with indexed types.** *Recommended (changed, accepted by the user):* `LAMBDA-BYTES-LEN-1` and `NOPOST-BODY-VC-1` ship now, independent of this design, and release 1 rebases on them. Only `(impossible)` and indexed-types stage 3 wait for release 1. Their stage 0 and stage 2 continue now.
+
+Rev 1's D6 (merge A4 into A2) is withdrawn: the order stays, as the first review recommends.
+
+## Hand-off on settlement
+
+The user settled D1 to D9 on 2026-12-20. The settled revision is Rev 3. The standalone reviews `name-resolve-review.md` and `name-resolve-review-2.md` are then ready for fold-and-archive (M2). The work is code-track. The engineer hand-off is sections 2 to 6, with D1 to D9 as settled.

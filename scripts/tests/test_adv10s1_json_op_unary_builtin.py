@@ -1,14 +1,16 @@
-"""ADV10S1-JSON-OP-UNARY (CRITICAL, pre-existing on v0.49.0; for its roadmap
-row, NOT for adoption in aoc-sound1 step 10: both verdict cells FAIL today).
+"""ADV10S1-JSON-OP-UNARY (CRITICAL on v0.49.0; closed by NAME-RESOLVE-1 D4).
 
-The JSON-AST front end accepts `{"kind":"op","op":N}` for ANY builtin name N
-(TypeCheck types an 'EOp' by looking N up in builtinEnv). CodegenHs.emitOp
-lowers ten names and otherwise intercalates N between the arguments, so a
-one-argument node emits its argument alone: `{"op":"abs","args":[x]}` is the
-Haskell `(x)`. FixpointEmit folds the 'EOp' into 'EApp "abs"' and reflects
-the builtin. Verifier and run disagree in both directions:
-  * post (>= result 0): ✅, and the run on -5 violates it (false ✅);
-  * post (= result x): refuted, and every run satisfies it (false refutation).
+The JSON-AST front end used to accept `{"kind":"op","op":N}` for ANY builtin
+name N. CodegenHs.emitOp lowers ten names and otherwise intercalated N between
+the arguments, so a one-argument node emitted its argument alone, while
+FixpointEmit reflected the builtin: verifier and run disagreed in both
+directions (a false ✅ on post (>= result 0), a false refutation on
+post (= result x)).
+
+NAME-RESOLVE-1 decision D4 closes the row at load: an "op" node takes exactly
+the 16 schema operators, so `{"op":"abs"}` is refused as a json-decode-error
+with the message naming the "app" form. The three cells keep their names and
+now pin the refusal on verify (both posts) and on run.
 """
 import json
 import os
@@ -47,10 +49,13 @@ def _prog(tmp_path, post, with_main):
     return "p.json"
 
 
+D4_MSG = "op 'abs' is not a JSON-AST operator"
+
+
 def _verify(tmp_path, f):
     r = subprocess.run([os.environ["LLMLL_BIN"], "--json", "verify", f], cwd=tmp_path,
                        capture_output=True, text=True, timeout=TIMEOUT_S)
-    return json.loads(r.stdout)
+    return r.returncode, json.loads(r.stdout)
 
 
 def _run(tmp_path, f):
@@ -60,16 +65,24 @@ def _run(tmp_path, f):
 
 
 def test_adv10s1_json_op_abs_false_post_not_verified(tmp_path):
-    d = _verify(tmp_path, _prog(tmp_path, "(>= result 0)", False))
+    rc, d = _verify(tmp_path, _prog(tmp_path, "(>= result 0)", False))
+    assert rc == 1, d
+    assert d.get("kind") == "json-decode-error", d
+    assert D4_MSG in d.get("message", ""), d
     assert d.get("all_proved") is not True, d
 
 
 def test_adv10s1_json_op_abs_true_post_not_refuted(tmp_path):
-    d = _verify(tmp_path, _prog(tmp_path, "(= result x)", False))
+    rc, d = _verify(tmp_path, _prog(tmp_path, "(= result x)", False))
+    assert rc == 1, d
+    assert d.get("kind") == "json-decode-error", d
+    assert D4_MSG in d.get("message", ""), d
     assert d.get("solver_verdict") != "refuted", d
 
 
 def test_adv10s1_json_op_abs_replay(tmp_path):
-    # the facts the two cells rest on (pass today)
-    assert "Postcondition violated in a" in _run(tmp_path, _prog(tmp_path, "(>= result 0)", True))
-    assert "Postcondition violated" not in _run(tmp_path, _prog(tmp_path, "(= result x)", True))
+    # the run refuses the program at load too: no build, no postcondition
+    for post in ("(>= result 0)", "(= result x)"):
+        out = _run(tmp_path, _prog(tmp_path, post, True))
+        assert D4_MSG in out, out
+        assert "Postcondition violated" not in out, out

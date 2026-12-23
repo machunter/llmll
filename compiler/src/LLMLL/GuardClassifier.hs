@@ -38,7 +38,7 @@ import Control.Monad.State.Strict (State)
 import Data.Text (Text)
 import qualified Data.Text as T
 
-import LLMLL.Syntax (Name, Expr(..), Literal(..), ConstArith(..), groundInt, constArith)
+import LLMLL.Syntax (Name, Expr(..), PrimSrc(..), PrimForm(..), Literal(..), ConstArith(..), groundInt, constArith)
 import LLMLL.FixpointIR (FQPred(..), FQBinOp(..), FQSort(..), strlitConst)
 -- F1: SortEnv is a type alias defined in FixpointEmit. We import it
 -- as Map Name FQSort directly since it's just a type alias.
@@ -205,8 +205,9 @@ classifyGuardM env se (EApp "=>" [p, q]) =
 classifyGuardM env se (EApp "<=>" [p, q]) =
   classifyGuardM env se (EApp "and" [EApp "or" [EApp "not" [p], q], EApp "or" [EApp "not" [q], p]])
 
--- Normalize EOp
-classifyGuardM env se (EOp name args) = classifyGuardM env se (EApp name args)
+-- Normalize the builtin node (NAME-RESOLVE-1 A1: read as the source wrote it)
+classifyGuardM env se (EPrim _ (PrimSrc FormVar name) _)  = classifyGuardM env se (EVar name)
+classifyGuardM env se (EPrim _ (PrimSrc _ name) args)     = classifyGuardM env se (EApp name args)
 
 -- PAIR-GUARD-PROJ-1: `(first p)` / `(second p)` of a pair-sorted variable, at
 -- any depth, when the projected component is int, bool or Str (the sorts the
@@ -332,7 +333,8 @@ projTerm env se e = case e of
     | Just (t, FQDataApp "Pair2" [s0, _]) <- projTerm env se a -> Just (sel0 t, s0)
   EApp "second" [a]
     | Just (t, FQDataApp "Pair2" [_, s1]) <- projTerm env se a -> Just (sel1 t, s1)
-  EOp n as -> projTerm env se (EApp n as)
+  EPrim _ (PrimSrc FormVar n) _  -> projTerm env se (EVar n)
+  EPrim _ (PrimSrc _ n) as       -> projTerm env se (EApp n as)
   _ -> Nothing
 
 -- | GENERIC-COMPARE-PAIR-1: an operand of a reflected compare in a guard. A
@@ -385,7 +387,7 @@ lookupArithOp _   = Nothing
 constArithTerm :: Monad m => (Expr -> m (Maybe FQPred)) -> Name -> [Expr] -> Maybe (m (Maybe FQPred))
 constArithTerm tr op args
   | op `notElem` (["*", "/", "mod"] :: [Name]) = Nothing
-  | Just v <- groundInt (EOp op args) = Just (return (Just (FQLit v)))
+  | Just v <- groundInt (EApp op args) = Just (return (Just (FQLit v)))
   | Just form <- constArith op args = Just $ case form of
       MulL c e -> fmap (FQBinArith FQMul (FQLit c)) <$> tr e
       MulR e c -> fmap (\p -> FQBinArith FQMul p (FQLit c)) <$> tr e

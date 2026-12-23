@@ -60,7 +60,7 @@ data OperatorEntry = OperatorEntry
 -- Operator Set
 -- ---------------------------------------------------------------------------
 
--- | All names routed through EOp / emitOp in codegen.
+-- | All names routed through the operator node / emitOp in codegen.
 -- Must match the pattern matches in CodegenHs.emitOp exactly.
 operatorNames :: Set Name
 operatorNames = Set.fromList

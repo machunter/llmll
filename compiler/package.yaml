@@ -57,6 +57,13 @@ dependencies:
 library:
   source-dirs: src
   exposed-modules:
+    # NAME-RESOLVE-1 A0: the one builtin table (enum, spellings, property
+    # sets). A leaf: it imports no LLMLL module.
+    - LLMLL.Builtin
+    # NAME-RESOLVE-1 A1: the name-resolution pass (Resolved, resolveProgram,
+    # resolveExprIn, resolveApplied, resolvedViolations). Imports Builtin,
+    # BuildScope and Syntax only; no CLI path calls it in release 1 step 4.
+    - LLMLL.Resolve
     - LLMLL.Syntax
     - LLMLL.Lexer
     - LLMLL.Parser

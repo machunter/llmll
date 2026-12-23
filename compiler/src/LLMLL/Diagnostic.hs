@@ -99,7 +99,7 @@ import Text.Megaparsec (ParseErrorBundle, errorBundlePretty, bundleErrors, attac
 import Text.Megaparsec.Error (errorOffset, ParseError(..), ErrorFancy(..))
 import qualified Data.Set as Set
 import Text.Megaparsec.Pos (unPos, sourceLine, sourceColumn)
-import LLMLL.Syntax (Span(..), Statement(SImport), Import(importPath), Expr(EApp, EOp))
+import LLMLL.Syntax (Span(..), Statement(SImport), Import(importPath), Expr(EApp, EPrim), PrimSrc(..), PrimForm(..))
 import LLMLL.RegexPattern (RegexProblem(..))
 import GHC.Generics (Generic)
 
@@ -856,7 +856,7 @@ mkCoreMembershipNonlinear defName callee clause term at =
 -- | How a message names a non-linear term: in full, and by one noun.
 nonlinearTermName :: Expr -> (Text, Text)
 nonlinearTermName e = case e of
-  EOp op _  | op `elem` ["/", "mod"] -> division
+  EPrim _ (PrimSrc FormOp op) _ | op `elem` ["/", "mod"] -> division
   EApp op _ | op `elem` ["/", "mod"] -> division
   _ -> ("a product of two non-constant terms", "product")
   where division = ("a division by a non-constant divisor", "division")

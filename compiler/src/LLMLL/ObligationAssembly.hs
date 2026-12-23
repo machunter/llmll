@@ -55,6 +55,7 @@ module LLMLL.ObligationAssembly
   , assembleSafePreObligations
   , assembleConstraintObligations   -- OBLIG-CH: the UNSAFE-path assembler
   , ObligationObj(..)
+  , collectContractedCalls   -- NAME-RESOLVE-1 A0: pinned against its v0.50.0 literal in Spec.hs (NR-A0-4)
   ) where
 
 import Data.Text (Text)
@@ -62,6 +63,7 @@ import qualified Data.Text as T
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
+import LLMLL.Builtin (calleeArmSkipBuiltins, spellingsOf)  -- NAME-RESOLVE-1 A0
 import Data.Set (Set)
 import Data.Maybe (fromMaybe, isJust, mapMaybe, catMaybes)
 import Data.List (foldl', sortOn, sort, nub)
@@ -321,7 +323,7 @@ collectHoleGuardsWith mark env0 se0 = go env0 se0 []
         in go env se (acc ++ [entry]) body
       ) (zip [(0::Int)..] arms)
     go env se acc (EApp _ args)    = concatMap (go env se acc) args
-    go env se acc (EOp _ args)     = concatMap (go env se acc) args
+    go env se acc (EPrim _ _ args)     = concatMap (go env se acc) args
     go env se acc (EPair a b)      = go env se acc a ++ go env se acc b
     go env se acc (EAwait e)       = go env se acc e
     go env se acc (ELambda _ b)    = go env se acc b
@@ -711,7 +713,8 @@ ownEffects = go
   where
     go e = case e of
       EApp f args   -> joinEffs (fromMaybe bottomEff (primEffect f) : map go args)
-      EOp  o args   -> joinEffs (fromMaybe bottomEff (primEffect o) : map go args)
+      EPrim _ (PrimSrc FormVar v) _ -> go (EVar v)
+      EPrim _ (PrimSrc _ o) args    -> joinEffs (fromMaybe bottomEff (primEffect o) : map go args)
       ELet bs body  -> joinEffs (go body : [go r | (_, _, r) <- bs])
       EIf a b c     -> joinEffs [go a, go b, go c]
       EMatch s arms -> joinEffs (go s : map (go . snd) arms)
@@ -966,7 +969,7 @@ findMatchBranches fnName params contract parentObl table mFqResult suppressed re
     go (EIf _ t e)       = go t ++ go e
     go (ELet _ body)     = go body
     go (EApp _ args)     = concatMap go args
-    go (EOp _ args)      = concatMap go args
+    go (EPrim _ _ args)      = concatMap go args
     go (EPair a b)       = go a ++ go b
     go (EAwait e)        = go e
     go (ELambda _ b)     = go b
@@ -1098,7 +1101,7 @@ assembleConsumedGuarantees stmts cenv trustMap recNames fnName =
 substExpr :: Map Name Expr -> Expr -> Expr
 substExpr s (EVar v)          = Map.findWithDefault (EVar v) v s
 substExpr s (EApp op args)    = EApp op (map (substExpr s) args)
-substExpr s (EOp op args)     = EOp op (map (substExpr s) args)
+substExpr s (EPrim p sr args) = EPrim p sr (map (substExpr s) args)
 substExpr _ e@(ELit _)        = e
 substExpr _ e@(EHole _)       = e
 substExpr s (EIf c t e)       = EIf (substExpr s c) (substExpr s t) (substExpr s e)
@@ -1116,11 +1119,11 @@ collectContractedCalls cenv = go
       fname `Map.member` cenv
         && lookupArithOp fname == Nothing
         && lookupPredOp fname == Nothing
-        && fname `notElem` ["not", "and", "or", "*", "/", "mod", "rem", "^", "**"]
+        && fname `Set.notMember` spellingsOf calleeArmSkipBuiltins
     go (EApp fname args)
       | isContractedCall fname = (fname, args) : concatMap go args
       | otherwise              = concatMap go args
-    go (EOp _ args)            = concatMap go args
+    go (EPrim _ _ args)            = concatMap go args
     go (EIf c t e)             = go c ++ go t ++ go e
     go (ELet binds body)      = concatMap (\(_, _, e) -> go e) binds ++ go body
     go (EMatch scrut arms)    = go scrut ++ concatMap (go . snd) arms

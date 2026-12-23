@@ -1,4 +1,5 @@
 {-# LANGUAGE OverloadedStrings #-}
+{-# LANGUAGE PatternSynonyms #-}
 module Main (main) where
 
 import Test.Hspec
@@ -18,6 +19,7 @@ import qualified Data.Text.Encoding as TE
 import LLMLL.Lexer (tokenize, Token(..), TokenKind(..))
 import LLMLL.Parser (parseStatements, parseExpr, parseTopLevel)
 import LLMLL.Syntax
+import TestPrim (pattern TOp)                                  -- NAME-RESOLVE-1 A1 (P7)
 import LLMLL.TypeCheck (typeCheck, typeCheckStrict, typeCheckWithCache, typeCheckWithCacheRet, typeCheckWithCacheRetSites, typeCheckStrictWithCacheSites, typeCheckStrictWithCacheAndStatus, emptyEnv, builtinEnv, runSketch, SketchResult(..), SketchHole(..), HoleStatus(..), InvariantSuggestion(..))
 import LLMLL.InvariantRegistry (defaultPatterns, matchPatterns, InvariantPattern(..))
 -- EFFECT-RESP: the type half of the sealed Response, paired with the value half
@@ -144,7 +146,7 @@ import LLMLL.FixpointEmit (measureArgVars)                -- AoC B4 DECREASES-IF
 import LLMLL.FixpointEmit (markTailArrLeaves)              -- AoC B4 MAP-IF-1 (D9 (a))
 import LLMLL.FixpointEmit (markCtorRefs)                   -- UPPER-BINDER-VERIFY-1
 import LLMLL.FixpointEmit (markBodyCtorRefs)               -- aoc-sound1 step 8 adversary (ADV8S1-MB-1)
-import LLMLL.FixpointEmit (ClauseUse(..), compilerHeadTag, joinClausePieces, markIntBuiltins, openCompilerHeads)  -- aoc-sound1 step 13 (ADV12-IMPLICIT-CAPTURE)
+import LLMLL.FixpointEmit (anfCallNames, augmentContractPre, augmentContractPreR)  -- NAME-RESOLVE-1 A2 (ADV12-IMPLICIT-CAPTURE)
 import LLMLL.FixpointEmit (foldClosedFQ)                   -- DECREASES-LIT-COMPONENT-1
 import LLMLL.TypeAdmissibility (isCtorRef)                 -- UPPER-BINDER-VERIFY-1
 import LLMLL.FixpointEmit (bodyToPredFromRS)
@@ -158,8 +160,15 @@ import LLMLL.DiagnosticFQ (nonSafeHeadline)                -- VERIFY-NOVERDICT-H
 import LLMLL.FixpointEmit (PreObl(..))                     -- BYTES-TABULATE-1 step 3
 import LLMLL.TypeCheck (spelledNames)                      -- aoc-sound1 step 12 (ADV11)
 import LLMLL.CodegenHs (spellingLoweredNames)
-import LLMLL.FixpointEmit (calleeArmSkips)
 import LLMLL.Contracts (clauseGuardedOps)
+import qualified LLMLL.Builtin as B                         -- NAME-RESOLVE-1 A0
+import qualified LLMLL.Resolve as NRR                       -- NAME-RESOLVE-1 A1 (step 4)
+import LLMLL.PBT (canonicalType, canonicalParam, canonicalHole, canonicalName) -- NAME-RESOLVE-1 A1 (step 4)
+import qualified System.IO.Unsafe as NRU                     -- NAME-RESOLVE-1 A1 (step 4)
+import qualified LLMLL.Parser as NRP (isOperator)            -- NAME-RESOLVE-1 A0 (NR-A0-3)
+import qualified LLMLL.ObligationAssembly as NRO (collectContractedCalls)  -- NAME-RESOLVE-1 A0 (NR-A0-4)
+import qualified LLMLL.FixpointEmit as NRF (contractMentionsArrOp)  -- NAME-RESOLVE-1 A0
+import Control.Exception (ErrorCall(..), evaluate)          -- NAME-RESOLVE-1 A2 (NR-A2-3)
 import qualified LLMLL.Contracts as PCP  -- PBT-CALLEE-PRE-1
 import qualified Data.Bits as Bits
 import Test.QuickCheck (NonNegative(..))
@@ -182,7 +191,10 @@ peR5 src = case parseExpr "<r5-test>" src of
   Left err -> error ("R5 test parse failed: " ++ show err)
 
 main :: IO ()
-main = hspec $ do
+main = setEnv "LLMLL_CHECK_RESOLVED" "1" >> specMain  -- NAME-RESOLVE-1 A2 (plan P8)
+
+specMain :: IO ()
+specMain = hspec $ do
   describe "Lexer" $ do
     it "tokenizes a simple expression" $ do
       let result = tokenize "<test>" "(+ 1 2)"
@@ -1012,7 +1024,7 @@ main = hspec $ do
   -- referenced by nothing. These tests pin the lowering, not the diagnostic.
   -- -----------------------------------------------------------------------
   describe "REGEX-LOWER-1 operator lowering" $ do
-    it "regex-match parses as EApp, not EOp, so it reaches toHsIdent" $ do
+    it "regex-match parses as EApp, not TOp, so it reaches toHsIdent" $ do
       case parseExpr "<test>" "(regex-match p s)" of
         Left err -> expectationFailure (show err)
         Right (EApp "regex-match" [_, _]) -> pure ()
@@ -1051,7 +1063,7 @@ main = hspec $ do
       forM_ binaries $ \(g, a) ->
         parseExpr "<test>" ("(" <> g <> " x y)") `shouldBe` parseExpr "<test>" ("(" <> a <> " x y)")
       parseExpr "<test>" "(\x00AC x)" `shouldBe` parseExpr "<test>" "(not x)"
-      parseExpr "<test>" "(\x2265 x y)" `shouldSatisfy` either (const False) (== EOp ">=" [EVar "x", EVar "y"])
+      parseExpr "<test>" "(\x2265 x y)" `shouldSatisfy` either (const False) (== TOp ">=" [EVar "x", EVar "y"])
 
     it "ALIAS-LOWER-1: the unicode-alias-token program checks clean and equals its ASCII form" $ do
       let glyph = T.unlines
@@ -1075,19 +1087,17 @@ main = hspec $ do
     -- ALIAS-LOWER-1, the second defect: the unknown-operator arm checked none
     -- of its arguments, so an error inside them was hidden behind a warning.
     -- Reachable from JSON-AST, whose op field takes any string.
-    it "ALIAS-LOWER-1: an unknown operator's arguments are still checked" $ do
+    it "ALIAS-LOWER-1: an op node outside the schema is refused at load (D4; the unknown-operator arm is gone)" $ do
       let doc = BL.fromStrict (TE.encodeUtf8 (T.concat
             [ "{\"schemaVersion\":\"", expectedSchemaVersion, "\",\"statements\":[{\"kind\":\"def\",\"name\":\"f\","
             , "\"params\":[{\"name\":\"n\",\"param_type\":{\"kind\":\"primitive\",\"name\":\"int\"}}],"
             , "\"body\":{\"kind\":\"op\",\"op\":\"frob\",\"args\":[{\"kind\":\"app\",\"fn\":\"string-length\","
             , "\"args\":[{\"kind\":\"var\",\"name\":\"n\"}]}]}}]}" ]))
       case parseJSONAST GrammarCoreInversion "<test>" doc of
-        Left d -> expectationFailure (show d)
-        Right stmts -> do
-          let ds = reportDiagnostics (typeCheck GrammarCoreInversion emptyEnv stmts)
-          [ () | d <- ds, diagSeverity d == SevWarning, "unknown operator 'frob'" `T.isInfixOf` diagMessage d ]
-            `shouldBe` [()]
-          [ () | d <- ds, diagSeverity d == SevError ] `shouldSatisfy` (not . null)
+        Right _ -> expectationFailure "an op node named frob loaded"
+        Left d -> do
+          diagKind d `shouldBe` Just "json-decode-error"
+          diagMessage d `shouldSatisfy` T.isInfixOf "op 'frob' is not a JSON-AST operator"
 
   -- -----------------------------------------------------------------------
   -- D1: Static match exhaustiveness check
@@ -1315,11 +1325,11 @@ main = hspec $ do
 
     -- Leanstral Gap B: parsers route * / mod ^ to EOp (not EApp), so a
     -- contract like (* n m) arrives as EOp; isNonLinear must flag it too.
-    it "non-linear contract in EOp form auto-emits non-linear-contract hole" $ do
+    it "non-linear contract in TOp form auto-emits non-linear-contract hole" $ do
       -- pre: (/ n 0) > 0 in EOp form — the shape the parser actually produces
       -- (a ground divisor 0; MUL-VAR-1: a product is no longer flagged;
       -- DIV-VAR-1: nor is a variable divisor)
-      let nlExpr = EOp ">" [EOp "/" [EVar "n", ELit (LitInt 0)], ELit (LitInt 0)]
+      let nlExpr = TOp ">" [TOp "/" [EVar "n", ELit (LitInt 0)], ELit (LitInt 0)]
       let stmts = [SDefLogic "f" [("n", TInt), ("m", TInt)] Nothing
                      (Contract (Just nlExpr) Nothing Nothing Nothing Nothing [] []) (EVar "n")]
       let report = analyzeHoles stmts
@@ -1328,18 +1338,18 @@ main = hspec $ do
       -- Pre-fix: 0 (no EOp case → fell to isNonLinear _ = False). Post-fix: 1.
       length prHoles `shouldBe` 1
 
-    it "isNonLinear flags EOp form and matches EApp form (Gap B, no EApp regression)" $ do
+    it "isNonLinear flags TOp form and matches EApp form (Gap B, no EApp regression)" $ do
       -- The witness is a ground divisor 0 (MUL-VAR-1: a product is not
       -- flagged; DIV-VAR-1: nor is a variable divisor).
-      let eopMul  = EOp  "/" [EVar "n", ELit (LitInt 0)]
+      let eopMul  = TOp  "/" [EVar "n", ELit (LitInt 0)]
       let eappMul = EApp "/" [EVar "n", ELit (LitInt 0)]
       -- EApp form unchanged (still flagged); EOp form now flagged identically.
       isNonLinear eappMul `shouldBe` True
       isNonLinear eopMul  `shouldBe` True
       isNonLinear (EApp "*" [EVar "n", EVar "m"]) `shouldBe` False
-      isNonLinear (EOp  "*" [EVar "n", EVar "m"]) `shouldBe` False
+      isNonLinear (TOp  "*" [EVar "n", EVar "m"]) `shouldBe` False
       -- linear operator in EOp form stays non-flagged
-      isNonLinear (EOp "+" [EVar "n", EVar "m"]) `shouldBe` False
+      isNonLinear (TOp "+" [EVar "n", EVar "m"]) `shouldBe` False
 
   -- -----------------------------------------------------------------------
   -- LT-PPR (v0.11): predicate-carrying ?proof-required
@@ -1675,7 +1685,7 @@ main = hspec $ do
       -- arm body (/ m 0) has a ground divisor 0 → not core; isCoreBodySyntactic
       -- recurses into arm bodies. (MUL-VAR-1: a product (* m m) is core now;
       -- DIV-VAR-1: a variable divisor is too.)
-      isCoreBodySyntactic (match3mixed (EOp "/" [EVar "m", ELit (LitInt 0)])) `shouldBe` False
+      isCoreBodySyntactic (match3mixed (TOp "/" [EVar "m", ELit (LitInt 0)])) `shouldBe` False
     it "CNARY-5 an arm with a MULTI-payload constructor pattern is still rejected" $
       isCoreBodySyntactic (EMatch (EVar "s")
         [ (PConstructor "A" [], ELit (LitInt 0))
@@ -2121,11 +2131,11 @@ main = hspec $ do
         let c = contractSC (parseSC twoPreSrc)
         map pcSource (contractPreClauses c) `shouldBe` [Just "RFC 1350 s5", Just "RFC 1350 s4"]
         case contractPre c of
-          Just (EOp "and" [_, _]) -> pure ()
+          Just (TOp "and" [_, _]) -> pure ()
           other -> expectationFailure ("expected and-folded scalar, got: " ++ show other)
         -- invariant: scalar = left and-fold of the clause exprs
         contractPre c `shouldBe`
-          Just (foldl1 (\a b -> EOp "and" [a, b]) (map pcExpr (contractPreClauses c)))
+          Just (foldl1 (\a b -> TOp "and" [a, b]) (map pcExpr (contractPreClauses c)))
 
       it "SC1-2: three pre clauses with an unsourced middle keep positional sources" $ do
         let c = contractSC (parseSC "(def-shell g [m: int] -> int (pre (>= m 0) :source \"A\") (pre (<= m 9)) (pre (>= m 1) :source \"C\") m)")
@@ -2136,7 +2146,7 @@ main = hspec $ do
         let c = contractSC (parseSC "(def-shell h [x: int] -> int (post (>= result 0) :source \"A\") (post (<= result x) :source \"B\") x)")
         map pcSource (contractPostClauses c) `shouldBe` [Just "A", Just "B"]
         case contractPost c of
-          Just (EOp "and" [_, _]) -> pure ()
+          Just (TOp "and" [_, _]) -> pure ()
           other -> expectationFailure ("expected and-folded post, got: " ++ show other)
 
       it "SC1-4: a single sourced clause keeps the legacy scalar shape (empty clause list)" $ do
@@ -2152,7 +2162,7 @@ main = hspec $ do
             let c = contractSC stmts
             map pcSource (contractPreClauses c) `shouldBe` [Just "RFC 1350 s5", Nothing]
             contractPre c `shouldBe`
-              Just (foldl1 (\a b -> EOp "and" [a, b]) (map pcExpr (contractPreClauses c)))
+              Just (foldl1 (\a b -> TOp "and" [a, b]) (map pcExpr (contractPreClauses c)))
 
       it "SC2-2: scalar pre and pre_clauses on the same side is a named parse error" $ do
         let doc = BLC.pack "{\"schemaVersion\":\"0.9.0\",\"statements\":[{\"kind\":\"def-shell\",\"name\":\"f\",\"params\":[{\"name\":\"m\"}],\"pre\":{\"kind\":\"var\",\"name\":\"m\"},\"pre_clauses\":[{\"expr\":{\"kind\":\"var\",\"name\":\"m\"}}],\"body\":{\"kind\":\"var\",\"name\":\"m\"}}]}"
@@ -2487,21 +2497,21 @@ main = hspec $ do
 
     it "RD3-3: the decreases measure enters the evidence hash (Q1: measure edit invalidates; empty is inert)" $ do
       let body = EVar "x"
-          post = Just (EOp "=" [EVar "result", ELit (LitInt 0)])
+          post = Just (TOp "=" [EVar "result", ELit (LitInt 0)])
           hEmpty = canonicalDefEvidenceHash "def-shell" body Nothing post []
           hMeas  = canonicalDefEvidenceHash "def-shell" body Nothing post [EVar "x"]
-          hMeas2 = canonicalDefEvidenceHash "def-shell" body Nothing post [EOp "+" [EVar "x", ELit (LitInt 1)]]
+          hMeas2 = canonicalDefEvidenceHash "def-shell" body Nothing post [TOp "+" [EVar "x", ELit (LitInt 1)]]
       hMeas  `shouldNotBe` hEmpty   -- declaring a measure changes the hash
       hMeas2 `shouldNotBe` hMeas    -- editing the measure changes the hash (invalidates a total sidecar)
 
     it "RD3-4: a strict-core def calling a DISCHARGED (termination-verified) recursive def-shell is ADMITTED (b1 lift)" $ do
       let recG = SDefShell { defShellName = "rec-g", defShellParams = [("x", TInt)]
                            , defShellReturn = Just TInt
-                           , defShellContract = Contract (Just (EOp ">=" [EVar "x", ELit (LitInt 0)])) Nothing (Just (EOp "=" [EVar "result", ELit (LitInt 0)])) Nothing Nothing [] []
-                           , defShellBody = EIf (EOp "=" [EVar "x", ELit (LitInt 0)]) (ELit (LitInt 0)) (EApp "rec-g" [EOp "-" [EVar "x", ELit (LitInt 1)]])
+                           , defShellContract = Contract (Just (TOp ">=" [EVar "x", ELit (LitInt 0)])) Nothing (Just (TOp "=" [EVar "result", ELit (LitInt 0)])) Nothing Nothing [] []
+                           , defShellBody = EIf (TOp "=" [EVar "x", ELit (LitInt 0)]) (ELit (LitInt 0)) (EApp "rec-g" [TOp "-" [EVar "x", ELit (LitInt 1)]])
                            , defShellDecreases = [EVar "x"], defShellTypeParams = [] }
           caller = SDef { defName = "caller", defParams = [("n", TInt)], defReturn = Just TInt
-                        , defContract = Contract (Just (EOp ">=" [EVar "n", ELit (LitInt 0)])) Nothing Nothing Nothing Nothing [] []
+                        , defContract = Contract (Just (TOp ">=" [EVar "n", ELit (LitInt 0)])) Nothing Nothing Nothing Nothing [] []
                         , defBody = EApp "rec-g" [EVar "n"] }
           -- rec-g's post evidence is verified + body-faithful + hash + termination-verified.
           recEr tv = EvidenceRecord (DLVerified "liquid-fixpoint") True Nothing [] False Nothing Nothing False (Just "sha256:deadbeef") tv []
@@ -2512,11 +2522,11 @@ main = hspec $ do
     it "RD3-5: a strict-core def calling a verified-but-MEASURELESS recursive def-shell is REFUSED (gap closure)" $ do
       let recG = SDefShell { defShellName = "rec-g", defShellParams = [("x", TInt)]
                            , defShellReturn = Just TInt
-                           , defShellContract = Contract (Just (EOp ">=" [EVar "x", ELit (LitInt 0)])) Nothing (Just (EOp "=" [EVar "result", ELit (LitInt 0)])) Nothing Nothing [] []
-                           , defShellBody = EIf (EOp "=" [EVar "x", ELit (LitInt 0)]) (ELit (LitInt 0)) (EApp "rec-g" [EOp "-" [EVar "x", ELit (LitInt 1)]])
+                           , defShellContract = Contract (Just (TOp ">=" [EVar "x", ELit (LitInt 0)])) Nothing (Just (TOp "=" [EVar "result", ELit (LitInt 0)])) Nothing Nothing [] []
+                           , defShellBody = EIf (TOp "=" [EVar "x", ELit (LitInt 0)]) (ELit (LitInt 0)) (EApp "rec-g" [TOp "-" [EVar "x", ELit (LitInt 1)]])
                            , defShellDecreases = [], defShellTypeParams = [] }
           caller = SDef { defName = "caller", defParams = [("n", TInt)], defReturn = Just TInt
-                        , defContract = Contract (Just (EOp ">=" [EVar "n", ELit (LitInt 0)])) Nothing Nothing Nothing Nothing [] []
+                        , defContract = Contract (Just (TOp ">=" [EVar "n", ELit (LitInt 0)])) Nothing Nothing Nothing Nothing [] []
                         , defBody = EApp "rec-g" [EVar "n"] }
           -- verified + body-faithful + hash, but NOT termination-verified (partial correctness):
           -- the recursion tightening refuses it from the total-correctness strict core.
@@ -4868,12 +4878,12 @@ main = hspec $ do
   -- 'tested' records forward.
   -- -----------------------------------------------------------------------
   describe "TRUST-REPORT-GATE-1 C2: evidence key checks (§3.5)" $ do
-    let gPost   = Just (EOp ">" [EVar "result", EVar "x"])
+    let gPost   = Just (TOp ">" [EVar "result", EVar "x"])
         gStmt k = SDefShell "g" [("x", TInt)] (Just TInt)
                     (Contract Nothing Nothing gPost Nothing Nothing [] [])
-                    (EOp "+" [EVar "x", ELit (LitInt k)]) [] []
+                    (TOp "+" [EVar "x", ELit (LitInt k)]) [] []
         gProp   = Property "g-grows" [("x", TInt)]
-                    (EOp ">" [EApp "g" [EVar "x"], EVar "x"]) []
+                    (TOp ">" [EApp "g" [EVar "x"], EVar "x"]) []
         gHash   = canonicalPropBodyHash (propBody gProp)
         liveSrc k = [gStmt k, SCheck gProp]
         keOf ss   = buildKeyEnv Map.empty Map.empty ss
@@ -4990,8 +5000,8 @@ main = hspec $ do
   describe "TRUST-REPORT-GATE-1 C2 amendment A2: imported tested subjects" $ do
     it "GT-18 a qualified tested record is checked against its defining module's key" $ do
       let gStmt k = SDefShell "g" [("x", TInt)] (Just TInt)
-                      (Contract Nothing Nothing (Just (EOp ">" [EVar "result", EVar "x"])) Nothing Nothing [] [])
-                      (EOp "+" [EVar "x", ELit (LitInt k)]) [] []
+                      (Contract Nothing Nothing (Just (TOp ">" [EVar "result", EVar "x"])) Nothing Nothing [] [])
+                      (TOp "+" [EVar "x", ELit (LitInt k)]) [] []
           libAt k = buildModuleEnv ["lib"] [gStmt k] Map.empty emptyEnv
           cacheAt k = Map.fromList [(["lib"], libAt k)]
           keyAt k = Map.lookup "g" (evidenceKeys (moduleKeyEnv (cacheAt k) (libAt k)) False [gStmt k])
@@ -5007,7 +5017,7 @@ main = hspec $ do
 
   describe "TRUST-REPORT-GATE-1 C3: discarded_records on the solver-less renders" $ do
     let dStmt = SDefShell "d" [("x", TInt)] (Just TInt)
-                  (Contract Nothing Nothing (Just (EOp ">=" [EVar "result", EVar "x"])) Nothing Nothing [] [])
+                  (Contract Nothing Nothing (Just (TOp ">=" [EVar "result", EVar "x"])) Nothing Nothing [] [])
                   (EVar "x") [] []
         dReport = buildTrustReport Map.empty [dStmt] Map.empty
         dCov    = runCoverageWithLevels [dStmt] Map.empty Map.empty
@@ -5255,11 +5265,11 @@ main = hspec $ do
     -- predicate-carrying clause now asserts its predicate; a bare one is the
     -- spec'd no-op.
     it "XMOD-POST-RT-1: wrapPost on a predicate-carrying ?proof-required asserts the predicate" $ do
-      let p = EOp "=" [EVar "result", EOp "*" [EVar "x", EVar "x"]]
+      let p = TOp "=" [EVar "result", TOp "*" [EVar "x", EVar "x"]]
           hole = EHole (HProofRequired "nl" (Just p))
       wrapPost "sq" (Just hole) body `shouldBe` wrapPost "sq" (Just p) body
       case wrapPost "sq" (Just hole) body of
-        ELet [(PVar "result", _, b)] (EIf (EOp "not" [p']) _ (EVar "result")) -> do
+        ELet [(PVar "result", _, b)] (EIf (TOp "not" [p']) _ (EVar "result")) -> do
           b `shouldBe` body
           p' `shouldBe` p
         other -> expectationFailure ("expected result-bound EIf on the predicate, got: " ++ show other)
@@ -5272,7 +5282,7 @@ main = hspec $ do
     it "XMOD-POST-RT-1: wrapPre on a predicate-carrying ?proof-required asserts the predicate" $ do
       let hole = EHole (HProofRequired "nl" (Just preE))
       case wrapPre "f" (Just hole) body of
-        EIf (EOp "not" [p']) _ b -> do
+        EIf (TOp "not" [p']) _ b -> do
           p' `shouldBe` preE
           b `shouldBe` body
         other -> expectationFailure ("expected EIf on the predicate, got: " ++ show other)
@@ -5826,7 +5836,7 @@ main = hspec $ do
           SDefLogic "withdraw" [("balance", TInt), ("amount", TInt)] (Just TInt)
             (Contract (Just (EApp ">=" [EVar "balance", EVar "amount"])) Nothing
                       (Just (EApp ">=" [EVar "result", ELit (LitInt 0)])) Nothing Nothing [] [])
-            (EOp "-" [EVar "balance", EVar "amount"])
+            (TOp "-" [EVar "balance", EVar "amount"])
 
     -- TP-PRE-1 (Part 1): a pre-bearing post-verified function classifies
     -- 'verified' in the summary (was 'asserted' under the pre⊓post floor).
@@ -5920,7 +5930,7 @@ main = hspec $ do
             SDefLogic "withdraw" [("balance", TInt), ("amount", TInt)] (Just TInt)
               (Contract (Just (EApp ">=" [EVar "balance", EVar "amount"])) Nothing
                         Nothing Nothing Nothing [] [])
-              (EOp "-" [EVar "balance", EVar "amount"])
+              (TOp "-" [EVar "balance", EVar "amount"])
           callerStmt =
             SDefLogic "pay" [("b", TInt), ("a", TInt)] (Just TInt)
               (Contract Nothing Nothing Nothing Nothing Nothing [] [])
@@ -5955,7 +5965,7 @@ main = hspec $ do
             SDefLogic "withdraw" [("balance", TInt), ("amount", TInt)] (Just TInt)
               (Contract (Just (EApp ">=" [EVar "balance", EVar "amount"])) Nothing
                         (Just (EApp ">=" [EVar "result", ELit (LitInt 0)])) Nothing Nothing [] [])
-              (EOp "-" [EVar "balance", EVar "amount"])
+              (TOp "-" [EVar "balance", EVar "amount"])
           -- 'safe-withdraw' calls 'withdraw' (discharging its pre at the call
           -- site) and proves its OWN post verified. It has no pre of its own.
           callerStmt =
@@ -6025,7 +6035,7 @@ main = hspec $ do
             SDefLogic "withdraw" [("balance", TInt), ("amount", TInt)] (Just TInt)
               (Contract (Just (EApp ">=" [EVar "balance", EVar "amount"])) Nothing
                         (Just (EApp ">=" [EVar "result", ELit (LitInt 0)])) Nothing Nothing [] [])
-              (EOp "-" [EVar "balance", EVar "amount"])
+              (TOp "-" [EVar "balance", EVar "amount"])
           callerStmt =
             SDefLogic "safe-withdraw" [("b", TInt), ("a", TInt)] (Just TInt)
               (Contract Nothing Nothing
@@ -6456,8 +6466,8 @@ main = hspec $ do
     -- Layer-1-lite: translate the OBLIGATION (result bound to the body)
     it "Layer-1: translateObligation on square emits the exact h_body-bound theorem" $ do
       let contract = Contract Nothing Nothing
-                       (Just (EOp ">=" [EVar "result", ELit (LitInt 0)])) Nothing Nothing [] []
-          body     = EOp "*" [EVar "n", EVar "n"]
+                       (Just (TOp ">=" [EVar "result", ELit (LitInt 0)])) Nothing Nothing [] []
+          body     = TOp "*" [EVar "n", EVar "n"]
           expected = "import Mathlib.Tactic\n\n"
                   <> "theorem square (n : Int) (result : Int) "
                   <> "(h_body : result = (n * n)) : (result >= 0) := by\n  sorry"
@@ -6467,23 +6477,23 @@ main = hspec $ do
 
     it "Layer-1: Unsupported for a `/` body (fail-closed)" $ do
       let contract = Contract Nothing Nothing
-                       (Just (EOp ">=" [EVar "result", ELit (LitInt 0)])) Nothing Nothing [] []
-          body     = EOp "/" [EVar "n", ELit (LitInt 2)]
+                       (Just (TOp ">=" [EVar "result", ELit (LitInt 0)])) Nothing Nothing [] []
+          body     = TOp "/" [EVar "n", ELit (LitInt 2)]
       case translateObligation "divf" [("n", TInt)] (Just TInt) contract body of
         Unsupported _   -> pure ()
         LeanTheorem thm -> expectationFailure $ "Expected Unsupported for `/` body: " ++ T.unpack thm
 
     it "Layer-1: Unsupported for a `mod` body (fail-closed)" $ do
       let contract = Contract Nothing Nothing
-                       (Just (EOp ">=" [EVar "result", ELit (LitInt 0)])) Nothing Nothing [] []
-          body     = EOp "mod" [EVar "n", ELit (LitInt 2)]
+                       (Just (TOp ">=" [EVar "result", ELit (LitInt 0)])) Nothing Nothing [] []
+          body     = TOp "mod" [EVar "n", ELit (LitInt 2)]
       case translateObligation "modf" [("n", TInt)] (Just TInt) contract body of
         Unsupported _   -> pure ()
         LeanTheorem thm -> expectationFailure $ "Expected Unsupported for `mod` body: " ++ T.unpack thm
 
     it "Layer-1: Unsupported for a list body (fail-closed, .head! killed)" $ do
       let contract = Contract Nothing Nothing
-                       (Just (EOp ">=" [EVar "result", ELit (LitInt 0)])) Nothing Nothing [] []
+                       (Just (TOp ">=" [EVar "result", ELit (LitInt 0)])) Nothing Nothing [] []
           body     = EApp "list-head" [EVar "n"]
       case translateObligation "headf" [("n", TInt)] (Just TInt) contract body of
         Unsupported _   -> pure ()
@@ -6491,21 +6501,21 @@ main = hspec $ do
 
     it "Layer-1: Unsupported for a residual free variable in the body (fail-closed)" $ do
       let contract = Contract Nothing Nothing
-                       (Just (EOp ">=" [EVar "result", ELit (LitInt 0)])) Nothing Nothing [] []
-          body     = EOp "*" [EVar "n", EVar "m"]  -- m is not a parameter
+                       (Just (TOp ">=" [EVar "result", ELit (LitInt 0)])) Nothing Nothing [] []
+          body     = TOp "*" [EVar "n", EVar "m"]  -- m is not a parameter
       case translateObligation "freevar" [("n", TInt)] (Just TInt) contract body of
         Unsupported reason -> T.isInfixOf "free variable" reason `shouldBe` True
         LeanTheorem thm    -> expectationFailure $ "Expected Unsupported for a free var: " ++ T.unpack thm
 
     -- Layer-2-lite: the --leanstral route selects the nonlinear erBodyFallback fn
     it "Layer-2: the --leanstral route selects the nonlinear erBodyFallback function" $ do
-      let post   = Just (EOp ">=" [EVar "result", ELit (LitInt 0)])
+      let post   = Just (TOp ">=" [EVar "result", ELit (LitInt 0)])
           square = SDefShell "square" [("n", TInt)] (Just TInt)
                      (Contract Nothing Nothing post Nothing Nothing [] [])
-                     (EOp "*" [EVar "n", EVar "n"]) [] []      -- nonlinear
+                     (TOp "*" [EVar "n", EVar "n"]) [] []      -- nonlinear
           inc    = SDefShell "inc" [("n", TInt)] (Just TInt)
                      (Contract Nothing Nothing post Nothing Nothing [] [])
-                     (EOp "+" [EVar "n", ELit (LitInt 1)]) [] []  -- linear
+                     (TOp "+" [EVar "n", ELit (LitInt 1)]) [] []  -- linear
           stmts         = [square, inc]
           fallbackNames = Set.fromList ["square"]  -- erBodyFallback: only the nonlinear body
           -- MUL-VAR-1: the construct the verdict rule records for a product
@@ -6522,13 +6532,13 @@ main = hspec $ do
     -- MUL-VAR-1 ("Lean worklist"): the selection reads the outcome, not the
     -- syntax of a product.
     it "MUL-VAR-1 Lean worklist: selects by outcome construct, or a remaining nonlinear operator" $ do
-      let prod = EOp "*" [EVar "x", EVar "y"]
-          lin  = EOp "+" [EVar "x", EVar "y"]
+      let prod = TOp "*" [EVar "x", EVar "y"]
+          lin  = TOp "+" [EVar "x", EVar "y"]
       leanWorklistSelects ["abstraction:nonlinear:*"] prod `shouldBe` True
       leanWorklistSelects ["nonlinear:*"] prod `shouldBe` True    -- over a product limit
       leanWorklistSelects [] prod `shouldBe` False                -- a product with no product cause
       leanWorklistSelects ["abstraction:app:g"] prod `shouldBe` False
-      leanWorklistSelects [] (EOp "/" [EVar "x", ELit (LitInt 0)]) `shouldBe` True  -- ground divisor 0
+      leanWorklistSelects [] (TOp "/" [EVar "x", ELit (LitInt 0)]) `shouldBe` True  -- ground divisor 0
       leanWorklistSelects ["abstraction:nonlinear:*"] lin `shouldBe` True    -- product in the contract only
       leanWorklistSelects [] lin `shouldBe` False
 
@@ -6677,15 +6687,15 @@ main = hspec $ do
     -- in for a real prover result to exercise the cache roundtrip.
     it "Pipeline: translate → prove (genuine term) → cache → verify" $ do
       let contract = Contract
-            { contractPre  = Just (EOp ">" [EVar "x", ELit (LitInt 0)])
+            { contractPre  = Just (TOp ">" [EVar "x", ELit (LitInt 0)])
             , contractPreSource = Nothing
-            , contractPost = Just (EOp ">" [EVar "result", ELit (LitInt 0)])
+            , contractPost = Just (TOp ">" [EVar "result", ELit (LitInt 0)])
             , contractPostSource = Nothing
             , contractSpecEntropy = Nothing
             , contractPreClauses = []
             , contractPostClauses = []
             }
-      case translateObligation "pipeline-test" [("x", TInt)] (Just TInt) contract (EOp "*" [EVar "x", EVar "x"]) of
+      case translateObligation "pipeline-test" [("x", TInt)] (Just TInt) contract (TOp "*" [EVar "x", EVar "x"]) of
         LeanTheorem _thm -> do
           let proofResult = sanitizeProof "by decide"
           case proofResult of
@@ -7032,9 +7042,9 @@ verifyIntegrationTests = describe "Verify Integration (v0.3.1)" $ do
       -- in for a real prover result here.
       let stmts = [ SDefShell "square" [("n", TInt)] (Just TInt)
                       (Contract Nothing Nothing
-                         (Just (EOp ">=" [EVar "result", ELit (LitInt 0)]))
+                         (Just (TOp ">=" [EVar "result", ELit (LitInt 0)]))
                          Nothing Nothing [] [])
-                      (EOp "*" [EVar "n", EVar "n"]) [] []
+                      (TOp "*" [EVar "n", EVar "n"]) [] []
                   ]
           fallbackNames = Set.fromList ["square"]   -- as reported in erBodyFallback
           constructs    = [("square", ["abstraction:nonlinear:*"])]  -- MUL-VAR-1
@@ -7131,22 +7141,22 @@ coverageGapTests = describe "Coverage Gaps (v0.3.1)" $ do
   describe "LeanTranslate coverage" $ do
     it "translateObligation with no postcondition → Unsupported (nothing to prove)" $ do
       let contract = Contract Nothing Nothing Nothing Nothing Nothing [] []
-      case translateObligation "empty-test" [("n", TInt)] (Just TInt) contract (EOp "*" [EVar "n", EVar "n"]) of
+      case translateObligation "empty-test" [("n", TInt)] (Just TInt) contract (TOp "*" [EVar "n", EVar "n"]) of
         Unsupported reason -> T.isInfixOf "postcondition" reason `shouldBe` True
         LeanTheorem _      -> expectationFailure "Expected Unsupported for a missing postcondition"
 
     it "translateObligation with no return type → Unsupported (cannot bind result)" $ do
       let contract = Contract Nothing Nothing
-                       (Just (EOp ">=" [EVar "result", ELit (LitInt 0)])) Nothing Nothing [] []
-      case translateObligation "no-ret" [("n", TInt)] Nothing contract (EOp "*" [EVar "n", EVar "n"]) of
+                       (Just (TOp ">=" [EVar "result", ELit (LitInt 0)])) Nothing Nothing [] []
+      case translateObligation "no-ret" [("n", TInt)] Nothing contract (TOp "*" [EVar "n", EVar "n"]) of
         Unsupported reason -> T.isInfixOf "return type" reason `shouldBe` True
         LeanTheorem _      -> expectationFailure "Expected Unsupported for a missing return type"
 
     it "translateObligation with a precondition → h_pre hypothesis" $ do
       let contract = Contract
-            (Just (EOp ">" [EVar "n", ELit (LitInt 0)])) Nothing
-            (Just (EOp ">=" [EVar "result", ELit (LitInt 0)])) Nothing Nothing [] []
-      case translateObligation "with-pre" [("n", TInt)] (Just TInt) contract (EOp "*" [EVar "n", EVar "n"]) of
+            (Just (TOp ">" [EVar "n", ELit (LitInt 0)])) Nothing
+            (Just (TOp ">=" [EVar "result", ELit (LitInt 0)])) Nothing Nothing [] []
+      case translateObligation "with-pre" [("n", TInt)] (Just TInt) contract (TOp "*" [EVar "n", EVar "n"]) of
         LeanTheorem thm -> do
           T.isInfixOf "(h_pre : (n > 0))" thm `shouldBe` True
           T.isInfixOf "(h_body : result = (n * n))" thm `shouldBe` True
@@ -7154,19 +7164,19 @@ coverageGapTests = describe "Coverage Gaps (v0.3.1)" $ do
 
     it "translateObligation with a for-all postcondition → Unsupported (killed)" $ do
       let contract = Contract Nothing Nothing
-                       (Just (EApp "for-all" [EVar "i", EOp ">" [EVar "i", ELit (LitInt 0)]]))
+                       (Just (EApp "for-all" [EVar "i", TOp ">" [EVar "i", ELit (LitInt 0)]]))
                        Nothing Nothing [] []
-      case translateObligation "forall-test" [("n", TInt)] (Just TInt) contract (EOp "*" [EVar "n", EVar "n"]) of
+      case translateObligation "forall-test" [("n", TInt)] (Just TInt) contract (TOp "*" [EVar "n", EVar "n"]) of
         Unsupported _   -> pure ()
         LeanTheorem thm -> expectationFailure $ "Expected Unsupported for for-all: " ++ T.unpack thm
 
     it "translateObligation with boolean ops (and/or/not) in the post" $ do
       let contract = Contract Nothing Nothing
-            (Just (EOp "and" [ EOp ">" [EVar "x", ELit (LitInt 0)]
-                             , EOp "not" [EOp "<" [EVar "y", ELit (LitInt 0)]]
+            (Just (TOp "and" [ TOp ">" [EVar "x", ELit (LitInt 0)]
+                             , TOp "not" [TOp "<" [EVar "y", ELit (LitInt 0)]]
                              ]))
             Nothing Nothing [] []
-      case translateObligation "bool-test" [("x", TInt), ("y", TInt)] (Just TInt) contract (EOp "*" [EVar "x", EVar "y"]) of
+      case translateObligation "bool-test" [("x", TInt), ("y", TInt)] (Just TInt) contract (TOp "*" [EVar "x", EVar "y"]) of
         LeanTheorem thm -> do
           T.isInfixOf "∧" thm `shouldBe` True
           T.isInfixOf "¬" thm `shouldBe` True
@@ -7271,12 +7281,12 @@ coverageGapTests = describe "Coverage Gaps (v0.3.1)" $ do
                      , letrecParams    = [("n", TInt)]
                      , letrecReturn    = Just TInt
                      , letrecContract  = Contract
-                         (Just (EOp ">=" [EVar "n", ELit (LitInt 0)]))
+                         (Just (TOp ">=" [EVar "n", ELit (LitInt 0)]))
                          Nothing
-                         (Just (EOp ">=" [EVar "result", ELit (LitInt 0)]))
+                         (Just (TOp ">=" [EVar "result", ELit (LitInt 0)]))
                          Nothing Nothing [] []
                      , letrecDecreases = EVar "n"
-                     , letrecBody      = EOp "*" [EVar "n", EVar "n"]  -- nonlinear
+                     , letrecBody      = TOp "*" [EVar "n", EVar "n"]  -- nonlinear
                      }
       -- Mirrors runLeanstralPipeline's letrec extraction (normalizeDefOrLetrec).
       case letrec of
@@ -8638,7 +8648,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
     -- T7: JSON-AST round-trip (emit → parse → compare)
     it "T7: laws_json_roundtrip — emit then parse recovers same AST" $ do
       let laws = [ Property "" [("x", TString)]
-                     (EOp "=" [ EApp "normalize" [EApp "normalize" [EVar "x"]]
+                     (TOp "=" [ EApp "normalize" [EApp "normalize" [EVar "x"]]
                               , EApp "normalize" [EVar "x"]
                               ])
                      []
@@ -8665,7 +8675,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
       let stmts = [ SDefInterface "Normalizer"
                       [("normalize", TFn [TString] TString)]
                       [Property "" [("x", TString)]
-                        (EOp "=" [ EApp "normalize" [EApp "normalize" [EVar "x"]]
+                        (TOp "=" [ EApp "normalize" [EApp "normalize" [EVar "x"]]
                                  , EApp "normalize" [EVar "x"]])
                         []]
                   ]
@@ -8679,9 +8689,9 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
       let mkLaw body = Property "" [("x", TInt)] body []
           stmts = [ SDefInterface "Codec"
                       [("encode", TFn [TInt] TString), ("decode", TFn [TString] TInt)]
-                      [ mkLaw (EOp "=" [EApp "decode" [EApp "encode" [EVar "x"]], EVar "x"])
-                      , mkLaw (EOp "=" [EApp "encode" [EVar "x"], EApp "encode" [EVar "x"]])
-                      , mkLaw (EOp "=" [EVar "x", EVar "x"])
+                      [ mkLaw (TOp "=" [EApp "decode" [EApp "encode" [EVar "x"]], EVar "x"])
+                      , mkLaw (TOp "=" [EApp "encode" [EVar "x"], EApp "encode" [EVar "x"]])
+                      , mkLaw (TOp "=" [EVar "x", EVar "x"])
                       ]
                   ]
           result = generateHaskell "test" stmts
@@ -8698,7 +8708,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
                   , SDefInterface "Normalizer"
                       [("normalize", TFn [TString] TString)]
                       [Property "" [("x", TString)]
-                        (EOp "=" [ EApp "normalize" [EApp "normalize" [EVar "x"]]
+                        (TOp "=" [ EApp "normalize" [EApp "normalize" [EVar "x"]]
                                  , EApp "normalize" [EVar "x"]])
                         []]
                   ]
@@ -9213,7 +9223,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
         er <- emitS "(def gate [n: int mac_ok: bool] -> int (pre (>= n 0)) (post (and (>= result 0) (=> (> result 0) mac_ok))) (if mac_ok n 0))"
         erBodyFaithfulFns er `shouldSatisfy` elem "gate"
 
-      it "IMPL-4: => is retained in the AST (parses to EOp, not desugared at parse time)" $ do
+      it "IMPL-4: => is retained in the AST (parses to TOp, not desugared at parse time)" $ do
         case parseStatements GrammarCoreInversion "test" "(def-shell f [a: bool b: bool] -> bool (post (=> a b)) (if a b true))" of
           Left err    -> expectationFailure (show err)
           Right stmts -> T.pack (show stmts) `shouldSatisfy` T.isInfixOf "\"=>\""
@@ -12477,8 +12487,8 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
     -- -----------------------------------------------------------------------
     -- Parsed-source tests (v0.8.0 blocker fix: EOp → exprToPred)
     -- -----------------------------------------------------------------------
-    describe "Parsed-source (EOp)" $ do
-      it "P01: EOp (= result x) parses and translates via exprToPred" $ do
+    describe "Parsed-source (TOp)" $ do
+      it "P01: TOp (= result x) parses and translates via exprToPred" $ do
         -- The parser emits EOp for operators, not EApp
         let src = "(def-shell identity [x: int] (post (= result x)) x)"
         case parseStatements GrammarCoreInversion "test" src of
@@ -12490,7 +12500,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
             result `shouldBe` Just (FQBinPred FQEq (FQVar "result") (FQVar "x"))
           Right stmts -> expectationFailure $ "unexpected parse: " <> show stmts
 
-      it "P02: EOp (!= result 0) translates via exprToPred" $ do
+      it "P02: TOp (!= result 0) translates via exprToPred" $ do
         let src = "(def-shell nonzero [x: int] (post (!= result 0)) x)"
         case parseStatements GrammarCoreInversion "test" src of
           Left err -> expectationFailure $ "parse failed: " <> show err
@@ -12500,7 +12510,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
             result `shouldBe` Just (FQBinPred FQNeq (FQVar "result") (FQLit 0))
           Right stmts -> expectationFailure $ "unexpected parse: " <> show stmts
 
-      it "P03: parsed EOp contracts emit body-faithful VCs (not standalone post)" $ do
+      it "P03: parsed TOp contracts emit body-faithful VCs (not standalone post)" $ do
         let src = "(def-shell add1 [x: int] (post (= result (+ x 1))) (+ x 1))"
         case parseStatements GrammarCoreInversion "test" src of
           Left err -> expectationFailure $ "parse failed: " <> show err
@@ -13220,7 +13230,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
     -- consumer are CLI-probe-verified (examples/refined-payload/*).
     describe "COMP-4 (b): refined-payload elimination + subtyping" $ do
       it "C4B-1: payloadRefinement extracts a refined payload's predicate; Nothing for base" $ do
-        let posRef = EOp ">" [EVar "n", ELit (LitInt 0)]
+        let posRef = TOp ">" [EVar "n", ELit (LitInt 0)]
             am = Map.fromList [("Pos", TDependent "n" TInt posRef)]
         payloadRefinement am (TCustom "Pos") `shouldBe` Just ("n", posRef)
         payloadRefinement am TInt           `shouldBe` Nothing
@@ -13238,7 +13248,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
                      [ (PConstructor "Success" [PVar "n"], EVar "n")
                      , (PConstructor "Error" [PVar "e"], ELit (LitInt 0)) ]
             se = Map.fromList [("attempt$ok", FQInt), ("attempt$err", FQInt)] :: SortEnv
-            refEnv = Map.fromList [("attempt$ok", ("n", EOp ">" [EVar "n", ELit (LitInt 0)]))]
+            refEnv = Map.fromList [("attempt$ok", ("n", TOp ">" [EVar "n", ELit (LitInt 0)]))]
             (_, result) = bodyToPredFromR 0 se refEnv Map.empty Map.empty Set.empty body
         case result of
           Just (BranchVC _ binders _ _) ->
@@ -13715,8 +13725,8 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
             , (PConstructor "Green" [], ELit (LitInt 200))
             , (PConstructor "Blue" [],  ELit (LitInt 300)) ])
           `shouldBe`
-            EIf (EOp "=" [EVar "c", ELit (LitInt 0)]) (ELit (LitInt 100))
-              (EIf (EOp "=" [EVar "c", ELit (LitInt 1)]) (ELit (LitInt 200))
+            EIf (TOp "=" [EVar "c", ELit (LitInt 0)]) (ELit (LitInt 100))
+              (EIf (TOp "=" [EVar "c", ELit (LitInt 1)]) (ELit (LitInt 200))
                 (ELit (LitInt 300)))
 
       it "CG-8: a let-binding shadows a ctor name within its body (scope-aware)" $
@@ -13792,8 +13802,8 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
             s `shouldSatisfy` T.isPrefixOf "_bv_"
             rhs `shouldBe` EApp "pick" [EVar "n"]
             body `shouldBe`
-              EIf (EOp "=" [EVar s, ELit (LitInt 0)]) (ELit (LitInt 100))
-                (EIf (EOp "=" [EVar s, ELit (LitInt 1)]) (ELit (LitInt 200))
+              EIf (TOp "=" [EVar s, ELit (LitInt 0)]) (ELit (LitInt 100))
+                (EIf (TOp "=" [EVar s, ELit (LitInt 1)]) (ELit (LitInt 200))
                   (ELit (LitInt 300)))
           other -> expectationFailure ("not lowered to a let: " <> show other)
 
@@ -13898,8 +13908,8 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
         isCtorRef oc Set.empty "Oc" `shouldBe` True
         isCtorRef Set.empty Set.empty "L" `shouldBe` False
         -- a constructor reference becomes (Oc); a parameter L stays a variable
-        markCtorRefs oc (Set.fromList ["L"]) (EOp "=" [EVar "L", EVar "Oc"])
-          `shouldBe` EOp "=" [EVar "L", EApp "Oc" []]
+        markCtorRefs oc (Set.fromList ["L"]) (TOp "=" [EVar "L", EVar "Oc"])
+          `shouldBe` TOp "=" [EVar "L", EApp "Oc" []]
         -- an undeclared uppercase name is a variable, not a constructor
         markCtorRefs oc Set.empty (EVar "L") `shouldBe` EVar "L"
         -- a parameter named like the constructor shadows it
@@ -13941,45 +13951,56 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
 
       -- aoc-sound1 step 13 (ADV12-IMPLICIT-CAPTURE): the one join of clause
       -- pieces with different scopes. Each piece is (its own bound names, e).
-      it "ADV12-IMPLICIT-CAPTURE: a head the joined clause's scope would capture is tagged, and opens to the plain join" $ do
-        let var   = EVar "y"
-            ps    = Set.fromList
-            sealT f = compilerHeadTag <> f
-            own   = (ps ["and", "bytes-length"], EOp "and" [EVar "and", EVar "bytes-length"])  -- a written clause
-            len   = (Set.empty, EApp "bytes-length" [var])                                     -- a length clause
-            ref f = (ps ["p"], EApp f [var])                                                   -- a refinement of binder p
-            join' = joinClausePieces ForMarking (ps ["and", "bytes-length"])
-            plain = joinClausePieces ForReading (ps ["and", "bytes-length"]) [own, len, ref "string-length"]
-        -- the joining `and` and the length head are captured, string-length is not
-        join' [own, len, ref "string-length"]
-          `shouldBe` Just (EApp (sealT "and") [snd own, EApp (sealT "and") [EApp (sealT "bytes-length") [var], EApp "string-length" [var]]])
-        -- the scope walk leaves a tagged head alone, and opening gives the plain join
-        (openCompilerHeads . markCtorRefs Set.empty (ps ["and", "bytes-length"]) <$> join' [own, len, ref "string-length"])
-          `shouldBe` plain
-        -- no capture: the same tree for both uses, so the .fq and the key are unchanged
-        joinClausePieces ForMarking (ps ["x"]) [(ps ["x"], EVar "x"), len, ref "max"]
-          `shouldBe` joinClausePieces ForReading (ps ["x"]) [(ps ["x"], EVar "x"), len, ref "max"]
+      -- NAME-RESOLVE-1 A2: the join and the length heads are builtin nodes, so
+      -- nothing in the joined clause's scope can capture them.
+      it "ADV12-IMPLICIT-CAPTURE: a compiler-written head is a builtin node, and an export gives the plain join" $ do
+        let var x    = EVar x
+            clause e = Contract (Just e) Nothing Nothing Nothing Nothing [] []
+            node b   = EPrim (PSource b) (PrimSrc FormApp (B.builtinSpelling b))
+            refd e   = TDependent "p" TInt e                         -- a refinement of binder p
+            written  = TOp "and" [var "and", var "bytes-length"]     -- a written clause
+            lenOf mk = mk [mk' [var "b"], ELit (LitInt 4)] where mk' = node B.BBytesLength
+            len      = lenOf (node B.BEq)                            -- the length clause of a bytes[4]
+            ps ref   = [("and", TInt), ("bytes-length", TInt), ("y", refd ref), ("b", TBytes 4)]
+            joinR qs e = contractPre (augmentContractPreR Map.empty qs (clause e))
+            slen     = node B.BStringLength
+        -- the joining `and` and the length heads stay nodes with `and` and `bytes-length` in scope
+        joinR (ps (slen [var "p"])) written
+          `shouldBe` Just (node B.BAnd [written, node B.BAnd [slen [var "y"], len]])
+        -- the scope walk leaves them alone
+        (markCtorRefs Set.empty (Set.fromList ["and", "bytes-length"]) <$> joinR (ps (slen [var "p"])) written)
+          `shouldBe` joinR (ps (slen [var "p"])) written
+        -- the export is the plain join in the parsers' form
+        contractPre (augmentContractPre Map.empty (ps (EApp "string-length" [var "p"])) (clause written))
+          `shouldBe` Just (EApp "and" [written, EApp "and" [ EApp "string-length" [var "y"]
+                                                           , EApp "=" [EApp "bytes-length" [var "b"], ELit (LitInt 4)] ]])
         -- a head the piece's own binder holds is a call through that binder
-        joinClausePieces ForMarking (ps ["x"]) [ref "p"] `shouldBe` Just (EApp "bound-head%p" [var])
-        -- a binder inside ANOTHER piece captures too ('markIntBuiltins' tests the whole clause)
-        let m = (ps ["x"], EMatch (EVar "x") [(PConstructor "Success" [PVar "max"], EVar "max"), (PWildcard, EVar "x")])
-        joinClausePieces ForMarking (ps ["x"]) [m, ref "max"]
-          `shouldBe` Just (EApp "and" [snd m, EApp (sealT "max") [var]])
-        (markIntBuiltins Set.empty <$> joinClausePieces ForMarking (ps ["x"]) [m, ref "max"])
-          `shouldBe` Just (EApp "and" [snd m, EApp (intBuiltinTag <> "max") [var]])
+        joinR [("y", refd (EApp "p" [var "p"]))] (var "x")
+          `shouldBe` Just (node B.BAnd [var "x", EApp "bound-head%p" [var "y"]])
+        -- min, max and abs keep the builtin meaning where the joined scope binds the name
+        let m = EMatch (var "x") [(PConstructor "Success" [PVar "max"], var "max"), (PWildcard, var "x")]
+        joinR [("y", refd (node B.BMax [var "p"]))] m
+          `shouldBe` Just (node B.BAnd [m, EApp (intBuiltinTag <> "max") [var "y"]])
+        joinR [("y", refd (node B.BMax [var "p"]))] (var "x")
+          `shouldBe` Just (node B.BAnd [var "x", node B.BMax [var "y"]])
 
       -- aoc-sound1 step-13 adversary (ADV13-RENAME-HEADS, test gap). Place after
-      -- the "ADV12-IMPLICIT-CAPTURE" cell. One row per arm of 'renameHeads':
-      -- a captured head is tagged, and opened again, wherever it stands, and a
-      -- head its own binder holds is a call through that binder.
+      -- the "ADV12-IMPLICIT-CAPTURE" cell. One row per arm of 'markPieceHeads':
+      -- a captured `max` node keeps the builtin meaning, and is plain again in
+      -- an export, wherever it stands, and a head its own binder holds is a call
+      -- through that binder.
       it "ADV13-RENAME-HEADS: the head walk reaches every position and every binder of a piece" $ do
         let y      = EVar "y"
-            seal   = compilerHeadTag <> "max"
-            app f  = EApp f [y]
-            join1 e = joinClausePieces ForMarking (Set.fromList ["max", "x"]) [(Set.singleton "p", e)]
+            seal   = EApp (intBuiltinTag <> "max") [y]
+            node   = EPrim (PSource B.BMax) (PrimSrc FormApp "max") [y]
+            app f  = f
+            -- the one implicit piece of a parameter x refined by e, with max in scope
+            pre1 f e = contractPre (f Map.empty [("max", TInt), ("x", TDependent "p" TInt e)]
+                                      (Contract Nothing Nothing Nothing Nothing Nothing [] []))
+            join1  = pre1 augmentContractPreR
             free =
               [ ("argument",     \f -> EApp "g" [app f])
-              , ("operator",     \f -> EOp ">" [app f, y])
+              , ("operator",     \f -> TOp ">" [app f, y])
               , ("pair left",    \f -> EPair (app f) y)
               , ("pair right",   \f -> EPair y (app f))
               , ("await",        \f -> EAwait (app f))
@@ -14001,9 +14022,9 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
               , ("later let", \f -> ELet [(PVar "max", Nothing, y), (PVar "q", Nothing, app f)] y)
               , ("match",  \f -> EMatch y [(PConstructor "K" [PVar "max"], app f)])
               , ("do",     \f -> EDo [DoStep (Just "max") y False, DoStep Nothing (app f) False]) ]
-        [ s | (s, k) <- free, join1 (k "max") /= Just (k seal) ] `shouldBe` []
-        [ s | (s, k) <- free, openCompilerHeads (k seal) /= k "max" ] `shouldBe` []
-        [ s | (s, k) <- bound, join1 (k "max") /= Just (k "bound-head%max") ] `shouldBe` []
+        [ s | (s, k) <- free, join1 (k node) /= Just (k seal) ] `shouldBe` []
+        [ s | (s, k) <- free, pre1 augmentContractPre (k node) /= Just (k (EApp "max" [y])) ] `shouldBe` []
+        [ s | (s, k) <- bound, join1 (k (EApp "max" [y])) /= Just (k (EApp "bound-head%max" [y])) ] `shouldBe` []
 
     -- Adopted from the step-2 quick adversary (F1, review 3 rule B1): outside
     -- the exact hspec count.
@@ -14041,15 +14062,15 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
       it "B2B-ADV-S7-1: an enum match's catch-all binder that shadows a parameter is bound to the scrutinee" $
         desugarCtorValues s7Tags (Set.fromList ["x", "m"])
           (EMatch (EVar "m") [ (PConstructor "Red" [], ELit (LitInt 0))
-                             , (PVar "x", EOp "=" [EVar "x", EVar "Blue"]) ])
+                             , (PVar "x", TOp "=" [EVar "x", EVar "Blue"]) ])
           `shouldBe`
-          EIf (EOp "=" [EVar "m", ELit (LitInt 0)]) (ELit (LitInt 0))
-            (ELet [(PVar "x", Nothing, EVar "m")] (EOp "=" [EVar "x", ELit (LitInt 2)]))
+          EIf (TOp "=" [EVar "m", ELit (LitInt 0)]) (ELit (LitInt 0))
+            (ELet [(PVar "x", Nothing, EVar "m")] (TOp "=" [EVar "x", ELit (LitInt 2)]))
 
       it "B2B-ADV-S7-2: an unused catch-all binder adds no let (output unchanged)" $
         desugarCtorValues s7Tags (Set.fromList ["x", "m"])
           (EMatch (EVar "m") [ (PConstructor "Red" [], ELit (LitInt 0)), (PVar "x", ELit (LitInt 1)) ])
-          `shouldBe` EIf (EOp "=" [EVar "m", ELit (LitInt 0)]) (ELit (LitInt 0)) (ELit (LitInt 1))
+          `shouldBe` EIf (TOp "=" [EVar "m", ELit (LitInt 0)]) (ELit (LitInt 0)) (ELit (LitInt 1))
 
       it "B2B-ADV-S7-3: an enum match on a call with a catch-all binder arm is not lowered by path (c)" $ do
         let m = EMatch (EApp "pick" [EVar "n"])
@@ -14223,8 +14244,8 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
       let result = evalState (classifyGuardM emptyRename intEnv (EApp "not" [ELit (LitBool True)])) 0
       result `shouldBe` Just (FQNot FQTrue)
 
-    it "GC-10: normalizes EOp to EApp" $ do
-      let result = evalState (classifyGuardM emptyRename intEnv (EOp ">=" [EVar "x", EVar "y"])) 0
+    it "GC-10: normalizes TOp to EApp" $ do
+      let result = evalState (classifyGuardM emptyRename intEnv (TOp ">=" [EVar "x", EVar "y"])) 0
       result `shouldBe` Just (FQBinPred FQGe (FQVar "x") (FQVar "y"))
 
     it "GC-11: applies renaming environment" $ do
@@ -14348,7 +14369,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
     it "OA-S5: nested" $ exprToSExpr (EApp "+" [EApp "-" [EVar "a", EVar "b"], ELit (LitInt 1)])
       `shouldBe` "(+ (- a b) 1)"
     it "OA-S6: named hole" $ exprToSExpr (EHole (HNamed "body")) `shouldBe` "?body"
-    it "OA-S7: EOp normalizes" $ exprToSExpr (EOp "+" [EVar "a", EVar "b"]) `shouldBe` "(+ a b)"
+    it "OA-S7: TOp normalizes" $ exprToSExpr (TOp "+" [EVar "a", EVar "b"]) `shouldBe` "(+ a b)"
 
   describe "ObligationAssembly: deriveBacking" $ do
     let mkTable entries = Map.fromList entries
@@ -14420,13 +14441,13 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
         (Just (EApp "string-empty?" [EVar "s"])) Nothing Nothing Nothing Nothing [] [])
         `shouldBe` "non_qf_lia"
 
-    it "OA-CF-EOP: qf_lia for an operator predicate in EOp form (as both parsers emit)" $
+    it "OA-CF-EOP: qf_lia for an operator predicate in TOp form (as both parsers emit)" $
       -- CLASSIFY-EOP regression: `(>= x 0)` / `(> result x)` parse to EOp, not EApp;
       -- the classifier must recognize the EOp form, else every real operator-bearing
       -- contract mis-labels non_qf_lia (verifies fine — FixpointEmit normalizes EOp→EApp).
       classifyContractFragment (Contract
-        (Just (EOp ">=" [EVar "x", ELit (LitInt 0)])) Nothing
-        (Just (EOp ">" [EVar "result", EVar "x"])) Nothing Nothing [] [])
+        (Just (TOp ">=" [EVar "x", ELit (LitInt 0)])) Nothing
+        (Just (TOp ">" [EVar "result", EVar "x"])) Nothing Nothing [] [])
         `shouldBe` "qf_lia"
 
   describe "ObligationAssembly: classifyBodyFragment" $ do
@@ -15382,7 +15403,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
         bnd ls = Just (Caps (Set.fromList ls))
 
     it "B0-1: a pure function is capability-free (empty summary)" $ do
-      let stmts = [SDef "add" [("x", TInt), ("y", TInt)] Nothing noC (EOp "+" [EVar "x", EVar "y"])]
+      let stmts = [SDef "add" [("x", TInt), ("y", TInt)] Nothing noC (TOp "+" [EVar "x", EVar "y"])]
       effOf stmts "add" `shouldBe` Just (Caps Set.empty)
 
     it "B0-2: a direct wasi.io.stdout call yields {stdout}" $ do
@@ -15411,7 +15432,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
 
     it "B0-7: per-function and orthogonal — delegate is top, pure is empty (no bleed)" $ do
       let stmts = [ SDefShell "deleg" [] Nothing noC (EHole (HDelegate (DelegateSpec "a" "t" TInt Nothing))) [] []
-                  , SDef      "pure2" [("x", TInt)] Nothing noC (EOp "+" [EVar "x", EVar "x"]) ]
+                  , SDef      "pure2" [("x", TInt)] Nothing noC (TOp "+" [EVar "x", EVar "x"]) ]
       effOf stmts "deleg" `shouldBe` Just Unbounded
       effOf stmts "pure2" `shouldBe` Just (Caps Set.empty)
 
@@ -15687,13 +15708,13 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
       isQfLia (EApp "string-empty?" [EVar "s"]) `shouldBe` False
     it "IQ-3: multiplication is not QF-LIA" $
       isQfLia (EApp "*" [EVar "x", EVar "y"]) `shouldBe` False
-    it "IQ-4: operator in EOp form is QF-LIA (CLASSIFY-EOP)" $
-      isQfLia (EOp ">=" [EVar "x", ELit (LitInt 0)]) `shouldBe` True
-    it "IQ-5: nested EOp connectives are QF-LIA (CLASSIFY-EOP)" $
-      isQfLia (EOp "and" [ EOp ">=" [EVar "x", ELit (LitInt 0)]
-                        , EOp "<"  [EVar "x", ELit (LitInt 5)] ]) `shouldBe` True
-    it "IQ-6: EOp with a non-linear operator is still rejected" $
-      isQfLia (EOp "*" [EVar "x", EVar "y"]) `shouldBe` False
+    it "IQ-4: operator in TOp form is QF-LIA (CLASSIFY-EOP)" $
+      isQfLia (TOp ">=" [EVar "x", ELit (LitInt 0)]) `shouldBe` True
+    it "IQ-5: nested TOp connectives are QF-LIA (CLASSIFY-EOP)" $
+      isQfLia (TOp "and" [ TOp ">=" [EVar "x", ELit (LitInt 0)]
+                        , TOp "<"  [EVar "x", ELit (LitInt 5)] ]) `shouldBe` True
+    it "IQ-6: TOp with a non-linear operator is still rejected" $
+      isQfLia (TOp "*" [EVar "x", EVar "y"]) `shouldBe` False
     it "IQ-7 (MUL-VAR-1 Rev 3b): isSigmaAuto refuses a product the channel translates; a constant-linear product stays in" $ do
       let prod = EApp ">=" [EApp "*" [EVar "w", EVar "h"], ELit (LitInt 0)]
       isJust (exprToPred prod) `shouldBe` True
@@ -15856,7 +15877,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
                   (Contract Nothing Nothing Nothing Nothing Nothing [] [])
                   (EHole (HDelegate (DelegateSpec "agent" "task" TInt Nothing)))
               , SCheck (Property "h-equals-zero" []
-                          (EOp "=" [EApp "h" [], ELit (LitInt 0)]) [])
+                          (TOp "=" [EApp "h" [], ELit (LitInt 0)]) [])
               ]
         result <- runPropertyTests stmts
         case pbtResults result of
@@ -15870,7 +15891,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
                   (EHole (HDelegate (DelegateSpec "agent" "task" TInt
                                       (Just (ELit (LitInt 42))))))
               , SCheck (Property "g-equals-42" []
-                          (EOp "=" [EApp "g" [], ELit (LitInt 42)]) [])
+                          (TOp "=" [EApp "g" [], ELit (LitInt 42)]) [])
               ]
         result <- runPropertyTests stmts
         case pbtResults result of
@@ -15896,9 +15917,9 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
           `shouldBe` Just (ELit (LitBool True))
 
       it "evalOp = on Bool and String evaluates equal pairs to True" $ do
-        evalExprStatic Map.empty (EOp "=" [ELit (LitBool False), ELit (LitBool False)])
+        evalExprStatic Map.empty (TOp "=" [ELit (LitBool False), ELit (LitBool False)])
           `shouldBe` Just (ELit (LitBool True))
-        evalExprStatic Map.empty (EOp "=" [ELit (LitString "hello"), ELit (LitString "hello")])
+        evalExprStatic Map.empty (TOp "=" [ELit (LitString "hello"), ELit (LitString "hello")])
           `shouldBe` Just (ELit (LitBool True))
 
     -- Map operations in the test-path static evaluator. 'map-has' is TOTAL
@@ -15971,9 +15992,9 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
     describe "OBLIG-PBT-2 complex-type PBT generators" $ do
       it "TPair binding: (= (+ (first p) (second p)) (+ (second p) (first p)))" $ do
         let prop = Property "pair-comm" [("p", TPair TInt TInt)]
-                     (EOp "="
-                       [ EOp "+" [EApp "first"  [EVar "p"], EApp "second" [EVar "p"]]
-                       , EOp "+" [EApp "second" [EVar "p"], EApp "first"  [EVar "p"]]
+                     (TOp "="
+                       [ TOp "+" [EApp "first"  [EVar "p"], EApp "second" [EVar "p"]]
+                       , TOp "+" [EApp "second" [EVar "p"], EApp "first"  [EVar "p"]]
                        ])
                      []
         result <- runPropertyTests [SCheck prop]
@@ -15986,9 +16007,9 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
       it "TList binding: list-length distributes over list-append by 1" $ do
         let prop = Property "list-append-length"
                      [("xs", TList TInt)]
-                     (EOp "="
+                     (TOp "="
                        [ EApp "list-length" [EApp "list-append" [EVar "xs", ELit (LitInt 1)]]
-                       , EOp "+" [ELit (LitInt 1), EApp "list-length" [EVar "xs"]]
+                       , TOp "+" [ELit (LitInt 1), EApp "list-length" [EVar "xs"]]
                        ])
                      []
         result <- runPropertyTests [SCheck prop]
@@ -16003,7 +16024,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
                      [("r", TResult TInt TString)]
                      (EIf (EApp "is-ok" [EVar "r"])
                           (ELit (LitBool True))
-                          (EOp "not" [EApp "is-ok" [EVar "r"]]))
+                          (TOp "not" [EApp "is-ok" [EVar "r"]]))
                      []
         result <- runPropertyTests [SCheck prop]
         case pbtResults result of
@@ -16033,7 +16054,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
         let stmts =
               [ STypeDef "Pt" (TPair TInt TInt)
               , SCheck (Property "pt-first-stable" [("p", TCustom "Pt")]
-                  (EOp "=" [EApp "first" [EVar "p"], EApp "first" [EVar "p"]]) [])
+                  (TOp "=" [EApp "first" [EVar "p"], EApp "first" [EVar "p"]]) [])
               ]
         result <- runPropertyTests stmts
         case pbtResults result of
@@ -16071,9 +16092,9 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
               [run] -> pure run
               rs    -> error ("expected one run, got " ++ show (length rs))
           gnNonNeg = Property "every int is non-negative" [("x", TInt)]
-                       (EOp ">=" [EVar "x", ELit (LitInt 0)]) []
-          gnNat = STypeDef "Nat" (TDependent "n" TInt (EOp ">=" [EVar "n", ELit (LitInt 0)]))
-          gnNeg = STypeDef "Neg" (TDependent "n" TInt (EOp "<" [EVar "n", ELit (LitInt 0)]))
+                       (TOp ">=" [EVar "x", ELit (LitInt 0)]) []
+          gnNat = STypeDef "Nat" (TDependent "n" TInt (TOp ">=" [EVar "n", ELit (LitInt 0)]))
+          gnNeg = STypeDef "Neg" (TDependent "n" TInt (TOp "<" [EVar "n", ELit (LitInt 0)]))
           gnCons = foldr (\e acc -> EApp "cons" [e, acc]) (EApp "nil" [])
 
       it "GN-1: (for-all [x: int] (>= x 0)) now FAILS" $ do
@@ -16086,7 +16107,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
         pbtSeed run `shouldBe` Just (propertySeed (propBody gnNonNeg))
 
       it "GN-3: a Neg-refined binding draws only negatives, so (< n 0) PASSES (it failed under the old generator)" $ do
-        run <- gnRun [gnNeg, SCheck (Property "neg" [("n", TCustom "Neg")] (EOp "<" [EVar "n", ELit (LitInt 0)]) [])]
+        run <- gnRun [gnNeg, SCheck (Property "neg" [("n", TCustom "Neg")] (TOp "<" [EVar "n", ELit (LitInt 0)]) [])]
         pbtStatus run `shouldBe` PBTPassed
 
       it "GN-4: every Nat sample satisfies the refinement, and 100 samples are drawn" $ do
@@ -16097,7 +16118,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
 
       it "GN-5: an unsatisfiable refinement SKIPS with a generation failure after the attempt cap (no pass, no evidence)" $ do
         let never = STypeDef "Never" (TDependent "n" TInt
-                      (EOp "and" [ EOp ">" [EVar "n", ELit (LitInt 0)], EOp "<" [EVar "n", ELit (LitInt 0)] ]))
+                      (TOp "and" [ TOp ">" [EVar "n", ELit (LitInt 0)], TOp "<" [EVar "n", ELit (LitInt 0)] ]))
         run <- gnRun [never, SCheck (Property "never" [("n", TCustom "Never")] (ELit (LitBool True)) [])]
         pbtStatus run `shouldBe` PBTSkipped
         pbtCounterexample run `shouldSatisfy` maybe False (T.isInfixOf "generation failure")
@@ -16141,10 +16162,10 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
 
       it "GN-10: a false post `(>= result 0)` on the identity no longer earns `tested`" $ do
         let ident = SDefLogic "ident" [("x", TInt)] (Just TInt)
-                      (Contract Nothing Nothing (Just (EOp ">=" [EVar "result", ELit (LitInt 0)])) Nothing Nothing [] [])
+                      (Contract Nothing Nothing (Just (TOp ">=" [EVar "result", ELit (LitInt 0)])) Nothing Nothing [] [])
                       (EVar "x")
             prop  = Property "ident is non-negative" [("x", TInt)]
-                      (EOp ">=" [EApp "ident" [EVar "x"], ELit (LitInt 0)]) ["ident"]
+                      (TOp ">=" [EApp "ident" [EVar "x"], ELit (LitInt 0)]) ["ident"]
             stmts = [ident, SCheck prop]
         result <- runPropertyTests stmts
         map pbtStatus (pbtResults result) `shouldBe` [PBTFailed]
@@ -16188,7 +16209,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
                                              , EApp "cons" [ ELit (LitInt 3)
                                                            , EApp "nil" [] ]] ]
             fn   = ELambda [("acc", TInt), ("x", TInt)]
-                            (EOp "+" [EVar "acc", EVar "x"])
+                            (TOp "+" [EVar "acc", EVar "x"])
             expr = EApp "list-fold" [l3, ELit (LitInt 0), fn]
         evalExprStatic Map.empty expr `shouldBe` Just (ELit (LitInt 6))
 
@@ -16271,7 +16292,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
                                              , EApp "cons" [ ELit (LitInt 3)
                                                            , EApp "nil" [] ]] ]
             fn   = ELambda [("x", TInt)]
-                            (EOp ">=" [EVar "x", ELit (LitInt 2)])
+                            (TOp ">=" [EVar "x", ELit (LitInt 2)])
             expr = EApp "list-filter" [l3, fn]
             want = EApp "cons" [ ELit (LitInt 2)
                                , EApp "cons" [ ELit (LitInt 3)
@@ -16328,7 +16349,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
                                              , EApp "cons" [ ELit (LitInt 30)
                                                            , EApp "nil" [] ]] ]
             fn   = ELambda [("x", TInt)]
-                            (EOp ">=" [EVar "x", ELit (LitInt 20)])
+                            (TOp ">=" [EVar "x", ELit (LitInt 20)])
             expr = EApp "list-head" [EApp "list-filter" [l3, fn]]
         evalExprStatic Map.empty expr
           `shouldBe` Just (EApp "Success" [ELit (LitInt 20)])
@@ -16500,13 +16521,13 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
         ev (EApp "list-contains" [consOf [EApp "map-empty" []], EApp "map-empty" []]) `shouldBe` Nothing
 
       it "= and != compare structured values (Result, list, pair)" $ do
-        ev (EOp "=" [EApp "ok" [lint 1], EApp "ok" [lint 1]]) `shouldBe` Just (ELit (LitBool True))
-        ev (EOp "=" [EApp "ok" [lint 1], EApp "err" [lint 1]]) `shouldBe` Just (ELit (LitBool False))
-        ev (EOp "=" [consOf [lint 1], consOf [lint 1, lint 2]]) `shouldBe` Just (ELit (LitBool False))
-        ev (EOp "!=" [EPair (lint 1) (lint 2), EPair (lint 1) (lint 3)]) `shouldBe` Just (ELit (LitBool True))
+        ev (TOp "=" [EApp "ok" [lint 1], EApp "ok" [lint 1]]) `shouldBe` Just (ELit (LitBool True))
+        ev (TOp "=" [EApp "ok" [lint 1], EApp "err" [lint 1]]) `shouldBe` Just (ELit (LitBool False))
+        ev (TOp "=" [consOf [lint 1], consOf [lint 1, lint 2]]) `shouldBe` Just (ELit (LitBool False))
+        ev (TOp "!=" [EPair (lint 1) (lint 2), EPair (lint 1) (lint 3)]) `shouldBe` Just (ELit (LitBool True))
 
       it "= declines on a map chain, whose encoding is not canonical" $
-        ev (EOp "=" [EApp "map-empty" [], EApp "map-empty" []]) `shouldBe` Nothing
+        ev (TOp "=" [EApp "map-empty" [], EApp "map-empty" []]) `shouldBe` Nothing
 
       it "a payload constructor and a nullary constructor are values under the constructor set" $ do
         let cs = Set.fromList ["Box", "Red"]
@@ -16567,7 +16588,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
         tmp <- getTemporaryDirectory
         let path = tmp ++ "/pbt-eval-parity-1-stdout.txt"
             stmts = [ SCheck (Property "never-reduces" [("x", TInt)]
-                        (EOp "=" [EApp "no-such-builtin" [EVar "x"], ELit (LitInt 0)]) []) ]
+                        (TOp "=" [EApp "no-such-builtin" [EVar "x"], ELit (LitInt 0)]) []) ]
         h <- SIO.openFile path SIO.WriteMode
         saved <- GIOH.hDuplicate SIO.stdout
         SIO.hFlush SIO.stdout
@@ -16601,18 +16622,18 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
         evalExprStatic (env [("k", lint 100)])
           (EApp "list-map" [ consOf [lint 1, lint 2]
                            , lam ["x"] (EApp "list-map" [ consOf [lint 10]
-                                                        , lam ["y"] (EOp "+" [EVar "x", EOp "+" [EVar "y", EVar "k"]]) ]) ])
+                                                        , lam ["y"] (TOp "+" [EVar "x", TOp "+" [EVar "y", EVar "k"]]) ]) ])
           `shouldBe` Just (consOf [consOf [lint 111], consOf [lint 112]])
 
       it "a parameter shadows an outer name of the same spelling" $
         evalExprStatic (env [("x", lint 100)])
-          (EApp "list-map" [consOf [lint 1, lint 2], lam ["x"] (EOp "+" [EVar "x", lint 1])])
+          (EApp "list-map" [consOf [lint 1, lint 2], lam ["x"] (TOp "+" [EVar "x", lint 1])])
           `shouldBe` Just (consOf [lint 2, lint 3])
 
       it "a let binding and a match pattern inside the body shadow an outer name" $
         evalExprStatic (env [("n", lint 5)])
           (EApp "list-map" [ consOf [lint 1]
-                           , lam ["x"] (EOp "+"
+                           , lam ["x"] (TOp "+"
                                [ ELet [(PVar "n", Nothing, lint 20)] (EVar "n")
                                , EMatch (EApp "ok" [lint 300]) [(PConstructor "Success" [PVar "n"], EVar "n")] ]) ])
           `shouldBe` Just (consOf [lint 320])
@@ -16620,12 +16641,12 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
       it "list-fold captures an outer variable" $
         evalExprStatic (env [("k", lint 10)])
           (EApp "list-fold" [ consOf [lint 1, lint 2, lint 3], lint 0
-                            , lam ["acc", "x"] (EOp "+" [EVar "acc", EOp "*" [EVar "x", EVar "k"]]) ])
+                            , lam ["acc", "x"] (TOp "+" [EVar "acc", TOp "*" [EVar "x", EVar "k"]]) ])
           `shouldBe` Just (lint 60)
 
       it "list-filter captures an outer variable" $
         evalExprStatic (env [("t", lint 1)])
-          (EApp "list-filter" [consOf [lint 0, lint 1, lint 2, lint 3], lam ["x"] (EOp ">" [EVar "x", EVar "t"])])
+          (EApp "list-filter" [consOf [lint 0, lint 1, lint 2, lint 3], lam ["x"] (TOp ">" [EVar "x", EVar "t"])])
           `shouldBe` Just (consOf [lint 2, lint 3])
 
       it "a captured Result value re-evaluates to itself inside the body" $
@@ -16710,7 +16731,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
       -- E2: same function in multiple head-positions in one body — lift once.
       it "E2 same function in multiple head positions lifts once" $ do
         let f      = mkContractedFn "f"
-            body   = EOp "and" [EApp "f" [ELit (LitInt 1)], EApp "f" [ELit (LitInt 2)]]
+            body   = TOp "and" [EApp "f" [ELit (LitInt 1)], EApp "f" [ELit (LitInt 2)]]
             prop   = Property "f-twice" [] body []
             stmts  = [f, SCheck prop]
             result = PBTResult 1 1 0 0 [passedRun "f-twice" 100]
@@ -16727,7 +16748,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
       it "E3 multi-subject property produces diagnostic and no lift" $ do
         let f      = mkContractedFn "encrypt"
             g      = mkContractedFn "decrypt"
-            body   = EOp "=" [EVar "x", EApp "decrypt" [EApp "encrypt" [EVar "x"]]]
+            body   = TOp "=" [EVar "x", EApp "decrypt" [EApp "encrypt" [EVar "x"]]]
             prop   = Property "roundtrip" [("x", TInt)] body []
             stmts  = [f, g, SCheck prop]
             result = PBTResult 1 1 0 0 [passedRun "roundtrip" 100]
@@ -16740,7 +16761,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
       -- per-function tier; aggregateTiers classifies on the post-side level.
       it "E5 pre-bearing post-tested function classifies tested (TRUST-PRE: no floor)" $ do
         let f       = mkContractedFn "f"
-            body    = EOp "=" [EApp "f" [ELit (LitInt 1)], ELit (LitInt 1)]
+            body    = TOp "=" [EApp "f" [ELit (LitInt 1)], ELit (LitInt 1)]
             prop    = Property "f-id" [] body []
             stmts   = [f, SCheck prop]
             result  = PBTResult 1 1 0 0 [passedRun "f-id" 100]
@@ -16764,7 +16785,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
       -- E6: already-DLVerified post — mergeCS preserves verified; lift non-degrading.
       it "E6 prior DLVerified post is preserved by mergeCS (non-degrading)" $ do
         let f          = mkContractedFn "f"
-            body       = EOp "=" [EApp "f" [ELit (LitInt 1)], ELit (LitInt 1)]
+            body       = TOp "=" [EApp "f" [ELit (LitInt 1)], ELit (LitInt 1)]
             prop       = Property "f-id" [] body []
             stmts      = [f, SCheck prop]
             result     = PBTResult 1 1 0 0 [passedRun "f-id" 100]
@@ -16804,7 +16825,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
             -- def-logic for f — so f is imported, sidecar key qualifies.
             localStmts = [ SOpen ["lib"] Nothing
                          , SCheck (Property "f-id" []
-                                     (EOp "=" [EApp "f" [ELit (LitInt 1)], ELit (LitInt 1)]) [])
+                                     (TOp "=" [EApp "f" [ELit (LitInt 1)], ELit (LitInt 1)]) [])
                          ]
             result      = PBTResult 1 1 0 0 [passedRun "f-id" 100]
             (m, _)      = pbtTrustWriteback (const Nothing) localStmts cache result
@@ -16813,7 +16834,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
       -- E10: idempotent re-run — pbt_witnesses dedup by hash.
       it "E10 idempotent re-run dedups pbt_witnesses by hash" $ do
         let f       = mkContractedFn "f"
-            body    = EOp "=" [EApp "f" [ELit (LitInt 1)], ELit (LitInt 1)]
+            body    = TOp "=" [EApp "f" [ELit (LitInt 1)], ELit (LitInt 1)]
             prop    = Property "f-id" [] body []
             stmts   = [f, SCheck prop]
             run     = passedRun "f-id" 100
@@ -16830,8 +16851,8 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
       -- E12: mixed pass / fail on the same function — only passing lifts.
       it "E12 mixed pass+fail on same fn: passing run lifts, failing does not" $ do
         let f         = mkContractedFn "f"
-            bodyPass  = EOp "=" [EApp "f" [ELit (LitInt 1)], ELit (LitInt 1)]
-            bodyFail  = EOp "=" [EApp "f" [ELit (LitInt 0)], ELit (LitInt 9)]
+            bodyPass  = TOp "=" [EApp "f" [ELit (LitInt 1)], ELit (LitInt 1)]
+            bodyFail  = TOp "=" [EApp "f" [ELit (LitInt 0)], ELit (LitInt 9)]
             propPass  = Property "f-pass" [] bodyPass []
             propFail  = Property "f-fail" [] bodyFail []
             stmts     = [f, SCheck propPass, SCheck propFail]
@@ -16862,7 +16883,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
                          []
             -- Live property covers f but with a body whose hash ≠ staleHash.
             liveProp  = Property "f-id-edited" []
-                          (EOp "=" [EApp "f" [ELit (LitInt 2)], ELit (LitInt 2)])
+                          (TOp "=" [EApp "f" [ELit (LitInt 2)], ELit (LitInt 2)])
                           []
             stmts     = [f, SCheck liveProp]
             report    = buildTrustReport Map.empty stmts staleCS
@@ -16896,7 +16917,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
       -- tier_profile_pre / tier_profile_post present and structurally parallel.
       it "E15 v1.1.0 emit carries parallel tier_profile_{pre,post}" $ do
         let f        = mkContractedFn "f"
-            body     = EOp "=" [EApp "f" [ELit (LitInt 1)], ELit (LitInt 1)]
+            body     = TOp "=" [EApp "f" [ELit (LitInt 1)], ELit (LitInt 1)]
             prop     = Property "f-id" [] body []
             stmts    = [f, SCheck prop]
             result   = PBTResult 1 1 0 0 [passedRun "f-id" 100]
@@ -16945,7 +16966,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
       -- S1: :subject f singleton is sugar for :subjects [f]
       it "S1 :subject f singleton lifts as :subjects [f]" $ do
         let f      = mkContractedFn "f"
-            body   = EOp "=" [EApp "f" [ELit (LitInt 1)], ELit (LitInt 1)]
+            body   = TOp "=" [EApp "f" [ELit (LitInt 1)], ELit (LitInt 1)]
             prop   = Property "f-id" [] body ["f"]
             stmts  = [f, SCheck prop]
             result = PBTResult 1 1 0 0 [passedRun "f-id" 100]
@@ -16960,7 +16981,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
       it "S2 :subjects [f g] credits both with shared pbt_witnesses hash" $ do
         let f      = mkContractedFn "encrypt"
             g      = mkContractedFn "decrypt"
-            body   = EOp "=" [EVar "x", EApp "decrypt" [EApp "encrypt" [EVar "x"]]]
+            body   = TOp "=" [EVar "x", EApp "decrypt" [EApp "encrypt" [EVar "x"]]]
             prop   = Property "roundtrip" [("x", TInt)] body ["encrypt", "decrypt"]
             stmts  = [f, g, SCheck prop]
             result = PBTResult 1 1 0 0 [passedRun "roundtrip" 100]
@@ -16976,7 +16997,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
       it "S3 declared subject without postcondition: info diag, others still lift" $ do
         let f      = mkContractedFnNoPost "f"  -- no post
             g      = mkContractedFn       "g"
-            body   = EOp "=" [EApp "g" [ELit (LitInt 1)], ELit (LitInt 1)]
+            body   = TOp "=" [EApp "g" [ELit (LitInt 1)], ELit (LitInt 1)]
             prop   = Property "fg" [] body ["f", "g"]
             stmts  = [f, g, SCheck prop]
             result = PBTResult 1 1 0 0 [passedRun "fg" 100]
@@ -16990,7 +17011,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
         let f      = mkContractedFn "f"
             g      = mkContractedFn "g"
             -- Body mentions both f and g in head position; annotation says only f.
-            body   = EOp "and" [EApp "f" [ELit (LitInt 1)], EApp "g" [ELit (LitInt 2)]]
+            body   = TOp "and" [EApp "f" [ELit (LitInt 1)], EApp "g" [ELit (LitInt 2)]]
             prop   = Property "fg-but-f" [] body ["f"]
             stmts  = [f, g, SCheck prop]
             result = PBTResult 1 1 0 0 [passedRun "fg-but-f" 100]
@@ -17016,7 +17037,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
       -- writeback is robust to a duplicate slipping through.
       it "S7 duplicate :subjects [f f] yields one record" $ do
         let f      = mkContractedFn "f"
-            body   = EOp "=" [EApp "f" [ELit (LitInt 1)], ELit (LitInt 1)]
+            body   = TOp "=" [EApp "f" [ELit (LitInt 1)], ELit (LitInt 1)]
             -- Simulate a duplicate that escaped parser dedup
             prop   = Property "f-id" [] body ["f", "f"]
             stmts  = [f, SCheck prop]
@@ -17031,8 +17052,8 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
       it "S9 overlapping :subjects across two checks merge by mergePbtWriteback" $ do
         let f         = mkContractedFn "f"
             g         = mkContractedFn "g"
-            body1     = EOp "=" [EApp "f" [ELit (LitInt 1)], ELit (LitInt 1)]
-            body2     = EOp "=" [EApp "g" [ELit (LitInt 2)], ELit (LitInt 2)]
+            body1     = TOp "=" [EApp "f" [ELit (LitInt 1)], ELit (LitInt 1)]
+            body2     = TOp "=" [EApp "g" [ELit (LitInt 2)], ELit (LitInt 2)]
             prop1     = Property "p1" [] body1 ["f"]
             prop2     = Property "p2" [] body2 ["f", "g"]
             stmts     = [f, g, SCheck prop1, SCheck prop2]
@@ -17117,7 +17138,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
       it "J1 joint-only :subjects [f g] demoted from scalar tested count" $ do
         let f      = mkContractedFn "encrypt"
             g      = mkContractedFn "decrypt"
-            body   = EOp "=" [EVar "x", EApp "decrypt" [EApp "encrypt" [EVar "x"]]]
+            body   = TOp "=" [EVar "x", EApp "decrypt" [EApp "encrypt" [EVar "x"]]]
             prop   = Property "roundtrip" [("x", TInt)] body ["encrypt", "decrypt"]
             stmts  = [f, g, SCheck prop]
             result = PBTResult 1 1 0 0 [passedRun5a "roundtrip" 100]
@@ -17143,10 +17164,10 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
         let f      = mkContractedFn "encrypt"
             g      = mkContractedFn "decrypt"
             joint  = Property "roundtrip" [("x", TInt)]
-                       (EOp "=" [EVar "x", EApp "decrypt" [EApp "encrypt" [EVar "x"]]])
+                       (TOp "=" [EVar "x", EApp "decrypt" [EApp "encrypt" [EVar "x"]]])
                        ["encrypt", "decrypt"]
             solo   = Property "encrypt-positive" [("x", TInt)]
-                       (EOp ">=" [EApp "encrypt" [EVar "x"], ELit (LitInt 0)])
+                       (TOp ">=" [EApp "encrypt" [EVar "x"], ELit (LitInt 0)])
                        ["encrypt"]
             stmts  = [f, g, SCheck joint, SCheck solo]
             result = PBTResult 2 2 0 0 [ passedRun5a "roundtrip"        100
@@ -17188,7 +17209,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
       -- witnesses; no demotion, joint-witness list empty.
       it "J4 singleton lift with unique witness produces no joint group" $ do
         let f      = mkContractedFn "f"
-            body   = EOp ">=" [EApp "f" [ELit (LitInt 1)], ELit (LitInt 0)]
+            body   = TOp ">=" [EApp "f" [ELit (LitInt 1)], ELit (LitInt 0)]
             prop   = Property "f-nonneg" [] body []  -- no :subjects, singleton head
             stmts  = [f, SCheck prop]
             result = PBTResult 1 1 0 0 [passedRun5a "f-nonneg" 100]
@@ -17202,7 +17223,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
       it "J5 entry JSON carries joint_pbt_witness only when true" $ do
         let f      = mkContractedFn "encrypt"
             g      = mkContractedFn "decrypt"
-            body   = EOp "=" [EVar "x", EApp "decrypt" [EApp "encrypt" [EVar "x"]]]
+            body   = TOp "=" [EVar "x", EApp "decrypt" [EApp "encrypt" [EVar "x"]]]
             prop   = Property "roundtrip" [("x", TInt)] body ["encrypt", "decrypt"]
             stmts  = [f, g, SCheck prop]
             result = PBTResult 1 1 0 0 [passedRun5a "roundtrip" 100]
@@ -17227,7 +17248,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
       it "J7 joint clause renders the tested-joint label + count (OBLIG-PBT-5b)" $ do
         let f      = mkContractedFn "encrypt"
             g      = mkContractedFn "decrypt"
-            body   = EOp "=" [EVar "x", EApp "decrypt" [EApp "encrypt" [EVar "x"]]]
+            body   = TOp "=" [EVar "x", EApp "decrypt" [EApp "encrypt" [EVar "x"]]]
             prop   = Property "roundtrip" [("x", TInt)] body ["encrypt", "decrypt"]
             stmts  = [f, g, SCheck prop]
             result = PBTResult 1 1 0 0 [passedRun5a "roundtrip" 100]
@@ -17282,7 +17303,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
     -- with per-call-site substitution + EHole bypass). These tests pin both
     -- the rejection cases and the positive baselines, plus a JSON-AST parity
     -- pass to confirm both frontends route through the same typecheck path.
-    describe "TC-EOP-1 EOp arity and arg-type checking" $ do
+    describe "TC-EOP-1 TOp arity and arg-type checking" $ do
       let checkSrc src =
             case parseStatements GrammarCoreInversion "<test>" src of
               Left err -> Left (T.pack (show err))
@@ -17371,20 +17392,20 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
   describe "INT-1 (v0.10.8): overflow taint propagation" $ do
     -- T1: pure literal arithmetic in Int64 range does not taint.
     it "T1 literal-only arithmetic (+ 40 2) does not taint" $ do
-      bodyHasOverflowArith (EOp "+" [ELit (LitInt 40), ELit (LitInt 2)]) `shouldBe` False
+      bodyHasOverflowArith (TOp "+" [ELit (LitInt 40), ELit (LitInt 2)]) `shouldBe` False
 
     -- T2: any non-literal operand taints.
     it "T2 (+ x 1) on a variable taints" $ do
-      bodyHasOverflowArith (EOp "+" [EVar "x", ELit (LitInt 1)]) `shouldBe` True
+      bodyHasOverflowArith (TOp "+" [EVar "x", ELit (LitInt 1)]) `shouldBe` True
 
     -- T3: large literal outside Int64 range taints (the arithmetic could overflow).
     it "T3 literal beyond Int64 range taints" $ do
       let big = toInteger (maxBound :: Int) + 1
-      bodyHasOverflowArith (EOp "+" [ELit (LitInt big), ELit (LitInt 1)]) `shouldBe` True
+      bodyHasOverflowArith (TOp "+" [ELit (LitInt big), ELit (LitInt 1)]) `shouldBe` True
 
     -- T4: non-arithmetic predicate body does not taint.
     it "T4 predicate-only body (> x 0) does not taint" $ do
-      bodyHasOverflowArith (EOp ">" [EVar "x", ELit (LitInt 0)]) `shouldBe` False
+      bodyHasOverflowArith (TOp ">" [EVar "x", ELit (LitInt 0)]) `shouldBe` False
 
     -- T5: arithmetic operator under EApp head taints (parser emits both shapes).
     it "T5 EApp + arithmetic head also taints" $ do
@@ -17393,8 +17414,8 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
     -- T6: nested arithmetic inside a non-arithmetic head propagates.
     it "T6 (and (> x 0) (= (+ x 1) y)) propagates taint from nested +" $ do
       let expr = EApp "and"
-                   [ EOp ">" [EVar "x", ELit (LitInt 0)]
-                   , EOp "=" [EOp "+" [EVar "x", ELit (LitInt 1)], EVar "y"]
+                   [ TOp ">" [EVar "x", ELit (LitInt 0)]
+                   , TOp "=" [TOp "+" [EVar "x", ELit (LitInt 1)], EVar "y"]
                    ]
       bodyHasOverflowArith expr `shouldBe` True
 
@@ -17404,15 +17425,15 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
 
     -- T8: arithmetic inside the rhs of an ELet binding propagates.
     it "T8 ELet binding with arithmetic rhs taints" $ do
-      let expr = ELet [(PVar "t", Nothing, EOp "+" [EVar "x", ELit (LitInt 1)])]
+      let expr = ELet [(PVar "t", Nothing, TOp "+" [EVar "x", ELit (LitInt 1)])]
                       (EVar "t")
       bodyHasOverflowArith expr `shouldBe` True
 
     -- T9: arithmetic inside one EIf branch propagates.
     it "T9 EIf with arithmetic in else-branch taints" $ do
-      let expr = EIf (EOp ">" [EVar "x", ELit (LitInt 0)])
+      let expr = EIf (TOp ">" [EVar "x", ELit (LitInt 0)])
                      (EVar "x")
-                     (EOp "+" [EVar "x", ELit (LitInt 1)])
+                     (TOp "+" [EVar "x", ELit (LitInt 1)])
       bodyHasOverflowArith expr `shouldBe` True
 
     -- T10 (LT-INT v0.11 dormant-trigger regression): post-INT-2, `int` is the
@@ -17526,7 +17547,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
     it "T16 literal-only arithmetic stays untainted across small samples" $ do
       let inBounds n = n >= toInteger (minBound :: Int) `div` 4
                     && n <= toInteger (maxBound :: Int) `div` 4
-          mkAdd a b  = EOp "+" [ELit (LitInt a), ELit (LitInt b)]
+          mkAdd a b  = TOp "+" [ELit (LitInt a), ELit (LitInt b)]
           samples    = [(a, b) | a <- [-3, 0, 7, 42, 1000], b <- [-1, 0, 1, 100, 9999]
                               , inBounds a, inBounds b]
       length samples `shouldSatisfy` (>= 20)
@@ -18591,7 +18612,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
         let stmts = [ SDef { defName = "add", defParams = [("x", TInt), ("y", TInt)]
                            , defReturn = Nothing
                            , defContract = Contract Nothing Nothing Nothing Nothing Nothing [] []
-                           , defBody = EOp "+" [EVar "x", EVar "y"] } ]
+                           , defBody = TOp "+" [EVar "x", EVar "y"] } ]
             report = typeCheck GrammarCoreInversion emptyEnv stmts
         reportSuccess report `shouldBe` True
 
@@ -18600,7 +18621,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
                            , defReturn = Nothing
                            , defContract = Contract Nothing Nothing Nothing Nothing Nothing [] []
                            , defBody = ELet [(PVar "x", Nothing, ELit (LitInt 1))]
-                                            (EOp "+" [EVar "n", EVar "x"]) } ]
+                                            (TOp "+" [EVar "n", EVar "x"]) } ]
             report = typeCheck GrammarCoreInversion emptyEnv stmts
         reportSuccess report `shouldBe` True
 
@@ -18608,9 +18629,9 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
         let stmts = [ SDef { defName = "abs-val", defParams = [("n", TInt)]
                            , defReturn = Nothing
                            , defContract = Contract Nothing Nothing Nothing Nothing Nothing [] []
-                           , defBody = EIf (EOp ">" [EVar "n", ELit (LitInt 0)])
+                           , defBody = EIf (TOp ">" [EVar "n", ELit (LitInt 0)])
                                           (EVar "n")
-                                          (EOp "-" [ELit (LitInt 0), EVar "n"]) } ]
+                                          (TOp "-" [ELit (LitInt 0), EVar "n"]) } ]
             report = typeCheck GrammarCoreInversion emptyEnv stmts
         reportSuccess report `shouldBe` True
 
@@ -18640,7 +18661,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
                                Nothing Nothing
                                (Just (EApp ">=" [EVar "n", ELit (LitInt 0)]))
                                Nothing Nothing [] []
-                           , defBody = EOp "+" [EVar "n", ELit (LitInt 1)] } ]
+                           , defBody = TOp "+" [EVar "n", ELit (LitInt 1)] } ]
             report = typeCheck GrammarCoreInversion emptyEnv stmts
             kinds  = mapMaybe diagKind (reportDiagnostics report)
         kinds `shouldNotContain` ["core-grammar-violation"]
@@ -18674,7 +18695,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
         let stmts = [ SDef { defName = "sq", defParams = [("n", TInt)]
                            , defReturn = Nothing
                            , defContract = Contract Nothing Nothing Nothing Nothing Nothing [] []
-                           , defBody = EOp "/" [EVar "n", ELit (LitInt 0)] } ]
+                           , defBody = TOp "/" [EVar "n", ELit (LitInt 0)] } ]
             report = typeCheck GrammarCoreInversion emptyEnv stmts
             kinds  = mapMaybe diagKind (reportDiagnostics report)
         kinds `shouldContain` ["core-grammar-violation"]
@@ -18762,7 +18783,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
         let stmts = [ SDef { defName = "inc", defParams = [("n", TInt)]
                            , defReturn = Just TInt
                            , defContract = Contract Nothing Nothing Nothing Nothing Nothing [] []
-                           , defBody = EOp "+" [EVar "n", ELit (LitInt 1)] }
+                           , defBody = TOp "+" [EVar "n", ELit (LitInt 1)] }
                     , SDef { defName = "double-inc", defParams = [("n", TInt)]
                            , defReturn = Nothing
                            , defContract = Contract Nothing Nothing Nothing Nothing Nothing [] []
@@ -18777,8 +18798,8 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
     -- =====================================================================
     describe "ADMIT-VERIFIED (Option 2): persisted-evidence admission" $ do
       let -- 'double': (def double [x:int] (post (= result (+ x x))) (+ x x))
-          dblBody     = EOp "+" [EVar "x", EVar "x"]
-          dblPost     = Just (EApp "=" [EVar "result", EOp "+" [EVar "x", EVar "x"]])
+          dblBody     = TOp "+" [EVar "x", EVar "x"]
+          dblPost     = Just (EApp "=" [EVar "result", TOp "+" [EVar "x", EVar "x"]])
           dblContract = Contract Nothing Nothing dblPost Nothing Nothing [] []
           dblHash     = canonicalDefEvidenceHash "def" dblBody Nothing dblPost []
           -- A fully-verified, hash-valid post EvidenceRecord for 'double'.
@@ -18793,8 +18814,8 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
           adStmt = SDef { defName = "add-double", defParams = [("x", TInt)]
                         , defReturn = Just TInt
                         , defContract = Contract Nothing Nothing
-                            (Just (EApp "=" [EVar "result", EOp "+" [EOp "+" [EVar "x", EVar "x"], ELit (LitInt 1)]])) Nothing Nothing [] []
-                        , defBody = EOp "+" [EApp "double" [EVar "x"], ELit (LitInt 1)] }
+                            (Just (EApp "=" [EVar "result", TOp "+" [TOp "+" [EVar "x", EVar "x"], ELit (LitInt 1)]])) Nothing Nothing [] []
+                        , defBody = TOp "+" [EApp "double" [EVar "x"], ELit (LitInt 1)] }
           emptyCache = DM.empty :: ModuleCache
           kindsOf r = mapMaybe diagKind (reportDiagnostics r)
 
@@ -18806,7 +18827,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
 
       it "AV-SF2 stale-hash entry is rejected (callee body changed since verify)" $ do
         -- Persisted evidence keyed to the OLD body hash; live body is dblStmt.
-        let staleHash = canonicalDefEvidenceHash "def" (EOp "+" [EVar "x", ELit (LitInt 99)]) Nothing dblPost []
+        let staleHash = canonicalDefEvidenceHash "def" (TOp "+" [EVar "x", ELit (LitInt 99)]) Nothing dblPost []
             staleER   = dblVerifiedER { erVerifiedHash = Just staleHash }
             rawCS     = DM.fromList [("double", ContractStatus Nothing (Just staleER) [])]
             (validatedCS, _) = downgradeStaleVerifiedSidecar [dblStmt, adStmt] rawCS
@@ -18851,7 +18872,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
       it "AV-XM3 import staleness (hash mismatch) is REJECTED after validation" $ do
         -- The imported module's persisted evidence is hash-stale relative to
         -- its own live body; validating it before seeding demotes it.
-        let staleHash = canonicalDefEvidenceHash "def" (EOp "+" [EVar "x", ELit (LitInt 7)]) Nothing dblPost []
+        let staleHash = canonicalDefEvidenceHash "def" (TOp "+" [EVar "x", ELit (LitInt 7)]) Nothing dblPost []
             staleCS   = ContractStatus Nothing (Just (dblVerifiedER { erVerifiedHash = Just staleHash })) []
             modEnv    = mkCoreModule staleCS
             (validatedModCS, _) = downgradeStaleVerifiedSidecar (meStatements modEnv) (meContractStatus modEnv)
@@ -18861,7 +18882,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
 
       -- ---- staleness guard direct (2) ----
       it "AV-SG1 hash mismatch downgrades body-faithful evidence to asserted" $ do
-        let staleHash = canonicalDefEvidenceHash "def" (EOp "+" [EVar "x", ELit (LitInt 1)]) Nothing dblPost []
+        let staleHash = canonicalDefEvidenceHash "def" (TOp "+" [EVar "x", ELit (LitInt 1)]) Nothing dblPost []
             rawCS     = DM.fromList [("double", ContractStatus Nothing (Just (dblVerifiedER { erVerifiedHash = Just staleHash })) [])]
             (out, diags) = downgradeStaleVerifiedSidecar [dblStmt] rawCS
             postER    = csPost (out DM.! "double")
@@ -19064,10 +19085,10 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
       it "INV-G2 ELambda is not core-syntactic" $
         isCoreBodySyntactic (ELambda [("x", TInt)] (EVar "x")) `shouldBe` False
 
-      it "INV-G3 EOp with '*' of two variables is core-syntactic (MUL-VAR-1); '/' with a variable divisor is too (DIV-VAR-1), a ground divisor 0 is not" $ do
-        isCoreBodySyntactic (EOp "*" [EVar "a", EVar "b"]) `shouldBe` True
-        isCoreBodySyntactic (EOp "/" [EVar "a", EVar "b"]) `shouldBe` True
-        isCoreBodySyntactic (EOp "/" [EVar "a", ELit (LitInt 0)]) `shouldBe` False
+      it "INV-G3 TOp with '*' of two variables is core-syntactic (MUL-VAR-1); '/' with a variable divisor is too (DIV-VAR-1), a ground divisor 0 is not" $ do
+        isCoreBodySyntactic (TOp "*" [EVar "a", EVar "b"]) `shouldBe` True
+        isCoreBodySyntactic (TOp "/" [EVar "a", EVar "b"]) `shouldBe` True
+        isCoreBodySyntactic (TOp "/" [EVar "a", ELit (LitInt 0)]) `shouldBe` False
 
   -- -----------------------------------------------------------------------
   -- Grammar default flip (INV-DEFAULT / INV-MODULE-THREAD)
@@ -19175,7 +19196,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
           -- from DEFINV-1/3's hand-written JSON-AST fixtures, which happened
           -- to use EApp; both are valid, semantically-equivalent front-end
           -- choices for the same operator.
-          body `shouldBe` EOp ">" [EVar "x", ELit (LitInt 0)]
+          body `shouldBe` TOp ">" [EVar "x", ELit (LitInt 0)]
           let report = typeCheck GrammarCoreInversion emptyEnv stmts
           length (reportDiagnostics report) `shouldSatisfy` (>= 0)
         other -> expectationFailure ("expected SDefInvariant, got: " ++ show other)
@@ -19260,7 +19281,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
     -- DLTested when its body is concrete (non-delegate). Regression guard: the
     -- delegate guard must not block legitimate non-delegate shell functions.
     it "FG8-5 pbtTrustWriteback lifts DLTested for non-delegate def-shell body" $ do
-      let postExpr = EOp "=" [EVar "result", ELit (LitBool True)]
+      let postExpr = TOp "=" [EVar "result", ELit (LitBool True)]
           contract = Contract Nothing Nothing (Just postExpr) Nothing Nothing [] []
           shellStmt = SDefShell "concrete-fn" [("x", TInt)] Nothing contract
                         (ELit (LitBool True)) [] []
@@ -22543,15 +22564,15 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
         aliases0 = buildAliasMap []
         -- Pos = {v:int | v > 0}
         posAlias = buildAliasMap
-          [ STypeDef "Pos" (TDependent "v" TInt (EOp ">" [EVar "v", ELit (LitInt 0)])) ]
-        subXY    = EOp "-" [EVar "x", EVar "y"]
-        eqR e    = EOp "=" [EVar "result", e]
+          [ STypeDef "Pos" (TDependent "v" TInt (TOp ">" [EVar "v", ELit (LitInt 0)])) ]
+        subXY    = TOp "-" [EVar "x", EVar "y"]
+        eqR e    = TOp "=" [EVar "result", e]
         andE xs  = EApp "and" xs
         findZ3   = findExecutable "z3"
         params2  = [("x", TInt), ("y", TInt)]
         -- test-1 contract: sub [x,y] -> int (pre true)(post (and (= result (- x y)) (>= result 0)))
         c1Pre    = Just (ELit (LitBool True))
-        c1Post   = Just (andE [ eqR subXY, EOp ">=" [EVar "result", ELit (LitInt 0)] ])
+        c1Post   = Just (andE [ eqR subXY, TOp ">=" [EVar "result", ELit (LitInt 0)] ])
         intOf w n = read (T.unpack (fromJust (lookup n w))) :: Integer
         totalAbs w = sum [ abs (read (T.unpack v) :: Integer) | (_, v) <- w ]
 
@@ -22576,7 +22597,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
       case mZ3 of
         Nothing -> pendingWith "z3 not installed"
         Just z3 -> do
-          let c2 = mkC (Just (EOp ">=" [EVar "x", EVar "y"])) (Just (eqR subXY))
+          let c2 = mkC (Just (TOp ">=" [EVar "x", EVar "y"])) (Just (eqR subXY))
           v <- feasibilityOf z3 posAlias params2 (Just (TCustom "Pos")) c2
           case v of
             Infeasible w -> intOf w "x" `shouldBe` intOf w "y"
@@ -22588,8 +22609,8 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
       case mZ3 of
         Nothing -> pendingWith "z3 not installed"
         Just z3 -> do
-          let c3 = mkC Nothing (Just (andE [ EOp ">" [EVar "result", EVar "x"]
-                                           , EOp "<" [EVar "result", EVar "x"] ]))
+          let c3 = mkC Nothing (Just (andE [ TOp ">" [EVar "result", EVar "x"]
+                                           , TOp "<" [EVar "result", EVar "x"] ]))
           v <- feasibilityOf z3 aliases0 [("x", TInt)] (Just TInt) c3
           case v of
             Infeasible _ -> pure ()
@@ -22601,9 +22622,9 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
       case mZ3 of
         Nothing -> pendingWith "z3 not installed"
         Just z3 -> do
-          let c4 = mkC (Just (EOp ">=" [EVar "x", ELit (LitInt 2)]))
-                       (Just (andE [ EOp ">" [EVar "result", ELit (LitInt 0)]
-                                   , EOp "<" [EVar "result", EVar "x"] ]))
+          let c4 = mkC (Just (TOp ">=" [EVar "x", ELit (LitInt 2)]))
+                       (Just (andE [ TOp ">" [EVar "result", ELit (LitInt 0)]
+                                   , TOp "<" [EVar "result", EVar "x"] ]))
           v <- feasibilityOf z3 aliases0 [("x", TInt)] (Just TInt) c4
           v `shouldBe` Feasible
 
@@ -22621,7 +22642,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
     -- (6) out-of-fragment post (string-length ⇒ FQApp) cannot be lowered ⇒ abstain.
     -- buildQuery fails before z3, so this holds with or without a solver.
     it "FEAS-6: non-LIA post (string-length ⇒ FQApp) abstains → admit" $ do
-      let c6 = mkC Nothing (Just (EOp ">=" [EVar "result", EApp "string-length" [ELit (LitString "ab")]]))
+      let c6 = mkC Nothing (Just (TOp ">=" [EVar "result", EApp "string-length" [ELit (LitString "ab")]]))
       v <- feasibilityOf "z3" aliases0 [("x", TInt)] (Just TInt) c6
       v `shouldBe` Abstain
 
@@ -22632,7 +22653,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
 
     it "FEAS-8: a non-Int/Bool param (string) abstains → admit" $ do
       v <- feasibilityOf "z3" aliases0 [("s", TString)] (Just TInt)
-             (mkC Nothing (Just (EOp ">" [EVar "result", ELit (LitInt 0)])))
+             (mkC Nothing (Just (TOp ">" [EVar "result", ELit (LitInt 0)])))
       v `shouldBe` Abstain
 
     -- (7) fqPredToSMT unit: prefix rendering + fail-open on out-of-fragment terms.
@@ -22726,8 +22747,8 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
         -- parser actually produces for `kind:"op"` (ParserJSON), so the driver
         -- is exercised on real-shaped contracts (isQfLia sees only EApp; the
         -- driver's normContractOps closes that gap).
-        ge a b = EOp ">=" [EVar a, ELit (LitInt b)]
-        gt a b = EOp ">"  [EVar a, ELit (LitInt b)]
+        ge a b = TOp ">=" [EVar a, ELit (LitInt b)]
+        gt a b = TOp ">"  [EVar a, ELit (LitInt b)]
         aliases = buildAliasMap []
         findSolver = do a <- findExecutable "liquid-fixpoint"
                         maybe (findExecutable "fixpoint") (pure . Just) a
@@ -22779,8 +22800,8 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
     it "RR-4: α-equivalent candidate is 'exact-equivalent' and fires W-REUSE" $ do
       -- Cs post is (<=> result (= a b)); D uses param names c,d but is identical
       -- after positional α-rename → p0,p1.
-      let eqAB     = EOp "<=>" [EVar "result", EOp "=" [EVar "a", EVar "b"]]
-          eqCD     = EOp "<=>" [EVar "result", EOp "=" [EVar "c", EVar "d"]]
+      let eqAB     = TOp "<=>" [EVar "result", TOp "=" [EVar "a", EVar "b"]]
+          eqCD     = TOp "<=>" [EVar "result", TOp "=" [EVar "c", EVar "d"]]
           csEq     = ("spawn_eq", [("a", TInt), ("b", TInt)], Just TBool, mkC Nothing (Just eqAB))
           dEq      = ("mac_matches", [("c", TInt), ("d", TInt)], Just TBool, mkC Nothing (Just eqCD))
       -- exact-key tier needs no solver:
@@ -22836,14 +22857,14 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
           length (fqBinds fq)       `shouldBe` 1   -- one param p0
       -- non-linear post (multiplication) escapes QF-LIA → exprToPred fails → Nothing
       let nl = ("nl", [("x", TInt)], Just TInt,
-                mkC Nothing (Just (EOp "=" [EVar "result", EOp "*" [EVar "x", EVar "x"]])))
+                mkC Nothing (Just (TOp "=" [EVar "result", TOp "*" [EVar "x", EVar "x"]])))
       buildSubsumptionFQ aliases (defParts csDef) (defParts nl) `shouldBe` Nothing
 
     it "RR-MV (MUL-VAR-1 Rev 3b): a two-variable product never reaches the subsumption .fq; a constant-linear product does" $ do
       let two = ("two", [("x", TInt)], Just TInt,
-                 mkC (Just (ge "x" 0)) (Just (EOp ">" [EOp "*" [EVar "x", EVar "result"], ELit (LitInt 0)])))
+                 mkC (Just (ge "x" 0)) (Just (TOp ">" [TOp "*" [EVar "x", EVar "result"], ELit (LitInt 0)])))
           lin = ("lin", [("x", TInt)], Just TInt,
-                 mkC (Just (ge "x" 0)) (Just (EOp ">" [EOp "*" [ELit (LitInt 8), EVar "result"], ELit (LitInt 0)])))
+                 mkC (Just (ge "x" 0)) (Just (TOp ">" [TOp "*" [ELit (LitInt 8), EVar "result"], ELit (LitInt 0)])))
       buildSubsumptionFQ aliases (defParts csDef) (defParts two) `shouldBe` Nothing
       case buildSubsumptionFQ aliases (defParts csDef) (defParts lin) of
         Nothing -> expectationFailure "expected a constraint file for a constant-linear product"
@@ -23477,7 +23498,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
           Just f -> do
             rfCategory f `shouldBe` FactProgram 0
             rfBinder f `shouldBe` "v"
-            rfPredicate f `shouldBe` EOp ">=" [EVar "v", ELit (LitInt 100)]
+            rfPredicate f `shouldBe` TOp ">=" [EVar "v", ELit (LitInt 100)]
           Nothing -> expectationFailure "the wasi.http.response/RCode row is missing"
 
       -- FS-STAT-1. The second row, and the FIRST codegen-determined fact.
@@ -23488,7 +23509,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
           Just f -> do
             rfCategory f `shouldBe` FactCodegen
             rfBinder f `shouldBe` "v"
-            rfPredicate f `shouldBe` EOp ">=" [EVar "v", ELit (LitInt 0)]
+            rfPredicate f `shouldBe` TOp ">=" [EVar "v", ELit (LitInt 0)]
           Nothing -> expectationFailure "the wasi.fs.stat/RCode row is missing"
 
       -- The disclosed name is DERIVED from the category. It was a string
@@ -23542,7 +23563,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
           Just f -> do
             rfCategory f `shouldBe` FactCodegen
             rfBinder f `shouldBe` "v"
-            rfPredicate f `shouldBe` EOp ">=" [EVar "v", ELit (LitInt 0)]
+            rfPredicate f `shouldBe` TOp ">=" [EVar "v", ELit (LitInt 0)]
           Nothing -> expectationFailure "the wasi.fs.size/RCode row is missing"
 
       it "RF-T1j fs-size-fact: no RESP-FACT error, and the fact reaches size-step's Response binder" $ do
@@ -23840,9 +23861,9 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
       it "RF-M8 a literal premise folds at check: 200 passes, 42 is an error naming the literal and the fact" $ do
         bad <- fixture "premise-literal-bad"
         respErrs bad `shouldSatisfy` any (\m -> "literal 42" `T.isInfixOf` m && "(>= v 100)" `T.isInfixOf` m)
-        evalClosedBool (EOp ">=" [ELit (LitInt 200), ELit (LitInt 100)]) `shouldBe` Just True
-        evalClosedBool (EOp ">=" [ELit (LitInt 42), ELit (LitInt 100)]) `shouldBe` Just False
-        evalClosedBool (EOp ">=" [EVar "v", ELit (LitInt 100)]) `shouldBe` Nothing
+        evalClosedBool (TOp ">=" [ELit (LitInt 200), ELit (LitInt 100)]) `shouldBe` Just True
+        evalClosedBool (TOp ">=" [ELit (LitInt 42), ELit (LitInt 100)]) `shouldBe` Just False
+        evalClosedBool (TOp ">=" [EVar "v", ELit (LitInt 100)]) `shouldBe` Nothing
       it "RF-M9 the plan carries the premise cases: folded-literal on the witness, a parameter site on premise-param" $ do
         w <- fixture "witness"
         p <- fixture "premise-param"
@@ -23890,10 +23911,11 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
       -- SCRUT-SHADOW-TAG-1 / PAYLOAD-REFINE-GUARD-1 to "13", BV-NAME-RESERVE-1
       -- to "14", AoC B2a to "15", AoC B2b to "16", AoC B2c to "17", AoC B4 to
       -- "18", AoC B5 to "19", AoC S1 to "20", LAMBDA-BYTES-LEN-1 to "21",
-      -- LAMBDA-BYTES-LEN-1 step 3 to "22" (pinned by T-V24); FS-13 pins "3" as
+      -- LAMBDA-BYTES-LEN-1 step 3 to "22", NAME-RESOLVE-1 to "23" (pinned by
+      -- T-V24); FS-13 pins "3" as
       -- discarded.
-      it "RF-P4 checker_soundness_version is \"22\" (LAMBDA-BYTES-LEN-1 step 3): a sidecar stamped \"1\" or \"2\" is discarded" $ do
-        checkerSoundnessVersion `shouldBe` "22"
+      it "RF-P4 checker_soundness_version is \"23\" (NAME-RESOLVE-1 release 1): a sidecar stamped \"1\" or \"2\" is discarded" $ do
+        checkerSoundnessVersion `shouldBe` "23"
         sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "2")]) `shouldBe` True
         sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "1")]) `shouldBe` True
 
@@ -23999,7 +24021,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
   describe "SIGMA-CONST-ARITH-1: linear constant arithmetic" $ do
     let i = ELit . LitInt
         v = EVar
-        op o a b = EOp o [a, b]
+        op o a b = TOp o [a, b]
         intSe = Map.fromList [("x", FQInt), ("r", FQInt), ("n", FQInt), ("y", FQInt)] :: Map.Map T.Text FQSort
         noRename = Map.empty :: Map.Map T.Text T.Text
         emitS src = case parseStatements GrammarCoreInversion "test" (T.pack src) of
@@ -24121,14 +24143,14 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
     -- this pins the backup check: an operand APPLYING the binder keeps the
     -- node out of the builtin reading. Under the mutant (drop 'f == n ||') the
     -- first expectation gets Just.
-    it "ADV10B-M4: an EOp mod whose operand applies a let binder mod falls back" $ do
+    it "ADV10B-M4: an TOp mod whose operand applies a let binder mod falls back" $ do
       snd (bodyToPredFrom 0 intSe Map.empty Set.empty
              (ELet [(PVar "mod", Nothing, ELit (LitInt 3))]
-                   (EOp "mod" [EApp "mod" [v "x", i 5], i 7])))
+                   (TOp "mod" [EApp "mod" [v "x", i 5], i 7])))
         `shouldBe` Nothing
       snd (bodyToPredFrom 0 intSe Map.empty Set.empty
              (ELet [(PVar "k", Nothing, ELit (LitInt 3))]
-                   (EOp "mod" [EApp "mod" [v "x", i 5], i 7])))
+                   (TOp "mod" [EApp "mod" [v "x", i 5], i 7])))
         `shouldSatisfy` isJust
     it "SCA-15: classifyGuardM classifies a parity guard (= (mod x 2) 0)" $
       evalState (classifyGuardM noRename intSe (EApp "=" [EApp "mod" [v "x", i 2], i 0])) 0
@@ -24144,9 +24166,10 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
       isCoreBodySyntactic (op "mod" (v "x") (v "y")) `shouldBe` True
       isCoreBodySyntactic (op "/" (v "x") (i 0)) `shouldBe` False
       isCoreBodySyntactic (op "mod" (v "x") (op "-" (i 2) (i 2))) `shouldBe` False
-      isCoreBodySyntactic (op "rem" (v "x") (v "y")) `shouldBe` False
+      -- NAME-RESOLVE-1 (Amendment 4): rem is no builtin, so no operator node can name it; the
+      -- refusal is checked on source, where a program can still write it.
+      checkErrs "(def d [x: int y: int] -> int (rem x y))" `shouldSatisfy` any ((== SevError) . diagSeverity)
       isCoreBodySyntactic (op "*" (op "*" (v "x") (v "y")) (i 2)) `shouldBe` True
-      isCoreBodySyntactic (op "rem" (v "x") (i 8)) `shouldBe` False
     it "SCA-17: (def m8 [r: int] -> int (* 8 r)) and (def f ... (* x y)) pass check (MUL-VAR-1), (def d ... (/ x y)) too (DIV-VAR-1); (def d ... (/ x 0)) does not" $ do
       checkErrs "(def m8 [r: int] -> int (* 8 r))" `shouldSatisfy` all ((/= SevError) . diagSeverity)
       checkErrs "(def f [x: int y: int] -> int (* x y))" `shouldSatisfy` all ((/= SevError) . diagSeverity)
@@ -24161,7 +24184,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
       isNonLinear (op "*" (v "x") (v "y")) `shouldBe` False
       isNonLinear (op "*" (v "x") (op "/" (v "a") (v "b"))) `shouldBe` False
       isNonLinear (op "*" (v "x") (op "/" (v "a") (i 0))) `shouldBe` True
-      isNonLinear (op "rem" (v "x") (v "y")) `shouldBe` True
+      isNonLinear (EApp "rem" [v "x", v "y"]) `shouldBe` True
     -- MUL-VAR-1 ("Lean worklist"): the explicit ?proof-required warning keeps
     -- its form; for a product it no longer says QF-LIA cannot discharge it.
     it "SCA-18b: the ?proof-required warning on a product or a variable divisor does not say QF-LIA cannot discharge it" $ do
@@ -24925,7 +24948,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
               == Just (consOf [ pr a b | (a, b) <- RP.list_sort ps ])
     it "LS-9 the probe's multi-key witness, duplicates kept, negatives ordered" $ do
       let key = ELambda [("g", TPair TInt TString)]
-                  (EApp "pair" [EOp "-" [lint 0, EApp "first" [EVar "g"]], EApp "second" [EVar "g"]])
+                  (EApp "pair" [TOp "-" [lint 0, EApp "first" [EVar "g"]], EApp "second" [EVar "g"]])
       ev (EApp "list-sort-by" [consOf [pr 10 "b", pr 20 "a", pr 10 "a"], key])
         `shouldBe` Just (consOf [pr 20 "a", pr 10 "a", pr 10 "b"])
       ev (EApp "list-sort" [consOf (map lint [3, 1, 3])]) `shouldBe` Just (consOf (map lint [1, 3, 3]))
@@ -26110,7 +26133,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
     it "FP-R3 a callee clause mentioning a function-typed parameter makes the call fall back" $ do
       let fnTy  = TFn [TInt] TInt
           cenv  = Map.fromList [ ("h", ([("q", fnTy), ("x", TInt)]
-                                       , Contract (Just (EOp "=" [EVar "q", EVar "q"])) Nothing Nothing Nothing Nothing [] []
+                                       , Contract (Just (TOp "=" [EVar "q", EVar "q"])) Nothing Nothing Nothing Nothing [] []
                                        , Just TInt)) ]
           (_, mvc) = bodyToPredFrom 0 (Map.fromList [("a", FQInt)]) cenv Set.empty
                        (ELet [(PVar "r", Nothing, EApp "h" [EVar "f", EVar "a"])] (EVar "r"))
@@ -26805,7 +26828,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
 
     -- BYTES-UNSIZED-1 moved the tag to gen4; a gen2 witness stays dead.
     it "IIW-11 D5: a gen2 witness is not live under the current generator tag" $ do
-      let body     = EOp ">=" [EVar "x", ELit (LitInt 0)]
+      let body     = TOp ">=" [EVar "x", ELit (LitInt 0)]
           prop     = Property "p" [("x", TInt)] body []
           hexOf bs = concatMap (\b -> let h = GNNum.showHex b "" in if length h == 1 then '0':h else h) (BSS.unpack bs)
           tagged t = "sha256:" <> T.pack (hexOf (GNSHA.hash (TE.encodeUtf8 (t <> ":" <> canonicalExpr body))))
@@ -26817,16 +26840,18 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
     -- BYTES-UNSIZED-1 (step 3 S4 changed the bytes[n] sample distribution)
     -- moved the tag to gen4; PBT-CALLEE-PRE-1 (callee pres decided at each
     -- call) moved it to gen5, so a `tested` record judged under gen4 is not live.
-    it "T-E9 pbtGeneratorTag is gen5, so a gen4 witness is no longer live" $ do
-      let body     = EOp ">=" [EVar "x", ELit (LitInt 0)]
+    -- NAME-RESOLVE-1 A1 (canonicalType: types in a hash preimage are no
+    -- longer printed with show) moved it to gen6, so a gen5 record is not live.
+    it "T-E9 pbtGeneratorTag is gen6, so a gen5 witness is no longer live" $ do
+      let body     = TOp ">=" [EVar "x", ELit (LitInt 0)]
           prop     = Property "p" [("x", TInt)] body []
           hexOf bs = concatMap (\b -> let h = GNNum.showHex b "" in if length h == 1 then '0':h else h) (BSS.unpack bs)
           tagged t = "sha256:" <> T.pack (hexOf (GNSHA.hash (TE.encodeUtf8 (t <> ":" <> canonicalExpr body))))
           live     = liveCheckHashes Map.empty [SCheck prop]
-      pbtGeneratorTag `shouldBe` "gen5"
-      canonicalPropBodyHash body `shouldBe` tagged "gen5"
-      Set.member (tagged "gen4") live `shouldBe` False
-      Set.member (tagged "gen5") live `shouldBe` True
+      pbtGeneratorTag `shouldBe` "gen6"
+      canonicalPropBodyHash body `shouldBe` tagged "gen6"
+      Set.member (tagged "gen5") live `shouldBe` False
+      Set.member (tagged "gen6") live `shouldBe` True
 
   -- -----------------------------------------------------------------------
   -- PBT-CALLEE-PRE-1: in PBT mode a callee pre is decided at each user call.
@@ -26839,18 +26864,18 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
         lstr  = ELit . LitString
         vx    = EVar "x"
         -- f [x] pre (<= x 5), body (+ x 1); g [x] = (f x); h [x] = (string-code-at "ab" x)
-        preF  = EOp "<=" [vx, lint 5]
+        preF  = TOp "<=" [vx, lint 5]
         fe    = Map.fromList
-          [ ("f", PCP.FuncDef ["x"] (EOp "+" [vx, lint 1]) (Just preF) Nothing)
+          [ ("f", PCP.FuncDef ["x"] (TOp "+" [vx, lint 1]) (Just preF) Nothing)
           , ("g", PCP.plainFuncDef ["x"] (EApp "f" [vx]))
           , ("h", PCP.plainFuncDef ["x"] (EApp "string-code-at" [lstr "ab", vx]))
-          , ("q", PCP.plainFuncDef ["x"] (EOp "/" [lint 1, vx]))
+          , ("q", PCP.plainFuncDef ["x"] (TOp "/" [lint 1, vx]))
           , ("u", PCP.FuncDef ["x"] vx (Just (EApp "nope" [vx])) Nothing)
           , ("w", PCP.FuncDef ["x"] vx
-                    (Just (EOp "=" [EApp "map-get" [EApp "map-empty" [], vx], lint 0])) Nothing)
+                    (Just (TOp "=" [EApp "map-get" [EApp "map-empty" [], vx], lint 0])) Nothing)
           , ("mapper", PCP.plainFuncDef ["xs", "fn"] (EApp "list-map" [EVar "xs", EVar "fn"]))
           , ("own", PCP.plainFuncDef ["xs"]
-                      (EApp "list-map" [EVar "xs", ELambda [("y", TInt)] (EOp "/" [lint 1, EVar "y"])]))
+                      (EApp "list-map" [EVar "xs", ELambda [("y", TInt)] (TOp "/" [lint 1, EVar "y"])]))
           ]
         pbt   = PCP.evalExprPBT Set.empty fe maxFuel Map.empty
         legacy = evalExprStaticWith fe maxFuel Map.empty
@@ -26880,12 +26905,12 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
       pbt (EApp "bytes-get" [EApp "bytes-zero" [], lint 0]) `shouldBe` Left PCP.Stuck
 
     it "PCP-7 / by zero: outside the domain in the property frame, blamed inside q" $ do
-      pbt (EOp "/" [lint 1, lint 0]) `shouldBe` Left (PCP.OutOfDomain "/")
+      pbt (TOp "/" [lint 1, lint 0]) `shouldBe` Left (PCP.OutOfDomain "/")
       pbt (EApp "q" [lint 0]) `shouldBe` Left (PCP.Blame "q" "/" PCP.Pre "1, 0")
 
     it "PCP-8 a lambda runs in the frame it was written in" $ do
       -- written in the property body, applied by list-map inside mapper: a discard
-      pbt (EApp "mapper" [one0, ELambda [("y", TInt)] (EOp "/" [lint 1, EVar "y"])])
+      pbt (EApp "mapper" [one0, ELambda [("y", TInt)] (TOp "/" [lint 1, EVar "y"])])
         `shouldBe` Left (PCP.OutOfDomain "/")
       -- written inside own: blamed on own
       pbt (EApp "own" [one0]) `shouldBe` Left (PCP.Blame "own" "/" PCP.Pre "1, 0")
@@ -26930,21 +26955,21 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
     -- Soundness adversary F1 and F3: and / or / => short-circuit in PBT mode.
     it "PCP-11 and / or / => short-circuit, so a guarded-out partial call is never evaluated" $ do
       let sa  = PCP.plainFuncDef ["i"]
-                  (EOp "and" [ EOp "<" [EVar "i", lint 2]
-                             , EOp "=" [EApp "string-code-at" [lstr "ab", EVar "i"], lint 97] ])
+                  (TOp "and" [ TOp "<" [EVar "i", lint 2]
+                             , TOp "=" [EApp "string-code-at" [lstr "ab", EVar "i"], lint 97] ])
           fe2 = Map.insert "sa" sa fe
           p2  = PCP.evalExprPBT Set.empty fe2 maxFuel Map.empty
           bad = EApp "string-code-at" [lstr "ab", lint 9]
       p2 (EApp "sa" [lint 5]) `shouldBe` Right (ELit (LitBool False))
-      p2 (EOp "or" [ELit (LitBool True), bad]) `shouldBe` Right (ELit (LitBool True))
-      p2 (EOp "=>" [ELit (LitBool False), bad]) `shouldBe` Right (ELit (LitBool True))
-      p2 (EOp "and" [ELit (LitBool True), bad]) `shouldBe` Left (PCP.OutOfDomain "string-code-at")
-      legacy (EOp "or" [ELit (LitBool True), bad]) `shouldBe` Nothing
+      p2 (TOp "or" [ELit (LitBool True), bad]) `shouldBe` Right (ELit (LitBool True))
+      p2 (TOp "=>" [ELit (LitBool False), bad]) `shouldBe` Right (ELit (LitBool True))
+      p2 (TOp "and" [ELit (LitBool True), bad]) `shouldBe` Left (PCP.OutOfDomain "string-code-at")
+      legacy (TOp "or" [ELit (LitBool True), bad]) `shouldBe` Nothing
 
     -- Soundness adversary F2: a bytes-tabulate generator call decides the
     -- generator's pre, in the frame of the tabulate call.
     it "PCP-12 the bytes-tabulate generator's pre is decided at each call" $ do
-      let gen = PCP.FuncDef ["i"] (EVar "i") (Just (EOp "<" [EVar "i", lint 3])) Nothing
+      let gen = PCP.FuncDef ["i"] (EVar "i") (Just (TOp "<" [EVar "i", lint 3])) Nothing
           mk  = PCP.plainFuncDef [] (EApp "bytes-tabulate" [lint 4, EVar "gen"])
           fe3 = Map.insert "gen" gen (Map.insert "mk" mk fe)
           p3  = PCP.evalExprPBT Set.empty fe3 maxFuel Map.empty
@@ -27029,7 +27054,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
 
     it "FL-3 -3 stays an int, (- x 3) stays an operator, -0 is the int 0" $ do
       sexpLit "-3" `shouldBe` Just (LitInt (-3))
-      sexp "(- x 3)" `shouldBe` Right (EOp "-" [EVar "x", ELit (LitInt 3)])
+      sexp "(- x 3)" `shouldBe` Right (TOp "-" [EVar "x", ELit (LitInt 3)])
       sexpLit "-0" `shouldBe` Just (LitInt 0)
 
     it "FL-4 R1-1: -0.0, 0e5 and -0.000 all denote +0.0" $
@@ -27506,7 +27531,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
                          (ELet [(PVar "h", Nothing, ELambda [(n, fnTy k)] (EApp n (ints k)))]
                                (ELit (LitInt 0)))) `shouldBe` []
       let clause f n k = instrumentStatement ContractsFull (ContractStatus Nothing Nothing [])
-                           (shell [(n, fnTy k)] (f (EOp "=" [EApp n (ints k), ELit (LitInt 1)]))
+                           (shell [(n, fnTy k)] (f (TOp "=" [EApp n (ints k), ELit (LitInt 1)]))
                                   (ELit (LitInt 0)))
       it "a parameter called in a pre" $
         missed (clause (\e -> noC { contractPre = Just e })) `shouldBe` []
@@ -27527,7 +27552,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
                                            , (PConstructor "Error" [PVar "e"], callM) ])
           `shouldSatisfy` tagged
         -- an operator node is the builtin whatever binders are in scope
-        guardClause "C" (ELambda [("mod", fnTy 2)] (EOp "mod" [EVar "x", EVar "y"]))
+        guardClause "C" (ELambda [("mod", fnTy 2)] (TOp "mod" [EVar "x", EVar "y"]))
           `shouldSatisfy` tagged
       it "a failed check raises the error, not the parameter runtime-error" $ do
         let hs = cgHsSource (generateHaskell "rn"
@@ -27584,13 +27609,10 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
                 [shell [(n, t)] (ELet [(PVar "z", Nothing, EHole (HProofRequired "r" (Just prd)))] one)]) ]
           names  = [ n | n <- Set.toList spelledNames ]
           msgs ss = errsOfKind "builtin-redefinition" (tcStmts ss)
-          prdOf n = EOp "=" [call n, one]
+          prdOf n = TOp "=" [call n, one]
       it "the name set holds every builtin and every name an emitter or reader lists by spelling" $ do
         filter (`Set.notMember` spelledNames) (Map.keys builtinEnv ++ Set.toList spellingLoweredNames ++ clauseGuardedOps)
           `shouldBe` []
-        filter (\n -> calleeArmSkips n && Set.notMember n spelledNames)
-          ["+", "-", "*", "/", "mod", "rem", "^", "**", "not", "and", "or", "=", "==", "!=", "/=", "<", ">", "<=", ">="
-          , "\x2260", "\x2264", "\x2265"] `shouldBe` []
       forM_ kinds $ \(k, mk) -> do
         it (k ++ ": refused when function-typed") $
           [ n | n <- names, length (msgs (mk n fnT one true_)) /= 1 ] `shouldBe` []
@@ -27615,7 +27637,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
         let al = [ STypeDef "F" fnT, STypeDef "G" (TDependent "f" (TCustom "F") true_), STypeDef "H" (TCustom "G") ]
         [ length (msgs (al ++ [shell [("abs", TCustom t)] one])) | t <- ["F", "G", "H"] ] `shouldBe` [1, 1, 1]
       it "an operator node and a builtin call outside the binder's scope do not apply it" $ do
-        msgs [shell [("mod", TInt)] (EOp "mod" [EVar "mod", one])] `shouldBe` []
+        msgs [shell [("mod", TInt)] (TOp "mod" [EVar "mod", one])] `shouldBe` []
         msgs [shell [] (ELet [(PVar "abs", Nothing, EApp "abs" [one])] (EVar "abs"))] `shouldBe` []
         msgs [shell [("g", TResult TInt TInt)]
                (EMatch (EVar "g") [ (PConstructor "Success" [PVar "abs"], EVar "abs")
@@ -27730,7 +27752,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
         getComputed = shellWith (EApp "wasi.http.get" [EVar "u", EVar "d"])
         -- The call sits inside a branch, not at the body's root: the predicate
         -- must find it there, which is what callsName's totality buys.
-        nested = shellWith (EIf (EOp "=" [EVar "u", ELit (LitString "x")])
+        nested = shellWith (EIf (TOp "=" [EVar "u", ELit (LitString "x")])
                                (EApp "wasi.http.get" [EVar "u", EVar "d"])
                                (EVar "d"))
         plain  = SDef "f" [("x", TInt)] Nothing noContract (EVar "x")
@@ -27888,7 +27910,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
 
     it "ES-1: a let binding is a forced case, and a later binding may reuse a name" $ do
       let out = emitExpr (ELet [ (PVar "x", Nothing, int 1)
-                               , (PVar "x", Nothing, EOp "+" [EVar "x", int 1]) ] (EVar "x"))
+                               , (PVar "x", Nothing, TOp "+" [EVar "x", int 1]) ] (EVar "x"))
       out `shouldSatisfy` T.isInfixOf "(case (1 :: Integer) of { !x -> "
       out `shouldSatisfy` T.isInfixOf "of { !x -> x }"
       out `shouldNotSatisfy` T.isInfixOf "let {"
@@ -27902,7 +27924,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
         `shouldNotSatisfy` T.isInfixOf "case"
 
     it "ES-4: and, or and => keep their right operand unevaluated" $
-      mapM_ (\op -> emitExpr (EOp op [EApp "p" [EVar "a"], EApp "q" [EVar "b"]])
+      mapM_ (\op -> emitExpr (TOp op [EApp "p" [EVar "a"], EApp "q" [EVar "b"]])
                       `shouldNotSatisfy` T.isInfixOf "llmll_sa")
             ["and", "or", "=>"]
 
@@ -28361,7 +28383,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
           let lamTys e = case e of
                 ELambda lps body -> map snd lps ++ lamTys body
                 EApp _ as        -> concatMap lamTys as
-                EOp _ as         -> concatMap lamTys as
+                TOp _ as         -> concatMap lamTys as
                 _                -> []
           concatMap lamTys (maybe [] pure (contractPre c) ++ maybe [] pure (contractPost c) ++ ds ++ [b])
             `shouldBe` [a0, a0, a0, a0]
@@ -28676,16 +28698,17 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
       let (out, _) = specG [ "(def-shell len :type-params [a] [xs: list[a]] -> int (list-length xs))"
                            , "(def-shell u [n: int] -> int (len (list-empty)))" ]
       defNames out `shouldBe` ["u", "len@[int]"]
-    it "G1-S5-5 the type-args fragment is folded into a copy's key only; existing keys are unchanged (pinned)" $ do
+    it "G1-S5-5 the type-args fragment is folded into a copy's key only; non-copy keys are pinned" $ do
       copyTypeArgsSuffix "pick@[int]" `shouldBe` Just "[int]"
       copyTypeArgsSuffix "glib.f@[(int,bool)]" `shouldBe` Just "[(int,bool)]"
       copyTypeArgsSuffix "plus1" `shouldBe` Nothing
       let (out, _) = specG [ "(def-shell plus1 [x: int] -> int (post (> result x)) (+ x 1))"
                            , "(def-shell twice [x: int] -> int (post (> result (+ x 1))) (plus1 (plus1 x)))" ]
-      -- The keys v0.32.0 writes for this program (measured with the v0.32.0 binary).
+      -- The keys for this program: plus1 as v0.32.0 wrote it; twice moved at NAME-RESOLVE-1
+      -- step 4 (canonical type printing), as planned; the soundness stamp rises in step 6.
       keysOf out `shouldBe` Map.fromList
         [ ("plus1", "sha256:77036fd0e06235eab9ca12878de0fc560a3372081641880c81241927a300958b")
-        , ("twice", "sha256:7c3b781615dfc54548c39b32b1aac906c0641812cbb2ec5b024a16071ebd27ea") ]
+        , ("twice", "sha256:b01c242884c3cb04d1a16005a63904d439327328660d2fb0aaee5c6006f29481") ]
     it "G1-S5-6 pick@[int] and pick@[bool] have different keys" $ do
       let (out, _) = specG [ pickG
                            , "(def-shell ui [x: int y: int] -> int (pick x y))"
@@ -29245,9 +29268,9 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
   describe "PBT-FUEL-MSG-1: the evaluator's nesting limit is its own halt" $ do
     let lint = ELit . LitInt
         vn   = EVar "n"
-        cd   = PCP.FuncDef ["n"] (EIf (EOp "<=" [vn, lint 0]) (lint 0)
-                                      (EOp "+" [lint 1, EApp "cd" [EOp "-" [vn, lint 1]]]))
-                               (Just (EOp ">=" [vn, lint 0])) Nothing
+        cd   = PCP.FuncDef ["n"] (EIf (TOp "<=" [vn, lint 0]) (lint 0)
+                                      (TOp "+" [lint 1, EApp "cd" [TOp "-" [vn, lint 1]]]))
+                               (Just (TOp ">=" [vn, lint 0])) Nothing
         fe   = Map.fromList [("cd", cd)]
         run k = PCP.evalExprPBT Set.empty fe maxFuel Map.empty (EApp "cd" [lint k])
     it "FM-H1 a recursion deeper than maxFuel halts OutOfFuel, not Stuck" $
@@ -29477,7 +29500,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
     it "R1-1 the if is bound whole to a fresh let; the call stays inside the then arm" $
       normR ["g"] "(+ 1 (if (> n 0) (g (- n 1)) 0))" `shouldBe`
         ELet [(PVar (anf 0), Nothing, EIf (exprR "(> n 0)") (exprR "(g (- n 1))") (lit 0))]
-             (EOp "+" [lit 1, EVar (anf 0)])
+             (TOp "+" [lit 1, EVar (anf 0)])
     it "R1-2 no lift crosses a lambda" $ do
       let src = "(h (fn [x: int] (+ x (if (> x 0) 1 0))))"
       normR ["h"] src `shouldBe` exprR src
@@ -29485,13 +29508,13 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
       normR ["g"] "(+ 1 (if (> (g n) 0) 1 0))" `shouldBe`
         ELet [(PVar (anf 1), Nothing,
                ELet [(PVar (anf 0), Nothing, EApp "g" [EVar "n"])]
-                    (EIf (EOp ">" [EVar (anf 0), lit 0]) (lit 1) (lit 0)))]
-             (EOp "+" [lit 1, EVar (anf 1)])
+                    (EIf (TOp ">" [EVar (anf 0), lit 0]) (lit 1) (lit 0)))]
+             (TOp "+" [lit 1, EVar (anf 1)])
     it "R1-4 an and whose later operand holds an if is lowered to an if before the lift" $
       normR ["g"] "(and (> x 0) (> (+ 1 (if (> y 0) (g x) 0)) 0))" `shouldBe`
         EIf (exprR "(> x 0)")
             (ELet [(PVar (anf 0), Nothing, EIf (exprR "(> y 0)") (exprR "(g x)") (lit 0))]
-                  (EOp ">" [EOp "+" [lit 1, EVar (anf 0)], lit 0]))
+                  (TOp ">" [TOp "+" [lit 1, EVar (anf 0)], lit 0]))
             (ELit (LitBool False))
     it "R1-5 an argument-position if is not named; the refused parent is" $
       bodyRefusalLabels Map.empty [] Set.empty (exprR "(unwrap-or (ok (if c a b)) 0)")
@@ -29637,8 +29660,8 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
     it "C-5 an int clause if is qf_lia; one with a product in an arm is non_qf_lia" $ do
       let lit = ELit . LitInt
           post e = Contract Nothing Nothing (Just e) Nothing Nothing [] []
-          cifPost = EOp ">=" [EIf (EOp ">" [EVar "x", lit 0]) (EVar "x") (lit 0), lit 0]
-          a5Post  = EOp ">=" [EIf (EOp ">" [EVar "x", lit 0]) (EOp "*" [EVar "x", EVar "w"]) (lit 0), lit 0]
+          cifPost = TOp ">=" [EIf (TOp ">" [EVar "x", lit 0]) (EVar "x") (lit 0), lit 0]
+          a5Post  = TOp ">=" [EIf (TOp ">" [EVar "x", lit 0]) (TOp "*" [EVar "x", EVar "w"]) (lit 0), lit 0]
       classifyContractFragment (post cifPost) `shouldBe` "qf_lia"
       classifyContractFragment (post a5Post) `shouldBe` "non_qf_lia"
 
@@ -29763,14 +29786,14 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
       normG "(if (and (map-has r i) (>= (map-get r i) 0)) 1 0)" `shouldBe`
         EIf (EApp "map-has" ri)
             (ELet [(PVar "_bv_anf_0", Nothing, EApp "map-get" ri)]
-                  (EIf (EOp ">=" [EVar "_bv_anf_0", ELit (LitInt 0)]) (ELit (LitInt 1)) (ELit (LitInt 0))))
+                  (EIf (TOp ">=" [EVar "_bv_anf_0", ELit (LitInt 0)]) (ELit (LitInt 1)) (ELit (LitInt 0))))
             (ELit (LitInt 0))
     it "AGP-2 (unit) a call-free short-circuit guard, and a call in the first operand, are not lowered" $ do
       let callFree = "(if (and (>= i 0) (< i 5)) 1 0)"
       normG callFree `shouldBe` exprG callFree
       normG "(if (and (>= (map-get r i) 0) (map-has r i)) 1 0)" `shouldBe`
         ELet [(PVar "_bv_anf_0", Nothing, EApp "map-get" ri)]
-             (EIf (EOp "and" [EOp ">=" [EVar "_bv_anf_0", ELit (LitInt 0)], EApp "map-has" ri]) (ELit (LitInt 1)) (ELit (LitInt 0)))
+             (EIf (TOp "and" [TOp ">=" [EVar "_bv_anf_0", ELit (LitInt 0)], EApp "map-has" ri]) (ELit (LitInt 1)) (ELit (LitInt 0)))
     it "AGP-3 or, => and not-over-and guards put the earlier operand on the call-pre lhs" $ do
       r <- emitG
         [ sigM "gor"  <> "(if (or (not (map-has r i)) (>= (map-get r i) 0)) 1 0))"
@@ -29816,7 +29839,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
     it "AGP-8 <=> evaluates both operands and is not lowered: its call-pre stays unguarded" $ do
       normG "(if (<=> (map-has r i) (>= (map-get r i) 0)) 1 0)" `shouldBe`
         ELet [(PVar "_bv_anf_0", Nothing, EApp "map-get" ri)]
-             (EIf (EOp "<=>" [EApp "map-has" ri, EOp ">=" [EVar "_bv_anf_0", ELit (LitInt 0)]]) (ELit (LitInt 1)) (ELit (LitInt 0)))
+             (EIf (TOp "<=>" [EApp "map-has" ri, TOp ">=" [EVar "_bv_anf_0", ELit (LitInt 0)]]) (ELit (LitInt 1)) (ELit (LitInt 0)))
       r <- emitG [ sigM "giff" <> "(if (<=> (map-has r i) (>= (map-get r i) 0)) 1 0))" ]
       callPreLhs (erFQText r) `shouldBe` ["  lhs { v : int | true }"]
     -- CLAUSE-WELLDEF-1 moved the stamp past "6" (CW-S1 pins "6" as discarded);
@@ -29824,7 +29847,8 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
     -- step 5 past "9", DIV-POST-WD-EVIDENCE-1 past "10", DESCENT-SCC-1 step 2b
     -- past "11", SCRUT-SHADOW-TAG-1 / PAYLOAD-REFINE-GUARD-1 past "12",
     -- BV-NAME-RESERVE-1 past "13", AoC B2a past "14", AoC B2b past "15", AoC B2c
-    -- past "16", AoC B4 past "17", AoC B5 past "18", AoC S1 past "19" (T-V24 pins "20").
+    -- past "16", AoC B4 past "17", AoC B5 past "18", AoC S1 past "19",
+    -- LAMBDA-BYTES-LEN-1 past "20" and "21", NAME-RESOLVE-1 past "22" (T-V24 pins "23").
     it "AGP-9 a sidecar stamped \"5\" or \"7\" is discarded" $ do
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "5")]) `shouldBe` True
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "7")]) `shouldBe` True
@@ -30383,7 +30407,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
 
     it "A4 the writer emits the epoch member" $ do
       let js = BLC.unpack (encode liveComposedVersions)
-      js `shouldSatisfy` isInfixOf "\"checker_soundness_version\":\"22\""
+      js `shouldSatisfy` isInfixOf "\"checker_soundness_version\":\"23\""
 
     it "A5 proof_artifact_version is 0.4.0 (BYTES-TABULATE-1)" $
       proofArtifactVersion `shouldBe` "0.4.0"
@@ -30444,36 +30468,35 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
         str = ELit . LitString
         g op ctx as = EApp (clauseGuardTag <> op) (str ctx : as)
         mget m k = EApp "map-get" [m, k]
-        notOf (EIf (EOp "not" [c]) _ _) = Just c
+        notOf (EIf (TOp "not" [c]) _ _) = Just c
         notOf _                         = Nothing
 
     it "R1 wrapPre guards a map-get in the pre with \"Precondition of <fn>\"" $ do
-      let pre = EOp ">" [mget (EVar "m") (lit 3), lit 0]
+      let pre = TOp ">" [mget (EVar "m") (lit 3), lit 0]
       notOf (wrapPre "g" (Just pre) (lit 1)) `shouldBe`
-        Just (EOp ">" [g "map-get" "Precondition of g" [EVar "m", lit 3], lit 0])
+        Just (TOp ">" [g "map-get" "Precondition of g" [EVar "m", lit 3], lit 0])
 
     it "R2 wrapPost guards a bytes-get and a bytes-set in the post with \"Postcondition of <fn>\"" $ do
-      let post = EOp ">=" [EApp "bytes-get" [EApp "bytes-set" [EVar "b", lit 9, lit 300], lit 0], lit 0]
+      let post = TOp ">=" [EApp "bytes-get" [EApp "bytes-set" [EVar "b", lit 9, lit 300], lit 0], lit 0]
       case wrapPost "h" (Just post) (lit 0) of
-        ELet [(PVar "result", Nothing, _)] (EIf (EOp "not" [c]) _ (EVar "result")) ->
-          c `shouldBe` EOp ">=" [g "bytes-get" "Postcondition of h"
+        ELet [(PVar "result", Nothing, _)] (EIf (TOp "not" [c]) _ (EVar "result")) ->
+          c `shouldBe` TOp ">=" [g "bytes-get" "Postcondition of h"
                                    [g "bytes-set" "Postcondition of h" [EVar "b", lit 9, lit 300], lit 0], lit 0]
         other -> expectationFailure (show other)
 
     it "R3 unwrap, /, mod and % are guarded; rem (not a builtin) is not" $ do
       guardClause "C" (EApp "unwrap" [EVar "r"]) `shouldBe` g "unwrap" "C" [EVar "r"]
-      guardClause "C" (EOp "/" [lit 10, EVar "d"]) `shouldBe` g "/" "C" [lit 10, EVar "d"]
+      guardClause "C" (TOp "/" [lit 10, EVar "d"]) `shouldBe` g "/" "C" [lit 10, EVar "d"]
       guardClause "C" (EApp "/" [lit 10, EVar "d"]) `shouldBe` g "/" "C" [lit 10, EVar "d"]
-      guardClause "C" (EOp "mod" [EVar "a", EVar "d"]) `shouldBe` g "mod" "C" [EVar "a", EVar "d"]
-      guardClause "C" (EOp "%" [EVar "a", EVar "d"]) `shouldBe` g "%" "C" [EVar "a", EVar "d"]
+      guardClause "C" (TOp "mod" [EVar "a", EVar "d"]) `shouldBe` g "mod" "C" [EVar "a", EVar "d"]
       guardClause "C" (EApp "rem" [EVar "a", EVar "d"]) `shouldBe` EApp "rem" [EVar "a", EVar "d"]
 
     it "R4 the body is not rewritten" $ do
       let body = mget (EVar "m") (lit 3)
-      case wrapPre "g" (Just (EOp ">" [mget (EVar "m") (lit 3), lit 0])) body of
+      case wrapPre "g" (Just (TOp ">" [mget (EVar "m") (lit 3), lit 0])) body of
         EIf _ _ b -> b `shouldBe` body
         other     -> expectationFailure (show other)
-      case wrapPost "g" (Just (EOp ">=" [EVar "result", lit 0])) body of
+      case wrapPost "g" (Just (TOp ">=" [EVar "result", lit 0])) body of
         ELet [(_, _, b)] _ -> b `shouldBe` body
         other              -> expectationFailure (show other)
 
@@ -30482,7 +30505,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
       guardClause "C" e `shouldBe` EApp "my-get" [g "map-get" "C" [EVar "m", lit 1]]
       guardClause "C" (ELet [(PVar "x", Nothing, mget (EVar "m") (lit 1))] (EIf (EVar "c") (EVar "x") (lit 0)))
         `shouldBe` ELet [(PVar "x", Nothing, g "map-get" "C" [EVar "m", lit 1])] (EIf (EVar "c") (EVar "x") (lit 0))
-      guardClause "C" (ELambda [("x", TInt)] (EOp "/" [EVar "x", EVar "d"]))
+      guardClause "C" (ELambda [("x", TInt)] (TOp "/" [EVar "x", EVar "d"]))
         `shouldBe` ELambda [("x", TInt)] (g "/" "C" [EVar "x", EVar "d"])
       -- the tag cannot be an LLMLL identifier, so no user name carries it
       T.any (== '%') clauseGuardTag `shouldBe` True
@@ -30645,9 +30668,9 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
       bitExact "bit-shr" [x_, lint 4097] `shouldBe` Nothing
       bitExact "bit-shl" [x_, lint (-1)] `shouldBe` Nothing
     it "BC-22 the recognizer tests the value after folding, either operand order for a mask" $ do
-      bitExact "bit-and" [EOp "-" [lint 16, lint 1], x_] `shouldBe` Just (BitMask x_ 16)
+      bitExact "bit-and" [TOp "-" [lint 16, lint 1], x_] `shouldBe` Just (BitMask x_ 16)
       bitExact "bit-and" [lint 15, x_] `shouldBe` Just (BitMask x_ 16)
-      bitExact "bit-shl" [x_, EOp "+" [lint 1, lint 2]] `shouldBe` Just (BitShl x_ 8)
+      bitExact "bit-shl" [x_, TOp "+" [lint 1, lint 2]] `shouldBe` Just (BitShl x_ 8)
       bitExact "bit-shl" [x_, EVar "c"] `shouldBe` Nothing      -- a let-bound constant is not ground
       bitExact "bit-and" [x_, EVar "m"] `shouldBe` Nothing
     it "BC-23 the recognizer has no form for bit-or and bit-xor" $ do
@@ -30716,9 +30739,9 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
       isNo (EApp "bit-or" [x_, lint 1]) `shouldBe` True
       isNo (EApp "bit-and" [x_, lint 254]) `shouldBe` True
       isNo (EApp "bit-shl" [x_, EVar "c"]) `shouldBe` True
-      isNo (EIf (EOp "=" [EApp "bit-xor" [x_, lint 1], lint 0]) (lint 0) (lint 1)) `shouldBe` True
+      isNo (EIf (TOp "=" [EApp "bit-xor" [x_, lint 1], lint 0]) (lint 0) (lint 1)) `shouldBe` True
     it "BC-33 an exact guard use is hoisted and carries its call-pre (D2)" $ do
-      let guardE = EIf (EOp "=" [EApp "bit-and" [x_, lint 1], lint 0]) (lint 0) (lint 1)
+      let guardE = EIf (TOp "=" [EApp "bit-and" [x_, lint 1], lint 0]) (lint 0) (lint 1)
       case bodyOf [("x", FQInt)] guardE of
         Just cv@CallVC{} -> cvCallee cv `shouldBe` "bit-and"
         other -> expectationFailure (show other)
@@ -31589,7 +31612,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
       evB (EApp "bytes-tabulate" [lint 3, EVar "lin-at", lint 3, lint 10])
         `shouldBe` Just (bytesValE (RP.bytes_tabulate 3 (\i -> (3 - 10 + i) `mod` 256)))
       evB (EApp "bytes-tabulate" [lint 0, EVar "id-at"]) `shouldBe` Just (bytesValE BSS.empty)
-      evB (EApp "bytes-length" [EApp "bytes-tabulate" [EOp "+" [lint 2, lint 3], EVar "id-at"]]) `shouldBe` Just (lint 5)
+      evB (EApp "bytes-length" [EApp "bytes-tabulate" [TOp "+" [lint 2, lint 3], EVar "id-at"]]) `shouldBe` Just (lint 5)
       Set.member "bytes-tabulate" modeledBuiltins `shouldBe` True
     it "BT-PBT-2 a sample discards on a value past 255, a negative or over-cap length, an unknown or bound generator" $ do
       let fe = buildFuncEnv (parsedB idAt)
@@ -32073,10 +32096,10 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
       ev (EApp "bytes-widen" [EApp "bytes-set" [EApp "bytes-zero" [lint 3], lint 2, lint 8]]) `shouldBe` Just (bv [0, 0, 8])
       ev (EApp "bytes-widen" [bv [4, 5]]) `shouldBe` Just (bv [4, 5])
       ev (bv [1, 2]) `shouldBe` Just (bv [1, 2])
-      ev (EOp "=" [bv [1, 2], EApp "bytes-make" [lint 2, lint 1]]) `shouldBe` Just (ELit (LitBool False))
-      ev (EOp "=" [bv [1, 1], EApp "bytes-make" [lint 2, lint 1]]) `shouldBe` Just (ELit (LitBool True))
+      ev (TOp "=" [bv [1, 2], EApp "bytes-make" [lint 2, lint 1]]) `shouldBe` Just (ELit (LitBool False))
+      ev (TOp "=" [bv [1, 1], EApp "bytes-make" [lint 2, lint 1]]) `shouldBe` Just (ELit (LitBool True))
       -- the override chain is not canonical, so = against it still declines
-      ev (EOp "=" [bv [0], EApp "bytes-zero" [lint 1]]) `shouldBe` Nothing
+      ev (TOp "=" [bv [0], EApp "bytes-zero" [lint 1]]) `shouldBe` Nothing
     it "T-E5 a failed builtin pre discards the sample (Nothing), never the runtime's error" $ do
       ev (EApp "bytes-make" [lint (-1), lint 0]) `shouldBe` Nothing
       ev (EApp "bytes-make" [lint 2, lint 256]) `shouldBe` Nothing
@@ -32107,7 +32130,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
       r <- runSrc "(check \"short\" (for-all [b: bytes] (< (bytes-length b) 3)))"
       map pbtStatus (pbtResults r) `shouldBe` [PBTFailed]
       let cx = maybe "" id (pbtCounterexample (head (pbtResults r)))
-      T.count "\"cons\"" cx `shouldBe` 3
+      T.count "(cons " cx `shouldBe` 3
       cx `shouldSatisfy` T.isPrefixOf "b = "
 
   -- -----------------------------------------------------------------------
@@ -32352,8 +32375,8 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "10")]) `shouldBe` True
     it "T-V23 a sidecar stamped \"11\" (v0.44.0) is discarded (DESCENT-SCC-1 step 2b)" $
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "11")]) `shouldBe` True
-    it "T-V24 checker_soundness_version is \"22\" (LAMBDA-BYTES-LEN-1 step 3): a sidecar stamped \"12\", \"13\", \"14\", \"15\", \"16\" or \"17\" is discarded" $ do
-      checkerSoundnessVersion `shouldBe` "22"
+    it "T-V24 checker_soundness_version is \"23\" (NAME-RESOLVE-1 release 1): a sidecar stamped \"12\", \"13\", \"14\", \"15\", \"16\" or \"17\" is discarded" $ do
+      checkerSoundnessVersion `shouldBe` "23"
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "12")]) `shouldBe` True
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "13")]) `shouldBe` True
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "14")]) `shouldBe` True
@@ -32375,7 +32398,8 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
     it "T-V29 a sidecar stamped \"19\" is revalidated (AoC S1)" $ sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "19")]) `shouldBe` True
     it "T-V30 a sidecar stamped \"20\" (AoC S1) is revalidated (LAMBDA-BYTES-LEN-1)" $ sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "20")]) `shouldBe` True
     it "T-V31 a sidecar stamped \"21\" is revalidated (LAMBDA-BYTES-LEN-1 step 3)" $ sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "21")]) `shouldBe` True
-    it "T-V32 a sidecar stamped \"22\" is not revalidated" $ sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "22")]) `shouldBe` False
+    it "T-V32 a sidecar stamped \"22\" is revalidated" $ sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "22")]) `shouldBe` True
+    it "T-V33 a sidecar stamped \"23\" is not revalidated" $ sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "23")]) `shouldBe` False
 
   -- -----------------------------------------------------------------------
   -- BYTE-IO step 3, S6 (BYTES-READ-1): the sixth Response arm, RBytes. It sits
@@ -32580,6 +32604,8 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
   b5DiscSpec
   -- AoC S1 (REFINED-PARAM-UNCHECKED-1): refined parameter and payload types are implicit pres
   aocSound1Spec
+  -- NAME-RESOLVE-1 A0: the builtin table and the lists derived from it
+  nameResolveSpec
 
 -- | GENERIC-COMPARE-PAIR-1 (GP-2..GP-4): a value of the test-only evaluator
 -- over the compare unfolding.
@@ -33085,9 +33111,9 @@ b5EvalRun f ins = case evalExprStatic Map.empty (EApp f (map toE ins ++ fnArg)) 
     toE (B5InI n) = ELit (LitInt n)
     x = EVar "x"
     fnArg = case f of
-      "list-map"     -> [ELambda [("x", TInt)] (EOp "+" [x, ELit (LitInt 1)])]
-      "list-filter"  -> [ELambda [("x", TInt)] (EOp ">" [x, ELit (LitInt 0)])]
-      "list-sort-by" -> [ELambda [("x", TInt)] (EOp "-" [ELit (LitInt 0), x])]
+      "list-map"     -> [ELambda [("x", TInt)] (TOp "+" [x, ELit (LitInt 1)])]
+      "list-filter"  -> [ELambda [("x", TInt)] (TOp ">" [x, ELit (LitInt 0)])]
+      "list-sort-by" -> [ELambda [("x", TInt)] (TOp "-" [ELit (LitInt 0), x])]
       _              -> []
     consLen (EApp "nil" [])       = Just 0
     consLen (EApp "cons" [_, tl]) = (+ 1) <$> consLen tl
@@ -34056,3 +34082,634 @@ aocSound1Spec = describe "AOC-SOUND1" $ do
     baPredicate row `shouldSatisfy` T.isInfixOf "(is-ok result)"
     baPredicate row `shouldSatisfy` T.isInfixOf "(listLen t)"
     baPredicate row `shouldNotSatisfy` T.isInfixOf "_bv_"
+
+-- | NAME-RESOLVE-1 A0 (docs/design/name-resolve-proposal.md Rev 3): the one
+-- builtin table ('LLMLL.Builtin') and the nine hand lists now derived from
+-- it. Each derived list is compared with its v0.50.0 literal, copied here
+-- from 72c1b7b3, so a list that gains or loses a name fails here.
+nameResolveSpec :: Spec
+nameResolveSpec = describe "NAME-RESOLVE-1" $ do
+  let table = [minBound .. maxBound] :: [B.Builtin]
+      tableNames = map B.builtinSpelling table
+      retired = [ "rem", "^", "**", "%", "==", "/=", "\x2260", "\x2264", "\x2265"
+                , "runtime-error", "cons", "nil", "Success", "Error" ] :: [T.Text]
+      ctorNames = ["RNone", "RText", "RCode", "RErr", "RList", "RBytes"] :: [T.Text]
+      probe = tableNames ++ ctorNames ++ retired ++ ["frob", "", "bytes#", "result", "x"]
+      -- v0.50.0 ObligationAssembly.collectContractedCalls, less rem, ^ and **
+      -- (retired by A2: a user function of that name is a contracted call)
+      skipList = ["not", "and", "or", "*", "/", "mod"] :: [T.Text]
+      skips n = isJust (lookupArithOp n) || isJust (lookupPredOp n) || n `elem` skipList
+  it "NR-A0-1 the table and the constructors are exactly the builtinEnv keys" $ do
+    length table `shouldBe` 144
+    Set.size (Set.fromList tableNames) `shouldBe` 144
+    B.builtinCtorNames `shouldBe` ctorNames
+    (Set.fromList tableNames `Set.intersection` Set.fromList B.builtinCtorNames) `shouldBe` Set.empty
+    (Set.fromList tableNames `Set.union` Set.fromList B.builtinCtorNames) `shouldBe` Map.keysSet builtinEnv
+  it "NR-A0-2 builtinBySpelling inverts builtinSpelling and rejects every other name" $ do
+    [ b | b <- table, B.builtinBySpelling (B.builtinSpelling b) /= Just b ] `shouldBe` []
+    [ n | n <- ctorNames ++ retired ++ ["frob", ""], isJust (B.builtinBySpelling n) ] `shouldBe` []
+    B.retiredSpellings `shouldBe` retired
+  it "NR-A0-3 spelledNames and isOperator equal their v0.50.0 literals" $ do
+    spelledNames `shouldBe` (Map.keysSet builtinEnv `Set.union` Set.fromList retired)
+    Set.size spelledNames `shouldBe` 164
+    Set.fromList (filter NRP.isOperator probe) `shouldBe` Set.fromList
+      [ "+", "-", "*", "/", "=", "!=", "<", ">", "<=", ">="
+      , "and", "or", "not", "=>", "<=>" ]
+    map B.builtinSpelling B.jsonOpBuiltins `shouldBe`
+      [ "+", "-", "*", "/", "=", "!=", "<", ">", "<=", ">="
+      , "and", "or", "not", "=>", "<=>", "mod" ]
+  it "NR-A0-4 the collectContractedCalls list equals its v0.50.0 literal without the retired operators" $ do
+    let noC = Contract Nothing Nothing Nothing Nothing Nothing [] []
+        cenv = Map.fromList [ (n, ([], noC, Nothing)) | n <- "frob" : probe ]
+        body = EApp "frob" [ EApp n [] | n <- probe ]
+    map fst (NRO.collectContractedCalls cenv body) `shouldBe` filter (not . skips) ("frob" : probe)
+  it "NR-A0-5 spellingLoweredNames, modeledBuiltins and exactLengthBuiltins equal their v0.50.0 literals" $ do
+    spellingLoweredNames `shouldBe` Set.fromList ["first", "second", "pair", "sha1", "runtime-error"]
+    modeledBuiltins `shouldBe` Set.fromList
+      [ "+", "-", "*", "/", "mod", "=", "!=", "<", ">", "<=", ">="
+      , "and", "or", "not", "=>", "<=>"
+      , "pair", "first", "second"
+      , "list-empty", "list-append", "list-prepend", "list-contains", "list-length"
+      , "list-head", "list-tail", "list-map", "list-filter", "list-fold", "list-nth", "range"
+      , "string-length", "string-contains", "string-concat", "string-slice", "string-char-at"
+      , "string-split", "string-trim", "string-concat-many", "regex-match", "regex-find"
+      , "regex-find-all", "regex-spans", "string-lower", "string-upper", "path-normalize"
+      , "string-empty?", "int-to-string", "string-to-int", "abs", "min", "max"
+      , "string-compare", "list-sort", "list-sort-by", "list-reverse", "compare"
+      , "map-keys", "map-entries", "regex-replace-all"
+      , "string-code-at", "string-from-code"
+      , "bit-and", "bit-or", "bit-xor", "bit-shl", "bit-shr"
+      , "ok", "err", "is-ok", "unwrap", "unwrap-or"
+      , "bytes-length", "bytes-get", "bytes-set", "bytes-zero"
+      , "bytes-make", "bytes-slice", "bytes-concat", "bytes-concat-many"
+      , "bytes-from-list", "bytes-to-list", "bytes-widen"
+      , "bytes-from-string", "bytes-to-string"
+      , "bytes-tabulate"
+      , "map-has", "map-get", "map-put", "map-empty"
+      ]
+    exactLengthBuiltins `shouldBe` Set.fromList
+      [ "bytes-slice", "bytes-concat", "bytes-to-list", "string-from-code", "bytes-make", "bytes-set"
+      , "bytes-tabulate"
+      , "list-empty", "list-prepend", "list-append", "list-reverse", "list-sort"
+      , "list-sort-by", "list-map", "range"
+      , "list-tail", "list-head", "list-nth"
+      , "string-concat", "string-slice", "string-char-at", "string-lower", "string-upper" ]
+  it "NR-A0-6 the RefineReuse uf-bearing list equals its v0.50.0 literal" $ do
+    let oldUf = ["string-length", "list-length", "first", "second", "ok", "err", "string-concat"] :: [T.Text]
+        mkC n = Contract (Just (TOp ">=" [EApp n [EVar "x"], ELit (LitInt 0)])) Nothing Nothing Nothing Nothing [] []
+        defn nm c = (nm, [("x", TInt)], Just TInt, c)
+        inFrag c = classifyContractFragment c == "qf_lia" && not (NRF.contractMentionsArrOp c)
+    B.spellingsOf B.ufBearingBuiltins `shouldBe` Set.fromList oldUf
+    rows <- mapM (\n -> do
+      let c = mkC n
+      sugg <- reuseRetrieval Nothing (buildAliasMap []) [defn "s" c] [defn "d" c]
+      pure (n, not (null sugg), inFrag c && n `notElem` oldUf)) tableNames
+    [ n | (n, got, want) <- rows, got /= want ] `shouldBe` []
+    -- not vacuous: a uf-bearing name that classifies in-fragment is held back
+    [ n | n <- oldUf, inFrag (mkC n) ] `shouldSatisfy` (not . null)
+  -- NAME-RESOLVE-1 A1 part 1 (plan step 2): the typed builtin node and the D4
+  -- refusal of a JSON-AST "op" node outside the 16 schema operators.
+  let jdoc bj = BL.fromStrict (TE.encodeUtf8 (T.concat
+        [ "{\"schemaVersion\":\"", expectedSchemaVersion, "\",\"statements\":[{\"kind\":\"def\",\"name\":\"f\","
+        , "\"params\":[{\"name\":\"a\",\"param_type\":{\"kind\":\"primitive\",\"name\":\"int\"}},"
+        , "{\"name\":\"b\",\"param_type\":{\"kind\":\"primitive\",\"name\":\"int\"}}],"
+        , "\"body\":", bj, "}]}" ]))
+      opJ o = T.concat [ "{\"kind\":\"op\",\"op\":\"", o, "\",\"args\":[{\"kind\":\"var\",\"name\":\"a\"},{\"kind\":\"var\",\"name\":\"b\"}]}" ]
+      jsonBody bj = case parseJSONAST GrammarCoreInversion "<test>" (jdoc bj) of
+        Right [st] | Just (_, _, _, _, body) <- normalizeDefStmt st -> Right body
+        Right other -> Left ("unexpected statements: " ++ show other)
+        Left d      -> Left (T.unpack (diagMessage d))
+      sixteen = map B.builtinSpelling B.jsonOpBuiltins
+  it "NR-A1-1 the S-expression and JSON parsers build the same operator node" $ do
+    let one = ELit (LitInt 1)
+        two = ELit (LitInt 2)
+        plusNode = EPrim (PSource B.BAdd) (PrimSrc FormOp "+") [one, two]
+    parseExpr "<test>" "(+ 1 2)" `shouldBe` Right plusNode
+    jsonBody "{\"kind\":\"op\",\"op\":\"+\",\"args\":[{\"kind\":\"lit-int\",\"value\":1},{\"kind\":\"lit-int\",\"value\":2}]}"
+      `shouldBe` Right plusNode
+    parseExpr "<test>" "(mod a b)" `shouldBe` Right (EApp "mod" [EVar "a", EVar "b"])
+    jsonBody (opJ "mod") `shouldBe` Right (EPrim (PSource B.BMod) (PrimSrc FormOp "mod") [EVar "a", EVar "b"])
+    -- the clause fold of a multi-clause contract is the operator node of and
+    primOp B.BAnd [EVar "p", EVar "q"] `shouldBe` EPrim (PSource B.BAnd) (PrimSrc FormOp "and") [EVar "p", EVar "q"]
+  it "NR-A1-2 AstEmit round trip keeps every form" $ do
+    let src = T.pack ( "(def-shell f [x: int] -> int (pre (>= x 0)) (post (> result x)) (+ (* 2 x) 1))\n"
+                    ++ "(def-shell g [x: int] -> bool (post true) (and (>= x 0) (not (= x 3))))\n" )
+    case parseStatements GrammarCoreInversion "<test>" src of
+      Left err -> expectationFailure (show err)
+      Right stmts -> do
+        let json = emitJsonAST stmts
+            jtext = TE.decodeUtf8 (BL.toStrict json)
+        parseJSONAST GrammarCoreInversion "<test>" json `shouldBe` Right stmts
+        forM_ ["+", "*", ">=", ">", "and", "not", "="] $ \o ->
+          jtext `shouldSatisfy` T.isInfixOf (T.concat ["\"op\": \"", o, "\""])
+        jtext `shouldNotSatisfy` T.isInfixOf "\"kind\": \"app\""
+  it "NR-A1-3 canonicalExpr prints the operator node as before" $ do
+    canonicalExpr (primOp B.BAdd [EVar "x", EVar "y"]) `shouldBe` "(op + (var x) (var y))"
+    canonicalExpr (prim B.BListLength [EVar "x"]) `shouldBe` "(app list-length (var x))"
+    canonicalExpr (EPrim (PSource B.BListLength) (PrimSrc FormVar "list-length") []) `shouldBe` "(var list-length)"
+  it "NR-A1-4 nullaryBuiltins is exactly the zero-argument entries of builtinEnv" $ do
+    let zeroArg t = case t of
+          TFn [] _ -> True
+          TFn _ _  -> False
+          _        -> True
+    Set.fromList (map B.builtinSpelling (Set.toList B.nullaryBuiltins))
+      `shouldBe` Set.fromList [ k | (k, t) <- Map.toList builtinEnv, k `notElem` B.builtinCtorNames, zeroArg t ]
+    Set.size B.nullaryBuiltins `shouldBe` 7
+    -- callOf: operator and application forms are calls; a value form is a call
+    -- only for a zero-argument builtin
+    callOf (primOp B.BAdd [EVar "x"]) `shouldBe` Just (B.BAdd, [EVar "x"])
+    callOf (prim B.BListLength [EVar "x"]) `shouldBe` Just (B.BListLength, [EVar "x"])
+    callOf (EPrim (PSource B.BStringLength) (PrimSrc FormVar "string-length") []) `shouldBe` Nothing
+    callOf (EPrim (PSource B.BListEmpty) (PrimSrc FormVar "list-empty") []) `shouldBe` Just (B.BListEmpty, [])
+    callOf (EApp "list-length" [EVar "x"]) `shouldBe` Nothing
+  it "NR-D4-1 every builtin outside the 16 is refused as an op node" $ do
+    let outside = [ k | k <- Map.keys builtinEnv, k `notElem` sixteen ] ++ ["frob", "rem", "%", "=="]
+        refused o = case parseJSONAST GrammarCoreInversion "<test>" (jdoc (opJ o)) of
+          Left d  -> diagKind d == Just "json-decode-error"
+          Right _ -> False
+        refusedV o = case decode (jdoc (opJ o)) of
+          Just v  -> case parseJSONASTValue GrammarCoreInversion v of
+                       Left [d] -> diagKind d == Just "json-decode-error"
+                       _        -> False
+          Nothing -> False
+    length outside `shouldBe` (150 - 16 + 4)
+    [ o | o <- outside, not (refused o) ] `shouldBe` []
+    [ o | o <- outside, not (refusedV o) ] `shouldBe` []
+    [ o | o <- sixteen, refused o ] `shouldBe` []
+    [ o | o <- sixteen, refusedV o ] `shouldBe` []
+  it "NR-D4-2 the message names the 16 operators and the app form" $
+    case jsonBody (opJ "abs") of
+      Right _  -> expectationFailure "an op node named abs loaded"
+      Left msg -> do
+        msg `shouldSatisfy` isInfixOf "op 'abs' is not a JSON-AST operator"
+        msg `shouldSatisfy` isInfixOf "takes one of: + - * / = != < > <= >= and or not mod => <=>"
+        msg `shouldSatisfy` isInfixOf "{\"kind\":\"app\",\"fn\":\"abs\",\"args\":[...]}"
+        let listed = takeWhile (/= "Write") (drop 1 (dropWhile (/= "of:") (words msg)))
+        Set.fromList (map (filter (/= '.')) listed) `shouldBe` Set.fromList (map T.unpack sixteen)
+  -- NAME-RESOLVE-1 A1 part 2 (plan step 3): D7, an interface method may not
+  -- take a builtin's name (P6).
+  let ifaceErrs src = case parseStatements GrammarCoreInversion "<test>" src of
+        Left e      -> error (show e)
+        Right stmts -> [ (diagKind d, diagMessage d)
+                       | d <- reportDiagnostics (typeCheck GrammarCoreInversion emptyEnv stmts)
+                       , diagSeverity d == SevError ]
+      ifaceSrc m = T.concat
+        [ "(def-interface I [", m, " (fn [int] -> int)])\n"
+        , "(def-shell f [x: int] -> int (post (>= result 0)) (abs x))\n" ]
+  it "NR-D7-1 an interface method named like a builtin is builtin-redefinition" $ do
+    let es = ifaceErrs (ifaceSrc "abs")
+    map fst es `shouldBe` [Just "builtin-redefinition"]
+    map snd es `shouldBe` ["interface 'I' method 'abs' has the name of a builtin; rename it."]
+    -- a built-in constructor is a builtinEnv key too
+    map fst (ifaceErrs (ifaceSrc "RNone")) `shouldBe` [Just "builtin-redefinition"]
+  it "NR-D7-2 an interface method with any other name is accepted" $ do
+    ifaceErrs (ifaceSrc "absq") `shouldBe` []
+    -- a retired spelling is no builtin, so it stays allowed
+    ifaceErrs (ifaceSrc "rem") `shouldBe` []
+  -- NAME-RESOLVE-1 A1 part 3 (plan step 4): the resolver (LLMLL.Resolve), the
+  -- legacy round trip over the repository and canonical type printing.
+  let nrE src = either (error . show) id (parseExpr "<test>" src)
+      nrC     = Contract Nothing Nothing Nothing Nothing Nothing [] []
+      nrFv n b = EPrim (PSource b) (PrimSrc FormVar n) []
+      nrFa n b = EPrim (PSource b) (PrimSrc FormApp n)
+      nrL     = ELit . LitInt
+      nrRes   = NRR.unResolved . NRR.resolveProgram
+      nrIn ns = NRR.resolveExprIn (Set.fromList ns)
+      nrLen v = EApp "list-length" [EVar v]
+      nrLenR v = nrFa "list-length" B.BListLength [EVar v]
+      nrShell n ps body = SDefShell n ps (Just TInt) nrC body [] []
+      -- a resolved list-length node somewhere in a statement, and no text one
+      nrHasLenPrim s = "PrimSrc {psForm = FormApp, psSpelling = \"list-length\"}" `isInfixOf` show s
+                       && not ("EApp \"list-length\"" `isInfixOf` show s)
+  it "NR-RT-1 legacy (resolve p) == p over every program in the repository" $ do
+    let bad = [ f | (f, p) <- nrCorpus, legacyProgram (nrRes p) /= p ]
+        moved = length [ () | (_, p) <- nrCorpus, nrRes p /= p ]
+    putStrLn ("      NR-RT-1: " ++ show (length nrCorpus) ++ " programs checked, "
+              ++ show moved ++ " hold a resolved builtin")
+    length nrCorpus `shouldSatisfy` (>= 1000)
+    moved `shouldSatisfy` (>= 500)
+    take 5 bad `shouldBe` []
+  it "NR-RT-2 the hash preimage is the same for p and resolve p" $ do
+    let keys ss = evidenceKeys (buildKeyEnv Map.empty Map.empty ss) False ss
+        badText = [ f | (f, p) <- nrCorpus, concatMap nrHashTexts p /= concatMap nrHashTexts (nrRes p) ]
+        -- evidence keys are read through the unmigrated FixpointEmit
+        -- (RespFact reads application heads), so they are taken on the legacy
+        -- form of the resolved program, as the verifier will see it (plan P4)
+        badKey  = [ f | (f, p) <- nrCorpus, keys p /= keys (legacyProgram (nrRes p)) ]
+    take 5 badText `shouldBe` []
+    take 5 badKey `shouldBe` []
+    -- a refined parameter whose predicate calls a builtin: the resolved and
+    -- the legacy parameter print the same preimage
+    let short = TDependent "s" TString (primOp B.BLt [EApp "string-length" [EVar "s"], nrL 4])
+        p     = [nrShell "g" [("s", short)] (nrL 0)]
+    concatMap nrHashTexts (nrRes p) `shouldBe` concatMap nrHashTexts p
+    keys (nrRes p) `shouldBe` keys p
+  it "NR-RT-3 resolve is idempotent" $ do
+    let bad = [ f | (f, p) <- nrCorpus, let r = NRR.resolveProgram p
+                  , NRR.resolveProgram (NRR.unResolved r) /= r ]
+    take 5 bad `shouldBe` []
+  it "NR-RT-4 a local shadows a builtin value" $ do
+    nrIn [] (nrE "(let [[json-object 3]] (+ json-object 1))")
+      `shouldBe` ELet [(PVar "json-object", Nothing, nrL 3)] (primOp B.BAdd [EVar "json-object", nrL 1])
+    nrIn [] (nrE "(+ json-object 1)")
+      `shouldBe` primOp B.BAdd [nrFv "json-object" B.BJsonObject, nrL 1]
+  it "NR-RT-5 a builtin as an argument is FormVar" $
+    nrIn ["xs"] (nrE "(list-map xs string-length)")
+      `shouldBe` nrFa "list-map" B.BListMap [EVar "xs", nrFv "string-length" B.BStringLength]
+  it "NR-RT-6 clause lists are resolved" $ do
+    let src = T.pack ( "(def-shell f [xs: list[int]] -> int"
+                    ++ " (pre (>= (list-length xs) 0) :source \"a\")"
+                    ++ " (pre (< (list-length xs) 9) :source \"b\") (post true) 0)\n" )
+        sexp = either (error . show) id (parseTopLevel GrammarCoreInversion "<test>" src)
+        json = either (error . show) id (parseJSONAST GrammarCoreInversion "<test>" (emitJsonAST sexp))
+    forM_ [sexp, json] $ \p -> case nrRes p of
+      [SDefShell _ _ _ c _ _ _] -> do
+        map pcExpr (contractPreClauses c) `shouldBe`
+          [ primOp B.BGe [nrLenR "xs", nrL 0], primOp B.BLt [nrLenR "xs", nrL 9] ]
+        contractPre c `shouldBe`
+          Just (primOp B.BAnd [primOp B.BGe [nrLenR "xs", nrL 0], primOp B.BLt [nrLenR "xs", nrL 9]])
+      other -> expectationFailure ("unexpected statements: " ++ show other)
+  it "NR-RT-7 a type predicate is resolved at its declaration" $ do
+    let src = T.pack ( "(type Short (where [s: string] (< (string-length s) 4)))\n"
+                    ++ "(def-shell c [string-length: int] -> int (post true) (+ string-length 1))\n" )
+    case nrRes (either (error . show) id (parseTopLevel GrammarCoreInversion "<test>" src)) of
+      [STypeDef "Short" (TDependent "s" TString pr), SDefShell "c" _ _ _ body _ _] -> do
+        pr `shouldBe` primOp B.BLt [nrFa "string-length" B.BStringLength [EVar "s"], nrL 4]
+        body `shouldBe` primOp B.BAdd [EVar "string-length", nrL 1]
+      other -> expectationFailure ("unexpected statements: " ++ show other)
+  it "NR-RT-8 every binder form shadows" $ do
+    let fp      = EApp "first" [EVar "p"]
+        fpR     = nrFa "first" B.BFirst [EVar "p"]
+        bodyOf s = case s of SDefShell _ _ _ _ b _ _ -> b; _ -> error "not a def-shell"
+        pair    = TPair TInt TInt
+    -- parameter
+    map bodyOf (nrRes [nrShell "f" [("first", TInt)] (EVar "first"), nrShell "g" [("p", pair)] fp])
+      `shouldBe` [EVar "first", fpR]
+    -- let, in sequence: the first right-hand side is outside the binder
+    nrIn ["p"] (ELet [(PVar "first", Nothing, fp), (PVar "y", Nothing, EVar "first")] (EVar "first"))
+      `shouldBe` ELet [(PVar "first", Nothing, fpR), (PVar "y", Nothing, EVar "first")] (EVar "first")
+    -- match
+    nrIn ["p"] (EMatch (EVar "p") [(PConstructor "Success" [PVar "first"], EVar "first"), (PWildcard, fp)])
+      `shouldBe` EMatch (EVar "p") [(PConstructor "Success" [PVar "first"], EVar "first"), (PWildcard, fpR)]
+    -- lambda
+    nrIn ["p"] (EPair (ELambda [("first", TInt)] (EVar "first")) fp)
+      `shouldBe` EPair (ELambda [("first", TInt)] (EVar "first")) fpR
+    -- do: a step's binder is in scope in the later steps only
+    nrIn ["p"] (EDo [DoStep (Just "first") fp False, DoStep Nothing (EVar "first") False])
+      `shouldBe` EDo [DoStep (Just "first") fpR False, DoStep Nothing (EVar "first") False]
+    -- for-all
+    nrRes [ SCheck (Property "a" [("first", TInt)] (EVar "first") [])
+          , SCheck (Property "b" [("p", pair)] fp []) ]
+      `shouldBe` [ SCheck (Property "a" [("first", TInt)] (EVar "first") [])
+                 , SCheck (Property "b" [("p", pair)] fpR []) ]
+    -- inline where binder
+    let w b e = TDependent b pair (primOp B.BGe [e, nrL 0])
+    nrRes [STypeDef "A" (w "first" (EVar "first")), STypeDef "B" (w "p" fp)]
+      `shouldBe` [STypeDef "A" (w "first" (EVar "first")), STypeDef "B" (w "p" fpR)]
+  it "NR-RT-9 every position is visited" $ do
+    let refined v = TDependent v (TList TInt) (primOp B.BGe [nrLen v, nrL 0])
+        dflt      = nrShell "h" [("xs", TList TInt)]
+        rows =
+          [ ("decreases", SDefShell "d" [("xs", TList TInt)] (Just TInt) nrC (nrL 0) [nrLen "xs"] [])
+          , ("interface law", SDefInterface "I" [("m", TFn [TInt] TInt)]
+                [Property "law" [("xs", TList TInt)] (primOp B.BGe [nrLen "xs", nrL 0]) []])
+          , ("interface signature", SDefInterface "J" [("m", TFn [refined "ys"] TInt)] [])
+          , ("delegate on-failure", dflt (EHole (HDelegate (DelegateSpec "a" "d" TInt (Just (nrLen "xs"))))))
+          , ("delegate return type", dflt (EHole (HDelegate (DelegateSpec "a" "d" (refined "ys") Nothing))))
+          , ("pending delegate type", dflt (EHole (HDelegatePending (refined "ys"))))
+          , ("proof-required predicate", dflt (EHole (HProofRequired "r" (Just (nrLen "xs")))))
+          , ("constructor field refinement", STypeDef "Box" (TSumType [("Box", Just (refined "ys"))]))
+          , ("where in a field in an alias", STypeDef "Al" (TList (TSumType [("C", Just (TPair TInt (refined "ys")))])))
+          , ("let annotation", dflt (ELet [(PVar "z", Just (refined "ys"), EVar "xs")] (EVar "z")))
+          , ("lambda parameter type", dflt (ELambda [("ys", refined "ys")] (EVar "ys")))
+          , ("parameter type", nrShell "q" [("ys", refined "ys")] (nrL 0))
+          , ("return type", SDefShell "r" [] (Just (refined "ys")) nrC (EApp "list-empty" []) [] [])
+          , ("check property", SCheck (Property "c" [("xs", TList TInt)] (primOp B.BGe [nrLen "xs", nrL 0]) []))
+          , ("check binder type", SCheck (Property "c" [("ys", refined "ys")] (ELit (LitBool True)) []))
+          , ("FFI signature", SImport (Import "haskell.text" (Just [("hlen", TFn [refined "ys"] TInt)]) Nothing))
+          , ("def-main slot", SDefMain ModeConsole (Just (nrLen "xs")) (EVar "step") Nothing Nothing Nothing)
+          , ("top-level expression", SExpr (nrLen "xs"))
+          , ("pre clause", SDefShell "e" [("xs", TList TInt)] (Just TInt)
+                nrC { contractPre = Just (primOp B.BGe [nrLen "xs", nrL 0]) } (nrL 0) [] [])
+          , ("post clause", SDefShell "e" [("xs", TList TInt)] (Just TInt)
+                nrC { contractPost = Just (primOp B.BEq [EVar "result", nrLen "xs"]) } (nrL 0) [] [])
+          ]
+    [ name | (name, s) <- rows, not (all nrHasLenPrim (nrRes [s])) ] `shouldBe` ([] :: [String])
+  it "NR-RT-10 a top-level name, a constructor and an interface method are not builtins" $ do
+    let p = [ STypeDef "Box" (TSumType [("Box", Just TInt)])
+            , nrShell "rem" [("a", TInt), ("b", TInt)] (nrL 7)
+            , SDefInterface "I" [("absq", TFn [TInt] TInt)] []
+            , nrShell "c" [("x", TInt)]
+                (EPair (EApp "Box" [EVar "x"]) (EPair (EApp "rem" [EVar "x", nrL 2]) (EApp "absq" [EVar "x"]))) ]
+    nrRes p `shouldBe` p
+    -- step 2 before step 3: a hand-built top-level function or interface
+    -- method with a builtin's name (check refuses both) is not the builtin
+    let q = [ nrShell "abs" [("a", TInt)] (EVar "a")
+            , SDefInterface "K" [("first", TFn [TInt] TInt)] []
+            , nrShell "c" [("x", TInt)] (EPair (EApp "abs" [EVar "x"]) (EApp "first" [EVar "x"])) ]
+    nrRes q `shouldBe` q
+    -- a built-in constructor is a top-level name too
+    NRR.topLevelNames [] `shouldBe` Set.fromList B.builtinCtorNames
+  it "NR-RT-11 resolvedViolations lists an unbound builtin name" $ do
+    NRR.resolvedViolations Set.empty (nrLen "xs") `shouldBe` ["list-length"]
+    NRR.resolvedViolations (Set.fromList ["list-length"]) (EApp "list-length" [EVar "xs"]) `shouldBe` []
+    NRR.resolvedViolations Set.empty (ELambda [("list-length", TInt)] (EApp "list-length" [])) `shouldBe` []
+    NRR.resolvedViolations Set.empty (EPair (EVar "string-length") (nrLen "xs"))
+      `shouldBe` ["string-length", "list-length"]
+    NRR.resolvedViolations Set.empty (nrIn [] (EPair (EVar "string-length") (nrLen "xs"))) `shouldBe` []
+    -- resolveApplied resolves heads only
+    NRR.resolveApplied (EPair (EVar "first") (EApp "first" [EVar "p"]))
+      `shouldBe` EPair (EVar "first") (nrFa "first" B.BFirst [EVar "p"])
+    NRR.resolveApplied (ELambda [("first", TInt)] (EApp "first" [])) `shouldBe` ELambda [("first", TInt)] (EApp "first" [])
+  it "NR-RT-12 canonicalType prints TDependent with canonicalExpr" $ do
+    let legacyP   = primOp B.BLt [EApp "string-length" [EVar "s"], nrL 4]
+        resolvedP = nrIn ["s"] legacyP
+        short e   = TDependent "s" TString e
+    resolvedP `shouldNotBe` legacyP
+    canonicalType (short resolvedP) `shouldBe` canonicalType (short legacyP)
+    canonicalType (short legacyP) `shouldBe` "(where s (string) (op < (app string-length (var s)) (int 4)))"
+    canonicalParam ("s", short legacyP) `shouldBe` "(param s (where s (string) (op < (app string-length (var s)) (int 4))))"
+    -- two programs that differ only in a type predicate get different keys
+    let prog :: Integer -> [Statement]
+        prog n = [ STypeDef "Short" (short (primOp B.BLt [EApp "string-length" [EVar "s"], nrL n]))
+                 , nrShell "g" [("s", TCustom "Short")] (nrL 0) ]
+        keyOf ss = Map.lookup "g" (evidenceKeys (buildKeyEnv Map.empty Map.empty ss) False ss)
+    keyOf (prog 4) `shouldNotBe` keyOf (prog 5)
+    keyOf (nrRes (prog 4)) `shouldBe` keyOf (prog 4)
+    -- and two lambdas that differ only in a parameter's predicate hash apart
+    let lam n = ELambda [("s", short (primOp B.BLt [EApp "string-length" [EVar "s"], nrL n]))] (EVar "s")
+    canonicalExpr (lam 4) `shouldNotBe` canonicalExpr (lam 5)
+  -- Amendment 5 (F1): adopted from the step-4 adversary, name kept.
+  it "NR-RT-13 canonicalType and canonicalHole keep names apart (KEY-NAME-QUOTE)" $ do
+    let types =
+          [ ("ctor", TSumType [("A", Nothing), ("B", Nothing)], TSumType [("A _) (ctor B", Nothing)])
+          , ("named", TPair (TCustom "A") (TCustom "B) (named C"), TPair (TCustom "A) (named B") (TCustom "C"))
+          , ("tvar", TPair (TVar "A") (TVar "B) (tvar C"), TPair (TVar "A) (tvar B") (TVar "C"))
+          , ("tparam", TPair (TParam "A" Nothing) (TParam "B _) (tparam C" Nothing)
+                     , TPair (TParam "A _) (tparam B" Nothing) (TParam "C" Nothing)) ]
+        holes =
+          [ ("choose", HChoose ["a", "b"], HChoose ["a b"])
+          , ("scaffold", HScaffold (ScaffoldSpec "t" Nothing ["a", "b"] Nothing Nothing)
+                       , HScaffold (ScaffoldSpec "t" Nothing ["a b"] Nothing Nothing)) ]
+        ps as = map canonicalParam [ (a, TInt) | a <- as ]
+    [ n | (n, a, b) <- types, canonicalType a == canonicalType b ] `shouldBe` ([] :: [String])
+    [ n | (n, a, b) <- holes, canonicalHole a == canonicalHole b ] `shouldBe` ([] :: [String])
+    T.unwords (ps ["a (int)) (param b", "c"]) `shouldNotBe` T.unwords (ps ["a", "b (int)) (param c"])
+  -- Amendment 5 (F3): an inline predicate on a parameter or the return type
+  -- sees the function's parameters, as the verifier reads it (pytest
+  -- test_nr4_where_param_scope.py: the same program is SAFE and body-faithful).
+  it "NR-RT-14 an inline where on a parameter sees the parameters" $ do
+    let src = T.pack ( "(def-shell f [max: int y: (where [v: int] (< v max))] -> int (post (< result max)) y)\n"
+                    ++ "(def-shell g [max: int] -> (where [r: int] (< r max)) (post true) (- max 1))\n"
+                    ++ "(type T (where [v: int] (< v (max 1 2))))\n" )
+        pr b = primOp B.BLt [EVar b, EVar "max"]
+    case nrRes (either (error . show) id (parseTopLevel GrammarCoreInversion "<test>" src)) of
+      [ SDefShell "f" [("max", TInt), ("y", TDependent "v" TInt p1)] _ _ _ _ _
+        , SDefShell "g" [("max", TInt)] (Just (TDependent "r" TInt p2)) _ _ _ _
+        , STypeDef "T" (TDependent "v" TInt p3) ] -> do
+        p1 `shouldBe` pr "v"
+        p2 `shouldBe` pr "r"
+        -- an alias sees the top-level names only: here max is the builtin
+        p3 `shouldBe` primOp B.BLt [EVar "v", nrFa "max" B.BMax [nrL 1, nrL 2]]
+      other -> expectationFailure ("unexpected statements: " ++ show other)
+    -- resolveExprIn and resolvedViolations give a predicate the same scope
+    let lamW = ELambda [("y", TDependent "v" TInt (pr "v"))] (EVar "y")
+    nrIn ["max"] lamW `shouldBe` lamW
+    NRR.resolvedViolations (Set.fromList ["max"]) lamW `shouldBe` []
+    NRR.resolvedViolations Set.empty lamW `shouldBe` ["max"]
+    nrIn [] lamW `shouldNotBe` lamW
+  -- Amendment 5 (F1, F2): canonicalExpr names are quoted when they hold
+  -- printer punctuation; plain names print as themselves. The EvidenceKey
+  -- preimage names (callee, alias, resp, group) go through the same
+  -- canonicalName; pytest test_nr4_evidence_key_names.py runs the end to end
+  -- case.
+  it "NR-RT-15 canonicalExpr and evidence keys keep names apart (KEY-NAME-QUOTE)" $ do
+    map canonicalName ["x", "list-length", "a.b", "f@[int]", "x'"] `shouldBe` ["x", "list-length", "a.b", "f@[int]", "x'"]
+    map canonicalName ["a b", "a(", "a)", "a\"", "a\\", "a\n", ""]
+      `shouldBe` ["\"a b\"", "\"a(\"", "\"a)\"", "\"a\\\"\"", "\"a\\\\\"", "\"a\\n\"", "\"\""]
+    let vars ns = canonicalExpr (EApp "g" (map EVar ns))
+    vars ["x) (var y", "z"] `shouldNotBe` vars ["x", "y) (var z"]
+    canonicalExpr (EMatch (EVar "p") [(PConstructor "A) (pvar b" [], nrL 0)])
+      `shouldNotBe` canonicalExpr (EMatch (EVar "p") [(PConstructor "A" [PVar "b"], nrL 0)])
+    canonicalExpr (EDo [DoStep (Just "a _) (step b") (nrL 0) False])
+      `shouldNotBe` canonicalExpr (EDo [DoStep (Just "a") (nrL 0) False, DoStep (Just "b") (nrL 0) False])
+
+  -- Amendment 6 (step-4 recheck R1): adopted from the adversary, name kept.
+  it "NR-RT-16 an inline where on a lambda or for-all binder sees its siblings" $ do
+    let pr b = primOp B.BLt [EVar b, EVar "max"]
+        lamW = ELambda [("max", TInt), ("y", TDependent "v" TInt (pr "v"))] (EVar "y")
+    -- the type checker reads max here as the sibling parameter (check l1.llmll OK)
+    nrIn [] lamW `shouldBe` lamW
+    NRR.resolvedViolations Set.empty lamW `shouldBe` []
+    -- the for-all twin, and one whose predicate does mean the builtin
+    let checkOf bs = SCheck (Property "p" bs (EVar "y") [])
+        sib   = checkOf [("max", TInt), ("y", TDependent "v" TInt (pr "v"))]
+        alone = checkOf [("y", TDependent "v" TInt (pr "v"))]
+    nrRes [sib] `shouldBe` [sib]
+    nrRes [alone] `shouldNotBe` [alone]
+
+  -- Amendment 8 (F1): an APPLIED head in the type of a parameter-list binder is
+  -- never one of the list's binders, as 'TypeCheck.checkBuiltinBinders' reads
+  -- it; a value use still is (pytest test_nr6_where_head_scope.py).
+  it "NR-RT-17 an applied head in a parameter's where is the builtin (WHERE-HEAD-SCOPE)" $ do
+    let raw n = TDependent "s" TInt (primOp B.BLt [EApp n [EVar "s"], EVar n])
+        res b = TDependent "s" TInt (primOp B.BLt [nrFa (B.builtinSpelling b) b [EVar "s"], EVar (B.builtinSpelling b)])
+        ps t  = [("abs", TInt), ("y", t)]
+        fn t  = nrShell "f" (ps t) (nrL 0)
+        lam t = ELambda (ps t) (EVar "y")
+        chk t = SCheck (Property "p" (ps t) (EVar "y") [])
+    nrRes [fn (raw "abs")] `shouldBe` [fn (res B.BAbs)]
+    nrRes [fn (TResult (raw "abs") TString)] `shouldBe` [fn (TResult (res B.BAbs) TString)]
+    nrIn [] (lam (raw "abs")) `shouldBe` lam (res B.BAbs)
+    nrRes [chk (raw "abs")] `shouldBe` [chk (res B.BAbs)]
+    -- resolvedViolations reads the same scopes
+    NRR.resolvedViolations Set.empty (lam (raw "abs")) `shouldBe` ["abs"]
+    NRR.resolvedViolations Set.empty (lam (res B.BAbs)) `shouldBe` []
+    -- an enclosing binder, and one inside the predicate, still hide the builtin
+    nrIn ["abs"] (lam (raw "abs")) `shouldBe` lam (raw "abs")
+    let inner = TDependent "s" TInt (ELambda [("abs", TInt)] (EApp "abs" [EVar "s"]))
+    nrRes [fn inner] `shouldBe` [fn inner]
+
+  -- A2: FixpointEmit reads the resolved node. One row per builtin with an arm
+  -- in 'exprToPredWD' or 'bodyToPredM': its program is body-faithful.
+  let armEmit src = emitFixpointWith (defaultEmitOptions { emitBodyVCs = True }) "arm.llmll"
+                      (either (error . show) id (parseTopLevel GrammarCoreInversion "arm.llmll" src))
+      hasNode b x = show (PSource b) `isInfixOf` show x
+  forM_ nrArmRows $ \(b, src) ->
+    it ("NR-ARM-" ++ T.unpack (B.builtinSpelling b)) $ do
+      let ss = nrRes (either (error . show) id (parseTopLevel GrammarCoreInversion "arm.llmll" src))
+      -- the program holds the builtin's node
+      ss `shouldSatisfy` hasNode b
+      er <- armEmit src
+      erBodyFaithfulFns er `shouldSatisfy` elem "f"
+      erBodyFallback er `shouldBe` []
+  it "NR-ARM-NONE the hoisted or reflected builtins with no body-faithful witness" $ do
+    let named   = anfCallNames Map.empty `Set.union` Set.fromList (map B.builtinSpelling (map fst nrArmRows))
+        -- hoisted out of an operand ('anfCallNames'), but with no translation:
+        -- the function falls back
+        noWitness = [ ("bit-or",  "no exact term in linear arithmetic, whatever the operand")
+                    , ("bit-xor", "no exact term in linear arithmetic, whatever the operand")
+                    , ("bytes-from-list", "partial on an element outside 0..255; no reflection yet")
+                    , ("bytes-to-string", "a Result of a UTF-8 decode; no reflection yet") ] :: [(T.Text, String)]
+        without = named `Set.difference` Set.fromList (map (B.builtinSpelling . fst) nrArmRows)
+    without `shouldBe` Set.fromList (map fst noWitness)
+
+  it "NR-A2-1 the joined clause is built with prim" $ do
+    let ps  = [("and", TInt), ("bytes-length", TInt), ("b", TBytes 4)]
+        pre = Just (primOp B.BGe [EVar "and", nrL 0])
+        Just j = contractPre (augmentContractPreR Map.empty ps nrC { contractPre = pre })
+    NRR.resolvedViolations Set.empty j `shouldBe` ["and"]  -- the parameter in the written clause
+    [ f | f <- nrAppHeads j, isJust (B.builtinBySpelling f) ] `shouldBe` []
+    [B.BAnd, B.BBytesLength] `shouldSatisfy` all (`hasNode` j)
+
+  it "NR-A2-2 collectContractedCalls lists a user rem" $ do
+    let cenv = Map.fromList [("rem", ([], nrC, Nothing))]
+    NRO.collectContractedCalls cenv (EApp "rem" [EVar "x", nrL 2]) `shouldBe` [("rem", [EVar "x", nrL 2])]
+
+  it "NR-A2-3 the assertion fires on a text-built builtin node" $ do
+    let chk = NRR.assertResolved "the body of f" (Set.fromList ["xs"])
+        r25 (ErrorCall m) = "NAME-RESOLVE-1 R2-5" `isInfixOf` m && "'list-length'" `isInfixOf` m
+                            && "the body of f" `isInfixOf` m
+    evaluate (chk (nrLen "xs")) `shouldThrow` r25
+    chk (nrLenR "xs") `shouldBe` nrLenR "xs"
+    NRR.assertResolved "f" (Set.fromList ["list-length"]) (nrLen "xs") `shouldBe` nrLen "xs"
+
+  it "NR-A2-4 expression-level exports read legacy and resolved input alike" $ do
+    let clauses ss = concat [ [ (Set.fromList ("result" : map fst ps), e)
+                              | Just e <- [contractPre c, contractPost c] ]
+                            | st <- ss, Just (_, ps, _, c, _) <- [normalizeDefStmt st] ]
+        rows = [ (f, e, NRR.resolveExprIn scope e) | (f, ss) <- nrCorpus, (scope, e) <- clauses ss ]
+    length [ () | (_, e, r) <- rows, e /= r ] `shouldSatisfy` (> 100)
+    [ f | (f, e, r) <- rows, exprToPred e /= exprToPred r ] `shouldBe` []
+
+  it "NR-A2-5 evidence keys do not move in A2" $ do
+    let keys ss = evidenceKeys (buildKeyEnv Map.empty Map.empty ss) False ss
+    [ f | (f, ss) <- nrCorpus, keys ss /= keys (nrRes ss) ] `shouldBe` []
+  it "NR-A2-6 exports return the legacy form" $ do
+    let am  = Map.fromList [("Short", TDependent "s" TString (primOp B.BLt [EApp "string-length" [EVar "s"], nrL 4]))]
+        out = contractPost (augmentContractPost am (Just (TCustom "Short")) nrC { contractPost = Just (EApp "is-ok" [EVar "result"]) })
+    out `shouldBe` Just (EApp "and" [EApp "is-ok" [EVar "result"], primOp B.BLt [EApp "string-length" [EVar "result"], nrL 4]])
+
+-- | NAME-RESOLVE-1 A2: the application heads of an expression.
+nrAppHeads :: Expr -> [T.Text]
+nrAppHeads e = [ f | EApp f _ <- [e] ] ++ concatMap nrAppHeads (kids e)
+  where
+    kids x = case x of
+      EApp _ as     -> as
+      EPrim _ _ as  -> as
+      EIf a b c     -> [a, b, c]
+      ELet bs b     -> [ v | (_, _, v) <- bs ] ++ [b]
+      EMatch s arms -> s : map snd arms
+      EPair a b     -> [a, b]
+      _             -> []
+
+-- | NAME-RESOLVE-1 A2: one program per builtin with a translation arm.
+nrArmRows :: [(B.Builtin, T.Text)]
+nrArmRows =
+  [ (B.BAdd, "(def-shell f [a: int b: int] -> int (post (= result (+ a b))) (+ a b))")
+  , (B.BSub, "(def-shell f [a: int b: int] -> int (post (= result (- a b))) (- a b))")
+  , (B.BMul, "(def-shell f [a: int] -> int (post (= result (* 3 a))) (* 3 a))")
+  , (B.BDiv, "(def-shell f [a: int] -> int (post (= result (/ a 3))) (/ a 3))")
+  , (B.BMod, "(def-shell f [a: int] -> int (post (= result (mod a 3))) (mod a 3))")
+  , (B.BEq, "(def-shell f [a: int] -> bool (post (= result (= a 3))) (= a 3))")
+  , (B.BNeq, "(def-shell f [a: int] -> int (post (!= result a)) (if (!= a 3) 3 4))")
+  , (B.BLt, "(def-shell f [a: int] -> int (post (< result a)) (if (< a 3) (- a 1) 2))")
+  , (B.BGt, "(def-shell f [a: int] -> int (post (> result a)) (if (> a 3) (+ a 1) 4))")
+  , (B.BLe, "(def-shell f [a: int] -> int (post (<= result a)) (if (<= a 3) a 3))")
+  , (B.BGe, "(def-shell f [a: int] -> int (post (>= result a)) (if (>= a 3) a 3))")
+  , (B.BAnd, "(def-shell f [a: int] -> int (post (and (>= result 0) (<= result 1))) (if (and (> a 0) (< a 9)) 1 0))")
+  , (B.BOr, "(def-shell f [a: int] -> int (post (or (= result 0) (= result 1))) (if (or (< a 0) (> a 9)) 1 0))")
+  , (B.BNot, "(def-shell f [a: int] -> int (post (not (= result 5))) (if (not (= a 5)) a 6))")
+  , (B.BImplies, "(def-shell f [a: int] -> int (post (=> (> a 0) (= result 1))) (if (=> (> a 0) (> a 9)) 1 1))")
+  , (B.BIff, "(def-shell f [a: int] -> int (post (<=> (> a 0) (= result 1))) (if (<=> (> a 0) true) 1 0))")
+  , (B.BFirst, "(def-shell f [p: (int, int)] -> int (post (= result (first p))) (first p))")
+  , (B.BSecond, "(def-shell f [p: (int, int)] -> int (post (= result (second p))) (second p))")
+  , (B.BOk, "(def-shell f [a: int] -> Result[int, string] (post (= result (ok a))) (ok a))")
+  , (B.BErr, "(def-shell f [a: int] -> Result[int, int] (post (= result (err a))) (err a))")
+  , (B.BIsOk, "(def-shell f [a: int] -> Result[int, string] (post (is-ok result)) (ok a))")
+  , (B.BMin, "(def-shell f [a: int b: int] -> int (post (= result (min a b))) (min a b))")
+  , (B.BMax, "(def-shell f [a: int b: int] -> int (post (= result (max a b))) (max a b))")
+  , (B.BAbs, "(def-shell f [a: int] -> int (post (= result (abs a))) (abs a))")
+  , (B.BStringLength, "(def-shell f [s: string] -> int (post (= result (string-length s))) (string-length s))")
+  , (B.BStringEmptyP, "(def-shell f [s: string] -> int (post (>= result 0)) (if (string-empty? s) 0 1))")
+  , (B.BStringConcat, "(def-shell f [s: string t: string] -> string (post (= result (string-concat s t))) (string-concat s t))")
+  , (B.BStringSlice, "(def-shell f [s: string] -> string (post (<= (string-length result) (string-length s))) (string-slice s 0 1))")
+  , (B.BStringCharAt, "(def-shell f [s: string] -> string (post (<= (string-length result) 1)) (string-char-at s 0))")
+  , (B.BStringLower, "(def-shell f [s: string] -> string (post (>= (string-length result) 0)) (string-lower s))")
+  , (B.BStringUpper, "(def-shell f [s: string] -> string (post (>= (string-length result) 0)) (string-upper s))")
+  , (B.BStringTrim, "(def-shell f [s: string] -> string (post (<= (string-length result) (string-length s))) (string-trim s))")
+  , (B.BIntToString, "(def-shell f [a: int] -> string (post (>= (string-length result) 1)) (int-to-string a))")
+  , (B.BStringCodeAt, "(def-shell f [s: string] -> int (pre (> (string-length s) 0)) (post (>= result 0)) (string-code-at s 0))")
+  , (B.BStringFromCode, "(def-shell f [c: int] -> string (pre (and (>= c 0) (<= c 100))) (post (= (string-length result) 1)) (string-from-code c))")
+  , (B.BListLength, "(def-shell f [xs: list[int]] -> int (post (= result (list-length xs))) (list-length xs))")
+  , (B.BListEmpty, "(def-shell f [a: int] -> list[int] (post (= (list-length result) 0)) (list-empty))")
+  , (B.BListPrepend, "(def-shell f [xs: list[int]] -> list[int] (post (= (list-length result) (+ 1 (list-length xs)))) (list-prepend 1 xs))")
+  , (B.BListAppend, "(def-shell f [xs: list[int]] -> list[int] (post (= (list-length result) (+ 1 (list-length xs)))) (list-append xs 1))")
+  , (B.BListReverse, "(def-shell f [xs: list[int]] -> list[int] (post (= (list-length result) (list-length xs))) (list-reverse xs))")
+  , (B.BListSort, "(def-shell f [xs: list[int]] -> list[int] (post (= (list-length result) (list-length xs))) (list-sort xs))")
+  , (B.BListSortBy, "(def-shell f [xs: list[int]] -> list[int] (post (= (list-length result) (list-length xs))) (list-sort-by xs (fn [a: int] (- 0 a))))")
+  , (B.BListMap, "(def-shell f [xs: list[string]] -> list[int] (post (= (list-length result) (list-length xs))) (list-map xs string-length))")
+  , (B.BListFilter, "(def-shell f [xs: list[int]] -> list[int] (post (<= (list-length result) (list-length xs))) (list-filter xs (fn [a: int] (> a 0))))")
+  , (B.BRange, "(def-shell f [n: int] -> list[int] (pre (>= n 0)) (post (= (list-length result) n)) (range 0 n))")
+  , (B.BListHead, "(def-shell f [xs: list[int]] -> int (post (>= result 0)) (match (list-head xs) ((Success x) (if (> x 0) x 0)) ((Error e) 0)))")
+  , (B.BListTail, "(def-shell f [xs: list[int]] -> int (post (>= result 0)) (match (list-tail xs) ((Success t) (list-length t)) ((Error e) 0)))")
+  , (B.BListNth, "(def-shell f [xs: list[int]] -> int (post (>= result 0)) (match (list-nth xs 0) ((Success x) (if (> x 0) x 0)) ((Error e) 0)))")
+  , (B.BBytesLength, "(def-shell f [b: bytes] -> int (post (= result (bytes-length b))) (bytes-length b))")
+  , (B.BBytesGet, "(def-shell f [b: bytes[4]] -> int (post (= result (bytes-get b 0))) (bytes-get b 0))")
+  , (B.BBytesSet, "(def-shell f [b: bytes[4]] -> bytes[4] (post (= (bytes-get result 0) (bytes-get (bytes-set b 0 7) 0))) (bytes-set b 0 7))")
+  , (B.BBytesZero, "(def-shell f [a: int] -> bytes[4] (post (= (bytes-get result 0) 0)) (bytes-zero))")
+  , (B.BBytesMake, "(def-shell f [n: int] -> bytes (pre (>= n 0)) (post (= (bytes-length result) n)) (bytes-make n 0))")
+  , (B.BBytesSlice, "(def-shell f [b: bytes] -> bytes (pre (>= (bytes-length b) 2)) (post (= (bytes-length result) 2)) (bytes-slice b 0 2))")
+  , (B.BBytesConcat, "(def-shell f [a: bytes b: bytes] -> bytes (post (= (bytes-length result) (+ (bytes-length a) (bytes-length b)))) (bytes-concat a b))")
+  , (B.BBytesConcatMany, "(def-shell f [bs: list[bytes]] -> bytes (post (>= (bytes-length result) 0)) (bytes-concat-many bs))")
+  , (B.BBytesToList, "(def-shell f [b: bytes] -> list[int] (post (= (list-length result) (bytes-length b))) (bytes-to-list b))")
+  , (B.BBytesWiden, "(def-shell f [b: bytes[4]] -> bytes (post (= (bytes-length result) 4)) (bytes-widen b))")
+  , (B.BBytesFromString, "(def-shell f [s: string] -> bytes (post (>= (bytes-length result) (string-length s))) (bytes-from-string s))")
+  , (B.BBytesTabulate, "(def gen [i: int] -> int (post (= result 7)) 7) (def-shell f [n: int] -> bytes (pre (>= n 0)) (post (= (bytes-length result) n)) (bytes-tabulate n gen))")
+  , (B.BBitAnd, "(def-shell f [a: int] -> int (pre (>= a 0)) (post (= result (bit-and a 7))) (bit-and a 7))")
+  , (B.BBitShl, "(def-shell f [a: int] -> int (pre (>= a 0)) (post (= result (bit-shl a 2))) (bit-shl a 2))")
+  , (B.BBitShr, "(def-shell f [a: int] -> int (pre (>= a 0)) (post (= result (bit-shr a 2))) (bit-shr a 2))")
+  , (B.BMapHas, "(def-shell f [m: map[int, int] k: int] -> int (post (>= result 0)) (if (map-has m k) 1 0))")
+  , (B.BMapGet, "(def-shell f [m: map[int, int] k: int] -> int (pre (map-has m k)) (post (= result (map-get m k))) (map-get m k))")
+  , (B.BMapPut, "(def-shell f [m: map[int, int] k: int] -> map[int, int] (post (map-has result k)) (map-put m k 1))")
+  , (B.BMapEmpty, "(def-shell f [k: int] -> map[int, int] (post (map-has result k)) (map-put (map-empty) k 1))")
+  ]
+
+-- | NAME-RESOLVE-1 A1 (NR-RT-1..3): every tracked program of the repository,
+-- parsed in each grammar where it parses. Read once, when an example first
+-- needs it.
+nrCorpus :: [(FilePath, [Statement])]
+nrCorpus = NRU.unsafePerformIO $ do
+  (_, out, _) <- readProcessWithExitCode "git"
+    ["ls-files", "--", "../examples", "../scripts/tests/fixtures", "test/fixtures", "../tools"] ""
+  let files = [ f | f <- lines out, ".llmll" `isSuffixOf` f || ".ast.json" `isSuffixOf` f ]
+      modes = [GrammarLegacy, GrammarCoreInversion]
+  fmap concat $ mapM (\f -> do
+    bs <- BSS.readFile f
+    pure $ if ".ast.json" `isSuffixOf` f
+      then [ (f, ss) | m <- modes, Right ss <- [parseJSONAST m f (BL.fromStrict bs)] ]
+      else case TE.decodeUtf8' bs of
+        Left _  -> []
+        Right t -> [ (f, ss) | m <- modes, Right ss <- [parseTopLevel m f t] ]) files
+{-# NOINLINE nrCorpus #-}
+
+-- | NAME-RESOLVE-1 A1 (NR-RT-2): the text every hash preimage prints from a
+-- statement: 'canonicalParam' of its parameters, 'canonicalType' of its
+-- return and alias types, 'canonicalExpr' of its body, clauses and measures.
+nrHashTexts :: Statement -> [T.Text]
+nrHashTexts s = case s of
+  SDefInterface _ fns laws -> map canonicalParam fns ++ concatMap prop laws
+  STypeDef _ t             -> [canonicalType t]
+  SCheck p                 -> prop p
+  SExpr e                  -> [canonicalExpr e]
+  SLetrec _ ps r c d b     -> def ps r c (d : [b])
+  SDefShell _ ps r c b ds _ -> def ps r c (b : ds)
+  _ -> case normalizeDefStmt s of
+    Just (_, ps, r, c, b) -> def ps r c [b]
+    Nothing               -> []
+  where
+    prop p = map canonicalParam (propBindings p) ++ [canonicalExpr (propBody p)]
+    def ps r c es =
+      map canonicalParam ps ++ maybe [] (pure . canonicalType) r
+      ++ map canonicalExpr (es ++ maybe [] pure (contractPre c) ++ maybe [] pure (contractPost c)
+                            ++ map pcExpr (contractPreClauses c ++ contractPostClauses c))

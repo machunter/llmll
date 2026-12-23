@@ -89,6 +89,7 @@ import LLMLL.BuildScope (stripModuleQualifiers)
 import LLMLL.TypeAdmissibility (buildAliasMap, mentionsNoEq)
 import LLMLL.Ffi (ffiPackageModules, FfiEntry(..), ffiEntriesOf, ffiEntryNames, camelName, forcerFor, lowerFfiType, convIn, convOut)
 import qualified Data.Set as Set
+import LLMLL.Builtin (spellingLoweredBuiltins, spellingsOf)  -- NAME-RESOLVE-1 A0
 import Data.Char (isUpper)
 
 -- ---------------------------------------------------------------------------
@@ -2617,9 +2618,9 @@ fillBytesZero n = go
   where
     go e = case e of
       EApp "bytes-zero" [] -> EApp "bytes-zero" [ELit (LitInt (fromIntegral n))]
-      EOp  "bytes-zero" [] -> EApp "bytes-zero" [ELit (LitInt (fromIntegral n))]
+      EPrim _ (PrimSrc FormOp "bytes-zero") [] -> EApp "bytes-zero" [ELit (LitInt (fromIntegral n))]
       EApp f as      -> EApp f (map go as)
-      EOp f as       -> EOp f (map go as)
+      EPrim pOp pSrc as       -> EPrim pOp pSrc (map go as)
       ELet bs b      -> ELet [ (p, t, go x) | (p, t, x) <- bs ] (go b)
       EIf c t f      -> EIf (go c) (go t) (go f)
       EMatch sc arms -> EMatch (go sc) [ (p, go x) | (p, x) <- arms ]
@@ -2677,9 +2678,13 @@ emitExpr (EApp func [])
 emitExpr (EApp func args)
   | func `elem` esLazyOps  = emitApp func args
   | otherwise              = esForceArgs args (esForceResult func . emitApp func)
-emitExpr (EOp op args)
+emitExpr (EPrim _ (PrimSrc FormOp op) args)
   | op `elem` esLazyOps    = emitOp op args
   | otherwise              = esForceArgs args (emitOp op)
+-- NAME-RESOLVE-1 A1: an application-form or value-form builtin node is emitted
+-- as the application or variable it was written as.
+emitExpr (EPrim _ (PrimSrc FormApp f) args) = emitExpr (EApp f args)
+emitExpr (EPrim _ (PrimSrc FormVar v) _)    = emitExpr (EVar v)
 emitExpr (EMatch scrut cs) = emitMatch scrut cs
 emitExpr (ELambda [] body) = "(\\() -> " <> emitExpr body <> ")"  -- EVAL-STRICT-1
 emitExpr (ELambda ps body) =
@@ -3802,8 +3807,9 @@ emitFfiDecl (fname, ftype) =
 -- reserved, so a binder of that name needs a rename of its own. Spec.hs
 -- (ADV10B-FIRST-PARAM) checks that every spelling-lowered name is renamed.
 spellingLoweredNames :: Set.Set Name
-spellingLoweredNames = Set.fromList
-  ["first", "second", "pair", "sha1", "runtime-error"]
+spellingLoweredNames =
+  spellingsOf spellingLoweredBuiltins
+    `Set.union` Set.fromList ["runtime-error"]  -- spelling-ok: retired, leaves in A6
 
 -- | R: every Haskell name a user-bound name must not take. Values, types,
 -- classes and constructors alike, because LLMLL has one namespace for them all
@@ -4015,7 +4021,7 @@ exprBinders e = case e of
   ELambda ps b   -> Set.fromList (map fst ps) <> exprBinders b
   EDo steps      -> Set.unions [ maybe Set.empty Set.singleton n <> exprBinders x | DoStep n x _ <- steps ]
   EApp _ as      -> Set.unions (map exprBinders as)
-  EOp _ as       -> Set.unions (map exprBinders as)
+  EPrim _ _ as       -> Set.unions (map exprBinders as)
   EIf c t f      -> exprBinders c <> exprBinders t <> exprBinders f
   EPair a b      -> exprBinders a <> exprBinders b
   EAwait x       -> exprBinders x
@@ -4209,7 +4215,7 @@ renameStatements m stmts
       ELit _       -> e
       EVar n       -> EVar (ref locals n)
       EApp f as    -> EApp (ref locals f) (map (renExpr locals) as)
-      EOp o as     -> EOp o (map (renExpr locals) as)
+      EPrim pOp pSrc as     -> EPrim pOp pSrc (map (renExpr locals) as)
       EIf c t f    -> EIf (renExpr locals c) (renExpr locals t) (renExpr locals f)
       EPair a b    -> EPair (renExpr locals a) (renExpr locals b)
       EAwait x     -> EAwait (renExpr locals x)
@@ -4321,7 +4327,7 @@ callsName n = go
   where
     go e = case e of
       EApp f args    -> f == n || any go args
-      EOp _ args     -> any go args
+      EPrim _ _ args     -> any go args
       ELit _         -> False
       EVar v         -> v == n
       ELet binds b   -> any (\(_, _, x) -> go x) binds || go b

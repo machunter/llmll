@@ -33,6 +33,10 @@ module LLMLL.PBT
   , headContractedSubject
   , canonicalPropBodyHash
   , canonicalExpr
+  , canonicalType
+  , canonicalHole
+  , canonicalParam
+  , canonicalName
     -- * ADMIT-VERIFIED (Option 2): def-evidence staleness hash
   , admitVerifiedSemanticsTag
   , canonicalDefEvidenceHash
@@ -55,6 +59,7 @@ import Data.Set (Set)
 import qualified Data.Set as Set
 import Data.List (foldl', sortOn)
 import Data.Ord (Down(..))
+import Data.Char (isControl)
 import qualified Data.ByteString as BS
 import Numeric (showHex)
 
@@ -76,6 +81,7 @@ import LLMLL.Ffi (FfiEntry(..), ffiEntriesOf, camelName)
 import LLMLL.BuildScope (stripModuleQualifiers, sourceBinder, longestModulePrefix)
 import LLMLL.CallGraph (extractRefs)
 import LLMLL.HoleAnalysis (extractCalls)
+import LLMLL.RespFact (renderExprS)
 
 -- ---------------------------------------------------------------------------
 -- Type-alias environment (OBLIG-PBT-2 / F-032)
@@ -499,8 +505,12 @@ blameText g f t = "precondition of " <> f <> " violated in " <> g <> ": " <> t
 -- and a pre that fails inside a function body fails the property instead of
 -- discarding the sample. A `tested` record judged under gen4 may rest on
 -- samples the built program stops on, so it no longer counts as live.
+-- "gen6" (NAME-RESOLVE-1 A1): types and holes in a hash preimage are printed
+-- by 'canonicalType' and 'canonicalHole', not by Haskell @show@, so every hash
+-- that prints a type (a lambda parameter, a let annotation, a hole) moved once.
+-- A `tested` record judged under gen5 no longer counts as live.
 pbtGeneratorTag :: Text
-pbtGeneratorTag = "gen5"
+pbtGeneratorTag = "gen6"
 
 -- | LLMLL.md §5.2: rejection sampling reports a generation failure after
 -- 10,000 attempts. An attempt is one base-type candidate tested against a
@@ -929,7 +939,7 @@ unreducedReason ctors ffi fe bound0 body0 = go Set.empty [] (Set.fromList bound0
       EMatch x arms   -> boundNames x ++ concatMap (\(p, a) -> patVars p ++ boundNames a) arms
       EIf c t f       -> boundNames c ++ boundNames t ++ boundNames f
       EApp _ as'      -> concatMap boundNames as'
-      EOp _ as'       -> concatMap boundNames as'
+      EPrim _ _ as'       -> concatMap boundNames as'
       EPair a b       -> boundNames a ++ boundNames b
       _               -> []
     patVars p = case p of
@@ -953,7 +963,7 @@ formatExpr (ELit (LitString s)) = "\"" <> s <> "\""
 formatExpr (ELit (LitBool b))   = if b then "true" else "false"
 formatExpr (ELit LitUnit)       = "()"
 formatExpr (EVar n)             = n
-formatExpr other                = T.pack (show other)
+formatExpr other                = renderExprS other  -- never the Haskell form (REPR-LEAK-WEAKNESS)
 
 -- | Format a PBTResult as a human-readable summary.
 formatPBTResult :: PBTResult -> Text
@@ -1028,7 +1038,7 @@ collectHeadOps :: Expr -> [Name]
 collectHeadOps = go
   where
     go (EApp n args)        = n : concatMap go args
-    go (EOp _ args)         = concatMap go args
+    go (EPrim _ _ args)         = concatMap go args
     go (ELet binds body)    = concatMap (\(_, _, e) -> go e) binds ++ go body
     go (EIf c t e)          = go c ++ go t ++ go e
     go (EMatch e cases)     = go e ++ concatMap (go . snd) cases
@@ -1131,40 +1141,117 @@ canonicalExpr (ELit (LitFloat f))  = "(float " <> T.pack (show f) <> ")"
 canonicalExpr (ELit (LitString s)) = "(str " <> escapeText s <> ")"
 canonicalExpr (ELit (LitBool b))   = if b then "(true)" else "(false)"
 canonicalExpr (ELit LitUnit)       = "(unit)"
-canonicalExpr (EVar n)             = "(var " <> n <> ")"
-canonicalExpr (EApp n args)        = "(app " <> n <> spaceList (map canonicalExpr args) <> ")"
-canonicalExpr (EOp n args)         = "(op " <> n <> spaceList (map canonicalExpr args) <> ")"
+canonicalExpr (EVar n)             = "(var " <> canonicalName n <> ")"
+canonicalExpr (EApp n args)        = "(app " <> canonicalName n <> spaceList (map canonicalExpr args) <> ")"
+-- NAME-RESOLVE-1 A1: a builtin node prints in the form the source wrote it,
+-- so its text (and every evidence hash over it) is the pre-A1 text.
+canonicalExpr (EPrim _ (PrimSrc FormOp n) args)  = "(op " <> n <> spaceList (map canonicalExpr args) <> ")"
+canonicalExpr (EPrim _ (PrimSrc FormApp n) args) = canonicalExpr (EApp n args)
+canonicalExpr (EPrim _ (PrimSrc FormVar n) _)    = canonicalExpr (EVar n)
 canonicalExpr (EIf c t e)          = "(if " <> canonicalExpr c <> " " <> canonicalExpr t <> " " <> canonicalExpr e <> ")"
 canonicalExpr (ELet binds body)    = "(let " <> spaceList (map canonicalBinding binds) <> " " <> canonicalExpr body <> ")"
 canonicalExpr (EMatch e cases)     = "(match " <> canonicalExpr e <> spaceList (map canonicalCase cases) <> ")"
 canonicalExpr (EPair a b)          = "(pair " <> canonicalExpr a <> " " <> canonicalExpr b <> ")"
-canonicalExpr (EHole h)            = "(hole " <> T.pack (show h) <> ")"
+canonicalExpr (EHole h)            = "(hole " <> canonicalHole h <> ")"
 canonicalExpr (EAwait e)           = "(await " <> canonicalExpr e <> ")"
 canonicalExpr (ELambda params b)   = "(lam " <> spaceList (map canonicalParam params) <> " " <> canonicalExpr b <> ")"
 canonicalExpr (EDo steps)          = "(do " <> spaceList (map canonicalStep steps) <> ")"
 
 canonicalBinding :: (Pattern, Maybe Type, Expr) -> Text
 canonicalBinding (p, mTy, e) =
-  "(bind " <> canonicalPattern p <> " " <> maybe "_" (T.pack . show) mTy <> " " <> canonicalExpr e <> ")"
+  "(bind " <> canonicalPattern p <> " " <> maybe "_" canonicalType mTy <> " " <> canonicalExpr e <> ")"
 
 canonicalCase :: (Pattern, Expr) -> Text
 canonicalCase (p, e) = "(case " <> canonicalPattern p <> " " <> canonicalExpr e <> ")"
 
 canonicalPattern :: Pattern -> Text
-canonicalPattern (PConstructor n ps) = "(ctor " <> n <> spaceList (map canonicalPattern ps) <> ")"
-canonicalPattern (PVar n)            = "(pvar " <> n <> ")"
+canonicalPattern (PConstructor n ps) = "(ctor " <> canonicalName n <> spaceList (map canonicalPattern ps) <> ")"
+canonicalPattern (PVar n)            = "(pvar " <> canonicalName n <> ")"
 canonicalPattern (PLiteral l)        = canonicalExpr (ELit l)
 canonicalPattern PWildcard           = "(_)"
 
 canonicalParam :: (Name, Type) -> Text
-canonicalParam (n, ty) = "(param " <> n <> " " <> T.pack (show ty) <> ")"
+canonicalParam (n, ty) = "(param " <> canonicalName n <> " " <> canonicalType ty <> ")"
+
+-- | NAME-RESOLVE-1 A1 (plan F8): the canonical S-expression of a type, used in
+-- every hash preimage that prints a type. Before, the preimage held Haskell
+-- @show@ of the type, which prints the constructors of a 'TDependent'
+-- predicate's expression; a resolved predicate (an 'EPrim' node) and its
+-- legacy reading would then hash apart. Here a predicate is printed with
+-- 'canonicalExpr', which prints a builtin node in the form the source wrote,
+-- so a resolved and a legacy type print the same text. Every constructor has
+-- its own tag and every compound is parenthesised, so the text is injective.
+canonicalType :: Type -> Text
+canonicalType t = case t of
+  TInt               -> "(int)"
+  TFloat             -> "(float)"
+  TString            -> "(string)"
+  TBool              -> "(bool)"
+  TUnit              -> "(unit)"
+  TBytes n           -> "(bytes " <> T.pack (show n) <> ")"
+  TBytesU            -> "(bytes-unsized)"
+  TList a            -> "(list " <> canonicalType a <> ")"
+  TMap k v           -> "(map " <> canonicalType k <> " " <> canonicalType v <> ")"
+  TResult a e        -> "(result " <> canonicalType a <> " " <> canonicalType e <> ")"
+  TPair a b          -> "(tuple " <> canonicalType a <> " " <> canonicalType b <> ")"
+  TFn as r           -> "(fn (" <> T.intercalate " " (map canonicalType as) <> ") " <> canonicalType r <> ")"
+  TPromise a         -> "(promise " <> canonicalType a <> ")"
+  TDependent v b p   -> "(where " <> canonicalName v <> " " <> canonicalType b <> " " <> canonicalExpr p <> ")"
+  TDelegationError   -> "(delegation-error)"
+  TVar n             -> "(tvar " <> canonicalName n <> ")"
+  TCustom n          -> "(named " <> canonicalName n <> ")"
+  TSumType cs        -> "(sum" <> spaceList [ "(ctor " <> canonicalName k <> " " <> maybe "_" canonicalType mp <> ")" | (k, mp) <- cs ] <> ")"
+  TParam n mc        -> "(tparam " <> canonicalName n <> " " <> maybe "_" tyConstraintLabel mc <> ")"
+
+-- | NAME-RESOLVE-1 A1 (plan F8): the canonical text of a hole. Holes hold
+-- types and expressions (a delegate's return type and @on-failure@, a
+-- @?proof-required@ predicate), so they are printed with 'canonicalType' and
+-- 'canonicalExpr' rather than @show@.
+canonicalHole :: HoleKind -> Text
+canonicalHole h = case h of
+  HNamed n            -> "(named " <> canonicalName n <> ")"
+  HChoose ns          -> "(choose" <> spaceList (map canonicalName ns) <> ")"
+  HRequestCap c       -> "(request-cap " <> escapeText c <> ")"
+  HScaffold sp        -> "(scaffold " <> canonicalName (scaffoldTemplate sp)
+                         <> " " <> optText (scaffoldLanguage sp)
+                         <> " (" <> T.intercalate " " (map canonicalName (scaffoldModules sp)) <> ")"
+                         <> " " <> optText (scaffoldStyle sp)
+                         <> " " <> optText (scaffoldVersion sp) <> ")"
+  HDelegate sp        -> "(delegate " <> delegateText sp <> ")"
+  HDelegateAsync sp   -> "(delegate-async " <> delegateText sp <> ")"
+  HDelegatePending ty -> "(delegate-pending " <> canonicalType ty <> ")"
+  HConflictResolution -> "(conflict-resolution)"
+  HProofRequired w mp -> "(proof-required " <> escapeText w <> " " <> maybe "(none)" canonicalExpr mp <> ")"
+  where
+    optText = maybe "(none)" escapeText
+    delegateText sp =
+      canonicalName (delegateAgent sp) <> " " <> escapeText (delegateDescription sp)
+      <> " " <> canonicalType (delegateReturnType sp)
+      <> " " <> maybe "(none)" canonicalExpr (delegateOnFailure sp)
 
 canonicalStep :: DoStep -> Text
 -- DISCARD-1: 'dsDiscard' is deliberately NOT part of the canonical form. The
 -- marker is erasable and carries no semantic content, so including it would
 -- move RefineReuse dedup keys (RefineReuse.hs:144) and cached verdicts for
 -- programs whose meaning did not change.
-canonicalStep (DoStep mName e _) = "(step " <> maybe "_" id mName <> " " <> canonicalExpr e <> ")"
+canonicalStep (DoStep mName e _) = "(step " <> maybe "_" canonicalName mName <> " " <> canonicalExpr e <> ")"
+
+-- | NAME-RESOLVE-1 step 4 (Amendment 5, KEY-NAME-QUOTE): a name as the
+-- canonical printers write it. A name that holds a character the printers
+-- themselves use (space, parenthesis, double quote, backslash) or a control
+-- character, and the empty name, is printed as a Haskell string literal,
+-- quoted and escaped; every other name prints as itself, so the text of every
+-- ordinary program (and every evidence hash over it) is unchanged. Without
+-- the quoting, a JSON-AST name such as @"a (int)) (param b"@ moves a boundary
+-- and two different programs print the same text (one evidence key).
+-- A quoted name starts with @"@, which no unquoted name can, so the map is
+-- injective.
+canonicalName :: Name -> Text
+canonicalName n
+  | T.null n || T.any needsQuote n = T.pack (show (T.unpack n))
+  | otherwise                      = n
+  where
+    needsQuote c = c `elem` (" ()\"\\" :: String) || isControl c
 
 spaceList :: [Text] -> Text
 spaceList [] = ""

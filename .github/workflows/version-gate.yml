@@ -94,6 +94,13 @@ jobs:
       - name: Run version_gate.sh
         run: bash scripts/version_gate.sh
 
+      # NAME-RESOLVE-1 A0: compiler/src/LLMLL/Builtin.hs is the only module
+      # that spells a builtin. The lint counts builtin-spelling string literals
+      # elsewhere against scripts/spelling-lint/baseline.json; --strict also
+      # fails when a count falls without the baseline falling with it.
+      - name: Run the builtin-spelling lint (NAME-RESOLVE-1)
+        run: python3 scripts/spelling_lint.py --strict
+
       # DRIFT-DOC-3 MOVED OUT OF THIS JOB at TOOL-RFC-004, and the move is a
       # cost accepted knowingly rather than a tidy-up. It ran here because it
       # needs only bash and awk. Its LLMLL port needs a compiler to build, the
@@ -133,6 +140,10 @@ jobs:
   spec-roundtrip:
     name: C5 opt-in spec round-trip
     runs-on: ubuntu-24.04
+    # NAME-RESOLVE-1 A2: every verify of this job checks that no builtin name
+    # reaches the verifier unresolved (LLMLL.Resolve.assertResolved).
+    env:
+      LLMLL_CHECK_RESOLVED: "1"
     steps:
       - uses: actions/checkout@v4
 
@@ -1103,6 +1114,39 @@ jobs:
           fi
           grep -q ' 61 passed' "$RUNNER_TEMP/aoc-sound1-h4.log" \
             || { echo "H4 qualifier capture: expected 61 passed cells"; exit 1; }
+
+      # NAME-RESOLVE-1 (release 1): the typed builtin node and the D4 refusal of
+      # a JSON-AST "op" node outside the 16 schema operators; the D7 refusal of an
+      # interface method named like a builtin; the verifier over
+      # resolved nodes (A2). Needs fixpoint on PATH. Same skip and count guards as the H4 step.
+      - name: Run NAME-RESOLVE-1 cells (pytest, needs the solver)
+        run: |
+          set -euo pipefail
+          SUBJECT="$(cd compiler && stack path --local-install-root)/bin/llmll"
+          LLMLL_BIN="$SUBJECT" python3 -m pytest scripts/tests/test_name_resolve_1.py -v -rs \
+            | tee "$RUNNER_TEMP/name-resolve-1.log"
+          if grep -qE 'SKIPPED|XFAIL|XPASS' "$RUNNER_TEMP/name-resolve-1.log"; then
+            echo "a NAME-RESOLVE-1 cell skipped or xfailed; LLMLL_BIN and fixpoint must be present here"; exit 1
+          fi
+          grep -q ' 27 passed' "$RUNNER_TEMP/name-resolve-1.log" \
+            || { echo "NAME-RESOLVE-1: expected 27 passed cells"; exit 1; }
+
+      # NAME-RESOLVE-1 release 1, adversary witnesses: evidence keys over quoted
+      # names and parameter-predicate scope (test_nr4_*, step 4); dependent and
+      # unreadable payload refinements, the parameter-predicate head scope, the
+      # s-expression contract text and the resolved protections (test_nr6_*,
+      # step 6). Needs fixpoint on PATH. Same skip and count guards as above.
+      - name: Run NAME-RESOLVE-1 adversary cells (pytest, needs the solver)
+        run: |
+          set -euo pipefail
+          SUBJECT="$(cd compiler && stack path --local-install-root)/bin/llmll"
+          LLMLL_BIN="$SUBJECT" python3 -m pytest scripts/tests/test_nr4_*.py scripts/tests/test_nr6_*.py -v -rs \
+            | tee "$RUNNER_TEMP/name-resolve-1-adv.log"
+          if grep -qE 'SKIPPED|XFAIL|XPASS' "$RUNNER_TEMP/name-resolve-1-adv.log"; then
+            echo "a NAME-RESOLVE-1 adversary cell skipped or xfailed; LLMLL_BIN and fixpoint must be present here"; exit 1
+          fi
+          grep -q ' 62 passed' "$RUNNER_TEMP/name-resolve-1-adv.log" \
+            || { echo "NAME-RESOLVE-1 adversary cells: expected 62 passed cells"; exit 1; }
 
       # AoC 2026 batch 4: POST-SELF-EQ-1 (PS), PBT-XMOD-CTOR-1 (PX),
       # ARM-CALL-FREEVAR-1 (AC). Needs fixpoint and stack on PATH. Same skip

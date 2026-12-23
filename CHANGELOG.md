@@ -4,6 +4,72 @@
 
 <a id="Latest"></a>
 
+## Unreleased: names are resolved once (NAME-RESOLVE-1 release 1); two false proofs through names and payload refinements closed; a JSON-AST `op` node outside the schema is refused (breaking); `checker_soundness_version` 23 (2026-12-23)
+
+**Not released. `checker_soundness_version` 22 → 23 and `pbtGeneratorTag` `gen5` → `gen6`: every
+sidecar and every `tested` record written by v0.51.0 or earlier is rechecked once. The JSON-AST
+schema, `trust_report_version`, `verify_json_version`, `proof_artifact_version` and
+`codegen_semantics_version` are unchanged. Breaking for JSON-AST input: an `op` node outside the 16
+schema operators no longer loads.**
+
+### Soundness fixes: false proofs present in earlier releases
+
+- **Two programs that differ only in a name holding punctuation shared one evidence key**
+  (`KEY-NAME-QUOTE`). The canonical printers behind evidence keys and PBT hashes wrote names raw,
+  so a JSON-AST program whose names hold a space, a parenthesis, a quote, a backslash or a control
+  character could reuse a stale proof after an edit: a refuted `caller` stayed `verified` from the
+  old sidecar. Such names are now printed quoted; every other name prints as before. `4bb3cb5d`.
+- **A payload refinement that names another parameter was compared as text**
+  (`PAYLOAD-REFL-DEPENDENT`). With `f [cap: int r: Result[(where [s: int] (< s cap)), string]]`
+  called as `(f 0 z)` from `c [cap: int z: Result[(where [s: int] (< s cap)), string]]`, the two
+  refinements were taken as equal although each `cap` is a different value, and `c` was `✅ SAFE`
+  while `(c 100 (ok 50))` returns 50. The same held under a guard and for a call result passed as the
+  argument. A refinement is now compared as text only when its free names are its own binders;
+  otherwise it is read at the call with the call's arguments in place of the callee's parameters.
+  `63319109`.
+
+### Names: one resolution, read by the verifier
+
+- **The verifier decides whether a name is a builtin by scope, not by spelling.** A user function
+  named `rem`, `cons`, `nil` or `runtime-error` is verified like any other function: a caller uses
+  its contract, and `llmll checkout` lists the call in `consumed_guarantees`. A call to the builtin
+  `rem` that cannot be modelled is reported as `app:rem`, no longer as `nonlinear:rem`. `df04fb96`.
+- **A predicate on a parameter or the return type sees the function's parameters**; an applied
+  head inside it is the builtin, as `check` reads it. Before, with a parameter `abs: int`,
+  `(where [s: int] (< (abs s) 4))` on another parameter was dropped: a correct function was
+  refuted, a violated call-site `pre` went unchecked, and an `ill-defined` verdict was lost.
+  `63319109`.
+- **A payload fact that cannot be read no longer refutes a correct function.** When a callee's
+  payload refinement names a callee parameter and the call passes an argument that is not a
+  variable or an integer literal, such as `(mk (+ cap 7))`, or when the refinement is outside the
+  fragment (`abs`, `max`), a function that matches on the payload falls back with `payload-sub` and
+  its `post` is assumed, not proved. Binding the argument with `let` first keeps the proof.
+  `63319109`.
+- **Breaking (JSON-AST): an `op` node outside the schema is refused at load** (D4). A node whose
+  `op` is not one of `+ - * / = != < > <= >= and or not mod => <=>` is a `json-decode-error`:
+  `op 'abs' is not a JSON-AST operator. An "op" node takes one of: … Write a builtin call as an
+  "app" node: {"kind":"app","fn":"abs","args":[...]}`. Before, `check`, `build` and `run` accepted
+  such a node and codegen could compute something else (`JSON-OP-LOWER-1`). `e3c64d0d`, `4d39de14`.
+- **An interface method may not take a builtin's name** (D7): `interface 'Q' method
+  'string-length' has the name of a builtin; rename it.` (`builtin-redefinition`). `4d39de14`.
+- **`verify --weakness-check` and `llmll test` print contracts and counterexamples as
+  s-expressions**, `Your contract: (>= result 0)`, not the compiler's internal form. `63319109`.
+- **Internal.** One builtin table, `LLMLL.Builtin`; the nine hand-kept builtin name lists derive from
+  it, and `scripts/spelling_lint.py` (CI job `version-gate`) fails when builtin-spelling literals
+  spread outside it. `fe9253f4`.
+- **Behaviour changes in tests:** `DV-E-5b` (a function parameter named `mod` is read like one named
+  `g`, so the body no longer falls back), `G1-S5-5` (the evidence key of `twice` moved with canonical
+  type printing), `T-E8` (counts `(cons ` in the s-expression counterexample), `SCA-16` and `SCA-18`
+  (an `op "rem"` node can no longer be built).
+- **Closed:** `JSON-OP-LOWER-1`. **Filed:** `PAYLOAD-FACT-DROP-1`, `PAYLOAD-MATCH-UNUSED-1`,
+  `SPELLING-LINT-SCOPE-1`, `WASI-IFACE-BUILTIN-1`, `TIMING-TEST-FLAKE-1`. `NAME-RESOLVE-1` stays open
+  for release 2 (A3, A4, D6).
+- **Tests:** hspec 3958 → 4064, 0 failures; pytest 3012 → 3108 passed, 39 skipped. New and
+  pinned in CI: `test_name_resolve_1.py` (27 cells), the 12 `test_nr4_*` and `test_nr6_*` files
+  (62 cells).
+
+---
+
 ## v0.51.0: an untyped lambda parameter no longer carries a `bytes[n]` of the wrong length to a proved call; a `bytes[n]` parameter's length is an implicit `pre`; `checker_soundness_version` 22 (2026-12-21)
 
 **`checker_soundness_version` 20 → 22: every sidecar

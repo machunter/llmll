@@ -52,10 +52,12 @@ import           Control.Monad (forM)
 import           Data.Text (Text)
 import qualified Data.Text as T
 import qualified Data.Map.Strict as Map
+import qualified Data.Set as Set
+import           LLMLL.Builtin (ufBearingBuiltins, spellingsOf)  -- NAME-RESOLVE-1 A0
 import           Data.Aeson (ToJSON(..), object, (.=))
 
 import           LLMLL.Syntax
-  ( Name, Type(..), Expr(..), Contract(..) )
+  ( Name, Type(..), Expr(..), Contract(..), PrimSrc(..), PrimForm(..) )
 import           LLMLL.FixpointIR
   ( FQFile(..), FQBind(..), FQReft(..), FQConstraint(..)
   , FQPred(..), emptyFQFile, emitFQFile, fqNameCollisions )
@@ -114,12 +116,13 @@ alphaNormalizeContract params c =
      , fmap (substExpr m) (contractPost c) )
 
 -- | Normalize operator representation for the canonical key. The parser may
--- emit an operator as either 'EOp' or 'EApp'; 'canonicalExpr' distinguishes
--- them, so rewrite 'EOp' → 'EApp' (they are semantically identical in a
+-- emit an operator as either an operator node or 'EApp'; 'canonicalExpr'
+-- distinguishes them, so rewrite the node → 'EApp' (they are semantically identical in a
 -- contract, and 'exprToPred' already collapses them on the solver path) so the
 -- exact-match key does not spuriously split on surface representation.
 normOps :: Expr -> Expr
-normOps (EOp n args) = EApp n (map normOps args)
+normOps (EPrim _ (PrimSrc FormVar n) _)    = EVar n
+normOps (EPrim _ (PrimSrc _ n) args)       = EApp n (map normOps args)
 normOps (EApp n args) = EApp n (map normOps args)
 normOps (EIf a b c)  = EIf (normOps a) (normOps b) (normOps c)
 normOps e            = e
@@ -289,10 +292,10 @@ reuseRetrieval mLF aliases spawned pool =
       EVar v
         | not (T.null v) && isUpper (T.head v) -> True  -- nullary ctor term
       EApp f as
-        | f `elem` ["string-length", "list-length", "first", "second", "ok", "err", "string-concat"] -> True
+        | f `Set.member` spellingsOf ufBearingBuiltins -> True  -- NAME-RESOLVE-1 A0
         | not (T.null f) && isUpper (T.head f) -> True
         | otherwise -> any ufBearing as
-      EOp _ as  -> any ufBearing as
+      EPrim _ _ as  -> any ufBearing as
       EPair _ _ -> True
       -- MATCH-POST-1: a clause `match` reflects to constructor and selector terms.
       EMatch _ _ -> True

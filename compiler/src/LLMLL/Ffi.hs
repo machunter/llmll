@@ -276,7 +276,7 @@ traverseNonFfiTypes f st = case st of
       EMatch x arms -> EMatch <$> expr x <*> traverse (\(p, a) -> (,) p <$> expr a) arms
       EDo steps     -> EDo <$> traverse (\s -> (\x -> s { dsExpr = x }) <$> expr (dsExpr s)) steps
       EApp g as     -> EApp g <$> traverse expr as
-      EOp o as      -> EOp o <$> traverse expr as
+      EPrim pOp pSrc as      -> EPrim pOp pSrc <$> traverse expr as
       EIf c t e'    -> EIf <$> expr c <*> expr t <*> expr e'
       EPair a b     -> EPair <$> expr a <*> expr b
       EAwait x      -> EAwait <$> expr x
