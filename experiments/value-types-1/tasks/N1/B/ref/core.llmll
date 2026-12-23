@@ -1,3 +1,4 @@
+;; @expect: parse-error (proposed syntax; see docs/design/indexed-types-proposal.md)
 ;; Operator's solution.
 (module core
 (type Nat (where [v: int] (>= v 0)))

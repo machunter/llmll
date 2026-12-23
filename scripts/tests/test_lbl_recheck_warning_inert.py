@@ -9,6 +9,10 @@ import os, shutil, subprocess
 from pathlib import Path
 import pytest
 
+pytestmark = pytest.mark.skipif(
+    not os.environ.get("LLMLL_BIN") or shutil.which("fixpoint") is None,
+    reason="set LLMLL_BIN to a built llmll; needs fixpoint")
+
 BIN = os.environ.get("LLMLL_BIN", "llmll")
 FIX = Path(__file__).parent / "fixtures" / "lambda_bytes_len_1"
 

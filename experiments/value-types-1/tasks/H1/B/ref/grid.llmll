@@ -1,3 +1,4 @@
+;; @expect: parse-error (proposed syntax; see docs/design/indexed-types-proposal.md)
 ;; The cells and the shape of the grid.
 (module grid
 

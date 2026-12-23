@@ -121,6 +121,17 @@ Per **DOC-CONSOLIDATE M6** (settled 2026-05-24, shipped at `1a8733f`), entries b
 | [trust-axiom-propagation-proposal.md](trust-axiom-propagation-proposal.md) | The axiom set persists in the sidecar and crosses the module boundary | **SETTLED, SHIPPED v0.24.0** (`ff92e33`, `268e272`). Answers both routed questions from the tree; Rev 2 re-measures the sidecar cost and reverses Rev 1's own recommendation to a file-level marker |
 | [schema-truth-proposal.md](schema-truth-proposal.md) | Who owns the AST schema's claims, and what reads them | **Rev 0, ADJUDICATED 2026-09-14; parts 2-3 SHIPPED v0.26.7**: part 4 deferred, open as `SCHEMA-TRUTH-1 residue (1)` |
 | [pbt-callee-pre-proposal.md](pbt-callee-pre-proposal.md) | A callee pre that fails inside a function body fails the property | **Rev 0, SETTLED 2026-12-02; shipped, unreleased** (`PBT-CALLEE-PRE-1`) |
+| [indexed-types-proposal.md](indexed-types-proposal.md) | Types indexed by values, such as `Vec n`, checked at compile time and erased | **Rev 2, DRAFT 2026-12-20**; X1-X6 decided by the user; staged plan (stages 0-3), nothing implemented |
+| [indexed-types-review.md](indexed-types-review.md) | Professor: review of indexed types Rev 0 | **Standalone; folded into Rev 1** |
+| [indexed-types-review-2.md](indexed-types-review-2.md) | Professor: review of indexed types Rev 1; found `LAMBDA-BYTES-LEN-1` | **Standalone; folded into Rev 2** |
+| [value-param-types-proposal.md](value-param-types-proposal.md) | Types that take values, checked by run-time conditions, then by proof | **SUPERSEDED 2026-12-20** by `indexed-types-proposal.md` (X3); not implemented |
+| [value-param-types-review.md](value-param-types-review.md) | Professor: review of value-parameter types Rev 1 | **Standalone; not folded** (proposal superseded) |
+| [impossible-cases-note.md](impossible-cases-note.md) | An `(impossible)` arm the verifier must prove unreachable | **Rev 0, NOTE 2026-12-20**; not reviewed; I1-I3 open for the user |
+| [reflection-proposal.md](reflection-proposal.md) | Opt-in refinement reflection with bounded unfolding for recursive list predicates | **Rev 3, SHELVED 2026-12-19** (user); D1-D3 approved; no rows filed |
+| [reflection-review.md](reflection-review.md) | Professor: review of reflection Rev 0 | **Standalone; folded into Rev 1** |
+| [reflection-attack-1.md](reflection-attack-1.md) | Independent attack on reflection Rev 1, section 4 (soundness argument) | **Record; folded into Rev 2** |
+| [reflection-attack-2.md](reflection-attack-2.md) | Second independent attack on reflection Rev 2, section 4 | **Record; folded into Rev 3** and into `contract-call-proposal.md` (U6) |
+| [lambda-bytes-len-plan.md](lambda-bytes-len-plan.md) | Fix plan: an untyped lambda parameter carried a `bytes[n]` of the wrong length | **Rev 0a, APPROVED 2026-12-20; SHIPPED v0.51.0** (`LAMBDA-BYTES-LEN-1`; steps 3-4 from loop run `lbl-rev1`) |
 | [theory-questions.md](theory-questions.md) | Deferred theory questions (`Q-NNN`): what the repository cannot answer, and does not need to | **PERMANENT REGISTER**, append-only, opened 2026-08-06; nothing here blocks anything, and it survives phase closure; `Q-007` added 2026-09-08 |
 
 ---
