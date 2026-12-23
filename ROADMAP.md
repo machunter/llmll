@@ -1,5 +1,7 @@
 # LLMLL roadmap
 
+**Goal:** an agent's claim about its code can be checked, and anything unchecked is visible. That agents write more correct programs this way is a hypothesis; a test of it, with the verifier on against off, is planned below.
+
 This is the public summary. The team's internal work log, with every open item, its evidence and its history, is [`docs/compiler-team-roadmap.md`](docs/compiler-team-roadmap.md). Release notes are in [`CHANGELOG.md`](CHANGELOG.md). No release is currently scheduled; the next one is cut from the open work below, and this page makes no date commitments.
 
 ## What has shipped
@@ -7,26 +9,31 @@ This is the public summary. The team's internal work log, with every open item, 
 - **SMT proof of function bodies against their contracts** (Z3 via liquid-fixpoint) over linear integer arithmetic, `bool`, conditionals, n-arm matches on non-recursive sums, pairs and datatype construction, `bytes[n]` and `map` operations, and string literals. Calls to contracted functions, in the same file or imported, verify by assume-guarantee. A recursive function with a `(decreases e)` measure verifies as total. ([README: Verification Boundary](README.md#verification-boundary))
 - **An agent protocol built on typed holes.** `llmll checkout` hands an agent a hole with its contract and scope; `llmll patch` applies a JSON-Patch fill only if the program still type-checks and the solver does not refute it; `llmll refine` fills a hole and spawns contracted sub-holes in one step.
 - **A trust level for every function** (`verified`, `asserted` and others), propagated so that a `verified` claim never rests on an unproven callee, plus checks that flag weak contracts (`--weakness-check`, `--cdp`).
-- **A `verify` headline that says how much was proved.** `✅` only when every function with a postcondition is proved and no proof rests on an unproved import or on a recursion without a `(decreases e)` measure; otherwise `⚠️` names the functions that are assumed, proved only if they terminate, or proved on unproved imports. `--strict-verified-core` fails on assumed functions and on callers of unproved imports.
+- **A `verify` headline that says how much was proved.** `✅` only when every function with a postcondition is proved and no proof rests on an unproved import or on a recursion without a `(decreases e)` measure; otherwise `⚠️` names the functions that are assumed, proved only if they terminate, or proved on unproved imports. Known exceptions are listed under "What is next", item 1. `--strict-verified-core` fails on assumed functions and on callers of unproved imports.
 - **Fail-closed behaviour without a solver.** With `z3` or `liquid-fixpoint` missing, `verify` says nothing was proven and exits 3, and `patch` and `refine` refuse to apply a contracted patch.
 - **Replayable proof records.** `--proof-artifact` writes a verification record; `llmll replay-artifact` re-runs it under the pinned solver and fails closed on any mismatch.
-- **An experimental Lean path** for nonlinear obligations: `--leanstral` has an AI prover write a Lean proof, and the Lean kernel checks it.
+- **An experimental Lean path** for nonlinear obligations: `--leanstral` has an AI prover write a Lean file, and the Lean kernel checks it. The compiler does not yet check that the file proves the theorem it asked for (LEAN-STMT-BIND-1), so a `verified-lean` label is a demo result, not a guarantee.
 - **Programs that run.** A `def-main` program is a step machine: `:mode console` reads one stdin line per step, and `:mode cli` performs commands with no stdin and exits with a declared status. `llmll replay` re-runs a console program on its recorded stdin and reports how many turns' output matched.
 - **A Haskell backend and a Docker image** (`ghcr.io/machunter/llmll`) that bundles the compiler and both solvers.
 - **The repository's own CI gates are LLMLL programs** in `tools/`; see [README: The repository runs on LLMLL](README.md#the-repository-runs-on-llmll).
 
 ## What is next
 
-Open work is grouped by where the fix lands, in priority order. Tags in parentheses name the matching item in the internal log.
+The order below was settled on 2026-12-23 after a review of the whole project ([`docs/design/assessment-2026-12.md`](docs/design/assessment-2026-12.md)). Tags in parentheses name the matching item in the internal log.
 
-1. **The verdict.** Close the remaining cases where a stored proof record could go stale or the trust report under-discloses. No open item in this group has a demonstrated false "SAFE" verdict. `verify --trust-report` and `verify --spec-coverage` now run the solver and exit on its verdict, and the render of saved results without the solver is the separate `llmll trust-report` command (TRUST-REPORT-GATE-1, closed). One follow-up is open: save a `refuted` verdict so that a module importing a disproved function can show it as refuted (TRUST-REFUTED-PERSIST-1). The cross-module trust-gap warning now applies the same evidence check, so it no longer shows an outdated `tested` label (TRUST-GAP-KEY-1, closed). (G1)
-2. **Crash-freedom of built programs.** A program that passes `check` should not crash at run time. No item in this group is open. `Success` and `Error` are reserved constructor names by design, because they are `Result`'s own constructors (RESULT-CTOR-RRW, closed). (G2)
-3. **One verdict across `check` and `build`.** Remove the cases where `check` passes and the Haskell build then fails, and where a diagnostic misleads: Unicode operator aliases that do not work (ALIAS-LOWER-1); a JSON-AST node that may drop an unknown key without a message (AST-STRICT-KEYS-1); `True` or `False` written as a value, which `check` warns about and `build` rejects (RESERVED-NAME-1 residue). User names that collide with Haskell's own names, such as `show`, `map`, `Left` or `Just`, now build, because the compiler renames them in the generated code (RESERVED-NAME-1, closed). Three gaps remain in that renaming: a whole-module `haskell.*` import, the local names of the generated `main` harness, and the printed names of constructors in the legacy pipe-text sum-type form (RESERVED-NAME-1 residue). (G3)
-4. **Commands, responses and replay.** Measure what a second and third declared `Response` fact cost before adding more (RESP-FACT-2). Replay with injected responses waits on a trigger (REPLAY-INJECT). (G4)
-5. **Capability enforcement.** The `capability` clause is declarative today; decide how the compiler enforces it (CAP-1-REAL). (G5)
-6. **The module system.** Enforce `def-interface` conformance, which the spec already describes (IFACE-CONFORM). Make `run`, `patch`, `serve`, `repl` and `refine` load imports as `check` and `verify` do (XMOD-RUN-LOAD-1), and have `llmll test` run a property that calls a qualified import (PBT-QUAL-1). (G6)
-7. **Builtins and system interface.** Byte-level file reads and writes, path normalization, case-insensitive and capturing regular expressions, setting a child process's environment, reporting the host platform, and the kind of each entry in a directory listing. Each has a measured workaround, and each ships when a second program needs it or when the workaround weakens trust or correctness. (G7)
-8. **Instruments over the repository.** The rule-stating descriptions in the JSON-AST schema are checked by nothing (SCHEMA-TRUTH-1 residue); no CI job runs `check` over the shipped examples, so one that stops type-checking would go unnoticed (TOTP-CHECK-1); some gates report success when they cannot decide. (G8)
+1. **Correct answers on ordinary programs.** Known wrong or missing answers in v0.52.0:
+   - A generic function that nothing calls is not verified, and the headline can still be `✅ SAFE` (GENERIC-UNINST-HEADLINE-1).
+   - A value that breaks a refinement inside a pair or a list can be passed under a `✅` headline (PAIR-REFINE-ENTRY-1, LIST-REFINE-ENTRY-1).
+   - Some correct programs are refuted: a `match` on a `let`-bound `(ok 5)` (SCRUT-RESULT-LET-1), and some callers of a function that returns a refined `Result` payload (PAYLOAD-FACT-DROP-1).
+   - `verify` hangs on a pair pattern in a `let` (LET-PAT-HANG-1), and the solver stops, with no verdict for the whole file, on a parameter named `data` (FQ-RESERVED-NAME-1), a boolean map read in an `if` (BOOLMAP-GUARD-1) and a function that returns a refined string (STR-SOLVER-SORT-1).
+2. **Evidence that stays true.** Run every solver regression test in CI; today some run only on a developer's machine. Compare verdicts with execution on randomly generated programs.
+3. **A compact language reference for agents**, built from tested examples.
+4. **Nothing unchecked goes unnoticed.** Check the calls made by a function that has no `post` (NOPOST-BODY-VC-1), and make plain `verify` exit non-zero when a stated `post` is only assumed (VERIFY-ASSUMED-EXIT-1). The second is a breaking change; today only `--strict-verified-core` fails.
+5. **Measure whether the verifier helps agents**, by running the same tasks with it on and off. The result decides what comes next: more proof power, or better checking of the specifications themselves.
+
+Also open: three cases where a built program can crash or misreport a failed check (PRE-FAIL-EXIT-1, DELEGATE-RUN-1, RESULT-LIT-ARM-EXHAUST-1), and programs that `check` accepts and the Haskell build rejects (UNKNOWN-FN-1, UNKNOWN-TYPE-1).
+
+On hold until item 5 reports: indexed types, native-code buffers, and decimal numbers.
 
 Unscheduled directions with their own sections in the internal log: per-module code generation, a WASM sandbox target, a wider data fragment, and cascading refinement. Production Lean verification (LEAN-GA), an MCP interface and an HTTP server entry mode (HTTP-SERVE-1) wait on a trigger.
 
