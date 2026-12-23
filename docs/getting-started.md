@@ -287,7 +287,8 @@ $ stack exec llmll -- verify ../examples/payments-core/conserve.llmll
 ✅ ../examples/payments-core/conserve.llmll — SAFE (liquid-fixpoint)
    .verified.json written to ../examples/payments-core/conserve.llmll.verified.json
 
-# ✅ means every function with a postcondition was proved, and no proof rests on
+# ✅ means every function with a postcondition was proved (one known gap:
+# a generic function that nothing calls is not checked), and no proof rests on
 # an unproved import or on a recursion with no (decreases …) measure (those are
 # named as "proved on unproved imported contracts" / "proved only if it
 # terminates"). When some were not proved (the body fell back from the SMT
@@ -343,10 +344,10 @@ $ stack exec llmll -- trust-report file.llmll
 # Weakness check — detect specs that admit trivial implementations:
 $ stack exec llmll -- verify file.llmll --weakness-check
 ✅ file.llmll — SAFE (liquid-fixpoint)
-⚠ Spec weakness detected for `sort-list`:
-  Your contract: (post (= (list-length result) (list-length input)))
-  Trivial valid implementation: (def sort-list [input: list[int]] input)
-  Consider strengthening the postcondition.
+   ⚠ 1 spec weakness(es) detected:
+   warning: Spec weakness detected for `clamp`:
+  Your contract: (>= result 0)
+  Trivial valid implementation: (lambda [...] 0)
 
 # Contract Discriminative Power — counted spec-strength metric:
 $ stack exec llmll -- verify file.llmll --cdp
@@ -965,7 +966,6 @@ Negating an `int` key reverses its order. A string key cannot be negated: for de
 | `pre`/`post` **linear** contracts | ✅ Verified at compile time via `llmll verify` | — |
 | `pre`/`post` with a product of two variables (`(* w h)`) | ✅ Proved from the product facts where they suffice; otherwise falls back (`abstraction:nonlinear:*`), runtime assert still active | — |
 | `pre`/`post` with `/` or `mod` by a variable | ✅ Proved from the division facts when `d ≥ 1` is proved where it is evaluated; otherwise falls back (`abstraction:nonlinear:/`), runtime assert still active | `DIV-VAR-1`, §4.35 |
-| `pre`/`post` with `rem`, `^`, `**` | ⚠️ Falls back; runtime assert still active | — |
 | `EPair` returning `TResult` approximation | ✅ **Fixed** | `EPair` now correctly typed `TPair a b`; `match` on pairs no longer suggests `Success`/`Error` arms |
 
 > [!NOTE]
@@ -1175,15 +1175,20 @@ Self-recursive functions are declared with `def-shell`. Without a measure, the v
 > **Legacy grammar (`--grammar=legacy`).** The `letrec` form provides an explicit `:decreases` termination measure checked for well-foundedness (`measure ≥ 0`) by `llmll verify`. The following examples use `letrec` syntax and require `--grammar=legacy` to parse:
 
 ```lisp
-;; Simple variable measure — verified automatically by llmll verify:
-(letrec countdown [n: int] :decreases n
+;; The measure must never be negative, so the function states n >= 0:
+(letrec countdown [n: int]
+  (pre (>= n 0))
+  :decreases n
   (if (= n 0) 0 (countdown (- n 1))))
 
-;; With pre/post contracts:
-(letrec list-sum [xs: list[int]] :decreases (list-length xs)
-  (pre  (>= (list-length xs) 0))
+;; Contracts come before :decreases. Here verify reports the post as
+;; assumed, not proved, because the body matches on list-tail:
+(letrec count-items [xs: list[int]]
   (post (>= result 0))
-  (if (list-empty? xs) 0 (+ (list-head xs) (list-sum (list-tail xs)))))
+  :decreases (list-length xs)
+  (match (list-tail xs)
+    ((Success t) (+ 1 (count-items t)))
+    ((Error e) 0)))
 ```
 
 JSON-AST:
@@ -1505,10 +1510,11 @@ Top-level `def`, `def-shell`, and `letrec` (legacy) functions are let-generalize
 
 ```lisp
 ;; ✅ Polymorphic function works at independent call sites:
-(def id [x: a] x)
-(let [(n (id 42))
-      (s (id "hello"))]
-  (pair n s))
+(def-shell id :type-params [a] [x: a] -> a x)
+(def-shell both [k: int] -> (int, string)
+  (let [(n (id 42))
+        (s (id "hello"))]
+    (pair n s)))
 ;; n : int, s : string — each call site instantiates 'a' independently
 ```
 
@@ -1607,13 +1613,13 @@ Unevaluable samples resolve via `QC.discard` (QuickCheck's `GaveUp` maps to `PBT
 ```lisp
 ;; Singleton sugar — equivalent to (check :subjects [transfer] …)
 (check "transfer preserves total balance" :subject transfer
-  (for-all [l: Ledger, f: Account, t: Account, a: int]
+  (for-all [l: Ledger f: Account t: Account a: int]
     (= (total-balance l)
        (total-balance (unwrap-or (transfer l f t a) l)))))
 
 ;; Joint form — three subjects share one pbt_witnesses hash
 (check "transfer well-formedness" :subjects [transfer balance has-account?]
-  (for-all [l: Ledger, f: Account, t: Account, a: int]
+  (for-all [l: Ledger f: Account t: Account a: int]
     (and (>= (balance (unwrap-or (transfer l f t a) l) f) 0)
          (has-account? (unwrap-or (transfer l f t a) l) f))))
 ```
@@ -1636,6 +1642,8 @@ Pass `--grammar=legacy` to parse older `letrec` programs. `def-logic` is not sup
 |---------|----------|-----------------|-------------|
 | `def` | `SDef` | Strict-core whitelist (QF-LIA, a product of two variables, `bool`, `ELet`, `EIf`, two-arm sum `EMatch` — `Result` + user ADTs, admissible datatype construction, admitted `EApp`) | Functions intended for body-faithful SMT verification |
 | `def-shell` | `SDefShell` | None | Functions that use lambdas, IO, non-linear ops, or call unverified code |
+
+> **A `def` cannot call another `def` in the same file.** `check` and `verify` refuse it with `callee 'inc' is defined in this file and has no recorded verification`, and running `verify` first does not help. Write the caller as a `def-shell`, which is verified the same way, or move the callee to its own module, verify that, and import it (`LLMLL.md` §5.3.5).
 
 **Strict-core example:**
 
@@ -2154,7 +2162,7 @@ error: the divisor of '/' in 'row-of' is not proved to be at least 1 (call-pre:/
   `(mod (- 0 7) 8)` is `1`; a `mod` result has the sign of the divisor.
 - **A true claim the facts cannot prove falls back.** `(= (mod (+ i w) w) (mod i w))` gives
   `W-BODY-FALLBACK` with `abstraction:nonlinear:/`; the post stays a run-time check.
-- **`rem`, `^` and `**` stay outside**, and so does a `/` or `mod` by a ground divisor `≤ 0`, which
+- **Not covered:** a `/` or `mod` by a ground divisor `≤ 0`, which
   `check` refuses in a `def`.
 - **Verify an imported module before its callers.** A caller assumes `d ≥ 1` from a division in
   an imported callee's `post` only when that post is `verified` in the callee module's current

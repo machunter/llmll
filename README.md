@@ -2,7 +2,7 @@
 
 **An experiment in letting AI write the code: the compiler checks each function against its contract, proves it when the body is in the decidable fragment, and refutes a type-correct but wrong body before it merges.**
 
-LLMLL (Large Language Model Logical Language) is a programming language and verification pipeline built for experiments in which AI agents write code under formal contracts. Its primary author is an LLM agent, not a human: contracts state what a function must do, agents fill typed holes, and the compiler checks each body against its contract with Z3 before the patch is applied. A body outside the decidable fragment passes with its postcondition assumed and labelled as such; `patch --require-proof` refuses it. Agents coordinate through those contracts, not through conversation. An agent can *hallucinate* an implementation and that's fine, as long as it satisfies the contract: verification turns hallucination from a failure mode into a search strategy (generate a candidate, check it against the spec, accept or reject).
+LLMLL (Large Language Model Logical Language) is a programming language and verification pipeline built for experiments in which AI agents write code under formal contracts. Its primary author is an LLM agent, not a human: contracts state what a function must do, agents fill typed holes, and the compiler checks each body against its contract with Z3 before the patch is applied. A body outside the decidable fragment passes with its postcondition assumed and labelled as such; `patch --require-proof` refuses it. Agents coordinate through those contracts, not through conversation. The goal is that an agent's claim about its code can be checked, and that anything unchecked is visible. An agent can *hallucinate* an implementation and that's fine, as long as it satisfies the contract: verification turns hallucination from a failure mode into a search strategy (generate a candidate, check it against the spec, accept or reject).
 
 > **Current version:** see [`CHANGELOG.md § Latest`](CHANGELOG.md#Latest). Full release notes per version live in CHANGELOG; this README does not duplicate them.
 
@@ -44,7 +44,7 @@ Those tools prove the same kind of property, and LLMLL's proof path (liquid-fixp
 - **Agents edit structure, not text.** Every program also has a JSON-AST form, and a fill is an RFC 6902 JSON-Patch against one locked hole in it, re-verified before it lands. Concurrent fills are serialized by hole locks; there is no AST merge yet.
 - **Decomposition is checked.** `llmll refine` fills a hole and spawns contracted sub-holes in one step, and rejects a sub-contract that no body can meet or that says nothing.
 
-**What the experiments show.** In [`experiments/minimal-agent/`](experiments/minimal-agent/SUMMARY.md), three frontier models wrote verified-correct bodies 30 of 30 times on fixtures built to trip them, with 0 wrong fills in 54 attempts. The evidence is for assurance: agent-written code, proved against a contract the agent did not write. The refutation demos in this README and on the blog use scripted wrong versions to show that the check works; the agents in these experiments did not produce them. Every experiment, with its result: [`experiments/README.md`](experiments/README.md).
+**What the experiments show.** In [`experiments/minimal-agent/`](experiments/minimal-agent/SUMMARY.md), three frontier models wrote verified-correct bodies 30 of 30 times on fixtures built to trip them, with 0 wrong fills in 54 attempts. That was measured on v0.14.63 in July 2026, on small hole-filling tasks and with no comparison group; whether the verifier makes agents more correct than they are without it has not been measured. The evidence is for assurance: agent-written code, proved against a contract the agent did not write. The refutation demos in this README and on the blog use scripted wrong versions to show that the check works; the agents in these experiments did not produce them. Every experiment, with its result: [`experiments/README.md`](experiments/README.md).
 
 ---
 
@@ -225,7 +225,7 @@ LLMLL provides body-faithful SMT verification for a **QF-LIA core** with **compo
 | `letrec` (own body VC) | ❌ | runtime + `:decreases` |
 | Product of two variables (`(* w h)`) | ✅ partial (fixed multiplication facts; a false claim is refuted only with a checked native z3 counterexample) | not proved: contract-only, `abstraction:nonlinear:*`; over the degree or size limits: contract-only |
 | Division or `mod` by a variable (`(/ i w)`) | ✅ partial (fixed division facts when `d ≥ 1` is proved; a false claim is refuted only with a checked native z3 counterexample) | `d ≥ 1` not proved: `refuted` (`call-pre:/`) or `ill-defined`; not proved: contract-only, `abstraction:nonlinear:/` |
-| `rem`, `^`, `**`; `/` or `mod` by a ground divisor `≤ 0` | ❌ | runtime + `?proof-required` (experimental `--leanstral`) |
+| `/` or `mod` by a ground divisor `≤ 0` | ❌ | runtime + `?proof-required` (experimental `--leanstral`) |
 | **Int overflow** | ✅ no gap | `int` is unbounded (`Integer`) in both the verifier and the generated code |
 
 Full verification matrix: [`LLMLL.md §5.3.5`](LLMLL.md).
