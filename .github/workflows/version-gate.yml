@@ -4,7 +4,7 @@
 # and the triage routing-table row at
 # docs/design/critique-2026-05-23-triage.md:111.
 #
-# Two jobs:
+# Three jobs (solver-cells is described at its definition):
 #   version-gate    — fast (<1 min). C1-C4 + pytest harness tests. No Stack: no
 #                     gate in this job has a compiler dependency. DRIFT-DOC-3
 #                     LEFT THIS JOB at TOOL-RFC-004 and this line said otherwise
@@ -2090,3 +2090,81 @@ jobs:
           LLMLL_BIN: stack exec llmll --
           SPEC_FILE: ../LLMLL.md
         run: python3 ../scripts/spec_roundtrip.py
+
+  # Every solver test file that no named step of spec-roundtrip runs. Without a
+  # compiler those files skip, and the C1-C4 job is green over them: on
+  # 2026-12-23 that was 58 files with 533 cells, among them the regressions for
+  # fixed false proofs. scripts/solver-cells/manifest.json lists the files with
+  # their cell counts and allowed skips; scripts/tests/test_solver_cells.py, in
+  # the C1-C4 job, fails when a test file has no home. A separate job, so it adds
+  # no time to spec-roundtrip. The caches are restored and never saved here:
+  # spec-roundtrip owns them, and three shards would race to write one key.
+  solver-cells:
+    name: Solver cells (shard ${{ matrix.shard }} of 3)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    env:
+      LLMLL_CHECK_RESOLVED: "1"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Haskell (Stack)
+        uses: haskell-actions/setup@v2
+        with:
+          enable-stack: true
+          stack-version: latest
+
+      - name: Restore Stack global + project work
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.stack
+            compiler/.stack-work
+          key: stack-${{ runner.os }}-${{ hashFiles('compiler/stack.yaml', 'compiler/stack.yaml.lock', 'compiler/package.yaml', 'compiler/generated-deps.txt') }}
+          restore-keys: |
+            stack-${{ runner.os }}-
+
+      - name: Build llmll
+        working-directory: compiler
+        run: stack build llmll
+
+      - name: Install z3 (fixpoint shells out to it)
+        run: |
+          which z3 || (sudo apt-get update && sudo apt-get install -y z3)
+          z3 --version
+
+      - name: Restore fixpoint binary
+        id: cache-fixpoint
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.local/bin/fixpoint
+          key: fixpoint-${{ runner.os }}-${{ env.LIQUID_FIXPOINT_VERSION }}-${{ hashFiles('scripts/fixpoint.stack.yaml') }}
+
+      - name: Build liquid-fixpoint (fixpoint)
+        if: steps.cache-fixpoint.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME/.local/bin"
+          stack update
+          stack --stack-yaml scripts/fixpoint.stack.yaml \
+            install "liquid-fixpoint-$LIQUID_FIXPOINT_VERSION" --local-bin-path "$HOME/.local/bin"
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Run the shard (no unlisted skip, exact cell counts)
+        run: |
+          set -euo pipefail
+          test -x "$HOME/.local/bin/fixpoint" \
+            || { echo "fixpoint missing at $HOME/.local/bin/fixpoint"; exit 1; }
+          export PATH="$HOME/.local/bin:$PATH"
+          pip install pytest jsonschema
+          LLMLL_BIN="$(cd compiler && stack path --local-install-root)/bin/llmll" \
+          LLMLL_FIXPOINT_NEW="$HOME/.local/bin" \
+            python scripts/solver_cells.py --shard ${{ matrix.shard }} --of 3

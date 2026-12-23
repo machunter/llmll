@@ -24,6 +24,7 @@ make install    # optional: copies llmll into ~/.local/bin
 ## Rules for changes
 
 - A change to the compiler (`compiler/`) lands with tests that exercise it, in `compiler/test` or `scripts/tests`.
+- A new file in `scripts/tests` needs an entry in `scripts/solver-cells/manifest.json`: under `cells` with its number of passing tests, or under `harness_only` if it needs no compiler. `python3 scripts/solver_cells.py --check` checks this. When you add or remove a test in a listed file, change its count.
 - A change to a verification verdict must keep `make refute-crux-gate` passing. If the verdict change is intended, update the example's `EXPECTED_VERDICTS.json` in the same change and say why.
 - The version number must agree across `compiler/package.yaml`, `README.md`, `LLMLL.md` and `CHANGELOG.md`. `bash scripts/version_gate.sh` checks this.
 
