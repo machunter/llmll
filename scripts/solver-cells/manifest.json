@@ -4,6 +4,14 @@
    "passed": 19,
    "seconds": 3.0
   },
+  "test_adv_vf1_s1_map_capture.py": {
+   "passed": 7,
+   "seconds": 1.0
+  },
+  "test_adv_vf1_s1_pair_decl.py": {
+   "passed": 2,
+   "seconds": 0.5
+  },
   "test_agent_reference.py": {
    "passed": 23,
    "seconds": 13.9
@@ -237,6 +245,10 @@
   "test_solver_guard.py": {
    "passed": 5,
    "seconds": 12.3
+  },
+  "test_verdict_fixes_1.py": {
+   "passed": 32,
+   "seconds": 14.0
   },
   "test_xmod_post_rt_1.py": {
    "passed": 5,

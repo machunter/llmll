@@ -150,6 +150,8 @@ import LLMLL.FixpointEmit (anfCallNames, augmentContractPre, augmentContractPreR
 import LLMLL.FixpointEmit (foldClosedFQ)                   -- DECREASES-LIT-COMPONENT-1
 import LLMLL.TypeAdmissibility (isCtorRef)                 -- UPPER-BINDER-VERIFY-1
 import LLMLL.FixpointEmit (bodyToPredFromRS)
+import LLMLL.FixpointEmit (lowerPatternLets)               -- VERDICT-FIXES-1 step 1 (LET-PAT-HANG-1)
+import System.Timeout (timeout)                            -- VERDICT-FIXES-1 step 1
 import Data.Graph (SCC(..))
 import LLMLL.Checkout (bitCharFuncEntries)
 import LLMLL.AbstractionVerdict (abstractionRepair)
@@ -23911,11 +23913,11 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
       -- SCRUT-SHADOW-TAG-1 / PAYLOAD-REFINE-GUARD-1 to "13", BV-NAME-RESERVE-1
       -- to "14", AoC B2a to "15", AoC B2b to "16", AoC B2c to "17", AoC B4 to
       -- "18", AoC B5 to "19", AoC S1 to "20", LAMBDA-BYTES-LEN-1 to "21",
-      -- LAMBDA-BYTES-LEN-1 step 3 to "22", NAME-RESOLVE-1 to "23" (pinned by
+      -- LAMBDA-BYTES-LEN-1 step 3 to "22", NAME-RESOLVE-1 to "23", MAP-LET-CAPTURE-1 to "24" (pinned by
       -- T-V24); FS-13 pins "3" as
       -- discarded.
-      it "RF-P4 checker_soundness_version is \"23\" (NAME-RESOLVE-1 release 1): a sidecar stamped \"1\" or \"2\" is discarded" $ do
-        checkerSoundnessVersion `shouldBe` "23"
+      it "RF-P4 checker_soundness_version is \"24\" (MAP-LET-CAPTURE-1): a sidecar stamped \"1\" or \"2\" is discarded" $ do
+        checkerSoundnessVersion `shouldBe` "24"
         sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "2")]) `shouldBe` True
         sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "1")]) `shouldBe` True
 
@@ -29848,7 +29850,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
     -- past "11", SCRUT-SHADOW-TAG-1 / PAYLOAD-REFINE-GUARD-1 past "12",
     -- BV-NAME-RESERVE-1 past "13", AoC B2a past "14", AoC B2b past "15", AoC B2c
     -- past "16", AoC B4 past "17", AoC B5 past "18", AoC S1 past "19",
-    -- LAMBDA-BYTES-LEN-1 past "20" and "21", NAME-RESOLVE-1 past "22" (T-V24 pins "23").
+    -- LAMBDA-BYTES-LEN-1 past "20" and "21", NAME-RESOLVE-1 past "22", MAP-LET-CAPTURE-1 past "23" (T-V24 pins "24").
     it "AGP-9 a sidecar stamped \"5\" or \"7\" is discarded" $ do
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "5")]) `shouldBe` True
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "7")]) `shouldBe` True
@@ -30407,7 +30409,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
 
     it "A4 the writer emits the epoch member" $ do
       let js = BLC.unpack (encode liveComposedVersions)
-      js `shouldSatisfy` isInfixOf "\"checker_soundness_version\":\"23\""
+      js `shouldSatisfy` isInfixOf "\"checker_soundness_version\":\"24\""
 
     it "A5 proof_artifact_version is 0.4.0 (BYTES-TABULATE-1)" $
       proofArtifactVersion `shouldBe` "0.4.0"
@@ -32375,8 +32377,8 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "10")]) `shouldBe` True
     it "T-V23 a sidecar stamped \"11\" (v0.44.0) is discarded (DESCENT-SCC-1 step 2b)" $
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "11")]) `shouldBe` True
-    it "T-V24 checker_soundness_version is \"23\" (NAME-RESOLVE-1 release 1): a sidecar stamped \"12\", \"13\", \"14\", \"15\", \"16\" or \"17\" is discarded" $ do
-      checkerSoundnessVersion `shouldBe` "23"
+    it "T-V24 checker_soundness_version is \"24\" (MAP-LET-CAPTURE-1): a sidecar stamped \"12\", \"13\", \"14\", \"15\", \"16\" or \"17\" is discarded" $ do
+      checkerSoundnessVersion `shouldBe` "24"
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "12")]) `shouldBe` True
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "13")]) `shouldBe` True
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "14")]) `shouldBe` True
@@ -32399,7 +32401,8 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
     it "T-V30 a sidecar stamped \"20\" (AoC S1) is revalidated (LAMBDA-BYTES-LEN-1)" $ sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "20")]) `shouldBe` True
     it "T-V31 a sidecar stamped \"21\" is revalidated (LAMBDA-BYTES-LEN-1 step 3)" $ sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "21")]) `shouldBe` True
     it "T-V32 a sidecar stamped \"22\" is revalidated" $ sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "22")]) `shouldBe` True
-    it "T-V33 a sidecar stamped \"23\" is not revalidated" $ sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "23")]) `shouldBe` False
+    it "T-V33 a sidecar stamped \"23\" is revalidated (MAP-LET-CAPTURE-1)" $ sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "23")]) `shouldBe` True
+    it "T-V34 a sidecar stamped \"24\" is not revalidated" $ sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "24")]) `shouldBe` False
 
   -- -----------------------------------------------------------------------
   -- BYTE-IO step 3, S6 (BYTES-READ-1): the sixth Response arm, RBytes. It sits
@@ -32604,6 +32607,8 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
   b5DiscSpec
   -- AoC S1 (REFINED-PARAM-UNCHECKED-1): refined parameter and payload types are implicit pres
   aocSound1Spec
+  -- VERDICT-FIXES-1: correct code that got a wrong verdict
+  verdictFixes1Spec
   -- NAME-RESOLVE-1 A0: the builtin table and the lists derived from it
   nameResolveSpec
 
@@ -34082,6 +34087,116 @@ aocSound1Spec = describe "AOC-SOUND1" $ do
     baPredicate row `shouldSatisfy` T.isInfixOf "(is-ok result)"
     baPredicate row `shouldSatisfy` T.isInfixOf "(listLen t)"
     baPredicate row `shouldNotSatisfy` T.isInfixOf "_bv_"
+
+-- | VERDICT-FIXES-1: correct code that `verify` refuted, did not finish or
+-- stopped on.
+verdictFixes1Spec :: Spec
+verdictFixes1Spec = describe "VERDICT-FIXES-1" $ do
+  let emitV src = case parseStatements GrammarCoreInversion "test" (T.unlines src) of
+        Left err    -> error ("parse failed: " <> show err)
+        Right stmts -> emitFixpointWith (EmitOptions True Nothing Set.empty False) "test.llmll" stmts
+      -- The unpatched emitter does not finish on these bodies.
+      within20 act = timeout 20000000 act >>= maybe (error "no result within 20 s") pure
+      consOf n er = lookup n (erFallbackConstructs er)
+
+  describe "step 1: a pattern let (LET-PAT-HANG-1)" $ do
+    let v = PVar
+        pr a b = PConstructor "pair" [a, b]
+        t n = "_bv_pat_" <> T.pack (show (n :: Int))
+        first_ x = prim B.BFirst [EVar x]
+        second_ x = prim B.BSecond [EVar x]
+        int = ELit . LitInt
+
+    it "S1-1 a pair pattern becomes one binding of the value and two projections" $
+      lowerPatternLets (ELet [(pr (v "a") (v "b"), Nothing, EVar "p")] (EVar "a"))
+        `shouldBe` ELet [ (v (t 0), Nothing, EVar "p")
+                        , (v "a", Nothing, first_ (t 0))
+                        , (v "b", Nothing, second_ (t 0)) ] (EVar "a")
+
+    it "S1-2 a nested pair pattern is rewritten to the end, and `_` gets a fresh name" $
+      lowerPatternLets (ELet [(pr (pr (v "a") PWildcard) (v "c"), Nothing, EVar "p")] (EVar "c"))
+        `shouldBe` ELet [ (v (t 0), Nothing, EVar "p")
+                        , (v (t 1), Nothing, first_ (t 0))
+                        , (v "a", Nothing, first_ (t 1))
+                        , (v (t 2), Nothing, second_ (t 1))
+                        , (v "c", Nothing, second_ (t 0)) ] (EVar "c")
+
+    it "S1-3 bindings stay sequential, and an annotated or plain binding is unchanged" $
+      lowerPatternLets (ELet [ (v "x", Just TInt, int 1), (PWildcard, Nothing, EVar "x")
+                             , (pr (v "x") (v "y"), Nothing, EVar "x") ] (EVar "y"))
+        `shouldBe` ELet [ (v "x", Just TInt, int 1), (v (t 0), Nothing, EVar "x")
+                        , (v (t 1), Nothing, EVar "x")
+                        , (v "x", Nothing, first_ (t 1))
+                        , (v "y", Nothing, second_ (t 1)) ] (EVar "y")
+
+    it "S1-4 the rewrite reaches a let in a branch, an arm, a lambda and a right side" $ do
+      let one n b = ELet [ (v (t n), Nothing, EVar "p"), (v "a", Nothing, first_ (t n))
+                         , (v "b", Nothing, second_ (t n)) ] b
+          src b = ELet [(pr (v "a") (v "b"), Nothing, EVar "p")] b
+      lowerPatternLets (EIf (EVar "c") (src (EVar "a")) (EMatch (EVar "r") [(v "z", src (EVar "b"))]))
+        `shouldBe` EIf (EVar "c") (one 0 (EVar "a")) (EMatch (EVar "r") [(v "z", one 1 (EVar "b"))])
+      lowerPatternLets (ELet [(v "g", Nothing, ELambda [("p", TInt)] (src (EVar "a")))] (EVar "g"))
+        `shouldBe` ELet [(v "g", Nothing, ELambda [("p", TInt)] (one 0 (EVar "a")))] (EVar "g")
+
+    it "S1-5 a pattern that can fail, or that binds a name twice, is kept whole" $
+      forM_ [ PConstructor "Success" [v "a"], pr (v "a") (PLiteral (LitInt 0))
+            , pr (pr (v "a") (PConstructor "Fn" [v "k"])) (v "b"), pr (v "a") (v "a") ] $ \p -> do
+        let e = ELet [(p, Nothing, EVar "p")] (EVar "a")
+        lowerPatternLets e `shouldBe` e
+
+    it "S1-6 a documented pair pattern is body-faithful, through pair2_0 and pair2_1" $ do
+      er <- within20 $ emitV [ "(def-shell f [p: (int, int)] -> int (post (= result (- (first p) (second p))))"
+                             , "  (let [((pair a b) p)] (- a b)))" ]
+      erBodyFaithfulFns er `shouldBe` ["f"]
+      let fq = emitFQFile (erFQFile er)
+      fq `shouldSatisfy` T.isInfixOf "_bv_a_1 : { v : int | v = (pair2_0 "
+      fq `shouldSatisfy` T.isInfixOf "_bv_b_2 : { v : int | v = (pair2_1 "
+
+    it "S1-7 a call on the right side owes its pre once" $ do
+      er <- within20 $ emitV
+        [ "(def-shell mk [x: int] -> (int, int) (pre (> x 0)) (post (= (first result) x)) (pair x 1))"
+        , "(def-shell f [n: int] -> int (pre (> n 0)) (post (= result n)) (let [((pair a b) (mk n))] a))" ]
+      erBodyFaithfulFns er `shouldMatchList` ["mk", "f"]
+      length [ () | c <- fqConstraints (erFQFile er), "call-pre:mk" `elem` conTag c ] `shouldBe` 1
+
+    it "S1-8 a kept pattern falls back with the construct let-pattern" $ do
+      let falls body = do
+            er <- within20 $ emitV [ "(type Box (| Fn int))"
+                                   , "(def-shell a [c: bool bx: Box r: Result[int, string] y: int] -> int (post (>= result 0))"
+                                   , "  " <> body <> ")" ]
+            erBodyFaithfulFns er `shouldBe` []
+            lookup "a" (erBodyFallbackCauses er) `shouldBe` Just FallbackBody
+            consOf "a" er `shouldBe` Just ["let-pattern"]
+      falls "(let [[(Fn k) bx]] 0)"
+      falls "(let [[(Success q) r]] 5)"
+      falls "(let [[(pair q 0) (pair y y)]] q)"
+      falls "(if c (let [[(Fn k) bx]] 0) 1)"
+
+    it "S1-9 a kept pattern in the map lift and in its substitution finishes" $ do
+      forM_ [ "(let [((pair a 0) (pair y y))] (map-has m a))"
+            , "(let [(m2 (map-put m 5 k)) ((pair j 0) (pair 7 y))] (map-has m2 5))" ] $ \body -> do
+        er <- within20 $ emitV [ "(def-shell f [m: map[int, int] k: int y: int] -> bool (post result) " <> body <> ")" ]
+        erBodyFaithfulFns er `shouldBe` []
+        consOf "f" er `shouldSatisfy` maybe False ("let-pattern" `elem`)
+
+    it "S1-10 the map-return chain refuses a kept pattern" $ do
+      let se = Map.fromList [ ("m$has", FQArr FQInt FQInt), ("m$val", FQArr FQInt FQInt) ]
+          body = ELet [(pr (v "a") (PLiteral (LitInt 0)), Nothing, EVar "p")] (EVar "m")
+      r <- within20 $ evaluate (isNothing (fmap (const ()) (mapRetChain FQInt se body)))
+      r `shouldBe` True
+
+    it "S1-11 a lifted map term is not carried under a pattern binder it names" $ do
+      let prog pat = [ "(def-shell f [m: map[int, int] k: int] -> int (post (= result k))"
+                     , "  (let [(m2 (map-put m 5 (+ k 0))) (" <> pat <> " (pair 7 8))] (map-get m2 5)))" ]
+      ok  <- within20 $ emitV (prog "(pair j z)")
+      erBodyFaithfulFns ok `shouldBe` ["f"]
+      cap <- within20 $ emitV (prog "(pair k z)")
+      erBodyFaithfulFns cap `shouldBe` []
+
+    it "S1-12 a pair pattern on an int falls back and emits no projection" $ do
+      er <- within20 $ emitV [ "(def-shell f [x: int] -> int (post (= result x)) (let [((pair a b) x)] a))" ]
+      erBodyFaithfulFns er `shouldBe` []
+      emitFQFile (erFQFile er) `shouldNotSatisfy` T.isInfixOf "pair2_0 _bv"
 
 -- | NAME-RESOLVE-1 A0 (docs/design/name-resolve-proposal.md Rev 3): the one
 -- builtin table ('LLMLL.Builtin') and the nine hand lists now derived from

@@ -1,0 +1,1 @@
+(def-shell f [p: (int, int)] -> int (post (= result (- (first p) (second p)))) (let [((pair a b) p) ((pair b2 a2) (pair a b))] (- b2 a2)))

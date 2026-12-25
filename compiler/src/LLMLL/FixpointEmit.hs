@@ -208,6 +208,7 @@ module LLMLL.FixpointEmit
   , partialPre
   , bytesSetSpec                 -- the bytes-set row of the table (unit tests)
   , mapRetChain, MapRetTree(..), MapRetStep(..)  -- the map-return presence step (unit tests)
+  , lowerPatternLets             -- LET-PAT-HANG-1: pair patterns as projections (unit tests)
     -- * Refinement resolution (exported for the refine feasibility gate, LLMLL.Feasibility)
   , resolveAllRefinements
   , resolveAliasTy
@@ -2919,7 +2920,7 @@ emitFnConstraints opts srcFile freshCid freshBid addBind addConst0 addQuals
             seedD <- readIORef bodyCounterRef
             let anfNames = anfCallNames cenv
                 (bodyD, seedD') = evalState
-                  (do r <- aNormalizeBodyR anfNames (expandMapLets (Map.keysSet cenv) body')
+                  (do r <- aNormalizeBodyR anfNames (expandMapLets (Map.keysSet cenv) (lowerPatternLets body'))
                       c <- get
                       return (r, c))
                   seedD
@@ -4629,8 +4630,10 @@ mapRetChainC cenv proved blocked esRet se0 = go se0
       tt <- go se t
       et <- go se e
       pure (Branch g tt et)
-    go se (ELet (b:bs) body) = go se (ELet [b] (ELet bs body))
+    go se (ELet (b:bs@(_:_)) body) = go se (ELet [b] (ELet bs body))
     go se (ELet [] body)     = go se body
+    -- LET-PAT-HANG-1: a pattern 'lowerPatternLets' kept. Not translated.
+    go _  (ELet [_] _)       = Nothing
     go se e                  = Leaf [] <$> mapPairTermsBWith esRet Map.empty se e
     guardM b = if b then Just () else Nothing
     -- AoC B5 (D13 (b)): one argument of a call step, as the substitution
@@ -4668,6 +4671,69 @@ flattenMapRetTree = go [] Nothing
     setProv side Nothing = Just side
     setProv _    p       = p
 
+-- | LET-PAT-HANG-1: rewrite each pair pattern of a @let@ to projections, before
+-- any pass that reads a @let@ one variable at a time. The binding
+-- @[(pair p q) e]@ becomes @[t e] [p (first t)] [q (second t)]@, recursively,
+-- and @[_ e]@ becomes @[t e]@. @t@ is a fresh name in the reserved @_bv_@ space
+-- (BV-NAME-RESERVE-1: no user binder has that spelling), numbered in traversal
+-- order, so @e@ is evaluated and its obligations are owed once, and no binder
+-- of the pattern can capture a name in @e@. The new bindings stay in the same
+-- @let@, which is sequential, so every scope is unchanged.
+--
+-- A pattern that can fail to match (a constructor or a literal anywhere in it)
+-- is kept whole, and so is one that binds a name twice ('projectablePattern').
+-- The translators refuse a kept pattern. A body with nothing to rewrite is
+-- returned unchanged.
+lowerPatternLets :: Expr -> Expr
+lowerPatternLets e0 = evalState (go e0) (0 :: Int)
+  where
+    go :: Expr -> State Int Expr
+    go e = case e of
+      ELet bs b    -> ELet . concat <$> mapM bind bs <*> go b
+      EApp f as    -> EApp f <$> mapM go as
+      EPrim p s as -> EPrim p s <$> mapM go as
+      EIf c t f    -> EIf <$> go c <*> go t <*> go f
+      EMatch s as  -> EMatch <$> go s <*> mapM (\(p, b) -> (,) p <$> go b) as
+      EPair a b    -> EPair <$> go a <*> go b
+      EAwait a     -> EAwait <$> go a
+      ELambda ps b -> ELambda ps <$> go b
+      EDo steps    -> EDo <$> mapM (\(DoStep n x d) -> (\x' -> DoStep n x' d) <$> go x) steps
+      ELit _       -> pure e
+      EVar _       -> pure e
+      EHole _      -> pure e
+    bind (p, mt, rhs) = do
+      rhs' <- go rhs
+      if projectablePattern p then project p mt rhs' else pure [(p, mt, rhs')]
+    project p mt rhs = case p of
+      PConstructor "pair" [a, b] -> do  -- spelling-ok: a pattern constructor, not a call
+        t  <- fresh
+        as <- project a Nothing (BCall BFirst [EVar t])
+        bs <- project b Nothing (BCall BSecond [EVar t])
+        pure ((PVar t, mt, rhs) : as ++ bs)
+      PWildcard -> (\t -> [(PVar t, mt, rhs)]) <$> fresh
+      _         -> pure [(p, mt, rhs)]
+    fresh = do { n <- get; put (n + 1); pure (patTmpPrefix <> T.pack (show n)) }
+
+-- | LET-PAT-HANG-1: the names 'lowerPatternLets' gives the values it splits.
+patTmpPrefix :: Text
+patTmpPrefix = "_bv_pat_"
+
+-- | LET-PAT-HANG-1: a pattern built only from pairs, variables and @_@, each
+-- variable once. It always matches, so it is a list of projections.
+projectablePattern :: Pattern -> Bool
+projectablePattern p0 = maybe False distinct (names p0)
+  where
+    names p = case p of
+      PVar x                     -> Just [x]
+      PWildcard                  -> Just []
+      PConstructor "pair" [a, b] -> (++) <$> names a <*> names b  -- spelling-ok: a pattern constructor, not a call
+      _                          -> Nothing
+    distinct xs = length xs == Set.size (Set.fromList xs)
+
+-- | LET-PAT-HANG-1: a @let@ binding whose pattern 'lowerPatternLets' keeps.
+keptPattern :: (Pattern, Maybe Type, Expr) -> Bool
+keptPattern (p, _, _) = not (projectablePattern p)
+
 -- | LEVER-A2 (§5.1, the pipeline shape): substitute PURE map-typed
 -- let-bindings into their bodies BEFORE ANF/translation, reducing the
 -- let-bound pipeline `(let [(m2 (map-put m k v))] (map-get m2 k))` to the
@@ -4678,6 +4744,14 @@ flattenMapRetTree = go [] Nothing
 -- duplicate its call obligations); anything else stays a normal let (and the
 -- enclosing map op then falls back — sound). Shadowing respected: substitution
 -- stops where the name is rebound.
+--
+-- MAP-LET-CAPTURE-1: a term that names a variable which the body binds again (a
+-- @let@, a pattern, a @match@ arm or a lambda parameter) is not expanded either.
+-- The substitution would carry the outer variable under the inner binder of the
+-- same name, and the term would read the wrong value: a false proof. A binder of
+-- @v@ itself is no danger, because 'substVar' stops there; so the pipeline that
+-- reuses one name, @(let [(m (map-put m 1 2)) (m (map-put m 3 4))] ..)@, still
+-- expands.
 expandMapLets :: Set.Set Name -> Expr -> Expr
 expandMapLets callNames e0
   -- Byte-inertness: a map-op-free body returns the ORIGINAL expression object
@@ -4689,11 +4763,15 @@ expandMapLets callNames e0
   where
     go :: Expr -> Expr
     go (ELet [(PVar v, mt, rhs)] body)
-      | isPureMapTerm rhs' = go (substVar v rhs' body)
+      | isPureMapTerm rhs'
+      , not (any (`exprMentionsVar` rhs') (Set.delete v (exprBinders body)))
+                           = go (substVar v rhs' body)
       | otherwise          = ELet [(PVar v, mt, rhs')] (go body)
       where rhs' = go rhs
-    go (ELet (b:bs) body) = go (ELet [b] (ELet bs body))
+    go (ELet (b:bs@(_:_)) body) = go (ELet [b] (ELet bs body))
     go (ELet [] body)     = go body
+    -- LET-PAT-HANG-1: a pattern 'lowerPatternLets' kept stays as it is.
+    go (ELet [(p, mt, rhs)] body) = ELet [(p, mt, go rhs)] (go body)
     -- F-011.3 (if-floating): push a single `if` out of a strict, pure, callFree
     -- argument of map-put/bytes-set/+/-, reducing the conditional-stored-value
     -- case to the map-valued-if case before mapRetChain runs. §6.1-exact: these
@@ -4744,8 +4822,11 @@ expandMapLets callNames e0
         sub el@(ELet [(PVar x, mt, rhs)] body)
           | x == v    = ELet [(PVar x, mt, sub rhs)] body   -- v rebound: RHS still sees outer v
           | otherwise = ELet [(PVar x, mt, sub rhs)] (sub body)
-        sub (ELet (b:bs) body) = case sub (ELet [b] (ELet bs body)) of e -> e
+        sub (ELet (b:bs@(_:_)) body) = sub (ELet [b] (ELet bs body))
         sub (ELet [] body) = sub body
+        -- LET-PAT-HANG-1: a kept pattern; v rebound by it stops the body.
+        sub (ELet [(p, mt, rhs)] body) =
+          ELet [(p, mt, sub rhs)] (if v `Set.member` patVars p then body else sub body)
         sub (EMatch s as) = EMatch (sub s)
           [ (p, if v `Set.member` patVars p then b else sub b) | (p, b) <- as ]
         sub (ELambda ps b)
@@ -4810,12 +4891,15 @@ moduleUsesPairs am = any stmtUsesPairs
         go (EApp _ args)          = any go args
         go (EPrim _ _ args)       = any go args
         go (EIf c t e)            = go c || go t || go e
-        go (ELet bs body)         = any (\(_, _, rhs) -> go rhs) bs || go body
+        -- LET-PAT-HANG-1: 'lowerPatternLets' turns a pair pattern into projections.
+        go (ELet bs body)         = any (\(p, _, rhs) -> isPairPat p || go rhs) bs || go body
         go (EMatch scr arms)      = go scr || any (go . snd) arms
         go (ELambda _ body)       = go body
         go (EDo steps)            = any (\(DoStep _ e _) -> go e) steps
         go (EAwait e)             = go e
         go _                      = False
+        isPairPat (PConstructor "pair" _) = True  -- spelling-ok: a pattern constructor, not a call
+        isPairPat _                       = False
 
 -- | COMP-4-RESULT: does the module CONSTRUCT a Result (so a Result FQData term/sort is
 -- emitted)? True for a `-> Result` return (its binder gets the FQData sort) or a body/
@@ -6198,7 +6282,9 @@ constructLabel (EApp op args)
 constructLabel (EPrim _ (PrimSrc FormVar v) _)      = constructLabel (EVar v)
 constructLabel (EPrim _ (PrimSrc _ op) args)        = appLabel op args
 constructLabel (EIf _ _ _)     = "if"
-constructLabel (ELet _ _)      = "let"
+constructLabel (ELet bs _)
+  | any keptPattern bs         = "let-pattern"  -- LET-PAT-HANG-1
+  | otherwise                  = "let"
 constructLabel (EMatch _ _)    = "match"
 constructLabel (EPair _ _)     = "pair"
 constructLabel (EAwait _)      = "await"
@@ -6286,7 +6372,9 @@ innerRefusals callees = tailR
   where
     tailR e = case e of
       EIf c t f      -> argR c ++ tailR t ++ tailR f
-      ELet bs b      -> concatMap tailR ([ x | (_, _, x) <- bs ] ++ [b])
+      -- LET-PAT-HANG-1: a kept pattern refuses the `let` by itself.
+      ELet bs b      -> [ constructLabel e | any keptPattern bs ]
+                        ++ concatMap tailR ([ x | (_, _, x) <- bs ] ++ [b])
       EMatch sc arms -> argR sc ++ concatMap (tailR . snd) arms
       EPair a b      -> tailR a ++ tailR b
       _              -> argR e
@@ -6795,7 +6883,7 @@ bodyToPredFromRSC seed sortEnv refEnv scrutTags calleeSorts matchCtx proved call
   -- §5.1 pipeline shape to the composite form. Inert for map-let-free bodies.
   let callNames = anfCallNames cenv
       (result, finalCounter) = runStateFrom seed $ do
-        expr' <- aNormalizeBodyR callNames (expandMapLets (Map.keysSet cenv) expr)
+        expr' <- aNormalizeBodyR callNames (expandMapLets (Map.keysSet cenv) (lowerPatternLets expr))
         runReaderT (bodyToPredM Map.empty sortEnv cenv sccSet expr') (refEnv, scrutTags, calleeSorts, matchCtx, proved, callCtorEq)
   in (finalCounter, result)
   where
@@ -8197,6 +8285,18 @@ bodyToPredM env se cenv sccSet (ELet [(PVar v, _mType, EVar c)] body)
   , v `Set.member` matchedScrutVars body
   = bodyToPredM (Map.insert v c' env) se cenv sccSet body
 
+-- LET-PAT-HANG-1: a projection of a split value whose sort is known and is not
+-- a pair. `check` accepts a pair pattern on such a value; the term would be
+-- ill-sorted and stop the solver, so the body falls back.
+bodyToPredM env se _ _ (ELet [(PVar _, _, BCall b [EVar t])] _)
+  | b `elem` [BFirst, BSecond]
+  , patTmpPrefix `T.isPrefixOf` t
+  , Just s <- Map.lookup (fromMaybe t (Map.lookup t env)) se
+  , notPair s = return Nothing
+  where
+    notPair (FQDataApp "Pair2" _) = False
+    notPair _                     = True
+
 -- ELet with single PVar binding: alpha-rename, emit LetBinding, recurse
 bodyToPredM env se cenv sccSet (ELet [(PVar v, _mType, rhs)] body) = do
   -- AoC B4 R2 (PATH-CAP-TERM-1): a let-bound `if` whose condition and arms
@@ -8407,8 +8507,13 @@ bodyToPredM env se cenv sccSet (ELet [(PVar v, _mType, rhs)] body) = do
     _ -> return Nothing
 
 -- ELet with multiple bindings: desugar to nested single-binding ELets
-bodyToPredM env se cenv sccSet (ELet (b:bs) body) =
+bodyToPredM env se cenv sccSet (ELet (b:bs@(_:_)) body) =
   bodyToPredM env se cenv sccSet (ELet [b] (ELet bs body))
+
+-- LET-PAT-HANG-1: one binding whose pattern 'lowerPatternLets' kept (a
+-- constructor or a literal in it). Not translated: the body falls back, with
+-- the construct @let-pattern@.
+bodyToPredM _ _ _ _ (ELet [_] _) = return Nothing
 
 -- ELet with no bindings (degenerate): just translate the body
 bodyToPredM env se cenv sccSet (ELet [] body) = bodyToPredM env se cenv sccSet body

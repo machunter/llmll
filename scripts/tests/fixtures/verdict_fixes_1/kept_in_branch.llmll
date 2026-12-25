@@ -1,0 +1,1 @@
+(type Box (| Fn int)) (def-shell a [c: bool bx: Box] -> int (post (>= result 0)) (if c (let [[(Fn k) bx]] 0) 1))

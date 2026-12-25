@@ -1,0 +1,1 @@
+(def-shell f [m: map[int, int] k: int y: int] -> bool (post result) (let [(m2 (map-put m 5 k)) ((pair j 0) (pair 7 y))] (map-has m2 5)))
