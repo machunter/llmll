@@ -55,6 +55,12 @@ module LLMLL.FixpointIR
     -- * Emission-boundary name check (FQ-NAME-COLLIDE-1)
   , predRawSymbols
   , fqNameCollisions
+    -- * Names the solver owns (FQ-RESERVED-NAME-1)
+  , sanitizeFQId
+  , fqReservedWords
+  , fqTheoryNames
+  , isFQTheoryName
+  , fqDropTheoryOrphans
     -- * Constructor-symbol collision check (FQ-CTOR-SYM-COLLIDE-1)
   , CtorSymRole(..)
   , CtorSymSource(..)
@@ -72,7 +78,7 @@ import Data.Text (Text)
 import qualified Data.Text as T
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
-import Data.Char (isAlphaNum, isUpper, ord)
+import Data.Char (isAlphaNum, isDigit, isUpper, ord)
 import Numeric (showHex)
 
 -- | STRLIT (Stage 1): the interned nullary Str-constant NAME of a string literal.
@@ -323,10 +329,105 @@ emitConstant c =
 -- that a source program can spell. A source name cannot hold @#@ (Lexer
 -- 'pWord'), so no program name reaches this branch. DIV-VAR-1: the division
 -- symbols @div##k@ and @mod##k@ pass the same way.
+--
+-- FQ-RESERVED-NAME-1: a name that prints as a word of 'fqReservedWords' gets the
+-- prefix @kw##@, because the solver's parser stops on the bare word. The words
+-- are compared after the character map, so @automatic-instances@ still prints as
+-- @automatic_instances@, which is no keyword. A name that holds the prefix
+-- already (@kw##data@, or the selector @kw##data_0@ of a constructor @data@)
+-- keeps it, so the function is idempotent. No @.llmll@ name holds @#@; a
+-- JSON-AST name can, and two raw names with one image are a collision (R1).
 sanitizeFQId :: Text -> Text
 sanitizeFQId t
   | any (`T.isPrefixOf` t) emitterSymbolPrefixes = t
-  | otherwise = T.map (\c -> if isAlphaNum c || c == '_' then c else '_') t
+  | Just w <- T.stripPrefix keywordEscapePrefix t = keywordEscapePrefix <> legalFQChars w
+  | s `Set.member` fqReservedWords = keywordEscapePrefix <> s
+  | otherwise = s
+  where s = legalFQChars t
+
+-- | The character map alone, with no keyword escape. A datatype NAME prints
+-- through it: the solver reads that name with a parser that has no reserved
+-- words, and it must start with an uppercase letter.
+legalFQChars :: Text -> Text
+legalFQChars = T.map (\c -> if isAlphaNum c || c == '_' then c else '_')
+
+-- | FQ-RESERVED-NAME-1: the prefix of an escaped keyword. It is NOT one of
+-- 'emitterSymbolPrefixes', which 'LLMLL.ProofArtifact' reads as "this file has
+-- product symbols".
+keywordEscapePrefix :: Text
+keywordEscapePrefix = "kw##"
+
+-- | FQ-RESERVED-NAME-1: a printed name as the program spells it, for a message.
+-- Only an escape comes off: the prefix before a reserved word, or before a
+-- selector of a constructor so named (@kw##data_0@). A JSON-AST name @kw##foo@
+-- keeps its prefix, so it does not read as a second name @foo@.
+fqSourceName :: Text -> Text
+fqSourceName n = case T.stripPrefix keywordEscapePrefix n of
+  Just w | w `Set.member` fqReservedWords || selectorOf w `Set.member` fqReservedWords -> w
+  _ -> n
+  where
+    selectorOf w = let (stem, k) = T.breakOnEnd "_" w
+                   in if not (T.null k) && T.all isDigit k then T.dropEnd 1 stem else w
+
+-- | 'fqSourceName' on every escaped name of a printed predicate.
+fqSourceText :: Text -> Text
+fqSourceText t = case T.breakOn keywordEscapePrefix t of
+  (pre, rest)
+    | T.null rest -> pre
+    | otherwise ->
+        let (w, more) = T.span (\c -> isAlphaNum c || c == '_')
+                               (T.drop (T.length keywordEscapePrefix) rest)
+        in pre <> fqSourceName (keywordEscapePrefix <> w) <> fqSourceText more
+
+-- | FQ-RESERVED-NAME-1: the words that may not be a variable in a @.fq@ file.
+-- The first 54 are the distinct entries of @reservedNames@ in liquid-fixpoint
+-- 0.9.6.3.7 (@src/Language/Fixpoint/Parse.hs@). @as@ is reserved by SMT-LIB:
+-- the solver writes it to z3 unescaped. A new solver version needs a new
+-- reading of that list.
+fqReservedWords :: Set.Set Text
+fqReservedWords = Set.fromList
+  [ "Bexp", "LIQUID", "SAT", "UNSAT", "assert", "assume", "automatic-instances"
+  , "autorewrite", "autosize", "axiomatize", "bound", "class", "coerce", "data"
+  , "decrease", "define", "defineLocal", "defined", "else", "embed", "exists"
+  , "expression", "false", "forall", "func", "if", "import", "in", "include"
+  , "infix", "infixl", "infixr", "inline", "instance", "invariant", "lazy"
+  , "lazyvar", "lit", "local", "measure"
+  , "mod"  -- spelling-ok: a keyword of the solver's parser, not the builtin
+  , "module", "newtype", "predicate"
+  , "qualif", "reflect", "rewrite", "spec", "then", "true", "type", "using"
+  , "where", "with", "as" ]
+
+-- | FQ-RESERVED-NAME-1: the functions that liquid-fixpoint 0.9.6.3.7 declares
+-- for z3 in every query (@interpSymbols@ in @src/Language/Fixpoint/Smt/Theories.hs@),
+-- and @not@, a prefix operator of its parser. A variable of that name takes the
+-- function's sort, and the solver stops. The finite-field names (@FF_val@,
+-- @FF_add@, @FF_mul@) are left out: the solver declares them for cvc5 alone,
+-- and a variable of that name verifies.
+fqTheoryNames :: Set.Set Text
+fqTheoryNames = Set.fromList
+  [ "Bag_count", "Bag_empty", "Bag_inter_min", "Bag_sng", "Bag_sub", "Bag_union"
+  , "Bag_union_max", "Map_default", "Map_select", "Map_store", "Set_add"
+  , "Set_cap", "Set_card", "Set_com", "Set_cup", "Set_dif", "Set_emp", "Set_empty"
+  , "Set_mem", "Set_sng", "Set_sub", "_", "app", "arr_const_b", "arr_const_m"
+  , "arr_const_s", "arr_map_and", "arr_map_gt", "arr_map_imp", "arr_map_ite"
+  , "arr_map_le", "arr_map_not", "arr_map_or", "arr_map_plus", "arr_select_b"
+  , "arr_select_m", "arr_select_s", "arr_store_b", "arr_store_m", "arr_store_s"
+  , "bool_to_int", "bv16_to_int", "bv32_to_int", "bv64_to_int", "bv8_to_int"
+  , "bvadd", "bvand", "bvashr", "bvcomp", "bvlshr", "bvmul", "bvnand", "bvneg"
+  , "bvnor", "bvnot", "bvor", "bvsdiv", "bvsge", "bvsgt", "bvshl", "bvsle"
+  , "bvslt", "bvsmod", "bvsrem", "bvsub", "bvudiv", "bvuge", "bvugt", "bvule"
+  , "bvult", "bvurem", "bvxnor", "bvxor", "concat", "concatString", "extract"
+  , "int_to_bv16", "int_to_bv32", "int_to_bv64", "int_to_bv8"
+  , "not"  -- spelling-ok: the prefix operator of the solver's parser, not the builtin
+  , "repeat"
+  , "rotate_left", "rotate_right", "sign_extend", "strConcat", "strContains"
+  , "strLen", "strPrefixOf", "strSuffixOf", "subString", "zero_extend" ]
+
+-- | Is a printed name one that the solver owns: a member of 'fqTheoryNames', or
+-- a name that starts with @lam_arg@. The solver tests that prefix
+-- (@isLamArgSymbol@), so @lam_arg_x@ fails as @lam_arg@ does.
+isFQTheoryName :: Text -> Bool
+isFQTheoryName n = n `Set.member` fqTheoryNames || "lam_arg" `T.isPrefixOf` n
 
 -- | MUL-VAR-1: the prefix of a monomial symbol, @mul##k@.
 mulSymbolPrefix :: Text
@@ -378,7 +479,7 @@ emitterSymbolPrefixes = [mulSymbolPrefix, "div##", "mod##", "is$"]
 -- VC of every function that touches them (W-FQ-NAME-COLLIDE).
 fqCtorSym :: Text -> Text
 fqCtorSym nm
-  | not (T.null nm), isUpper (T.head nm) = "ctor_" <> sanitizeFQId (T.toLower nm)
+  | not (T.null nm), isUpper (T.head nm) = "ctor_" <> legalFQChars (T.toLower nm)
   | otherwise                            = sanitizeFQId nm
 
 emitPred :: FQPred -> Text
@@ -479,14 +580,18 @@ emitItem p                = emitPredParens p
 -- (list-head, list-tail, list-nth), each a disjunction, read
 -- @a || b && c || d@ without it, which under the usual precedence is a
 -- different formula from the assumed @(a || b) && (c || d)@.
+--
+-- FQ-RESERVED-NAME-1 (KW-DISCLOSE-LEAK): a person or a tool reads this text, so
+-- a name prints as the program spells it, @data@ and not @kw##data@.
 emitDisclosure :: FQPred -> Text
-emitDisclosure (FQAnd ps) = case flattenAnd ps of
-  []  -> "true"
-  qs  -> T.intercalate " && " (map discItem qs)
-emitDisclosure (FQOr ps) = case flattenOr ps of
-  []  -> "false"
-  qs  -> T.intercalate " || " (map discItem qs)
-emitDisclosure p = emitPred p
+emitDisclosure p0 = fqSourceText $ case p0 of
+  FQAnd ps -> case flattenAnd ps of
+    []  -> "true"
+    qs  -> T.intercalate " && " (map discItem qs)
+  FQOr ps -> case flattenOr ps of
+    []  -> "false"
+    qs  -> T.intercalate " || " (map discItem qs)
+  p -> emitPred p
 
 -- | A direct item of a disclosed top-level chain: a nested chain of the other
 -- connective in one pair, anything else as 'emitPred' prints it.
@@ -650,7 +755,7 @@ qualifiersToBraces = T.intercalate "\n" . map line . T.splitOn "\n"
 
 emitDataDecl :: FQDataDecl -> Text
 emitDataDecl d =
-  "data " <> sanitizeFQId (ddName d) <> " " <> T.pack (show (ddArity d))
+  "data " <> legalFQChars (ddName d) <> " " <> T.pack (show (ddArity d))
   <> " = [" <> T.concat (map emitCtor (ddCtors d)) <> "]"
   where
     -- liquid-fixpoint's .fq grammar parses the data *type* name with an
@@ -722,7 +827,7 @@ predSymbols p = case p of
 -- solver names @s@ on three constraints, and the narrower reading flags none.
 fqFreeSymbols :: Set.Set Text -> FQFile -> [(FQConstraintId, [Text])]
 fqFreeSymbols theory f =
-    [ (conId c, Set.toList free)
+    [ (conId c, map fqSourceName (Set.toList free))
     | c <- fqConstraints f
     , let free = constraintFree c
     , not (Set.null free) ]
@@ -732,7 +837,7 @@ fqFreeSymbols theory f =
     declared = Set.unions
       [ Set.fromList [ sanitizeFQId (fqcName k) | k <- fqConstants f ]
       , Set.fromList $ concat
-          [ sanitizeFQId (ddName d)
+          [ legalFQChars (ddName d)
             : [ fqCtorSym cn | (cn, _) <- ddCtors d ]
             -- SCRUT-UNLINKED-REFUTE-1: the tester of each declared constructor.
             ++ [ "is$" <> fqCtorSym cn | (cn, _) <- ddCtors d ]
@@ -795,7 +900,9 @@ predRawSymbols p = case p of
 --     reader refuses @$@ in a binder, which is what makes the exemption sound.
 --   * R3, a binder that is a declared symbol. An environment binder whose
 --     printed name is a @constant@ (a measure, an interned @strlit_@), a
---     constructor symbol or a selector.
+--     constructor symbol or a selector. FQ-RESERVED-NAME-1: or a function the
+--     solver declares itself ('isFQTheoryName'), when a refinement of the
+--     closure names it. An unused parameter of such a name stops nothing.
 --
 -- Each flagged constraint comes back with the clashing names, raw, for the
 -- diagnostic. A file with no clash returns @[]@.
@@ -829,8 +936,29 @@ fqNameCollisions f =
                                  [ (bindName b, 1 :: Int) | b <- envBinds ])
                    , k > 1, not ("$" `T.isInfixOf` n) ]
           r3 = [ bindName b | b <- envBinds
-                            , sanitizeFQId (bindName b) `Set.member` declared ]
+                            , let n = sanitizeFQId (bindName b)
+                            , n `Set.member` declared
+                              || isFQTheoryName n && n `Set.member` used ]
+          used = Set.map sanitizeFQId $ Set.unions
+            ( predRawSymbols (reftPred (conLhs c))
+            : predRawSymbols (reftPred (conRhs c))
+            : [ predRawSymbols (reftPred (bindReft b)) | b <- envBinds ] )
       in Set.toList (Set.fromList (r1 ++ r2 ++ r3))
+
+-- | FQ-RESERVED-NAME-1: remove what a withdrawn function leaves in the file. The
+-- solver parses every bind and qualifier, used or not, so @{ v = not + 1 }@ would
+-- still stop it. In a file with a binder that prints as a solver function,
+-- drop each bind that no constraint holds, and each qualifier with a parameter
+-- of such a name. Every other file is returned unchanged.
+fqDropTheoryOrphans :: FQFile -> FQFile
+fqDropTheoryOrphans f
+  | not (any (isTheory . bindName) (fqBinds f)) = f
+  | otherwise = f
+      { fqBinds      = [ b | b <- fqBinds f, bindId b `Set.member` kept ]
+      , fqQualifiers = [ q | q <- fqQualifiers f, not (any (isTheory . fst) (qualParams q)) ] }
+  where
+    isTheory = isFQTheoryName . sanitizeFQId
+    kept     = Set.fromList (concatMap conEnv (fqConstraints f))
 
 -- ---------------------------------------------------------------------------
 -- FQ-CTOR-SYM-COLLIDE-1: constructor, tester and selector symbols that print
@@ -867,7 +995,7 @@ data CtorSymSource = CtorSymSource
 -- collision returns @[]@. The images come back in ascending order.
 --
 -- XMOD-CTOR-POST-1 (D4): the printed datatype name is an image too
--- ('CtorSymTypeName', @sanitizeFQId@ of the name), so two sums named @B-t@ and
+-- ('CtorSymTypeName', 'legalFQChars' of the name), so two sums named @B-t@ and
 -- @B_t@ (one local and one imported, or two imported) are one collision, and
 -- both are dropped rather than declared as one datatype.
 fqCtorSymCollisions :: [FQDataDecl] -> [(Text, [CtorSymSource])]
@@ -884,7 +1012,7 @@ fqCtorSymCollisions ds =
                       : [ (cs <> "_" <> T.pack (show i), mk (CtorSymField i))
                         | i <- [0 .. length flds - 1] ] ]
       ++
-      [ (sanitizeFQId (ddName d), Set.singleton (CtorSymSource (ddName d) (ddName d) CtorSymTypeName))
+      [ (legalFQChars (ddName d), Set.singleton (CtorSymSource (ddName d) (ddName d) CtorSymTypeName))
       | d <- ds ]
       ++
       -- SORT-NAME-CAPTURE (AoC B2b step 9 adversary F1): a user sum whose
@@ -894,7 +1022,7 @@ fqCtorSymCollisions ds =
       -- source of the image, so such a sum collides and is dropped (fail closed).
       [ (r, Set.singleton (CtorSymSource r r CtorSymReserved))
       | r <- Set.toList reservedSortImages
-      , any (\d -> sanitizeFQId (ddName d) == r && d `notElem` builtinDataDecls) ds ]
+      , any (\d -> legalFQChars (ddName d) == r && d `notElem` builtinDataDecls) ds ]
 
 -- | SORT-NAME-CAPTURE: the emitter's own datatype declarations, which hold a
 -- reserved name by right (FixpointEmit adds them when a module uses pairs or

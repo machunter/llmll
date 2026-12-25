@@ -13,7 +13,7 @@
    "seconds": 0.5
   },
   "test_agent_reference.py": {
-   "passed": 23,
+   "passed": 18,
    "seconds": 13.9
   },
   "test_ambig_tvar_1.py": {
@@ -247,8 +247,8 @@
    "seconds": 12.3
   },
   "test_verdict_fixes_1.py": {
-   "passed": 32,
-   "seconds": 14.0
+   "passed": 171,
+   "seconds": 43.4
   },
   "test_xmod_post_rt_1.py": {
    "passed": 5,

@@ -1,0 +1,1 @@
+(def-shell g [data: int data_x: int] -> int (post (= result data)) (+ data 1))

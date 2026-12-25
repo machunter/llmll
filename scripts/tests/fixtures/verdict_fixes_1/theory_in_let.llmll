@@ -1,0 +1,2 @@
+(def-shell bad [not: int] -> int (post (>= result 0)) (let [(y (+ not 1))] (if (> y 0) 1 0)))
+(def-shell good [n: int] -> int (post (= result n)) n)

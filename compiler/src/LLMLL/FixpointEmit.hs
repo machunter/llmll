@@ -1771,7 +1771,7 @@ emitFixpointWithCache opts0 srcFile cache0 retTypes0 stmts0 = do
             { fqBinds      = [ b | b <- fqBinds f
                                  , Set.null (bindCollapse b) || bindId b `Set.member` keptEnv ]
             , fqQualifiers = [ q | q <- fqQualifiers f, Set.null (predCollapse (qualBody q)) ] }
-      fqFile     = dropCollapse (fqDropData dtouch fqFile0 { fqConstraints = keptCons })
+      fqFile     = fqDropTheoryOrphans (dropCollapse (fqDropData dtouch fqFile0 { fqConstraints = keptCons }))
       bfaithful' = [ n | n <- bfaithful, not (n `Set.member` routed) ]
       bfallback' = bfallback
                 ++ [ (n, if n `Set.member` collRouted then FallbackNameCollision
@@ -1810,6 +1810,16 @@ emitFixpointWithCache opts0 srcFile cache0 retTypes0 stmts0 = do
                <> ", which its own environment does not declare, and no origin"
                <> " attributes the constraint to a function."
            | (cid, syms) <- orphans ]
+        -- FQ-RESERVED-NAME-1: a clash with a function of the solver has one name,
+        -- so its text differs. Code and kind are the same.
+        ++ [ (mkWarning Nothing $ "W-FQ-NAME-COLLIDE: '" <> n
+               <> "' emitted a constraint that names " <> T.intercalate ", " (map quoteName (Set.toList thy))
+               <> ", which the solver defines itself."
+               <> " Its body VC is withdrawn and its post is assumed."
+               <> " Give the parameter or binder another name.")
+               { diagCode = Just "W-FQ-NAME-COLLIDE", diagKind = Just "fq-name-collision" }
+           | (n, syms) <- Map.toList collByFn
+           , let thy = Set.filter (isFQTheoryName . sanitizeFQId) syms, not (Set.null thy) ]
         ++ [ (mkWarning Nothing $ "W-FQ-NAME-COLLIDE: '" <> n
                <> "' emitted a constraint in which " <> T.intercalate ", " (map quoteName (Set.toList syms))
                <> " reach the solver as one symbol, so it could identify two values."
@@ -1818,7 +1828,9 @@ emitFixpointWithCache opts0 srcFile cache0 retTypes0 stmts0 = do
                <> " '-', '?', '.' or '_', and none spells an internal name"
                <> " (result, v, _bv_*, strlit_*, ctor_*).")
                { diagCode = Just "W-FQ-NAME-COLLIDE", diagKind = Just "fq-name-collision" }
-           | (n, syms) <- Map.toList collByFn ]
+           | (n, syms0) <- Map.toList collByFn
+           , let syms = Set.filter (not . isFQTheoryName . sanitizeFQId) syms0
+           , not (Set.null syms) ]
         ++ [ (mkError Nothing $ "fq-name-collision: constraint " <> T.pack (show cid)
                <> " holds " <> T.intercalate ", " (map quoteName syms)
                <> ", which reach the solver as one symbol, and no origin attributes"
@@ -2115,7 +2127,7 @@ buildDeterminacyFile mainFile mainBinds next0 faithful dets =
                          (allBinds0 ++ ppBinds pp) cons1
       bad       = Set.fromList (map fst (fqFreeSymbols arrayTheorySyms file0)
                                 ++ map fst (fqNameCollisions file0))
-      file      = file0 { fqConstraints = [ c | c <- cons1, not (conId c `Set.member` bad) ] }
+      file      = fqDropTheoryOrphans file0 { fqConstraints = [ c | c <- cons1, not (conId c `Set.member` bad) ] }
       -- A constraint whose goal the normal form proved is gone from the
       -- file and stays in the map: its VC holds. A refused or dropped one
       -- leaves both.

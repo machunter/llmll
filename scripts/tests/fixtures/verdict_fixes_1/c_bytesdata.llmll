@@ -1,0 +1,1 @@
+(def-shell g [data: bytes] -> int (post (= result (bytes-length data))) (bytes-length data))

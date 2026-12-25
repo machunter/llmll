@@ -37,7 +37,7 @@ The verifier shows that code matches its contract, not that the contract is what
 - `(pair a b)`, `(first p)`, `(second p)`; the type is `(int, string)`.
 - `;;` starts a comment.
 - Do not invent functions. `check` gives only a **warning** for `call to unknown function`; `verify` refuses it.
-- Use `lowercase-names` for variables. Do not name one `data`, `as`, `in`, `mod` or `infix`: the solver stops.
+- Use `lowercase-names` for variables.
 
 **Types:** `int` (unbounded), `bool`, `string`, `float`, `unit`, `bytes`, `bytes[32]`, `list[t]`, `map[k, v]`, `Result[ok, error]`, `(a, b)`.
 

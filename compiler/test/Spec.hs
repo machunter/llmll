@@ -39,6 +39,7 @@ import LLMLL.DiagnosticFQ (ConstraintOrigin(..), FQVerifyResult(..), parseFQResu
 import LLMLL.SolverGuard (SolverLimits(..), defaultSolverLimits, setSolverLimits, renderLimits, parseLimits, StopKind(..), ResourceStop(..), runSolverGuarded, sumGroupRssKb, QualSyntax(..), decideQualSyntax)
 import LLMLL.FixpointEmit (bodyToPredFrom, BodyVC(..), LetBinding(..), SortEnv, flattenBodyVC, countPathsBounded, EmitResult(..), FallbackCause(..), renderFallbackCause, emitFixpoint, emitFixpointWith, emitFixpointWithCache, EmitOptions(..), defaultEmitOptions, exprToPred, strlitConst, strlitLen, ContractEnv, buildContractEnv, applySubst, isConstructorDependent, collectCallPreObligations, buildAliasMap, isIntLike, bodyHasOverflowArith, augmentContractPost, desugarCtorValues, desugarCtorValuesA, fnArgMayStop, buildCtorTagMap, pathBranchSides, collectBranchBinders, bodyToPredFromR, cacheAwareContractEnv, renderCallSite, BuiltinAxiom(..), payloadRefinement, payloadArms, admissibleDatatype, sortableComponent, resultReturnUnsafe, typeToSortA, typeToSort, typeSorts, fieldSort, buildCtorSums, sealedAxiomBuiltins, buildSortEnv, contractSigGuardsBlock, contractArrGuardsBlock, contractMentionsArrOp, exprMentionsArrOp, hasHole, refusedConstructs, buildKeyEnv, injectRangeFactsLabeled, envMeasureTerms, pairParamSorts, bodyRefusalLabels, aNormalizeBody, evalClosedFQ, exprToPredWD, WDObl(..), PartialOp(..), partialPre, bytesSetSpec, mapRetChain, MapRetTree(..), MapRetStep(..), selfEqReft, arrayTheorySyms, abstractedBuiltins, exactSealedBuiltins, flattenBodyVCTagged, collectLenDefs)
 import LLMLL.FixpointIR (FQPred(..), FQBinOp(..), FQSort(..), FQDataDecl(..), emitPred, emitDisclosure, emitFQFile, FQFile(..), FQQualifier(..), emptyFQFile, qualifiersToBraces, FQConstant(..), fqCtorSym, emitSort, FQConstraint(..), FQReft(..), FQBind(..), fqNameCollisions, fqFreeSymbols, fqCtorSymCollisions, CtorSymSource(..), CtorSymRole(..))
+import LLMLL.FixpointIR (sanitizeFQId, fqReservedWords, fqTheoryNames, isFQTheoryName, fqDropTheoryOrphans, emitterSymbolPrefixes)  -- VERDICT-FIXES-1 step 2 (FQ-RESERVED-NAME-1)
 import LLMLL.Feasibility (feasibilityOf, FeasVerdict(..), renderWitness, fqPredToSMT, minimizeWitness, buildQuery, Query(..), scriptOf, scriptOfOpt)
 import LLMLL.RefineReuse (ReuseSuggestion(..), reuseRetrieval, signatureCompatible, canonicalContractKey, buildSubsumptionFQ)
 import LLMLL.Diagnostic (reportPhase, reportSuccess, reportDiagnostics, formatReportJson, diagKind, diagCode, diagMessage, diagPointer, diagSeverity, diagHoleSensitive, Severity(..), Diagnostic(..), DiagnosticReport(..), mkError, PatchOpInfo(..), rebaseToPatch, mkTrustGapWarning, mkTrustGapDeclaredWarning, mkReuseWarning, megaparsecToDiagnostic, decodeSourceUtf8, firstInvalidUtf8Offset, writeFileUtf8, formatParseDiagSExp, mkBodyFallbackWarning)
@@ -34197,6 +34198,84 @@ verdictFixes1Spec = describe "VERDICT-FIXES-1" $ do
       er <- within20 $ emitV [ "(def-shell f [x: int] -> int (post (= result x)) (let [((pair a b) x)] a))" ]
       erBodyFaithfulFns er `shouldBe` []
       emitFQFile (erFQFile er) `shouldNotSatisfy` T.isInfixOf "pair2_0 _bv"
+
+  describe "step 2: names the solver owns (FQ-RESERVED-NAME-1)" $ do
+    let param n = "(def-shell g [" <> n <> ": int] -> int (post (= result " <> n <> ")) " <> n <> ")"
+        text = emitFQFile . erFQFile
+        intB i n p = FQBind i n (FQReft "v" FQInt p)
+        ge x k = FQBinPred FQGe (FQVar x) (FQLit k)
+        con k env p = FQConstraint k env (FQReft "result" FQInt FQTrue) (FQReft "result" FQInt p) ["f", "post"]
+
+    it "S2-1 a reserved word is escaped once, and no other name changes" $ do
+      forM_ (Set.toList (Set.delete "automatic-instances" fqReservedWords)) $ \w -> do
+        sanitizeFQId w `shouldBe` "kw##" <> w
+        sanitizeFQId (sanitizeFQId w) `shouldBe` "kw##" <> w
+      sanitizeFQId "automatic-instances" `shouldBe` "automatic_instances"
+      sanitizeFQId "kw##data_0" `shouldBe` "kw##data_0"
+      sanitizeFQId "kw##a-b" `shouldBe` "kw##a_b"
+      map sanitizeFQId ["data-x", "data_kw", "Data", "kw", "mul##0", "is$ctor_data"]
+        `shouldBe` ["data_x", "data_kw", "Data", "kw", "mul##0", "is$ctor_data"]
+
+    it "S2-2 the two word lists have the counts read from liquid-fixpoint 0.9.6.3.7" $ do
+      Set.size fqReservedWords `shouldBe` 55
+      Set.size fqTheoryNames `shouldBe` 92
+      Set.intersection fqReservedWords fqTheoryNames `shouldBe` Set.empty
+
+    it "S2-3 the escape is not a product symbol" $ do
+      emitterSymbolPrefixes `shouldBe` ["mul##", "div##", "mod##", "is$"]
+      er <- emitV [param "mod"]
+      forM_ emitterSymbolPrefixes $ \p -> text er `shouldNotSatisfy` T.isInfixOf p
+
+    it "S2-4 every occurrence of the name in the file is the escaped one" $ do
+      er <- emitV [param "data"]
+      erBodyFaithfulFns er `shouldBe` ["g"]
+      let ls = filter (T.isInfixOf "data") (T.lines (text er))
+      length ls `shouldSatisfy` (>= 3)
+      forM_ ls $ \l -> T.count "data" l `shouldBe` T.count "kw##data" l
+      fqFreeSymbols arrayTheorySyms (erFQFile er) `shouldBe` []
+
+    it "S2-5 a datatype name and an uppercase constructor print as before" $ do
+      er <- emitV [ "(type SAT (| Data int) (| Other))"
+                  , "(def-shell g [n: int] -> SAT (post (= result (Data n))) (Data n))" ]
+      text er `shouldSatisfy` T.isInfixOf "data SAT 0 = [ | ctor_data { ctor_data_0 : int }"
+      text er `shouldNotSatisfy` T.isInfixOf "kw##"
+      fqCtorSym "data" `shouldBe` "kw##data"
+
+    it "S2-6 R3 flags a binder that spells a solver function only where it is named" $ do
+      let f n p = emptyFQFile { fqBinds = [intB 0 n FQTrue], fqConstraints = [con 0 [0] p] }
+      fqNameCollisions (f "concat" (ge "concat" 0)) `shouldBe` [(0, ["concat"])]
+      fqNameCollisions (f "lam-arg-x" (ge "lam-arg-x" 0)) `shouldBe` [(0, ["lam-arg-x"])]
+      fqNameCollisions (f "concat" (ge "result" 0)) `shouldBe` []
+      fqNameCollisions (f "concat_x" (ge "concat_x" 0)) `shouldBe` []
+      map isFQTheoryName ["not", "strLen", "lam_arg", "FF_add", "data"] `shouldBe` [True, True, True, False, False]
+
+    it "S2-7 a withdrawn function leaves no bind or qualifier that stops the solver" $ do
+      er <- emitV [ "(def-shell bad [concat: int] -> int (post (= result concat)) (let [(y (+ concat 1))] (- y 1)))"
+                  , "(def-shell good [n: int] -> int (post (= result n)) n)" ]
+      erBodyFaithfulFns er `shouldBe` ["good"]
+      lookup "bad" (erBodyFallbackCauses er) `shouldBe` Just FallbackNameCollision
+      text er `shouldNotSatisfy` T.isInfixOf "concat"
+      let ms = [ diagMessage d | d <- erDiagnostics er, diagCode d == Just "W-FQ-NAME-COLLIDE" ]
+      ms `shouldSatisfy` (\xs -> length xs == 1 && all (T.isInfixOf "names 'concat', which the solver defines itself") xs)
+
+    it "S2-8 fqDropTheoryOrphans keeps every other file, and every bind that is in use" $ do
+      let f n = emptyFQFile { fqBinds = [intB 0 n FQTrue, intB 1 "y" (ge "x" 0), intB 2 "x" FQTrue]
+                            , fqConstraints = [con 0 [0, 2] (ge "x" 0)] }
+      fqDropTheoryOrphans (f "n") `shouldBe` f "n"
+      map bindId (fqBinds (fqDropTheoryOrphans (f "concat"))) `shouldBe` [0, 2]
+
+    it "S2-9 the free-symbol report spells a reserved word as the program does" $ do
+      let f = emptyFQFile { fqConstraints = [con 0 [] (ge "data" 0)] }
+      fqFreeSymbols Set.empty f `shouldBe` [(0, ["data"])]
+
+    it "S2-10 a disclosed predicate spells a reserved word as the program does" $ do
+      let eq a b = FQBinPred FQEq (FQVar a) (FQApp "listLen" [FQVar b])
+      emitDisclosure (eq "in" "data") `shouldBe` "(in = (listLen data))"
+      emitDisclosure (FQAnd [eq "x" "mod", FQNot (ge "class" 0)]) `shouldBe` "(x = (listLen mod)) && (not (class >= 0))"
+      emitDisclosure (FQApp "kw##data_0" [FQVar "x"]) `shouldBe` "(data_0 x)"
+      -- A JSON-AST name that holds the prefix is no escape.
+      emitDisclosure (eq "foo" "kw##foo") `shouldBe` "(foo = (listLen kw##foo))"
+      emitPred (eq "in" "data") `shouldBe` "(kw##in = (listLen kw##data))"
 
 -- | NAME-RESOLVE-1 A0 (docs/design/name-resolve-proposal.md Rev 3): the one
 -- builtin table ('LLMLL.Builtin') and the nine hand lists now derived from

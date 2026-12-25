@@ -1,0 +1,1 @@
+(def-shell g [data: int class: int] -> int (post (= result data)) class)

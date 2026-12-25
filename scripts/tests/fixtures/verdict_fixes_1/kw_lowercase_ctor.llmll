@@ -1,0 +1,2 @@
+(type T (| data int) (| other))
+(def-shell g [n: int] -> int (post (= result n)) n)
