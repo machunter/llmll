@@ -86,7 +86,7 @@ import LLMLL.Contracts (ContractsMode(..), instrumentClosure, applyContractsMode
 import LLMLL.VerifiedCache (saveVerified, saveVerifiedWith, saveVerifiedWithAxioms, loadVerified, verifiedPath, demotePositiveRecords)
 import LLMLL.EvidenceKey (evidenceKey, evidenceKeys, moduleKeyEnv)  -- HASH-PRE-ASYM; TRUST-REPORT-GATE-1
 -- GENERICS-1 (S5): the verifier reads the specialized program.
-import LLMLL.Specialize (specializeWithRet, GenericStats(..), gsDefinitions, gsInstances)
+import LLMLL.Specialize (specializeWithRet, GenericStats(..), gsDefinitions, gsInstances, uninstantiatedGenerics, unverifiedGenerics)
 import LLMLL.Replay (parseEventLog, EventLogEntry(..), runReplay, ReplayResult(..), runCapturingExit)
 import LLMLL.LeanTranslate (translateObligation, TranslateResult(..))
 import LLMLL.MCPClient (MCPResult(..), callLeanstral, proveWithLeanstral, sanitizeProof, defaultMCPConfig, MCPConfig(..))
@@ -1438,8 +1438,11 @@ doVerify json gm fp mFqOut lsOpts trustReportArg weaknessCheckArg obligations sp
           -- in the trust report's statements, where it renders as
           -- "unverified (generic, not instantiated)". It never reaches the
           -- emitter.
-          trStmts = stmts ++ [ s | s@SDefShell{defShellName = n, defShellTypeParams = (_ : _)} <- srcStmts
-                                 , lookup n (gsPerDefinition genStats) == Just 0 ]
+          trStmts = stmts ++ uninstantiatedGenerics genStats srcStmts
+          -- GENERIC-UNINST-HEADLINE-1: those of them that carry a contract.
+          -- An imported generic is not in 'srcStmts', so it is never named.
+          genericUnverified = unverifiedGenerics (cacheAwareAliasMap srcStmts _cache)
+                                                 retTypes0 genStats srcStmts
       -- HASH-PRE-ASYM: the KeyEnv the emitter reads in this run; every record
       -- this run writes or re-reads is keyed with it.
       let verifyKe = buildKeyEnv _cache retTypes stmts
@@ -1611,6 +1614,16 @@ doVerify json gm fp mFqOut lsOpts trustReportArg weaknessCheckArg obligations sp
                       <> " call(s) are not checked against the callee's pre: "
                       <> T.intercalate ", " [ f <> " -> " <> c | (f, c) <- uncheckedGate ])
                    | not (null uncheckedGate)
+                   ]
+                -- GENERIC-UNINST-HEADLINE-1: a generic is verified per
+                -- instance, so the contract of one with no instance was not
+                -- checked. The source declares it, so the gate refuses it.
+                ++ [ ("generic_uninstantiated", genericUnverified
+                    , tshow (length genericUnverified)
+                      <> " generic(s) with a contract are not verified, no call gives them a type "
+                      <> "(call each once at a concrete type in this file to verify it): "
+                      <> T.intercalate ", " genericUnverified)
+                   | not (null genericUnverified)
                    ]
             uncheckedGate = [ e | e@(f, _) <- uncheckedS, f `notElem` fallbacks ]
             -- distinct callers, first-occurrence order
@@ -1876,6 +1889,7 @@ doVerify json gm fp mFqOut lsOpts trustReportArg weaknessCheckArg obligations sp
                                         stmts (erBodyFaithfulFns emitR)
                                         termClosure
                                         (Map.fromList (importAssumedOf _cache stmts (erBodyFaithfulFns emitR)))
+                                        genericUnverified
               -- NOPOST-CALLPRE-HEADLINE-1: the calls whose callee pre nothing
               -- checked. Post-solver 'emitR', so a function the abstraction
               -- rule moved out of body-faithful counts as unchecked.
@@ -1952,6 +1966,9 @@ doVerify json gm fp mFqOut lsOpts trustReportArg weaknessCheckArg obligations sp
                         -- named (always present on SAFE; empty when none).
                         [ "all_proved"       .= (headlineAllProved headline && null uncheckedH)
                         , "call_pre_unchecked" .= [ object ["caller" .= f, "callee" .= c] | (f, c) <- uncheckedH ]
+                          -- GENERIC-UNINST-HEADLINE-1: always present on SAFE;
+                          -- a non-empty list clears 'all_proved'.
+                        , "generic_unverified" .= hcGenericUnverified headline
                         , "proved_count"     .= length (hcProved headline)
                         , "contracted_count" .= length (hcContracted headline)
                         , "assumed_fns"      .= hcAssumed headline
@@ -2470,8 +2487,7 @@ loadForRender json gm fp = do
       let (_, preRetTypes0, sites) = typeCheckWithCacheRetSites gm cache emptyEnv srcStmts
           (specStmts, genStats, copyRets) = specializeWithRet preRetTypes0 cache sites srcStmts
           preRetTypes = Map.union copyRets preRetTypes0
-          stmts = specStmts ++ [ s | s@SDefShell{defShellName = n, defShellTypeParams = (_ : _)} <- srcStmts
-                                   , lookup n (gsPerDefinition genStats) == Just 0 ]
+          stmts = specStmts ++ uninstantiatedGenerics genStats srcStmts
           preKe = buildKeyEnv cache preRetTypes specStmts
           (sidecar, staleDiags) = downgradeStaleVerifiedSidecarIn cache preKe specStmts raw
           (tcReport, _) = typeCheckStrictWithCacheAndStatusRet gm cache sidecar emptyEnv srcStmts
@@ -3437,6 +3453,10 @@ data HeadlineCounts = HeadlineCounts
     -- STRICT-XMOD-1: proved functions (not already in 'hcTermAssumed') whose
     -- proof uses an unproved imported contract, each with that import.
   , hcImportAssumed :: [(Name, Name)]
+    -- GENERIC-UNINST-HEADLINE-1: generics of this file with a contract and no
+    -- instance ('unverifiedGenerics'). They are not in 'hcContracted', which
+    -- counts the definitions the verifier read.
+  , hcGenericUnverified :: [Name]
   }
 
 -- | 'erBodyFallback' is not the assumed set: it also lists functions with no
@@ -3447,9 +3467,9 @@ data HeadlineCounts = HeadlineCounts
 -- emitter tries to prove, so it counts; hangman's 'state-max-wrong' is one.
 -- The body-faithful list then decides proved.
 headlineCounts :: AliasMap -> Map.Map Name Type -> [Statement] -> [Name]
-               -> Map.Map Name Name -> Map.Map Name Name -> HeadlineCounts
-headlineCounts aliases retTypes stmts faithful termCl importCl =
-  HeadlineCounts contracted proved assumed termAssumed importAssumed
+               -> Map.Map Name Name -> Map.Map Name Name -> [Name] -> HeadlineCounts
+headlineCounts aliases retTypes stmts faithful termCl importCl genericUnverified =
+  HeadlineCounts contracted proved assumed termAssumed importAssumed genericUnverified
   where
     termAssumed   = [ (n, v) | n <- proved, Just v <- [Map.lookup n termCl] ]
     importAssumed = [ (n, v) | n <- proved, Map.notMember n termCl
@@ -3482,12 +3502,14 @@ allUncheckedCallPres :: ModuleCache -> [Statement] -> [Name] -> [(Name, Name)]
 allUncheckedCallPres cache stmts faithful =
   uncheckedCallPres cache stmts faithful ++ importUncheckedCallPres cache stmts
 
--- | True only when there is something proved and nothing assumed. A program
+-- | True only when there is something proved, nothing assumed, and no
+-- contracted generic left without an instance. A program
 -- with no contracted function is NOT all-proved: vacuous truth here is the
 -- defect this row removes.
 headlineAllProved :: HeadlineCounts -> Bool
 headlineAllProved h = not (null (hcContracted h)) && null (hcAssumed h)
                     && null (hcTermAssumed h) && null (hcImportAssumed h)
+                    && null (hcGenericUnverified h)
 
 -- | The text-mode headline on 'FQSafe'. The all-proved line is byte-identical
 -- to the pre-VERIFY-HEADLINE-1 line, and every line keeps the literal
@@ -3503,12 +3525,25 @@ safeHeadlineLines :: FilePath -> HeadlineCounts -> [(Name, Name)] -> [T.Text]
 safeHeadlineLines fp h unchecked
   | headlineAllProved h && null unchecked = [ "\x2705 " <> verdict ]
   | null (hcContracted h) =
-      (warn <> verdict <> ", nothing proved: no function carries a postcondition"
-        <> T.concat [ "; " <> c | c <- uncheckedClause ])
-      : uncheckedHint
-  | otherwise = (warn <> verdict <> ", " <> T.intercalate "; " (clauses ++ uncheckedClause))
-                  : (hints ++ uncheckedHint)
+      -- GENERIC-UNINST-HEADLINE-1: a generic with no instance may carry a
+      -- postcondition, so the reason is that generic.
+      (warn <> verdict <> ", nothing proved: "
+        <> T.intercalate "; " ((if null generics then ["no function carries a postcondition"] else genericClause)
+                               ++ uncheckedClause))
+      : (genericHint ++ uncheckedHint)
+  | otherwise = (warn <> verdict <> ", " <> T.intercalate "; " (clauses ++ genericClause ++ uncheckedClause))
+                  : (hints ++ genericHint ++ uncheckedHint)
   where
+    generics = hcGenericUnverified h
+    one      = length generics == 1
+    genericClause =
+      [ tshow (length generics) <> (if one then " generic" else " generics")
+          <> " not verified (no call gives " <> (if one then "it" else "them") <> " a type): "
+          <> T.intercalate ", " generics
+      | not (null generics) ]
+    genericHint =
+      [ "   (call " <> (if one then "it" else "each") <> " once at a concrete type in this file to verify it)"
+      | not (null generics) ]
     uncheckedClause =
       [ tshow (length unchecked) <> " call-pre unchecked: "
           <> T.intercalate ", " [ f <> " -> " <> c | (f, c) <- unchecked ]

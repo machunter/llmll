@@ -1,0 +1,1 @@
+(def-shell tl :type-params [a] [x: a n: int] -> int (post (= result (+ n 1))) n)

@@ -121,7 +121,7 @@ import RecheckSpec (recheckSpec)
 import DivSpec (divSpec, divStep2Spec)
 import DeterminacySpec (determinacySpec)
 import LLMLL.EvidenceKey (evidenceKey, evidenceKeys, moduleKeyEnv)  -- HASH-PRE-ASYM; TRUST-REPORT-GATE-1
-import LLMLL.Specialize (specialize, specializeWithRet, GenericStats(..), emptyGenericStats, gsDefinitions, gsInstances, copyTypeArgsSuffix)  -- GENERICS-1 S5
+import LLMLL.Specialize (specialize, specializeWithRet, GenericStats(..), emptyGenericStats, gsDefinitions, gsInstances, copyTypeArgsSuffix, uninstantiatedGenerics, unverifiedGenerics)  -- GENERICS-1 S5
 import LLMLL.CodegenHs (typeParamContext, constraintHsClasses)  -- GENERICS-1 S6
 import LLMLL.TrustReport (genericNotInstantiatedLabel)  -- GENERICS-1 S5
 -- PBT-EVAL-PARITY-1
@@ -151,6 +151,7 @@ import LLMLL.FixpointEmit (anfCallNames, augmentContractPre, augmentContractPreR
 import LLMLL.FixpointEmit (foldClosedFQ)                   -- DECREASES-LIT-COMPONENT-1
 import LLMLL.TypeAdmissibility (isCtorRef)                 -- UPPER-BINDER-VERIFY-1
 import LLMLL.FixpointEmit (bodyToPredFromRS)
+import LLMLL.FixpointEmit (cacheAwareAliasMap)             -- VERDICT-FIXES-1 step 5 (GENERIC-UNINST-HEADLINE-1)
 import LLMLL.FixpointEmit (lowerPatternLets)               -- VERDICT-FIXES-1 step 1 (LET-PAT-HANG-1)
 import System.Timeout (timeout)                            -- VERDICT-FIXES-1 step 1
 import Data.Graph (SCC(..))
@@ -30460,9 +30461,10 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
     -- trust report version does not move (design decision 4).
     -- CALL-RESULT-MARK-1: 1.3.0 (the lh-may-fail diagnostics kind).
     -- CALLPRE-HEADLINE-JSON-1: 1.4.0 (the call_pre_unchecked key).
-    it "H-3 trust_report_version is 1.14.0 and verify_json_version is 1.4.0" $ do
+    -- VERDICT-FIXES-1: 1.5.0 (the generic_unverified key).
+    it "H-3 trust_report_version is 1.14.0 and verify_json_version is 1.5.0" $ do
       trustReportEmitVersion `shouldBe` "1.14.0"
-      verifyJsonVersion `shouldBe` "1.4.0"
+      verifyJsonVersion `shouldBe` "1.5.0"
 
   -- CLAUSE-WELLDEF-1 (commit 3 of 3): the run-time guard (clause-welldef-
   -- proposal.md Rev 3 §4.6). A partial operation inside a clause check stops
@@ -34403,6 +34405,49 @@ verdictFixes1Spec = describe "VERDICT-FIXES-1" $ do
           av = applyAbstractionVerdict Set.empty er { erPostUnassumed = Map.singleton i "g" } (FQUnsafe [i])
       aoUnassumed av `shouldBe` [("c", "g")]
       aoAbstractionConstructs av `shouldBe` []
+
+  describe "step 5: generics with no instance (GENERIC-UNINST-HEADLINE-1)" $ do
+    let parsed src = either (\err -> error ("parse failed: " <> show err)) id
+                       (parseStatements GrammarCoreInversion "test" (T.unlines src))
+        -- as 'doVerify' computes it: check, specialize, then read the source
+        stats ss = let (_, rets, sites) = typeCheckWithCacheRetSites GrammarCoreInversion Map.empty emptyEnv ss
+                       (_, st, _)       = specializeWithRet rets Map.empty sites ss
+                   in (rets, st)
+        named src = let ss = parsed src; (rets, st) = stats ss
+                    in unverifiedGenerics (cacheAwareAliasMap ss Map.empty) rets st ss
+        nat0 = "(type Nat0 (where [x: int] (>= x 0)))"
+        g    = "(def-shell g :type-params [a] [x: a n: int] -> int (post (= result n)) n)"
+
+    it "S5-1 a generic with a pre, a post or a refined return is named, in source order" $
+      named [ nat0, g
+            , "(def-shell p :type-params [a] [x: a n: int] -> int (pre (> n 0)) n)"
+            , "(def-shell r :type-params [a] [x: a] -> Nat0 (- 0 5))"
+            , "(def-shell ok1 [n: int] -> int (post (= result n)) n)" ] `shouldBe` ["g", "p", "r"]
+
+    it "S5-2 a generic with no contract is not named, but it has no instance" $ do
+      let ss = parsed ["(def-shell h :type-params [a] [x: a n: int] -> int n)"]
+          (rets, st) = stats ss
+      [ defShellName s | s <- uninstantiatedGenerics st ss ] `shouldBe` ["h"]
+      unverifiedGenerics Map.empty rets st ss `shouldBe` []
+
+    it "S5-3 one call from a definition or a check gives it an instance; a call from a generic with none does not" $ do
+      named [g, "(def-shell u [n: int] -> int (g true n))"] `shouldBe` []
+      named [g, "(check \"c\" (for-all [n: int] (= (g n n) n)))"] `shouldBe` []
+      named [g, "(def-shell k :type-params [a] [x: a] -> int (g x 1))"] `shouldBe` ["g"]
+
+    it "S5-4 an imported generic with no instance is not named" $ do
+      let glibEnv = buildModuleEnv ["glib"] (parsed [g]) Map.empty emptyEnv
+          cache   = Map.singleton ["glib"] glibEnv
+          ss      = parsed ["(import glib)", "(def-shell ok1 [n: int] -> int (post (= result n)) n)"]
+          (_, rets, sites) = typeCheckWithCacheRetSites GrammarCoreInversion cache emptyEnv ss
+          (_, st, _) = specializeWithRet rets cache sites ss
+      unverifiedGenerics (cacheAwareAliasMap ss cache) rets st ss `shouldBe` []
+
+    it "S5-5 the schema lists generic_unverified as an array of names" $ do
+      raw <- BLC.readFile "../docs/llmll-verify.schema.json"
+      let field k v = case v of { Just (Object o) -> KM.lookup k o; _ -> Nothing }
+      field "type" (field "items" (field "generic_unverified" (field "properties" (decode raw))))
+        `shouldBe` Just (String "string")
 
 -- | NAME-RESOLVE-1 A0 (docs/design/name-resolve-proposal.md Rev 3): the one
 -- builtin table ('LLMLL.Builtin') and the nine hand lists now derived from

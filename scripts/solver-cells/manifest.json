@@ -247,12 +247,20 @@
    "seconds": 12.3
   },
   "test_verdict_fixes_1.py": {
-   "passed": 215,
-   "seconds": 58.7
+   "passed": 226,
+   "seconds": 63.9
   },
   "test_verdict_fixes_1_adversary_s4.py": {
    "passed": 5,
    "seconds": 1.9
+  },
+  "test_verdict_fixes_1_adversary_s5.py": {
+   "passed": 4,
+   "seconds": 1.0
+  },
+  "test_verdict_fixes_1_branch_adversary.py": {
+   "passed": 4,
+   "seconds": 1.0
   },
   "test_verdict_fixes_1_recheck_s4.py": {
    "passed": 4,

@@ -17,12 +17,18 @@ three shapes, with no mark, so correct code was refuted. The proved one (P2, an
 with no post; P4, a refinement below the top of the payload type) are not
 assumed: a failed proof that depends on one is "not proved", not REFUTED.
 
+Step 5 (GENERIC-UNINST-HEADLINE-1): a generic is verified once per concrete type
+that a call gives it. A generic with a contract and no such call was not read at
+all, and the file still got the check mark. The headline, the JSON verdict and
+the strict gate now name it.
+
 Every cell runs under a 20 s limit: the base compiler does not finish on these
 files. Each cell copies the fixtures into `tmp_path`, so no `.verified.json` is
 written in the repo.
 """
 import json
 import os
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -533,3 +539,113 @@ def test_the_direction_holds_for_every_kind_of_check(tmp_path, sig, arm, msg):
     assert rc == 1 and msg in out and "❌ p.llmll — REFUTED" in out, out
     rc, out = _verify_src(tmp_path, src % "k")
     _assert_payload_fallback(rc, out, "mk")
+
+
+# ---- step 5: GENERIC-UNINST-HEADLINE-1 ---------------------------------------
+
+S5_HEAD = "SAFE (liquid-fixpoint)"
+SCHEMA = Path(__file__).resolve().parents[2] / "docs" / "llmll-verify.schema.json"
+
+
+def _verify_in(cwd, name, *flags):
+    p = subprocess.run([os.environ["LLMLL_BIN"], "verify", f"{name}.llmll", *flags],
+                       cwd=cwd, capture_output=True, text=True, timeout=LIMIT_S)
+    return p.returncode, p.stdout + p.stderr
+
+
+def _generic(tmp_path, name, *flags):
+    """The fixtures sit in a directory named `generics`: the corpus example
+    G1-S5-1 in Spec.hs reads every other fixture as a program with no generic."""
+    shutil.copy(FIX / "generics" / f"{name}.llmll", tmp_path)
+    return _verify_in(tmp_path, name, *flags)
+
+
+def _generic_json(tmp_path, name, *flags):
+    shutil.copy(FIX / "generics" / f"{name}.llmll", tmp_path)
+    p = subprocess.run([os.environ["LLMLL_BIN"], "--json", "verify", f"{name}.llmll", *flags],
+                       cwd=tmp_path, capture_output=True, text=True, timeout=LIMIT_S)
+    doc = json.loads(p.stdout)
+    assert doc["exit_code"] == p.returncode, doc
+    return p.returncode, doc
+
+
+@pytest.mark.parametrize("name,line,hint,names", [
+    # its body does not meet its post; `c_g1` proves one other function
+    ("c_g1", "1 of 1 contracted functions proved; 1 generic not verified (no call gives it a type): tl",
+     "(call it once at a concrete type in this file to verify it)", ["tl"]),
+    # only the generic: the old reason, "no function carries a postcondition", was wrong
+    ("c_g2", "nothing proved: 1 generic not verified (no call gives it a type): tl",
+     "(call it once at a concrete type in this file to verify it)", ["tl"]),
+    # a refined return type is a post
+    ("gen_refined_return", "1 of 1 contracted functions proved; 1 generic not verified (no call gives it a type): g",
+     "(call it once at a concrete type in this file to verify it)", ["g"]),
+    ("gen_pre_only", "1 of 1 contracted functions proved; 1 generic not verified (no call gives it a type): g",
+     "(call it once at a concrete type in this file to verify it)", ["g"]),
+    # a call from another generic with no instance gives no type
+    ("gen_chain", "1 of 1 contracted functions proved; 2 generics not verified (no call gives them a type): g, h",
+     "(call each once at a concrete type in this file to verify it)", ["g", "h"]),
+    # beside a function that is assumed
+    ("gen_partial", "partial: 1 of 2 contracted functions proved; 1 assumed, not proved: sq; "
+     "1 generic not verified (no call gives it a type): g",
+     "(call it once at a concrete type in this file to verify it)", ["g"]),
+])
+def test_a_contracted_generic_with_no_instance_is_not_a_proof(tmp_path, name, line, hint, names):
+    rc, out = _generic(tmp_path, name)
+    assert rc == 0 and f"⚠️  {name}.llmll — {S5_HEAD}, {line}\n" in out, out
+    assert hint in out and "✅" not in out and "carries a postcondition" not in out, out
+    rc, doc = _generic_json(tmp_path, name)
+    assert rc == 0 and doc["solver_verdict"] == "safe", doc
+    assert doc["all_proved"] is False and doc["generic_unverified"] == names, doc
+    rc, out = _generic(tmp_path, name, "--strict-verified-core")
+    assert rc == 1 and S5_HEAD not in out, out
+    (err,) = [l for l in out.splitlines() if "with a contract are not verified" in l]
+    assert err.startswith("ERROR: --strict-verified-core: ") and err.endswith(": " + ", ".join(names)), out
+
+
+def test_the_strict_refusal_has_its_own_cause(tmp_path):
+    rc, doc = _generic_json(tmp_path, "c_g1", "--strict-verified-core")
+    assert rc == 1 and doc["solver_verdict"] == "not-run" and "generic_unverified" not in doc, doc
+    assert [(e["cause"], e["fns"]) for e in doc["strict_errors"]] == [("generic_uninstantiated", ["tl"])], doc
+
+
+def test_a_call_gives_the_generic_a_type_and_it_is_refuted(tmp_path):
+    for flags in ([], ["--strict-verified-core"]):
+        rc, out = _generic(tmp_path, "gen_caller", *flags)
+        assert rc == 1 and "REFUTED (liquid-fixpoint): tl@[int]" in out, out
+        assert "with a contract are not verified" not in out, out
+
+
+def test_a_generic_with_no_contract_is_not_named(tmp_path):
+    rc, out = _generic(tmp_path, "c_g3_nocontract", "--strict-verified-core")
+    assert rc == 0 and f"✅ c_g3_nocontract.llmll — {S5_HEAD}\n" in out, out
+    rc, doc = _generic_json(tmp_path, "c_g3_nocontract")
+    assert doc["all_proved"] is True and doc["generic_unverified"] == [], doc
+
+
+def test_an_imported_generic_is_the_library_s_own_result(tmp_path):
+    for f in ("glib", "guse"):
+        shutil.copy(FIX.parent / "generics" / "xmod" / f"{f}.llmll", tmp_path)
+    # the library alone: `bump-first` has a post and no instance
+    rc, out = _verify_in(tmp_path, "glib")
+    assert rc == 0 and "1 generic not verified (no call gives it a type): bump-first" in out, out
+    # an importer that calls it, and one that does not: neither names it
+    rc, out = _verify_in(tmp_path, "guse", "--strict-verified-core")
+    assert rc == 0 and f"✅ guse.llmll — {S5_HEAD}\n" in out, out
+    for i, opened in enumerate(["", "(open glib (bump-first))\n"]):
+        (tmp_path / f"idle{i}.llmll").write_text(
+            f"(import glib)\n{opened}(def-shell ok1 [n: int] -> int (post (= result n)) n)\n")
+        rc, out = _verify_in(tmp_path, f"idle{i}", "--strict-verified-core")
+        assert rc == 0 and f"✅ idle{i}.llmll — {S5_HEAD}\n" in out, out
+
+
+def test_the_published_schema_admits_what_verify_prints(tmp_path):
+    props = json.loads(SCHEMA.read_text(encoding="utf-8"))["properties"]
+    _, doc = _generic_json(tmp_path, "c_g1")
+    assert doc["verify_json_version"] == props["verify_json_version"]["const"] == "1.5.0"
+    assert props["generic_unverified"]["items"] == {"type": "string"}
+    # step 4's construct; the 1.4.0 pattern rejected it
+    _, doc = _json(tmp_path, "c_p3")
+    pattern = props["abstraction_fallback"]["additionalProperties"]["pattern"]
+    (construct,) = doc["abstraction_fallback"].values()
+    assert construct.startswith("payload-fact:") and re.search(pattern, construct), doc
+    assert not re.search(pattern, "post-unassumed:app:mk")

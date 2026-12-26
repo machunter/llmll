@@ -171,16 +171,20 @@ def test_callres_match_result_post_twin_safe(tmp_path):
 
 
 def test_callres_match_nopost_callee_no_fact(tmp_path):
-    """R3: a callee with no post gives no fact (as on v0.47.0): `re` is
-    refuted, never verified on mkn's unchecked return."""
+    """R3: a callee with no post gives no fact (as on v0.47.0): `re` is never
+    verified on mkn's unchecked return. Its check fails without the fact, and
+    PAYLOAD-FACT-DROP-1 (VERDICT-FIXES-1, U2) reports that failure as not
+    proved, with the callee named; before, `re` was refuted."""
     f = _write(tmp_path,
                "(def-shell mkn [a: Nat] -> Button (if (>= a 1) (Div a) (Append a)))\n"
                "(def-shell re [a: Nat] -> int (post (>= result 1)) "
                "(match (mkn a) ((Div d) d) ((Append q) 1) ((Oct) 1)))\n")
     rc, out = _run(tmp_path, ["verify", f])
-    assert "body verification of 're' failed" in out, out
+    assert rc == 0 and "abstraction fallback: re (payload-fact:mkn)" in out, out
+    assert "assumed, not proved: re" in out and "\u2705" not in out, out
+    assert "REFUTED" not in out, out
     rc, out = _run(tmp_path, ["verify", "--strict-verified-core", f])
-    assert rc != 0, out
+    assert rc != 0 and "\u2705" not in out, out
 
 
 def test_callres_match_nopost_imported_no_fact(tmp_path):

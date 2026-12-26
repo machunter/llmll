@@ -8,8 +8,8 @@
   "additionalProperties": true,
   "properties": {
     "verify_json_version": {
-      "const": "1.4.0",
-      "description": "Version of this document's shape (`LLMLL.VerifyEnvelope.verifyJsonVersion`). 1.1.0 (CLAUSE-WELLDEF-1) added `ill_defined` and `welldef_unproved`. 1.2.0 (MUL-VAR-1) widened `abstraction_fallback` to admit `abstraction:nonlinear:*`; no key was added. 1.3.0 (CALL-RESULT-MARK-1) added the `diagnostics` kind `lh-may-fail`: a failing constraint of a refuted function whose counterexample uses a value the verifier knows only in part is a warning, not an error; no key was added. 1.4.0 (CALLPRE-HEADLINE-JSON-1) added `call_pre_unchecked`, and `all_proved` is false when it is non-empty."
+      "const": "1.5.0",
+      "description": "Version of this document's shape (`LLMLL.VerifyEnvelope.verifyJsonVersion`). 1.1.0 (CLAUSE-WELLDEF-1) added `ill_defined` and `welldef_unproved`. 1.2.0 (MUL-VAR-1) widened `abstraction_fallback` to admit `abstraction:nonlinear:*`; no key was added. 1.3.0 (CALL-RESULT-MARK-1) added the `diagnostics` kind `lh-may-fail`: a failing constraint of a refuted function whose counterexample uses a value the verifier knows only in part is a warning, not an error; no key was added. 1.4.0 (CALLPRE-HEADLINE-JSON-1) added `call_pre_unchecked`, and `all_proved` is false when it is non-empty. 1.5.0 (VERDICT-FIXES-1) added `generic_unverified`, and `all_proved` is false when it is non-empty; it also added the `strict_errors` cause `generic_uninstantiated`, and widened `abstraction_fallback` to admit `payload-fact:<name>`."
     },
     "exit_code": {
       "type": "integer",
@@ -43,7 +43,7 @@
     "diagnostics": { "type": "array", "items": { "type": "object" } },
     "phase": { "type": "string" },
     "success": { "type": "boolean" },
-    "all_proved": { "type": "boolean", "description": "Present on a SAFE verdict only. True exactly when the text headline starts with the check mark: something is contracted, nothing is assumed (including termination- and import-assumed), and `call_pre_unchecked` is empty (CALLPRE-HEADLINE-JSON-1, 1.4.0)." },
+    "all_proved": { "type": "boolean", "description": "Present on a SAFE verdict only. True exactly when the text headline starts with the check mark: something is contracted, nothing is assumed (including termination- and import-assumed), `call_pre_unchecked` is empty (CALLPRE-HEADLINE-JSON-1, 1.4.0), and `generic_unverified` is empty (GENERIC-UNINST-HEADLINE-1, 1.5.0)." },
     "call_pre_unchecked": {
       "type": "array",
       "description": "CALLPRE-HEADLINE-JSON-1 (1.4.0): present on a SAFE verdict only, always (empty when none). Each reached call whose callee `pre` nothing checked, the list the text headline names after `call-pre unchecked:`: a call from a function with no body VC (self-calls included), a call in a lambda or a function passed as a value, a call in `def-main` (caller `def-main`), or such a call inside a reached import (qualified `M.f`). A non-empty list makes `all_proved` false.",
@@ -57,6 +57,11 @@
         }
       }
     },
+    "generic_unverified": {
+      "type": "array",
+      "description": "GENERIC-UNINST-HEADLINE-1 (1.5.0): present on a SAFE verdict only, always (empty when none). Each generic definition of this file that has a contract (a `pre`, a `post` or a refined return type) and no instance, in source order. The verifier checks a generic once per concrete type that a call gives it, so nothing checked these contracts. An imported generic is not listed. The names are not counted in `contracted_count`. A non-empty list makes `all_proved` false; `--strict-verified-core` refuses the file with the cause `generic_uninstantiated`.",
+      "items": { "type": "string" }
+    },
     "proved_count": { "type": "integer", "minimum": 0 },
     "contracted_count": { "type": "integer", "minimum": 0 },
     "assumed_fns": { "type": "array" },
@@ -66,7 +71,7 @@
     "body_fallback": { "type": "array", "items": { "type": "string" } },
     "body_fallback_causes": { "type": "object", "additionalProperties": { "type": "string" } },
     "body_fallback_constructs": { "type": "object" },
-    "abstraction_fallback": { "type": "object", "additionalProperties": { "type": "string", "pattern": "^abstraction:(app:|nonlinear:)" }, "description": "ABSTRACTION-VERDICT-1: present only when non-empty. Each function the solver answered UNSAFE only through constraints holding two or more call results of one callee, mapped to `abstraction:app:<callee>`. MUL-VAR-1: or only through constraints holding a product of two non-constant terms, whose native recheck found no validated counterexample, mapped to `abstraction:nonlinear:*`. DIV-VAR-1: or, when such a constraint holds a division or `mod` by a non-constant divisor (a `div##` or `mod##` symbol), mapped to `abstraction:nonlinear:/`. Such a function is not refuted: it falls back (cause `abstraction-unsafe`) and its post is assumed. `solver_verdict` is the effective verdict after this reclassification." },
+    "abstraction_fallback": { "type": "object", "additionalProperties": { "type": "string", "pattern": "^(abstraction:(app:|nonlinear:)|payload-fact:)" }, "description": "ABSTRACTION-VERDICT-1: present only when non-empty. Each function the solver answered UNSAFE only through constraints holding two or more call results of one callee, mapped to `abstraction:app:<callee>`. MUL-VAR-1: or only through constraints holding a product of two non-constant terms, whose native recheck found no validated counterexample, mapped to `abstraction:nonlinear:*`. DIV-VAR-1: or, when such a constraint holds a division or `mod` by a non-constant divisor (a `div##` or `mod##` symbol), mapped to `abstraction:nonlinear:/`. PAYLOAD-FACT-DROP-1: or only through constraints on a value computed from a match payload whose declared refinement the verifier does not assume, mapped to `payload-fact:<name>`, the callee or parameter that gives the payload. Such a function is not refuted: it falls back (cause `abstraction-unsafe`) and its post is assumed. `solver_verdict` is the effective verdict after this reclassification." },
     "post_unassumed_fallback": { "type": "object", "additionalProperties": { "type": "string", "pattern": "^post-unassumed:app:" }, "description": "CALLEE-POST-UNASSUMED-1: present only when non-empty. Each function the solver answered UNSAFE only through constraints holding the result of a call whose callee `post` the verifier did not assume at that call (and not every failing constraint carrying the abstraction mark), mapped to `post-unassumed:app:<callee>`. Such a function is not refuted: it falls back (cause `callee-post-unassumed`) and its post is assumed. `solver_verdict` is the effective verdict after this reclassification." },
     "ill_defined": { "type": "array", "items": { "type": "string" }, "description": "CLAUSE-WELLDEF-1: present only when non-empty. Each function whose pre or post holds a partial operation (`map-get`, `bytes-get`, `bytes-set`, an exact bit form of BITWISE-1, whose operand must be `>= 0`, or, DIV-VAR-1, `/` or `mod` by a non-constant divisor, whose divisor must be `>= 1`) the verifier showed is not defined where the program evaluates the clause (a complete failing `wd-pre` or `wd-post` constraint). A hard verdict, like `refuted`: `exit_code` is 1 and `solver_verdict` is `refuted`. The diagnostic kind is `clause-ill-defined`." },
     "welldef_unproved": { "type": "object", "additionalProperties": { "type": "string", "pattern": "^welldef:" }, "description": "CLAUSE-WELLDEF-1: present only when non-empty. Each function whose post's truth was proved but whose clause definedness failed only over a dropped callee fact, mapped to `welldef:` plus the inner construct (`welldef:post-unassumed:app:<callee>`, `welldef:abstraction:app:<callee>`, or, MUL-VAR-1, `welldef:abstraction:nonlinear:*` when the failing definedness constraints hold a product of two non-constant terms and the native recheck found no validated counterexample; DIV-VAR-1: `welldef:abstraction:nonlinear:/` when they hold a division or `mod` by a non-constant divisor). Such a function falls back (cause `clause-welldef-unproved`) and its post is assumed and kept at run time. `solver_verdict` is the effective verdict after this reclassification." },
@@ -131,7 +136,7 @@
           "msg": { "type": "string" }
         }
       },
-      "description": "Under `--strict-verified-core`, when it refuses."
+      "description": "Under `--strict-verified-core`, when it refuses. `cause` is `fallback`, `overflow_tainted`, `import_assumed`, `call_pre_unchecked` or `generic_uninstantiated` before the solver runs, and `ill-defined`, `fallback` or `refuted` after it."
     }
   }
 }

@@ -1,0 +1,3 @@
+(def-shell g :type-params [a] [x: a] -> int (post (= result 1)) 2)
+(def-shell sq [n: int] -> int (post (>= result 0)) (* (* (* n n) (* n n)) (* (* n n) (* n n))))
+(def-shell ok1 [n: int] -> int (post (= result n)) n)
