@@ -1,1 +1,0 @@
-(def-shell f [r: Result[int, string] c: bool] -> int  (post (= result 0)) (if c (match r ((Success i) (- i i)) ((Error k) 0)) (match r ((Success j) (- j j)) ((Error k) 0))))

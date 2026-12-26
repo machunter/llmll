@@ -1,1 +1,0 @@
-(type T (| Leaf int) (| Node T)) (def-shell f [b: T] -> int (post (= result 0)) (let [[q (ok b)]] (match q ((Success a) (match a ((Leaf i) (match a ((Leaf j) (- i j)) ((Node m) 0))) ((Node k) 0))) ((Error e) 0))))

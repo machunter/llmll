@@ -1,1 +1,0 @@
-(type Box (| Fn int) (| Gn int)) (def-shell need [b: Box] -> int (pre (match b ((Fn x) (> x 0)) ((Gn y) true))) (post true) 1) (def-shell f [b: Box] -> int (pre (match b ((Fn x) (> x 0)) ((Gn y) true))) (post true) (let [[q (ok b)]] (match q ((Success a) (match a ((Fn i) (need (Fn i))) ((Gn k) 0))) ((Error e) 0))))

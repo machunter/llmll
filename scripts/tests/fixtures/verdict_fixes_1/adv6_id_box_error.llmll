@@ -1,2 +1,0 @@
-(type Box (| Fn int) (| Gn int))
-(def-shell f [r: Result[string, Box]] -> Result[string, Box] (post (= result r)) (match r ((Success b) (ok b)) ((Error e) r)))

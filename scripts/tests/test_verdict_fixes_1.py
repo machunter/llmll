@@ -11,11 +11,6 @@ as `data`, stopped the solver for the whole file. The name is now escaped in the
 solver file. A parameter with the name of a solver function, such as `concat`,
 withdraws the proof of its own function only.
 
-Step 3 (SCRUT-RESULT-LET-1): a `match` on a value that is known to be `ok` or
-`err` had both arms live, so the arm that never runs refuted correct code, and
-some payload types stopped the solver. The match is now replaced by the arm that
-runs, before the emitter reads it.
-
 Step 4 (PAYLOAD-FACT-DROP-1): a match payload lost its declared refinement in
 three shapes, with no mark, so correct code was refuted. The proved one (P2, an
 `if`-let over calls) is now carried. The two that nothing proves (P3, a callee
@@ -129,6 +124,12 @@ def test_a_pair_pattern_on_a_value_that_is_not_a_pair_falls_back(tmp_path):
     """`check` accepts it; the projection of an int would stop the solver."""
     rc, out = _verify(tmp_path, "pat_not_a_pair")
     assert rc == 0 and "SOLVER ERROR" not in out and "1 assumed, not proved: f" in out, out
+
+
+def test_a_variable_named_pat_beside_a_pair_pattern_is_proved(tmp_path):
+    # `freshName` calls the user's `pat` `_bv_pat_<n>`; the split name must differ.
+    rc, out = _verify(tmp_path, "link_ok_pat", "--strict-verified-core")
+    assert rc == 0 and "✅ link_ok_pat.llmll — SAFE" in out, out
 
 
 # ---- step 2: FQ-RESERVED-NAME-1 ----------------------------------------------
@@ -324,184 +325,6 @@ def test_the_reports_spell_a_match_payload_as_the_program_does(tmp_path, flags):
     _, out = _verify_src(tmp_path, "(def-shell g [xs: list[int] class: int] -> int (post (>= result 0))"
                          " (match (list-tail xs) ((Success data) (list-length data)) ((Error in) 0)))", *flags)
     assert "(listLen data)" in out and "kw##" not in out, out
-
-
-# ---- step 3: SCRUT-RESULT-LET-1 ----------------------------------------------
-
-# (witness, its post, a false post)
-KNOWN_RESULT = [
-    ("c_srl_ok", "(>= result 0)", "(< result 0)"),
-    ("c_srl_n", "(= result n)", "(= result (+ n 1))"),
-    ("c_srl_err", "(= result 7)", "(= result 8)"),       # `err` takes the Error arm
-    ("c_srl_direct", "(>= result 0)", "(< result 0)"),
-    ("c_srl_alias", "(>= result 0)", "(< result 0)"),
-    ("c_str", "(= result s)", "(!= result s)"),
-    ("c_live", "(>= result 0)", "(< result 0)"),
-    ("c_shadow", "(= result n)", "(= result 1)"),        # 1 is the outer `r`
-    ("c_capture", "(= result n)", "(= result 9)"),       # 9 is the inner `n`
-    ("c_argcall", "(= result n)", "(= result (+ n 1))"),
-]
-
-
-@pytest.mark.parametrize("name", [c[0] for c in KNOWN_RESULT] + ["c_deadpre"])
-def test_a_match_on_a_known_result_is_proved(tmp_path, name):
-    rc, out = _verify(tmp_path, name, "--strict-verified-core")
-    assert rc == 0 and f"✅ {name}.llmll — SAFE" in out, out
-
-
-@pytest.mark.parametrize("name,post,wrong", KNOWN_RESULT, ids=[c[0] for c in KNOWN_RESULT])
-def test_a_false_post_on_a_known_result_is_refuted(tmp_path, name, post, wrong):
-    head, sep, tail = (FIX / f"{name}.llmll").read_text().rpartition(f"(post {post})")
-    assert sep, name
-    rc, out = _verify_src(tmp_path, f"{head}(post {wrong}){tail}")
-    assert rc == 1 and "❌ p.llmll — REFUTED" in out, out
-
-
-def test_a_known_result_with_a_wrong_post_stays_refuted(tmp_path):
-    rc, out = _verify(tmp_path, "c_srl_wrong")
-    assert rc == 1 and "❌ c_srl_wrong.llmll — REFUTED" in out, out
-
-
-@pytest.mark.parametrize("body", [
-    None,                                                                # c_argpre
-    "(match (ok (need n)) ((Success a) 1) ((Error e) 0))",               # the payload is not read
-    "(match (ok 1) ((Success a) (need n)) ((Error e) 0))",               # in the arm that runs
-    "(match (err (need n)) ((Success a) 1) ((Error e) 0))",
-], ids=["payload", "unread", "live-arm", "err"])
-def test_a_call_that_runs_owes_its_pre_once(tmp_path, body):
-    src = (FIX / "c_argpre.llmll").read_text()
-    if body:
-        src = src[:src.index("(def-shell f")] + f"(def-shell f [n: int] -> int (post true) {body})"
-    rc, out = _verify_src(tmp_path, src)
-    assert rc == 1 and "❌ p.llmll — REFUTED" in out, out
-    assert out.count("call-site precondition of 'need' not satisfied in 'f'") == 1, out
-
-
-@pytest.mark.parametrize("name", ["c_ret", "c_retm", "c_user", "c_srl_if"])
-def test_a_result_that_is_still_read_falls_back(tmp_path, name):
-    """`c_ret` and `c_retm` stopped the solver. The other two fell back before."""
-    rc, j = _json(tmp_path, name)
-    assert rc == 0 and j["body_fallback_constructs"]["f"] == ["let"], j
-    rc, out = _verify(tmp_path, name, "--strict-verified-core")
-    assert rc == 1 and "fell back from body-faithful verification: f (body-outside-fragment)" in out, out
-
-
-RETURNED = ("(def-shell need [x: int] -> int (pre (> x 0)) (post (= result x)) x)"
-            "(def-shell f [n: int] -> Result[int, string] %s (post true) (let [[z (need n)] [r (ok z)]] r))")
-
-
-def test_a_returned_result_that_the_post_does_not_read_keeps_its_verdict(tmp_path):
-    rc, out = _verify_src(tmp_path, RETURNED % "(pre (> n 0))", "--strict-verified-core")
-    assert rc == 0 and "✅ p.llmll — SAFE" in out, out
-    rc, out = _verify_src(tmp_path, RETURNED % "")
-    assert rc == 1 and "call-site precondition of 'need' not satisfied in 'f'" in out, out
-
-
-BOX = "(type Box (| Fn int) (| Gn))\n"
-# The payload keeps its type: (id, parameters, return type, post, false post, body)
-PAYLOADS = [
-    ("bool", "s: bool", "bool", "(= result s)", "(= result (not s))",
-     "(match (ok s) ((Success a) (let [[x a]] x)) ((Error e) false))"),
-    ("string-literal", "s: string", "string", '(= result "q")', '(= result "z")',
-     '(match (ok "q") ((Success a) a) ((Error e) s))'),
-    ("list", "s: list[int]", "int", "(= result (list-length s))", "(= result (+ 1 (list-length s)))",
-     "(match (ok s) ((Success a) (list-length a)) ((Error e) 0))"),
-    ("bytes", "s: bytes", "int", "(= result (bytes-length s))", "(= result 3)",
-     "(match (ok s) ((Success a) (bytes-length a)) ((Error e) 0))"),
-    ("map", "s: map[int, int]", "bool", "(= result (map-has s 1))", "(= result (map-has s 2))",
-     "(match (ok s) ((Success a) (map-has a 1)) ((Error e) false))"),
-    ("pair", "s: (int, int)", "int", "(= result (second s))", "(= result (first s))",
-     "(match (ok s) ((Success a) (let [((pair x y) a)] y)) ((Error e) 0))"),
-    ("sum", "s: Box t: Box", "int", "(or (!= s (Gn)) (= result 0))",
-     "(or (!= t (Gn)) (= result 0))",   # the payload binder shadows `t`
-     "(match (ok s) ((Success t) (match t ((Fn k) 1) ((Gn) 0))) ((Error e) 0))"),
-    ("result-param", "s: Result[int, string]", "int", "(>= result 0)", "(= result 1)",
-     "(match (ok s) ((Success a) (match a ((Success x) 1) ((Error y) 0))) ((Error e) 0))"),
-    ("nested", "n: int", "int", "(= result n)", "(= result 0)",
-     "(let [[r (ok (err n))]] (match r ((Success a) (match a ((Success x) 0) ((Error y) y))) ((Error e) 0)))"),
-    # the emitter renames a user's `res` to `_bv_res_<n>`, close to the payload names
-    ("named-res", "n: int", "int", "(= result n)", "(= result 0)",
-     "(let [[res (Fn n)]] (match (ok res) ((Success a) (match a ((Fn k) k) ((Gn) 0))) ((Error e) 0)))"),
-    ("swapped-names", "a: int b: int", "int", "(= result b)", "(= result a)",
-     "(let [[r (ok a)] [a b]] (match r ((Success b) a) ((Error e) 0)))"),
-]
-
-
-@pytest.mark.parametrize("params,ret,post,wrong,body", [c[1:] for c in PAYLOADS],
-                         ids=[c[0] for c in PAYLOADS])
-def test_the_payload_is_the_value_that_was_wrapped(tmp_path, params, ret, post, wrong, body):
-    src = BOX + "(def-shell f [%s] -> %s (post %s) %s)"
-    rc, out = _verify_src(tmp_path, src % (params, ret, post, body), "--strict-verified-core")
-    assert rc == 0 and "✅ p.llmll — SAFE" in out, out
-    rc, out = _verify_src(tmp_path, src % (params, ret, wrong, body))
-    assert rc == 1 and "❌ p.llmll — REFUTED" in out, out
-
-
-def test_a_name_rebound_to_an_unknown_result_is_not_known(tmp_path):
-    """The inner `r` is a call result, always an `err`; the outer `r` is `(ok 1)`."""
-    src = ("(def-shell mk [n: int] -> Result[int, string] (post (not (is-ok result))) (err \"x\"))"
-           "(def-shell f [n: int] -> int (post (= result %d)) (let [[r (ok 1)]] (let [[r (mk n)]]"
-           " (match r ((Success a) 1) ((Error e) 0)))))")
-    rc, out = _verify_src(tmp_path, src % 0, "--strict-verified-core")
-    assert rc == 0 and "✅ p.llmll — SAFE" in out, out
-    rc, out = _verify_src(tmp_path, src % 1)
-    assert rc == 1 and "❌ p.llmll — REFUTED" in out, out
-
-
-MAP_F = "(def-shell f [m: map[int, int] k: int] -> int (post (= result %s)) %s)"
-
-
-@pytest.mark.parametrize("wrong,body", [
-    # a later `let` rebinds `k`
-    ("7", "(let [[r (ok (map-put m 5 (+ k 0)))]] (let [[k 7]]"
-          " (match r ((Success a) (+ (map-get a 5) (- k k))) ((Error e) 0))))"),
-    # the arm's own binder is `k`
-    ("5", "(match (ok (map-put m 5 (+ k 0))) ((Success k) (map-get k 5)) ((Error e) 0))"),
-    # a lifted map `let` in front of an arm that binds `k`
-    ("7", "(let [[m2 (map-put m 5 (+ k 0))]]"
-          " (match (ok 7) ((Success k) (+ (map-get m2 5) (- k k))) ((Error e) 0)))"),
-], ids=["let", "arm", "map-let"])
-def test_a_moved_map_term_is_not_captured(tmp_path, wrong, body):
-    """MAP-LET-CAPTURE-1: each body returns the outer `k`; the false post names the
-    value that a captured `k` would give."""
-    rc, out = _verify_src(tmp_path, MAP_F % (wrong, body), "--strict-verified-core")
-    assert rc == 1 and "✅" not in out and "body-faithful: f" not in out, out
-
-
-def test_a_map_payload_with_no_capture_is_proved(tmp_path):
-    body = "(let [[r (ok (map-put m 5 (+ k 0)))]] (match r ((Success a) (map-get a 5)) ((Error e) 0)))"
-    rc, out = _verify_src(tmp_path, MAP_F % ("k", body), "--strict-verified-core")
-    assert rc == 0 and "✅ p.llmll — SAFE" in out, out
-    rc, out = _verify_src(tmp_path, MAP_F % ("7", body))
-    assert rc == 1 and "❌ p.llmll — REFUTED" in out, out
-
-
-REC = ("(def-shell f [n: int] -> int (pre (>= n 0)) (post (= result 0)) (decreases n)"
-       " (if (= n 0) 0 (let [[r (ok %s)]] (match r ((Success a) %s) ((Error e) %s)))))")
-
-
-@pytest.mark.parametrize("payload,live,dead,proved", [
-    ("(- n 1)", "(f a)", "0", True),
-    ("n", "(f a)", "0", False),        # the call that runs does not descend
-    ("0", "a", "(f n)", True),         # the call that does not descend never runs
-], ids=["descends", "no-descent", "dead-call"])
-def test_a_recursive_call_in_the_arm_that_runs_owes_its_descent(tmp_path, payload, live, dead, proved):
-    rc, out = _verify_src(tmp_path, REC % (payload, live, dead), "--strict-verified-core")
-    assert (rc == 0 and "✅ p.llmll — SAFE" in out) if proved else (rc == 1 and "✅" not in out), out
-
-
-def test_a_hole_in_the_arm_that_does_not_run_is_not_proved(tmp_path):
-    rc, out = _verify_src(tmp_path, "(def-shell f [n: int] -> int (post (= result n))"
-                          " (match (ok n) ((Success a) a) ((Error e) ?later)))", "--strict-verified-core")
-    assert rc == 1 and "✅" not in out, out
-
-
-def test_a_result_that_no_clause_reads_keeps_its_proof(tmp_path):
-    """`r` is still read, as an argument, but no predicate names it."""
-    rc, out = _verify_src(tmp_path, "(def-shell t [r: Result[int, string]] -> int (post (>= result 0)) 1)"
-                          "(def-shell f [n: int] -> int (post (>= result 0)) (let [[r (ok n)]] (t r)))",
-                          "--strict-verified-core")
-    assert rc == 0 and "✅ p.llmll — SAFE" in out, out
 
 
 # ---- step 4: PAYLOAD-FACT-DROP-1 ---------------------------------------------

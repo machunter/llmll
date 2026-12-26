@@ -1,1 +1,0 @@
-(def-shell f [l: list[int]] -> int (post (>= result 0)) (match (ok l) ((Success a) (list-length a)) ((Error e) 1)))

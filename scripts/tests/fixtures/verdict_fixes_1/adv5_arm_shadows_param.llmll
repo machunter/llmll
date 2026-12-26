@@ -1,2 +1,0 @@
-(type Box (| Fn int) (| Gn list[int]))
-(def-shell f [b: Box c: Box] -> int (post (= result 0)) (let [[q (ok b)]] (match c ((Fn b) (match q ((Success a) (match a ((Fn x) (match a ((Fn y) (- x y)) ((Gn k) 0))) ((Gn k) 0))) ((Error e) 0))) ((Gn k) 0))))

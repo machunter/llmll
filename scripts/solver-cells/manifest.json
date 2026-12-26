@@ -247,44 +247,16 @@
    "seconds": 12.3
   },
   "test_verdict_fixes_1.py": {
-   "passed": 266,
+   "passed": 215,
    "seconds": 58.7
   },
   "test_verdict_fixes_1_adversary_s4.py": {
    "passed": 5,
    "seconds": 1.9
   },
-  "test_verdict_fixes_1_link_sort.py": {
-   "passed": 7,
-   "seconds": 1.2
-  },
-  "test_verdict_fixes_1_payload_link.py": {
-   "passed": 31,
-   "seconds": 5.6
-  },
-  "test_verdict_fixes_1_payload_value.py": {
-   "passed": 4,
-   "seconds": 0.7
-  },
   "test_verdict_fixes_1_recheck_s4.py": {
    "passed": 4,
    "seconds": 0.7
-  },
-  "test_verdict_fixes_1_rematch_guard.py": {
-   "passed": 10,
-   "seconds": 1.6
-  },
-  "test_verdict_fixes_1_reread_paths.py": {
-   "passed": 4,
-   "seconds": 0.7
-  },
-  "test_verdict_fixes_1_scan_names.py": {
-   "passed": 10,
-   "seconds": 1.7
-  },
-  "test_verdict_fixes_1_var_arm.py": {
-   "passed": 11,
-   "seconds": 1.9
   },
   "test_xmod_post_rt_1.py": {
    "passed": 5,

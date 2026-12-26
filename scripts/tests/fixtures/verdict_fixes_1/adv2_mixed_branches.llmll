@@ -1,1 +1,0 @@
-(def-shell f [r: Result[int, string] n: int] -> int (post (= result 0)) (if (> n 9) (match r ((Success i) 0) ((Error k) 0)) (if (> n 5) (match r ((Success i) 0) ((Error k) 0)) (let [[q (ok r)]] (match q ((Success a) (match a ((Success i) (match a ((Success j) (- i j)) ((Error k) 0))) ((Error m) 0))) ((Error e) 0))))))

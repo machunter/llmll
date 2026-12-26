@@ -1,2 +1,0 @@
-(def-shell g [e: string r: Result[Result[int, string], string]] -> int (pre (= r (err e))) (post (= result 0)) 0)
-(def-shell f [r: Result[Result[int, string], string]] -> int (post (= result 0)) (match r ((Success b) 0) ((Error e) (g e r))))

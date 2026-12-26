@@ -1,1 +1,0 @@
-(type Col (| Red) (| Blue)) (def-shell f [c: Col] -> int (post (match c ((Red) (= result 1)) ((Blue) (= result 2)))) (let [[q (ok c)]] (match q ((Success a) (match a ((Red) 1) ((Blue) 2))) ((Error e) 0))))

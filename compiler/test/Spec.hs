@@ -152,7 +152,6 @@ import LLMLL.FixpointEmit (foldClosedFQ)                   -- DECREASES-LIT-COMP
 import LLMLL.TypeAdmissibility (isCtorRef)                 -- UPPER-BINDER-VERIFY-1
 import LLMLL.FixpointEmit (bodyToPredFromRS)
 import LLMLL.FixpointEmit (lowerPatternLets)               -- VERDICT-FIXES-1 step 1 (LET-PAT-HANG-1)
-import LLMLL.FixpointEmit (resolveKnownResult)             -- VERDICT-FIXES-1 step 3 (SCRUT-RESULT-LET-1)
 import System.Timeout (timeout)                            -- VERDICT-FIXES-1 step 1
 import Data.Graph (SCC(..))
 import LLMLL.Checkout (bitCharFuncEntries)
@@ -34278,78 +34277,6 @@ verdictFixes1Spec = describe "VERDICT-FIXES-1" $ do
       -- A JSON-AST name that holds the prefix is no escape.
       emitDisclosure (eq "foo" "kw##foo") `shouldBe` "(foo = (listLen kw##foo))"
       emitPred (eq "in" "data") `shouldBe` "(kw##in = (listLen kw##data))"
-
-  describe "step 3: a match on a known ok or err (SCRUT-RESULT-LET-1)" $ do
-    let v = PVar
-        t n = "_bv_res_" <> T.pack (show (n :: Int)) <> "_"
-        ok_ x = prim B.BOk [x]
-        err_ x = prim B.BErr [x]
-        plus a b = prim B.BAdd [a, b]
-        int = ELit . LitInt
-        arms s e = [ (PConstructor "Success" [v "a"], s), (PConstructor "Error" [v "x"], e) ]
-        bnd n e = (v n, Nothing, e)
-
-    it "S3-1 the arm that runs reads the payload; r and the other arm are gone" $ do
-      resolveKnownResult (ELet [bnd "r" (ok_ (plus (EVar "n") (int 1)))] (EMatch (EVar "r") (arms (EVar "a") (int 0))))
-        `shouldBe` ELet [bnd (t 0) (plus (EVar "n") (int 1))] (ELet [bnd "a" (EVar (t 0))] (EVar "a"))
-      resolveKnownResult (ELet [bnd "r" (err_ (int 7))] (EMatch (EVar "r") (arms (int 0) (EVar "x"))))
-        `shouldBe` ELet [bnd (t 0) (int 7)] (ELet [bnd "x" (EVar (t 0))] (EVar "x"))
-
-    it "S3-2 a direct match, in either arm order, is the same without r" $ do
-      let want = ELet [bnd (t 0) (EVar "n"), bnd "a" (EVar (t 0))] (EVar "a")
-      resolveKnownResult (EMatch (ok_ (EVar "n")) (arms (EVar "a") (int 0))) `shouldBe` want
-      resolveKnownResult (EMatch (ok_ (EVar "n")) (reverse (arms (EVar "a") (int 0)))) `shouldBe` want
-
-    it "S3-3 an alias and a nested ok are followed, and a rebound name is not" $ do
-      let m r = EMatch (EVar r) (arms (EVar "a") (int 0))
-      resolveKnownResult (ELet [bnd "r" (ok_ (EVar "n"))] (ELet [bnd "q" (EVar "r")] (m "q")))
-        `shouldBe` ELet [bnd (t 0) (EVar "n")] (ELet [bnd "a" (EVar (t 0))] (EVar "a"))
-      resolveKnownResult (EMatch (ok_ (ok_ (EVar "n"))) (arms (m "a") (int 0)))
-        `shouldBe` ELet [bnd (t 1) (EVar "n")] (ELet [bnd "a" (EVar (t 1))] (EVar "a"))
-      -- `r` is rebound by a let, a lambda parameter and an arm binder.
-      forM_ [ ELet [bnd "r" (EVar "z")], ELambda [("r", TInt)]
-            , \b -> EMatch (EVar "z") [(PConstructor "Fn" [v "r"], b)] ] $ \under ->
-        resolveKnownResult (ELet [bnd "r" (ok_ (EVar "n"))] (under (m "r"))) `shouldBe` under (m "r")
-
-    it "S3-4 a payload with an obligation is kept when nothing reads it" $
-      resolveKnownResult (EMatch (ok_ (EApp "need" [EVar "n"])) (arms (int 1) (int 0)))
-        `shouldBe` ELet [bnd (t 0) (EApp "need" [EVar "n"])] (int 1)
-
-    it "S3-5 a result that is still read keeps its binding" $
-      resolveKnownResult (ELet [bnd "r" (ok_ (EVar "n"))] (EMatch (EVar "r") (arms (EApp "g" [EVar "r"]) (int 0))))
-        `shouldBe` ELet [bnd (t 0) (EVar "n"), bnd "r" (ok_ (EVar (t 0)))] (EApp "g" [EVar "r"])
-
-    it "S3-6 a match with a hole in the arm that does not run is left" $ do
-      let e = EMatch (ok_ (EVar "n")) (arms (EVar "a") (EHole (HNamed "h")))
-      resolveKnownResult e `shouldBe` e
-
-    it "S3-7 a match on an unknown value, and a body with no ok or err, are left" $
-      forM_ [ EMatch (EVar "r") (arms (EVar "a") (int 0))
-            , ELet [bnd "r" (EIf (EVar "c") (ok_ (EVar "n")) (err_ (EVar "s")))] (EMatch (EVar "r") (arms (EVar "a") (int 0)))
-            , EMatch (ok_ (EVar "n")) [(PConstructor "Success" [v "a"], EVar "a"), (PWildcard, int 0)] ] $ \e ->
-        resolveKnownResult e `shouldBe` e
-
-    it "S3-8 the arm that does not run puts no constraint in the file" $ do
-      er <- emitV [ "(def-shell need [x: int] -> int (pre (> x 0)) (post (= result x)) x)"
-                  , "(def-shell f [n: int] -> int (post (= result 5)) (let [[r (ok 5)]] (match r ((Success a) a) ((Error e) (need 0)))))" ]
-      erBodyFaithfulFns er `shouldMatchList` ["need", "f"]
-      [ conTag c | c <- fqConstraints (erFQFile er), "call-pre:need" `elem` conTag c ] `shouldBe` []
-      emitFQFile (erFQFile er) `shouldNotSatisfy` T.isInfixOf "_match_success"
-
-    it "S3-9 the payload's obligation is owed once" $ do
-      er <- emitV [ "(def-shell need [x: int] -> int (pre (> x 0)) (post (= result x)) x)"
-                  , "(def-shell f [n: int] -> int (post (= result n)) (let [[r (ok (need n))]] (match r ((Success a) a) ((Error e) 0))))" ]
-      length [ () | c <- fqConstraints (erFQFile er), "call-pre:need" `elem` conTag c ] `shouldBe` 1
-
-    it "S3-10 an ok term never reaches the solver at int" $ do
-      let file body = do
-            er <- emitV [ "(def-shell g [r: Result[int, string]] -> int (post (>= result 0)) 1)"
-                        , "(def-shell f [n: int] -> " <> body <> ")" ]
-            pure ("f" `elem` erBodyFaithfulFns er, T.isInfixOf "(ok " (emitFQFile (erFQFile er)))
-      file "Result[int, string] (post (is-ok result)) (let [[r (ok 5)]] r)" >>= (`shouldBe` (False, False))
-      file "Result[int, string] (post true) (let [[r (ok 5)]] r)" >>= (`shouldBe` (True, False))
-      file "bool (post result) (let [[r (ok n)]] (= r (ok n)))" >>= (`shouldBe` (False, False))
-      file "int (post (>= result 0)) (let [[r (ok n)]] (g r))" >>= (`shouldBe` (True, False))
 
   describe "step 4: payload facts (PAYLOAD-FACT-DROP-1)" $ do
     let mkSrc post = "(def-shell mk [n: int] -> Result[(where [s: int] (< s 4)), string] " <> post <> " (ok 3))"

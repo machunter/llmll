@@ -1,1 +1,0 @@
-(def-shell f [r: Result[int, string]] -> int (post (= result 0)) (match r ((Success x) (match r ((Success y) (+ (- x x) (- y y))) ((Error k) 0))) ((Error k) 0)))

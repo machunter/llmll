@@ -1,1 +1,0 @@
-(def-shell need [x: int] -> int (pre (> x 0)) (post (= result x)) x) (def-shell f [n: int] -> int (pre (> n 0)) (post (= result n)) (let [[r (ok (need n))]] (match r ((Success a) a) ((Error e) 0))))
