@@ -1,0 +1,1 @@
+(def-shell mk [cap: int] -> Result[(where [s: int] (< s cap)), string] (post true) (ok (- cap 1))) (def-shell c [b: bool cap: int] -> int (post (or (< result (- cap 5)) (= result -1))) (let [[r (if b (mk cap) (mk cap))]] (match r ((Success k) k) ((Error e) -1))))

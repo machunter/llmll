@@ -16,6 +16,12 @@ Step 3 (SCRUT-RESULT-LET-1): a `match` on a value that is known to be `ok` or
 some payload types stopped the solver. The match is now replaced by the arm that
 runs, before the emitter reads it.
 
+Step 4 (PAYLOAD-FACT-DROP-1): a match payload lost its declared refinement in
+three shapes, with no mark, so correct code was refuted. The proved one (P2, an
+`if`-let over calls) is now carried. The two that nothing proves (P3, a callee
+with no post; P4, a refinement below the top of the payload type) are not
+assumed: a failed proof that depends on one is "not proved", not REFUTED.
+
 Every cell runs under a 20 s limit: the base compiler does not finish on these
 files. Each cell copies the fixtures into `tmp_path`, so no `.verified.json` is
 written in the repo.
@@ -496,3 +502,211 @@ def test_a_result_that_no_clause_reads_keeps_its_proof(tmp_path):
                           "(def-shell f [n: int] -> int (post (>= result 0)) (let [[r (ok n)]] (t r)))",
                           "--strict-verified-core")
     assert rc == 0 and "✅ p.llmll — SAFE" in out, out
+
+
+# ---- step 4: PAYLOAD-FACT-DROP-1 ---------------------------------------------
+
+S4_T = "(type S4 (where [s: int] (< s 4)))"
+S4_MK = S4_T + "(def-shell mk [n: int] -> Result[S4, string] (ok 3))"            # no post
+S4_MKP = S4_T + "(def-shell mk [n: int] -> Result[S4, string] (post true) (ok 3))"
+S4_MK9 = "(def-shell mk9 [n: int] -> Result[(where [s: int] (< s 9)), string] (post true) (ok 8))"
+S4_ADT = S4_T + "(type T (| A S4) (| B) (| D int))(def-shell mt [n: int] -> T %s (A 3))"
+S4_NAT = "(type Nat (where [x: int] (>= x 0)))"
+S4_NEED = "(def-shell need [q: int] -> int (pre (< q 4)) (post true) q)"
+
+
+def _assert_payload_fallback(rc, out, src):
+    assert rc == 0 and "REFUTED" not in out and "✅" not in out, out
+    assert f"abstraction fallback: c (payload-fact:{src})" in out, out
+
+
+# P2: the fact of each call reaches the match, through any nest of `if` and `let`.
+@pytest.mark.parametrize("post,body,proved", [
+    ("(< result 9)", "(let [[r (if b (mk n) (mk9 n))]] (match r ((Success k) k) ((Error e) 0)))", True),
+    ("(< result 4)", "(let [[r (if b (mk n) (mk9 n))]] (match r ((Success k) k) ((Error e) 0)))", False),
+    ("(< result 4)", "(let [[r (if b (mk9 n) (mk n))]] (match r ((Success k) k) ((Error e) 0)))", False),
+    ("(< result 4)", "(let [[r (if b (let [[q (mk n)]] q) (if (> n 0) (mk n) (mk 7)))]]"
+                     " (let [[r2 r]] (match r2 ((Success k) k) ((Error e) 0))))", True),
+], ids=["both", "then-only", "else-only", "nested"])
+def test_an_if_let_carries_the_fact_of_each_call(tmp_path, post, body, proved):
+    """`then-only` and `else-only`: the post holds for one callee, so a fact carried
+    from one leaf to the other would prove it."""
+    src = f"{S4_MKP}{S4_MK9}(def-shell c [b: bool n: int] -> int (post {post}) {body})"
+    rc, out = _verify_src(tmp_path, src, "--strict-verified-core")
+    if proved:
+        assert rc == 0 and "✅ p.llmll — SAFE" in out, out
+    else:
+        assert rc == 1 and "❌ p.llmll — REFUTED (liquid-fixpoint): c" in out, out
+
+
+def test_an_if_let_over_a_user_sum_carries_the_fact(tmp_path):
+    src = (S4_ADT % "(post true)") + ("(def-shell c [b: bool n: int] -> int (post (< result %d))"
+           " (let [[r (if b (mt n) (mt 7))]] (match r ((A k) k) ((B) 0) ((D j) 1))))")
+    rc, out = _verify_src(tmp_path, src % 4, "--strict-verified-core")
+    assert rc == 0 and "✅ p.llmll — SAFE" in out, out
+    rc, out = _verify_src(tmp_path, src % 3)
+    assert rc == 1 and "❌ p.llmll — REFUTED" in out, out
+
+
+def test_a_carried_fact_reads_the_argument_of_its_own_call(tmp_path):
+    src = ("(def-shell mk [cap: int] -> Result[(where [s: int] (< s cap)), string] (post true) (ok (- cap 1)))"
+           "(def-shell c [b: bool x: int y: int] -> int (pre (and (> x 0) (> y 0))) (post (< result %s))"
+           " (let [[r (if b (mk x) (mk y))]] (match r ((Success k) k) ((Error e) 0))))")
+    rc, out = _verify_src(tmp_path, src % "(+ x y)", "--strict-verified-core")
+    assert rc == 0 and "✅ p.llmll — SAFE" in out, out
+    rc, out = _verify_src(tmp_path, src % "x")
+    assert rc == 1 and "❌ p.llmll — REFUTED" in out, out
+
+
+def test_an_empty_payload_type_in_an_if_let_proves_nothing(tmp_path):
+    """The fact holds in its own arm only. `mk` never returns, but the path that does
+    not match, and the `pre` of the calls, must still be checked."""
+    empty = "(where [s: int] (> s s))"
+    src = (f"(def-shell mk [n: int] -> Result[{empty}, {empty}] (pre (> n 0)) (post true) (mk n))"
+           "(def-shell c [b: bool n: int] -> int (post (= result 1)) (let [[r (if b (mk n) (mk 1))]] (if b 1 2)))")
+    rc, out = _verify_src(tmp_path, src)
+    assert rc == 1 and "call-site precondition of 'mk' not satisfied in 'c'" in out, out
+    assert "body verification of 'c' failed" in out, out
+
+
+# The witnesses of the plan.
+def test_a_proved_payload_fact_is_used(tmp_path):
+    for name in ("c_p2", "c_p3_post"):
+        rc, out = _verify(tmp_path, name, "--strict-verified-core")
+        assert rc == 0 and f"✅ {name}.llmll — SAFE" in out, out
+    rc, out = _verify(tmp_path, "c_p2_wrong")
+    assert rc == 1 and "❌ c_p2_wrong.llmll — REFUTED (liquid-fixpoint): c" in out, out
+
+
+@pytest.mark.parametrize("name,src", [
+    ("c_p3", "mk"),
+    ("c_p3wrongcallee", "mk"),   # `mk` breaks its type, so a proof here would be false
+    ("c_p4", "r"),               # a Result in a Result
+    ("c_p4alias", "r"),          # the same through a type alias
+    ("c_p4b", "r"),              # a pair in a Result
+    ("c_p4c", "p"),              # a Result in a pair
+])
+def test_a_payload_fact_that_nothing_proves_is_not_proved(tmp_path, name, src):
+    rc, out = _verify(tmp_path, name)
+    _assert_payload_fallback(rc, out, src)
+    rc, out = _verify(tmp_path, name, "--strict-verified-core")
+    assert rc == 1 and "✅" not in out, out
+    rc, doc = _json(tmp_path, name)
+    assert rc == 0 and doc["body_fallback_causes"]["c"] == "abstraction-unsafe", doc
+    assert doc["body_fallback_constructs"]["c"] == [f"payload-fact:{src}"], doc
+
+
+@pytest.mark.parametrize("defs,sig,body,src", [
+    (S4_ADT % "", "[n: int] -> int (post (< result 4))",
+     "(match (mt n) ((A k) k) ((B) 0) ((D j) 1))", "mt"),
+    (S4_MK, "[n: int] -> int (post (< result 4))",
+     "(let [[r (mk n)]] (match r ((Success k) (let [[z (+ k 0)]] z)) ((Error e) 0)))", "mk"),
+    (S4_MK, "[n: int] -> int (post (= result 0))",
+     "(match (mk n) ((Success k) (if (< k 4) 0 1)) ((Error e) 0))", "mk"),
+    (S4_MK + S4_NEED, "[n: int] -> int (post true)",
+     "(match (mk n) ((Success k) (need k)) ((Error e) 0))", "mk"),
+    (S4_MK, "[n: int] -> int (post (< result 4))",
+     "(let [[p (pair (mk n) 1)]] (match (first p) ((Success k) k) ((Error e) 0)))", "mk"),
+    (S4_MK + S4_MK9, "[b: bool n: int] -> int (post (< result 9))",
+     "(let [[r (if b (mk n) (mk9 n))]] (match r ((Success k) k) ((Error e) 0)))", "mk"),
+    (S4_MK, "[n: int] -> int (pre (> n 0)) (post (< result (* 4 n)))",
+     "(match (mk n) ((Success k) (* k n)) ((Error e) 0))", "mk"),
+    (S4_NAT + "(def-shell mk [n: int] -> Result[(Nat, int), string] (post true) (ok (pair 1 2)))",
+     "[n: int] -> int (post (>= result 0))", "(match (mk n) ((Success q) (first q)) ((Error e) 0))", "mk"),
+    (S4_T, "[r: Result[Result[S4, string], string] b: bool] -> int (post (< result 4))",
+     "(match r ((Success q) (let [[w (if b q q)]] (match w ((Success k) k) ((Error e) 0)))) ((Error e) 0))", "r"),
+    (S4_T, "[r: Result[S4, string]] -> int (post (and (< result 4) (or true (is-ok r))))",
+     "(let [[q r]] (match q ((Success k) k) ((Error e) 0)))", "r"),
+], ids=["user-sum", "let", "guard", "call-pre", "built-pair", "one-leaf", "product",
+        "call-pair", "if-let-nested", "param-alias"])
+def test_each_way_to_need_an_unproved_fact_falls_back(tmp_path, defs, sig, body, src):
+    rc, out = _verify_src(tmp_path, f"{defs}(def-shell c {sig} {body})")
+    _assert_payload_fallback(rc, out, src)
+
+
+def test_a_descent_that_needs_the_fact_falls_back(tmp_path):
+    src = ("(def-shell mk [n: int] -> Result[(where [s: int] (and (> s 0) (< s 2))), string] (ok 1))"
+           "(def-shell c [n: int] -> int (pre (>= n 0)) (post (>= result 0)) (decreases n)"
+           " (match (mk n) ((Success k) (if (<= n 1) 0 (c (- n %s)))) ((Error e) 0)))")
+    rc, out = _verify_src(tmp_path, src % "k")
+    _assert_payload_fallback(rc, out, "mk")
+    rc, out = _verify_src(tmp_path, src % "0")   # does not descend, whatever `k` is
+    assert rc == 1 and "the measure does not decrease" in out, out
+
+
+def test_a_function_that_does_not_need_the_fact_is_proved(tmp_path):
+    src = S4_NAT + "(def-shell c [r: Result[(Nat, int), string]] -> int (post %s) (match r ((Success q) %s) ((Error e) 0)))"
+    for post, arm in (("(>= result 0)", "1"), ("(>= (* 2 result) (+ result result))", "(second q)")):
+        rc, out = _verify_src(tmp_path, src % (post, arm), "--strict-verified-core")
+        assert rc == 0 and "✅ p.llmll — SAFE" in out, out
+
+
+@pytest.mark.parametrize("defs,sig,body", [
+    (S4_MK, "[n: int] -> int (post (< result 4))", "(match (mk n) ((Success k) 7) ((Error e) 0))"),
+    (S4_MK, "[n: int] -> int (post (< result 4))", "(match (mk n) ((Success k) k) ((Error e) 9))"),
+    (S4_ADT % "", "[n: int] -> int (post (< result 4))", "(match (mt n) ((A k) k) ((B) 7) ((D j) 0))"),
+    (S4_ADT % "", "[n: int] -> int (post (< result 4))", "(match (mt n) ((A k) k) (_ 9))"),
+    # the payload of the arm that has no refinement
+    (S4_ADT % "", "[n: int] -> int (post (< result 4))", "(match (mt n) ((A k) k) ((B) 0) ((D j) j))"),
+    (S4_MK + S4_NEED, "[n: int] -> int (post true)", "(match (mk n) ((Success k) (need n)) ((Error e) 0))"),
+    (S4_NAT, "[r: Result[(Nat, int), string]] -> int (post (>= result 0))",
+     "(match r ((Success q) -1) ((Error e) 0))"),
+    (S4_NAT, "[r: Result[(Nat, int), string]] -> int (post (>= result 0))",
+     "(match r ((Success q) (first q)) ((Error e) -1))"),
+], ids=["same-arm", "other-arm", "sum-nullary", "sum-wildcard", "sum-sibling", "call-pre", "param", "param-other-arm"])
+def test_a_wrong_program_that_does_not_need_the_fact_stays_refuted(tmp_path, defs, sig, body):
+    rc, out = _verify_src(tmp_path, f"{defs}(def-shell c {sig} {body})")
+    assert rc == 1 and "❌ p.llmll — REFUTED (liquid-fixpoint): c" in out, out
+
+
+def test_a_refuted_function_names_the_unproved_fact_as_a_may_fail(tmp_path):
+    """One arm fails without the fact, the other only with it: REFUTED, and the
+    second is a warning."""
+    (tmp_path / "p.llmll").write_text(
+        f"{S4_MK}(def-shell c [n: int] -> int (post (< result 4)) (match (mk n) ((Success k) k) ((Error e) 9)))")
+    p = subprocess.run([os.environ["LLMLL_BIN"], "--json", "verify", "p.llmll"],
+                       cwd=tmp_path, capture_output=True, text=True, timeout=LIMIT_S)
+    kinds = sorted((d["kind"], "payload-fact:mk" in d["message"])
+                   for d in json.loads(p.stdout)["diagnostics"] if d.get("kind") in ("lh-unsafe", "lh-may-fail"))
+    assert p.returncode == 1 and kinds == [("lh-may-fail", True), ("lh-unsafe", False)], p.stdout
+
+
+# A definition is read in one direction: `m` does not depend on what is computed
+# from `m` and the payload, so a post that `m` breaks stays refuted.
+S4_DEFS = {
+    "let": ("", "(let [[y (+ k m)]] %s)"),
+    "if": ("", "(let [[y (if b k m)]] %s)"),
+    "post-inequality": ("(def-shell g [x: int z: int] -> int (post (>= result (+ x z))) (+ x z))",
+                        "(let [[y (g k m)]] %s)"),
+    "congruence": ("(def-shell g [x: int] -> int (post (>= result x)) x)",
+                   "(let [[y (g k)] [z (g m)]] (let [[m z]] %s))"),
+    "built-pair": ("", "(let [[p (pair k m)]] (let [[y (first p)] [m (second p)]] %s))"),
+    "pair-from-a-call": ("(def-shell g [x: int z: int] -> (int, int) (post (and (= (first result) x)"
+                         " (= (second result) z))) (pair x z))",
+                         "(let [[p (g k m)]] (let [[y (first p)] [m (second p)]] %s))"),
+}
+
+
+@pytest.mark.parametrize("name", list(S4_DEFS))
+def test_a_value_does_not_depend_on_what_is_computed_from_it(tmp_path, name):
+    defs, body = S4_DEFS[name]
+    src = (f"{S4_MK}{defs}(def-shell c [b: bool n: int] -> int (post (<= result n)) (let [[m (+ n 9)]]"
+           f" (match (mk n) ((Success k) {body}) ((Error e) n))))")
+    rc, out = _verify_src(tmp_path, src % "m")
+    assert rc == 1 and "❌ p.llmll — REFUTED (liquid-fixpoint): c" in out, out
+    rc, out = _verify_src(tmp_path, src % "y")   # `y` does depend on the payload
+    _assert_payload_fallback(rc, out, "mk")
+
+
+@pytest.mark.parametrize("sig,arm,msg", [
+    ("int (post true)", "(let [[w (need %s)]] 0)", "call-site precondition of 'need' not satisfied in 'c'"),
+    ("Result[S4, string] (post true)", "(ok %s)", "the payload of the returned 'ok'"),
+], ids=["call-pre", "return-payload"])
+def test_the_direction_holds_for_every_kind_of_check(tmp_path, sig, arm, msg):
+    err = "(err e)" if "Result" in sig else "0"
+    src = (f"{S4_MK}{S4_NEED}(def-shell c [n: int] -> {sig} (let [[m (+ n 9)]]"
+           f" (match (mk n) ((Success k) (let [[y (+ k m)]] {arm})) ((Error e) {err}))))")
+    rc, out = _verify_src(tmp_path, src % "m")
+    assert rc == 1 and msg in out and "❌ p.llmll — REFUTED" in out, out
+    rc, out = _verify_src(tmp_path, src % "k")
+    _assert_payload_fallback(rc, out, "mk")

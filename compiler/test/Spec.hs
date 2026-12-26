@@ -157,6 +157,7 @@ import System.Timeout (timeout)                            -- VERDICT-FIXES-1 st
 import Data.Graph (SCC(..))
 import LLMLL.Checkout (bitCharFuncEntries)
 import LLMLL.AbstractionVerdict (abstractionRepair)
+import LLMLL.AbstractionCone (payloadConeHits)            -- VERDICT-FIXES-1 step 4 (PAYLOAD-FACT-DROP-1)
 import LLMLL.AbstractionVerdict (applyTabulateGenVerdict)  -- BYTES-TABULATE-1 step 3
 import LLMLL.ProductRecheck (recheckVerdict)               -- BYTES-TABULATE-1 step 3
 import LLMLL.DiagnosticFQ (tabulateObligationText)         -- BYTES-TABULATE-1 step 3
@@ -34349,6 +34350,132 @@ verdictFixes1Spec = describe "VERDICT-FIXES-1" $ do
       file "Result[int, string] (post true) (let [[r (ok 5)]] r)" >>= (`shouldBe` (True, False))
       file "bool (post result) (let [[r (ok n)]] (= r (ok n)))" >>= (`shouldBe` (False, False))
       file "int (post (>= result 0)) (let [[r (ok n)]] (g r))" >>= (`shouldBe` (True, False))
+
+  describe "step 4: payload facts (PAYLOAD-FACT-DROP-1)" $ do
+    let mkSrc post = "(def-shell mk [n: int] -> Result[(where [s: int] (< s 4)), string] " <> post <> " (ok 3))"
+        mk9 = "(def-shell mk9 [n: int] -> Result[(where [s: int] (< s 9)), string] (post true) (ok 8))"
+        useMk = "(def-shell c [n: int] -> int (post (< result 4)) (match (mk n) ((Success k) k) ((Error e) 0)))"
+        ifLet = "(def-shell c [b: bool n: int] -> int (post (< result 9)) (let [[r (if b (mk n) (mk9 n))]] (match r ((Success k) k) ((Error e) 0))))"
+        s4 = "(type S4 (where [s: int] (< s 4)))"
+        -- (clause, id) of each constraint of c
+        ofC er = [ (coClause o, i) | (i, o) <- Map.toList (erConstraintTable er), coFunction o == "c" ]
+        marks er = [ (cl, Map.lookup i (erPayloadUnassumed er)) | (cl, i) <- ofC er ]
+        -- the facts of each body-post constraint of c that bound a value by a literal
+        boundsOf er = [ [ k | b <- fqBinds (erFQFile er), bindId b `elem` conEnv k', k <- lits (reftPred (bindReft b)) ]
+                      | k' <- fqConstraints (erFQFile er), "c" `elem` conTag k', any ("body-post" `T.isPrefixOf`) (conTag k') ]
+        lits p = case p of
+          FQBinPred FQLt _ (FQLit k) -> [k]
+          FQAnd ps -> concatMap lits ps
+          FQOr ps  -> concatMap lits ps
+          FQNot q  -> lits q
+          _        -> []
+
+    it "S4-1 each leaf of an if-let gets the fact of its own call" $ do
+      er <- emitV [mkSrc "(post true)", mk9, ifLet]
+      boundsOf er `shouldBe` [[4], [4], [9], [9]]
+      map snd (marks er) `shouldBe` replicate 4 Nothing
+
+    it "S4-2 a leaf whose callee has no post gets no fact, and only its own constraint is marked" $ do
+      er <- emitV [mkSrc "", mk9, ifLet]
+      boundsOf er `shouldBe` [[], [], [9], [9]]
+      map snd (marks er) `shouldBe` [Just "mk", Nothing, Nothing, Nothing]
+
+    it "S4-3 a callee with no post: the arm that reads the payload is marked, the other is not" $ do
+      er <- emitV [mkSrc "", useMk]
+      marks er `shouldBe` [("body-post-then", Just "mk"), ("body-post-else", Nothing)]
+
+    it "S4-4 the unproved fact is in no constraint and no binder" $ do
+      let hyps er = map (reftPred . bindReft) (fqBinds (erFQFile er)) ++ map (reftPred . conLhs) (fqConstraints (erFQFile er))
+      er <- emitV ["(def-shell mk [n: int] -> Result[(where [s: int] (< s 4)), string] (ok (+ n 9)))", useMk]
+      concatMap lits (hyps er) `shouldBe` []
+      emitFQFile (erFQFile er) `shouldNotSatisfy` T.isInfixOf "payload%"
+      -- the same callee with a post: the fact is there, and nothing is marked
+      er2 <- emitV [mkSrc "(post true)", useMk]
+      concatMap lits (hyps er2) `shouldSatisfy` elem 4
+      erPayloadUnassumed er2 `shouldBe` Map.empty
+
+    it "S4-5 a refinement below the top of the payload type marks the reader, with its source" $ do
+      let first' sig scr arm = emitV [s4, "(def-shell c " <> sig <> " -> int (post (< result 4)) (match " <> scr <> " ((Success q) " <> arm <> ") ((Error e) 0)))"]
+          inner = "(match q ((Success k) k) ((Error f) 0))"
+          sources er = nub [ m | (_, Just m) <- marks er ]
+      first' "[r: Result[(S4, int), string]]" "r" "(first q)" >>= (`shouldBe` ["r"]) . sources
+      first' "[r: Result[Result[S4, string], string]]" "r" inner >>= (`shouldBe` ["r"]) . sources
+      first' "[p: (Result[S4, string], int)]" "(first p)" "q" >>= (`shouldBe` ["p"]) . sources
+      -- a refinement at the top of a parameter's payload is assumed: every caller proves it
+      first' "[r: Result[S4, string]]" "r" "q" >>= (`shouldBe` []) . sources
+      -- no refinement in the type
+      first' "[r: Result[(int, int), string]]" "r" "(first q)" >>= (`shouldBe` []) . sources
+
+    it "S4-6 a constraint that does not depend on the payload is not marked" $ do
+      let c' arm = emitV [mkSrc "", "(def-shell c [n: int] -> int (post (< result 4)) (match (mk n) ((Success k) " <> arm <> ") ((Error e) 0)))"]
+      c' "7" >>= (`shouldBe` [Nothing, Nothing]) . map snd . marks
+      c' "(let [[z (+ k 1)]] 7)" >>= (`shouldBe` [Nothing, Nothing]) . map snd . marks
+      c' "(let [[z (+ k 1)]] z)" >>= (`shouldBe` [Just "mk", Nothing]) . map snd . marks
+      c' "(if (> k 0) 7 0)" >>= (`shouldBe` [Just "mk", Just "mk", Nothing]) . map snd . marks
+
+    it "S4-7 the cone joins a value and its payload, but not the match's tag" $ do
+      let bnd i n p = (i, FQBind i n (FQReft "v" FQInt p))
+          tagIs k = FQBinPred FQEq (FQVar "r$tag") (FQLit k)
+          link k c x = FQOr [FQNot (tagIs k), FQBinPred FQEq (FQVar "_bv_r_0") (FQApp c [FQVar x])]
+          binds' = Map.fromList [bnd 0 "_bv_r_0" FQTrue, bnd 1 "_bv_k_1" FQTrue, bnd 2 "f" (FQAnd [link 0 "ok" "_bv_k_1", link 1 "err" "_bv_e_2"])]
+          con' path goal = FQConstraint 0 [0, 1, 2] (FQReft "result" FQInt path) (FQReft "result" FQInt goal) ["c", "body-post"]
+          hits path goal = payloadConeHits binds' (Just emptyConeRec { crGuards = atomsOf path }) [] (Set.singleton "_bv_k_1") (con' path goal)
+          pos x = FQBinPred FQGt (FQVar x) (FQLit 0)
+      hits (tagIs 0) (pos "n") `shouldBe` False            -- the tag alone
+      hits (tagIs 0) (pos "_bv_r_0") `shouldBe` True       -- through the link
+      hits (tagIs 1) (pos "_bv_r_0") `shouldBe` False      -- the path excludes the payload's arm
+      hits (FQNot (tagIs 0)) (pos "_bv_r_0") `shouldBe` False
+      hits (tagIs 0) (pos "_bv_e_2") `shouldBe` False      -- the other arm's payload
+
+    it "S4-11 a definition is read in one direction: a value does not depend on what is computed from it" $ do
+      let c' defs body = emitV [mkSrc "", defs, "(def-shell c [b: bool n: int] -> int (post (<= result n)) (let [[m (+ n 9)]] (match (mk n) ((Success k) " <> body <> ") ((Error e) n))))"]
+          okArm = Map.lookup "body-post-then" . Map.fromList . marks
+          add p = "(def-shell add [x: int z: int] -> int (post " <> p <> ") (+ x z))"
+          up'   = "(def-shell up [x: int] -> int (post (>= result x)) x)"
+          mkp p = "(def-shell mkp [x: int z: int] -> (int, int) (post " <> p <> ") (pair x z))"
+          both  = "(and (= (first result) x) (= (second result) z))"
+          free d b' = c' d b' >>= (`shouldBe` Just Nothing) . okArm
+          tied d b' = c' d b' >>= (`shouldBe` Just (Just "mk")) . okArm
+      free "" "(let [[y (+ k m)]] m)"
+      tied "" "(let [[y (+ k m)]] y)"
+      free (add "(= result (+ x z))") "(let [[y (add k m)]] m)"
+      free (add "(>= result (+ x z))") "(let [[y (add k m)]] m)"
+      tied (add "(>= result (+ x z))") "(let [[y (add k m)]] y)"
+      -- a congruence fact between two calls does not join their arguments
+      free up' "(let [[y (up k)] [z (up m)]] z)"
+      free up' "(let [[z (up m)] [y (up k)]] z)"
+      tied up' "(let [[y (up k)] [z (up m)]] y)"
+      -- the components of a pair, built here or by a call
+      free "" "(let [[y (pair k m)]] (second y))"
+      tied "" "(let [[y (pair k m)]] (first y))"
+      free (mkp both) "(let [[y (mkp k m)]] (second y))"
+      tied (mkp both) "(let [[y (mkp k m)]] (first y))"
+
+    it "S4-8 a product symbol reads as the names it stands for" $ do
+      er <- emitV [mkSrc "", "(def-shell c [n: int] -> int (pre (> n 0)) (post (< result (* 4 n))) (match (mk n) ((Success k) (* k n)) ((Error e) 0)))"]
+      map snd (marks er) `shouldBe` [Just "mk", Nothing]
+
+    it "S4-9 every failing id marked: not refuted, cause abstraction-unsafe, construct payload-fact" $ do
+      er <- emitV [mkSrc "", useMk]
+      let i : j : _ = map snd (ofC er)
+          av = applyAbstractionVerdict Set.empty er (FQUnsafe [i])
+      aoResult av `shouldBe` FQSafe
+      aoFallbackFns av `shouldBe` ["c"]
+      aoAbstractionConstructs av `shouldBe` [("c", "payload-fact:mk")]
+      lookup "c" (erBodyFallbackCauses (aoEmit av)) `shouldBe` Just FallbackAbstraction
+      erBodyFaithfulFns (aoEmit av) `shouldNotSatisfy` elem "c"
+      -- one failing id without the mark keeps the refutation, and cites that id only
+      let both = applyAbstractionVerdict Set.empty er (FQUnsafe [i, j])
+      aoCitedResult both `shouldBe` FQUnsafe [j]
+      aoRefuted both `shouldBe` Set.singleton "c"
+      Map.lookup i (aoMarkCause both) `shouldBe` Just "payload-fact:mk"
+
+    it "S4-10 the callee-post mark names the construct before the payload mark" $ do
+      er <- emitV [mkSrc "", useMk]
+      let i = snd (head (ofC er))
+          av = applyAbstractionVerdict Set.empty er { erPostUnassumed = Map.singleton i "g" } (FQUnsafe [i])
+      aoUnassumed av `shouldBe` [("c", "g")]
+      aoAbstractionConstructs av `shouldBe` []
 
 -- | NAME-RESOLVE-1 A0 (docs/design/name-resolve-proposal.md Rev 3): the one
 -- builtin table ('LLMLL.Builtin') and the nine hand lists now derived from

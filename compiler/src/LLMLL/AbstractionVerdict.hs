@@ -102,6 +102,14 @@
 -- measure-not-decreasing) is never moved: T2 and T3 rest on the generator's
 -- contract, not its body, so its own failure stands.
 
+--
+-- PAYLOAD-FACT-DROP-1 adds a mark: the constraint depends on a match payload
+-- whose declared refinement the verifier does not assume ('erPayloadUnassumed').
+-- It is a candidate as the others are. The cause is 'FallbackAbstraction', and
+-- the construct is @payload-fact:<name>@, with the parameter or the callee the
+-- payload comes from. It is used when some failing id has no abstraction mark
+-- and none has the callee-post mark.
+
 module LLMLL.AbstractionVerdict
   ( AbstractionOutcome(..)
   , applyAbstractionVerdict
@@ -113,6 +121,8 @@ module LLMLL.AbstractionVerdict
   , divisionConstruct
   , abstractionRepair
   , productRepair
+  , payloadFactConstruct
+  , payloadFactRepair
   , postUnassumedConstruct
   , postUnassumedRepair
   , welldefConstruct
@@ -149,11 +159,12 @@ data AbstractionOutcome = AbstractionOutcome
   , aoReclassified :: [(Text, Name)]
     -- ^ each function reclassified with cause 'FallbackAbstraction', with the
     -- callee that marked it, in the order its first failing id was reported
-    -- (MUL-VAR-1: the callee is empty for a product; read
+    -- (MUL-VAR-1: the callee is empty for a product, and for a payload fact; read
     -- 'aoAbstractionConstructs' for the construct)
   , aoAbstractionConstructs :: [(Text, Text)]
     -- ^ MUL-VAR-1 (finding F11): the same functions, each with its construct:
-    -- @abstraction:app:<callee>@, or @abstraction:nonlinear:*@ for a product.
+    -- @abstraction:app:<callee>@, or @abstraction:nonlinear:*@ for a product,
+    -- or @payload-fact:<name>@ (PAYLOAD-FACT-DROP-1).
     -- The @abstraction_fallback@ key and the text lines read this.
   , aoUnassumed    :: [(Text, Name)]
     -- ^ CALLEE-POST-UNASSUMED-1: each function reclassified with cause
@@ -176,7 +187,8 @@ data AbstractionOutcome = AbstractionOutcome
   , aoMarkCause    :: Map FQConstraintId Text
     -- ^ CALL-RESULT-MARK-1 (H4): for each id in 'aoMarkedIds', the construct
     -- of the mark that hit it: @abstraction:app:<g>@, else
-    -- @post-unassumed:app:<g>@, else @abstraction:nonlinear:*@
+    -- @post-unassumed:app:<g>@, else @payload-fact:<name>@, else
+    -- @abstraction:nonlinear:*@
   , aoTabulateUnverified :: [(Text, Name)]
     -- ^ BYTES-TABULATE-1: each function 'applyTabulateGenVerdict' moved with
     -- cause 'FallbackTabulateGenUnverified', with the first generator that is
@@ -217,6 +229,19 @@ postUnassumedRepair :: Name -> Text
 postUnassumedRepair g =
   " The solver's counterexample may need a fact from the post of '" <> g
   <> "', which the verifier did not assume at this call. A callee post is assumed only when all of it is inside the decidable fragment."
+
+-- | PAYLOAD-FACT-DROP-1: the construct of a function whose failing constraint
+-- depends on a payload with a declared refinement that is not assumed. The name
+-- is the parameter or the callee the payload comes from.
+payloadFactConstruct :: Name -> Text
+payloadFactConstruct g = "payload-fact:" <> g
+
+-- | The repair sentence 'W-BODY-FALLBACK' adds for 'payloadFactConstruct'.
+payloadFactRepair :: Name -> Text
+payloadFactRepair g =
+  " The solver's counterexample may break a refinement that the type of '" <> g
+  <> "' declares inside a payload, and that the verifier does not assume. If '" <> g
+  <> "' is a function with no post, give it one; otherwise test the value in the arm."
 
 -- | BYTES-TABULATE-1: the construct of a function that tabulates over a
 -- generator that is not verified.
@@ -297,6 +322,9 @@ data Reclass = Reclass
   , rcNonlinear :: Text
     -- ^ DIV-VAR-1: 'divisionConstruct' when one of 'rcProdIds' names a division
     -- symbol, else 'nonlinearConstruct'
+  , rcPayload :: Maybe Name
+    -- ^ PAYLOAD-FACT-DROP-1: the construct is 'payloadFactConstruct' of this
+    -- name ('rcCallee' is then empty)
   }
 
 -- | The failing-id partition of §4.4.
@@ -327,6 +355,7 @@ applyAbstractionVerdict cleared er r = case r of
     | let silent i = i `Set.member` erRefuteOnlyIds er
                      && ( Map.member i (erAbstracted er)
                        || Map.member i (erPostUnassumed er)
+                       || Map.member i (erPayloadUnassumed er)
                        || (i `Set.member` erProductMarked er && not (i `Set.member` cleared)) )
           ids'     = filter (not . silent) ids
     , length ids' /= length ids ->
@@ -361,6 +390,7 @@ applyAbstractionVerdict cleared er r = case r of
       partOf i = maybe PTruth (partitionOf . coClause) (Map.lookup i table)
       absMark i = Map.lookup i (erAbstracted er)
       cpuMark i = Map.lookup i (erPostUnassumed er)
+      payMark i = Map.lookup i (erPayloadUnassumed er)
       -- MUL-VAR-1: the product mark, unless the recheck cleared the id.
       prodMark i = i `Set.member` erProductMarked er && not (i `Set.member` cleared)
       -- Rule 1: a candidate carries at least one mark, has an origin, and
@@ -370,13 +400,14 @@ applyAbstractionVerdict cleared er r = case r of
       -- MUL-VAR-1: a product-marked id needs no body-faithful function.
       candidate i = case Map.lookup i table of
         Just o | coFunction o `Set.member` faithful
-               , isJust (absMark i) || isJust (cpuMark i) -> Just (coFunction o)
+               , isJust (absMark i) || isJust (cpuMark i) || isJust (payMark i) -> Just (coFunction o)
                | prodMark i                               -> Just (coFunction o)
         _                                                 -> Nothing
       -- CALL-RESULT-MARK-1 (H4): the construct of the mark that hit an id.
       markCause i
         | Just g <- absMark i = Just (abstractionConstruct g)
         | Just g <- cpuMark i = Just (postUnassumedConstruct g)
+        | Just g <- payMark i = Just (payloadFactConstruct g)
         | prodMark i          = Just (productConstruct er [i])
         | otherwise           = Nothing
       -- Rule 2: one non-candidate id keeps the whole function.
@@ -399,24 +430,29 @@ applyAbstractionVerdict cleared er r = case r of
       -- callee (the ABSTRACTION-VERDICT-1 output). Step 3: some id carries
       -- only the new mark → 'FallbackCalleePostUnassumed', named by the
       -- new-mark callee of the first failing id that carries it.
+      -- PAYLOAD-FACT-DROP-1: when not every id carries the abstraction mark and
+      -- none the callee-post mark, the first id with the payload mark names the
+      -- construct.
       -- MUL-VAR-1: when not every id carries the abstraction mark and none
-      -- carries the callee-post mark, some id carries only the product mark,
+      -- carries the callee-post or the payload mark, some id carries only the product mark,
       -- and the construct is 'productConstruct'.
       decide f is =
-        let (inner, g, prod) = shipped is
+        let (inner, g, prod, pay) = shipped is
             wdIds      = [ i | i <- is, partOf i == PWd ]
             prodIds    = [ i | i <- is, prodMark i ]
             nonlin     = productConstruct er prodIds
         in if length wdIds == length is
-             then Reclass f FallbackClauseWelldefUnproved g inner wdIds prod prodIds nonlin
-             else Reclass f inner g inner wdIds prod prodIds nonlin
+             then Reclass f FallbackClauseWelldefUnproved g inner wdIds prod prodIds nonlin pay
+             else Reclass f inner g inner wdIds prod prodIds nonlin pay
       shipped is = case ( [ g | i <- is, Just g <- [absMark (i :: FQConstraintId)] ]
-                        , [ g | i <- is, Just g <- [cpuMark i] ] ) of
-        (g : gs, _) | length (g : gs) == length is -> (FallbackAbstraction, g, False)
-        (_, g : _)                                 -> (FallbackCalleePostUnassumed, g, False)
+                        , [ g | i <- is, Just g <- [cpuMark i] ]
+                        , [ g | i <- is, Just g <- [payMark i] ] ) of
+        (g : gs, _, _) | length (g : gs) == length is -> (FallbackAbstraction, g, False, Nothing)
+        (_, g : _, _)                              -> (FallbackCalleePostUnassumed, g, False, Nothing)
+        (_, _, g : _)                              -> (FallbackAbstraction, "", False, Just g)
         -- a candidate with neither mark, or with the abstraction mark on
         -- some ids only, carries the product mark on the rest
-        _                                          -> (FallbackAbstraction, "", True)
+        _                                          -> (FallbackAbstraction, "", True, Nothing)
       reclass  = Set.fromList (map rcFn reclassList)
       -- Rule 3: an id with no origin is kept.
       kept     = [ i | i <- ids, maybe True (not . (`Set.member` reclass)) (fnOf i) ]
@@ -436,6 +472,7 @@ constructOf c = case rcCause c of
     innerConstruct FallbackCalleePostUnassumed g = postUnassumedConstruct g
     innerConstruct FallbackTabulateGenUnverified g = tabulateGenConstruct g
     innerConstruct _                           g
+      | Just p <- rcPayload c = payloadFactConstruct p
       | rcProduct c = rcNonlinear c
       | otherwise   = abstractionConstruct g
 
@@ -477,6 +514,7 @@ reclassifyEmit table rs er = er
     -- MUL-VAR-1 (finding F11): a product names no callee, so it gets its own
     -- repair sentence and never "two calls to ''".
     repairFor c
+      | Just p <- rcPayload c = payloadFactRepair p
       | rcProduct c && rcInner c /= FallbackCalleePostUnassumed = productRepair
       | otherwise = repairOf (rcInner c) (rcCallee c)
     -- MUL-VAR-1 ("Messages"): the product text names the construct and points
@@ -550,6 +588,6 @@ applyTabulateGenVerdict ao
       in if null new then mv else fixMoved (Set.union mv (Set.fromList new))
     moved    = fixMoved Set.empty
     finalVL  = Set.fromList [ f | f <- cands, not (f `Set.member` moved) ]
-    rs = [ Reclass f FallbackTabulateGenUnverified g FallbackTabulateGenUnverified [] False [] nonlinearConstruct
+    rs = [ Reclass f FallbackTabulateGenUnverified g FallbackTabulateGenUnverified [] False [] nonlinearConstruct Nothing
          | f <- cands, f `Set.member` moved
          , g : _ <- [unverifiedGens finalVL f] ]

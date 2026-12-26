@@ -1,0 +1,1 @@
+(type S4 (where [s: int] (< s 4))) (def-shell c [r: Result[Result[S4, string], string]] -> int (post (< result 4)) (match r ((Success q) (match q ((Success k) k) ((Error e) 0))) ((Error e) 0)))

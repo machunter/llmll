@@ -1,0 +1,1 @@
+(def-shell c [r: Result[Result[(where [s: int] (< s 4)), string], string]] -> int (post (< result 4)) (match r ((Success q) (match q ((Success k) k) ((Error e) 0))) ((Error e) 0)))

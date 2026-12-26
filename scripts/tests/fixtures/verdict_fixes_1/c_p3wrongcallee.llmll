@@ -1,0 +1,1 @@
+(def-shell mk [n: int] -> Result[(where [s: int] (< s 4)), string] (ok (+ n 9)))  (def-shell c [n: int] -> int (post (< result 4)) (match (mk n) ((Success k) k) ((Error e) 0)))

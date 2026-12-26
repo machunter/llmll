@@ -72,7 +72,8 @@ budgetEmit er rows = er
   { erProductMarked = Set.fromList [ i | (i, _, _) <- rows ]
   , erConstraintTable = Map.fromList [ (i, origin f cl) | (i, f, cl) <- rows ]
   , erAbstracted = Map.empty
-  , erPostUnassumed = Map.empty }
+  , erPostUnassumed = Map.empty
+  , erPayloadUnassumed = Map.empty }
 
 b1Src, m1Src, w3Src :: Text
 b1Src = T.unlines

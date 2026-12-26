@@ -450,6 +450,7 @@ recheckCandidates er = \case
       , i `Set.member` erProductMarked er
       , not (Map.member i (erAbstracted er))
       , not (Map.member i (erPostUnassumed er))
+      , not (Map.member i (erPayloadUnassumed er))
       , Just o <- [Map.lookup i (erConstraintTable er)] ]
   _ -> []
 
