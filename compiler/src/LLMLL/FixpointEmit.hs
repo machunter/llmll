@@ -209,6 +209,7 @@ module LLMLL.FixpointEmit
   , bytesSetSpec                 -- the bytes-set row of the table (unit tests)
   , mapRetChain, MapRetTree(..), MapRetStep(..)  -- the map-return presence step (unit tests)
   , lowerPatternLets             -- LET-PAT-HANG-1: pair patterns as projections (unit tests)
+  , resolveKnownResult           -- SCRUT-RESULT-LET-1: a match on a known ok/err (unit tests)
     -- * Refinement resolution (exported for the refine feasibility gate, LLMLL.Feasibility)
   , resolveAllRefinements
   , resolveAliasTy
@@ -2301,7 +2302,13 @@ emitFnConstraints opts srcFile freshCid freshBid addBind addConst0 addQuals
       -- <v>$tag is declared by the match's BranchVC, so the desugared `<v>$tag=k` is
       -- well-sorted. A param referenced via `=Ctor` but never matched keeps its bare
       -- form → the FLOOR guard falls back to contract-only (no free-var crash).
-      matchedVs   = maybe Set.empty matchedScrutVars mBody
+      -- SCRUT-RESULT-LET-1: the body as the translator reads it. A match on a
+      -- known `ok p` reads the parameter `p` itself, so the scans below, which
+      -- decide what is declared for a parameter and how its payload is linked
+      -- to its value, must see `p` there. 'mBody' itself for a body that builds
+      -- no `ok` or `err`.
+      mScan       = resolvedForScan <$> mBody
+      matchedVs   = maybe Set.empty matchedScrutVars mScan
       scrutTagMap = Map.fromList
         [ (v, declOrderTags ctors)
         | (v, t) <- params
@@ -2385,7 +2392,7 @@ emitFnConstraints opts srcFile freshCid freshBid addBind addConst0 addQuals
   let measureVars = Set.unions
         [ maybe Set.empty measureArgVarsR (contractPre contract)
         , maybe Set.empty measureArgVarsR (contractPost contract)
-        , maybe Set.empty measureArgVarsR mBody
+        , maybe Set.empty measureArgVarsR mScan
         -- DECREASES-LEN-1: the (decreases …) measure is scanned too. A
         -- `(list-length xs)` / `(string-length s)` measure whose argument the
         -- contract and body never name otherwise left `xs` unbound, so the
@@ -2398,7 +2405,7 @@ emitFnConstraints opts srcFile freshCid freshBid addBind addConst0 addQuals
         -- F-NIW-2: carrier vars passed as arguments to a measure-refined callee
         -- param need binding too, so the emitted call-pre obligation references
         -- an in-scope symbol (intro-side).
-        , maybe Set.empty (collectCallArgCarrierVars aliases cenv) mBody
+        , maybe Set.empty (collectCallArgCarrierVars aliases cenv) mScan
         -- STRLIT: string params compared against a string literal now reflect and
         -- need an in-scope FQStr carrier binder. STRLIT-BODY-1: the BODY is
         -- scanned too. The body side did NOT already bind a plain string param:
@@ -2407,17 +2414,17 @@ emitFnConstraints opts srcFile freshCid freshBid addBind addConst0 addQuals
         -- as the body's own computation fell back whole.
         , maybe Set.empty strEqOperandVars (contractPre contract)
         , maybe Set.empty strEqOperandVars (contractPost contract)
-        , maybe Set.empty strEqOperandVars mBody
+        , maybe Set.empty strEqOperandVars mScan
         -- A2.2-string (residue lift): string params used as map-put VALUES need
         -- the FQStr carrier binder too — in contracts AND in the body (the body
         -- VC references the param name through the shared param binders).
         , maybe Set.empty mapPutValVars (contractPre contract)
         , maybe Set.empty mapPutValVars (contractPost contract)
-        , maybe Set.empty mapPutValVars mBody
+        , maybe Set.empty mapPutValVars mScan
         -- A2.2-string (keys): string params used as map KEYS need the carrier too.
         , maybe Set.empty mapKeyVars (contractPre contract)
         , maybe Set.empty mapKeyVars (contractPost contract)
-        , maybe Set.empty mapKeyVars mBody
+        , maybe Set.empty mapKeyVars mScan
         -- STR-PAYLOAD-CTOR-1: string params used as a constructor argument,
         -- `(Named s)` or `(ok s)`, need the carrier too. Without it the reflected
         -- constructor term names an undeclared `s` and FQ-FREEVAR-GUARD-1
@@ -2429,15 +2436,15 @@ emitFnConstraints opts srcFile freshCid freshBid addBind addConst0 addQuals
             [ maybe Set.empty ctorArgVars (contractPre contract)
             , maybe Set.empty ctorArgVars (contractPost contract)
             -- UPPER-BINDER-VERIFY-1: over the body the reflection reads.
-            , maybe Set.empty (ctorArgVars . markBody) mBody
+            , maybe Set.empty (ctorArgVars . markBody) mScan
             -- TAIL-VAR-1: a string param returned as a result leaf, `s` or
             -- `(if c s "x")`, needs the carrier too, for the same reason.
-            , maybe Set.empty tailVars mBody
+            , maybe Set.empty tailVars mScan
             -- CALL-CONGRUENCE-1: a string param passed to a callee the body
             -- calls twice or more is named by the congruence fact
             -- ('addCongruence'), so it needs the carrier too. Without it
             -- FQ-FREEVAR-GUARD-1 withdraws a body that verified before.
-            , maybe Set.empty (congStrArgVars cenv) mBody ] ]
+            , maybe Set.empty (congStrArgVars cenv) mScan ] ]
       isStrParam n = any (\(p, t) -> p == n && isStrLike aliases t) params
       measureParams = [ (n, t) | (n, t) <- params
                       , n `Set.member` measureVars
@@ -2496,14 +2503,29 @@ emitFnConstraints opts srcFile freshCid freshBid addBind addConst0 addQuals
       localData = declaredData (buildCtorData aliases declaredSums)
       declaredHereSort (FQData d) = d `Set.member` localData
       declaredHereSort _          = False
-      rematched = maybe Set.empty rematchedSumParams mBody
+      rematched = maybe Set.empty rematchedSumParams mScan
       sumValParams = [ (n, s) | (n, t) <- params
                      , Just s <- [sumValueSort aliases t]
                      , any (maybe False (exprMentionsVar n))
                            [contractPre contract, contractPost contract]
                        || n `Set.member` maybe Set.empty
-                            (\b -> tailVars b `Set.union` sumCallArgVars cenv b) mBody
+                            (\b -> tailVars b `Set.union` sumCallArgVars cenv b) mScan
                        || (n `Set.member` rematched && declaredHereSort s) ]
+      -- SCRUT-RESULT-LET-1: a parameter whose payload one run can read in two or
+      -- more matches, at least one of them through a resolved `ok` or `err`,
+      -- when nothing links the payload binders to one value: every Result
+      -- parameter, and a payload sum with no value binder. The second match
+      -- would read an unrelated payload and refute correct code, so the body
+      -- falls back ('viaRereads'). A Result inside a parameter's payload has no
+      -- value binder either.
+      rereads = maybe Set.empty (viaRereads . resolvedViaScan) mBody
+      unlinkedRematch = or
+        [ case resolveAliasTy aliases t of
+            TResult _ _ -> True
+            TSumType cs -> any (isJust . snd) cs && n `notElem` map fst sumValParams
+            _           -> False
+        | (n, t) <- params, n `Set.member` rereads ]
+        || any isPayloadPath rereads
   -- v0.8.0: Fix dead early-exit — check condition and exit early if nothing to verify.
   let hasContract = isJust (contractPre contract) || isJust (contractPost contract)
       hasIntParams = not (null intParams)
@@ -2857,7 +2879,7 @@ emitFnConstraints opts srcFile freshCid freshBid addBind addConst0 addQuals
                       (\b -> mapPutValVars b `Set.union` mapKeyVars b
                                `Set.union` strEqOperandVars b
                                `Set.union` ctorArgVars (markBody b)
-                               `Set.union` tailVars b) mBody ]
+                               `Set.union` tailVars b) mScan ]
                 sortEnv = foldr (uncurry Map.insert) sortEnv0 (resultKeys ++ adtKeys ++ tagKeys ++ mapKeys ++ strParamKeys ++ sumValParams)
                 -- COMP-4 (b): parallel refinement env — each refined-payload
                 -- Result/two-arm-ADT param payload's declared refinement, keyed
@@ -2932,7 +2954,7 @@ emitFnConstraints opts srcFile freshCid freshBid addBind addConst0 addQuals
             seedD <- readIORef bodyCounterRef
             let anfNames = anfCallNames cenv
                 (bodyD, seedD') = evalState
-                  (do r <- aNormalizeBodyR anfNames (expandMapLets (Map.keysSet cenv) (lowerPatternLets body'))
+                  (do r <- aNormalizeBodyR anfNames (expandMapLets (Map.keysSet cenv) (resolveKnownResult (lowerPatternLets body')))
                       c <- get
                       return (r, c))
                   seedD
@@ -2942,6 +2964,7 @@ emitFnConstraints opts srcFile freshCid freshBid addBind addConst0 addQuals
                 -- via the SortEnv, so a string RMW chain peels identically.
                 mMapRetPair
                   | arrGate
+                  , not unlinkedRematch
                   , Just rt <- mRet
                   , mapArrEncodableTy aliases rt
                   -- AoC B5 (MAP-PUT-LET-1, D13 (b)): a contracted call is one
@@ -2962,9 +2985,13 @@ emitFnConstraints opts srcFile freshCid freshBid addBind addConst0 addQuals
             -- (see 'reifyBytesZeroLen'). Identity on every other body.
             seed <- readIORef bodyCounterRef
             let (newSeed, mBodyVC0) =
-                  if isJust mMapRetPair
+                  if isJust mMapRetPair || unlinkedRematch
                     then (seed, Nothing)
-                    else bodyToPredFromRSC seed sortEnv bodyRefEnv scrutTagMap calleeSorts (buildCtorSums aliases declaredSums, Map.union (pairParamSorts aliases params) (bytesParamSorts arrParams), buildDeclTags aliases, buildCtorData aliases declaredSums) provedCallees ((buildCallCtorEqCtx aliases params scrutTagMap) { cceEnumArity = buildCallEnumArity aliases cenv }) cenv sccSet
+                    else bodyToPredFromRSC seed sortEnv bodyRefEnv scrutTagMap calleeSorts (buildCtorSums aliases declaredSums, Map.union (pairParamSorts aliases params) (bytesParamSorts arrParams), buildDeclTags aliases, buildCtorData aliases declaredSums) provedCallees
+                           ((buildCallCtorEqCtx aliases params scrutTagMap)
+                             { cceEnumArity    = buildCallEnumArity aliases cenv
+                             , cceResultUnread = maybe True (not . exprMentionsVar "result") (contractPost contract) })  -- spelling-ok: the post binder, not a builtin call
+                           cenv sccSet
                            -- MAP-IF-1 (AoC B4, D9 (a) / D10): the split map
                            -- parameters and the bytes parameters, each marked
                            -- only at a tail leaf.
@@ -4724,9 +4751,11 @@ lowerPatternLets e0 = evalState (go e0) (0 :: Int)
         pure ((PVar t, mt, rhs) : as ++ bs)
       PWildcard -> (\t -> [(PVar t, mt, rhs)]) <$> fresh
       _         -> pure [(p, mt, rhs)]
-    fresh = do { n <- get; put (n + 1); pure (patTmpPrefix <> T.pack (show n)) }
+    fresh = do { n <- get; put (n + 1); pure (T.snoc (patTmpPrefix <> T.pack (show n)) '_') }
 
--- | LET-PAT-HANG-1: the names 'lowerPatternLets' gives the values it splits.
+-- | LET-PAT-HANG-1: the names 'lowerPatternLets' gives the values it splits,
+-- @_bv_pat_<n>_@. The last underscore keeps them apart from 'freshName', which
+-- calls a user's own @pat@ @_bv_pat_<n>@ (as for 'resTmpPrefix').
 patTmpPrefix :: Text
 patTmpPrefix = "_bv_pat_"
 
@@ -4745,6 +4774,226 @@ projectablePattern p0 = maybe False distinct (names p0)
 -- | LET-PAT-HANG-1: a @let@ binding whose pattern 'lowerPatternLets' keeps.
 keptPattern :: (Pattern, Maybe Type, Expr) -> Bool
 keptPattern (p, _, _) = not (projectablePattern p)
+
+-- | SCRUT-RESULT-LET-1: resolve a @match@ on a value that is known to be @ok@
+-- or @err@. Runs after 'lowerPatternLets' and before 'expandMapLets'.
+--
+-- @(let [[r (ok e)]] B)@ becomes @(let [[t e] [r (ok t)]] B)@ with a fresh @t@
+-- ('resTmpPrefix'). In @B@, where @r@ is not rebound,
+-- @(match r ((Success a) S) ((Error x) T))@ becomes @(let [[a t]] S)@, and
+-- @err@ is the mirror. An alias @[q r]@ is followed, and so is a payload that is
+-- itself an @ok@ or @err@. A direct @(match (ok e) ..)@ is the same without @r@.
+--
+-- Sound because the language is strict and pure: the arm that is not taken never
+-- runs, and @e@ is still bound once, where @ok@ was, so its obligations are owed
+-- once and no later binder can capture a name in it (BV-NAME-RESERVE-1: no user
+-- binder has the spelling of @t@).
+--
+-- A binding of @r@ or of a variable or a literal is dropped when nothing reads
+-- it. It owes nothing, and an alias of a Result parameter has no sort to bind.
+--
+-- A match is left as it is when it is not the two-arm form with both payloads
+-- named ('classifyResultArms'), and when the arm that is not taken holds a hole:
+-- a body with a hole is a scaffold, and it must not count as proved. A body with
+-- no @ok@ or @err@ is returned unchanged.
+resolveKnownResult :: Expr -> Expr
+resolveKnownResult e0
+  | buildsResult e0 = evalState (go Map.empty e0) (0 :: Int)
+  | otherwise       = e0
+  where
+    -- known: a name in scope -> @(Just side, t)@ when it holds @(side t)@, or
+    -- @(Nothing, t)@ when it is the payload @t@ itself. @t@ is a 'resTmpPrefix'
+    -- name, bound once, so an entry is right wherever its key is in scope.
+    go :: Map Name (Maybe Builtin, Name) -> Expr -> State Int Expr
+    go known e = case e of
+      ELet bs b     -> do
+        (known', bss) <- binds known bs
+        mkLet (concat bss) <$> go known' b
+      EMatch s arms -> do
+        s0 <- go known s
+        -- A payload is matched under its own name, which the env alias of
+        -- 'bodyToPredM' takes to the value.
+        let s' = case s0 of
+              EVar r | Just (Nothing, t) <- Map.lookup r known -> EVar t
+              _                                                -> s0
+            isKnown = case s' of
+              EVar r         -> Map.member r known
+              BCall side [_] -> side `elem` [BOk, BErr]
+              _              -> False
+        case classifyResultArms arms of
+          -- A first arm that is a variable always runs: it is @(let [[w s]] b)@.
+          _ | (w@(PVar _), b) : rest <- arms, isKnown, not (any (hasHole . snd) rest) -> do
+                (known', bs) <- bind known False (w, Nothing, s')
+                mkLet bs <$> go known' b
+          Just (sv, sB, ev, eB) -> case s' of
+            EVar r | Just (Just side, t) <- Map.lookup r known
+                   , (v, b, dead) <- takeArm side (sv, sB) (ev, eB), not (hasHole dead) ->
+              arm known [] v t b
+            BCall side [p] | side `elem` [BOk, BErr]
+                           , (v, b, dead) <- takeArm side (sv, sB) (ev, eB), not (hasHole dead) -> do
+              t <- fresh
+              (known', pre) <- bind known True (PVar t, Nothing, p)
+              arm known' pre v t b
+            _ -> EMatch s' <$> mapM (goArm known) arms
+          Nothing -> EMatch s' <$> mapM (goArm known) arms
+      EApp f as     -> EApp f <$> mapM (go known) as
+      EPrim p s as  -> EPrim p s <$> mapM (go known) as
+      EIf c t f     -> EIf <$> go known c <*> go known t <*> go known f
+      EPair a b     -> EPair <$> go known a <*> go known b
+      EAwait a      -> EAwait <$> go known a
+      ELambda ps b  -> ELambda ps <$> go (foldr (Map.delete . fst) known ps) b
+      EDo steps     ->
+        let known' = foldr Map.delete known (mapMaybe dsName steps)
+        in EDo <$> mapM (\(DoStep n x d) -> (\x' -> DoStep n x' d) <$> go known' x) steps
+      ELit _        -> pure e
+      EVar _        -> pure e
+      EHole _       -> pure e
+    goArm known (p, b) = (,) p <$> go (without p known) b
+    without p known = Map.withoutKeys known (exprBinders (EMatch (ELit LitUnit) [(p, ELit LitUnit)]))
+    -- (payload binder, the arm that runs, the arm that does not)
+    takeArm side (sv, sB) (ev, eB)
+      | side == BOk = (sv, sB, eB)
+      | otherwise   = (ev, eB, sB)
+    arm known pre v t b = do
+      (known', bs) <- bind known True (PVar v, Nothing, EVar t)
+      mkLet (pre ++ bs) <$> go known' b
+    binds known []                    = pure (known, [])
+    binds known ((p, mt, rhs) : rest) = do
+      rhs'          <- go known rhs
+      (known', bs)  <- bind known False (p, mt, rhs')
+      (known'', bss) <- binds known' rest
+      pure (known'', bs : bss)
+    -- One binding whose right side is already resolved. Each result is paired
+    -- with: may it be dropped when nothing reads it? @ours@: this pass made the
+    -- binding, of a payload or of an arm's binder.
+    --
+    -- A resolved match can leave a @let@ on the right side, which the translator
+    -- does not take there: @[p (let [[y e]] b)]@ becomes @[y' e] [p b']@ with a
+    -- fresh @y'@. The order of evaluation is the same, and no later binder or
+    -- read can meet @y'@. Not done when a read of @y@ cannot be renamed.
+    bind known ours (p, mt, ELet ((PVar y, yt, e) : rest) b) = do
+      y' <- if any (`T.isPrefixOf` y) [resTmpPrefix, patTmpPrefix] then pure y else fresh
+      let inner = if null rest then b else ELet rest b
+          inner' = if y' == y then inner else substVar y (EVar y') inner
+      if y' /= y && readsVar y inner'
+        then pure (without p known, [(False, (p, mt, ELet ((PVar y, yt, e) : rest) b))])
+        else do
+          (_, bs)       <- bind Map.empty False (PVar y', yt, e)
+          (known', bs') <- bind known ours (p, mt, inner')
+          pure (known', bs ++ bs')
+    bind known ours (p, mt, rhs) = case (p, rhs) of
+      (PVar x, BCall side [e]) | side `elem` [BOk, BErr] -> do
+        t <- fresh
+        (known', bs) <- bind known True (PVar t, Nothing, e)
+        pure (Map.insert x (Just side, t) known', bs ++ [(True, (p, mt, prim side [EVar t]))])
+      (PVar x, EVar r) | Just k@(side, t) <- Map.lookup r known ->
+        pure (Map.insert x k known, [(True, (p, mt, maybe (EVar t) (const rhs) side))])
+      (PVar x, _) | ours ->
+        pure (Map.insert x (Nothing, x) known, [(atom rhs, (p, mt, rhs))])
+      _ -> pure (without p known, [(atom rhs, (p, mt, rhs))])
+    atom (EVar _) = True
+    atom (ELit _) = True
+    atom _        = False
+    mkLet bs b = case foldr keep ([], b) bs of
+      ([], b')  -> b'
+      (bs', b') -> ELet bs' b'
+    keep (droppable, bd@(p, _, _)) (rest, b)
+      | droppable, PVar x <- p, not (readsVar x (ELet rest b)) = (rest, b)
+      | otherwise                                             = (bd : rest, b)
+    fresh = do { n <- get; put (n + 1); pure (T.snoc (resTmpPrefix <> T.pack (show n)) '_') }
+
+-- | SCRUT-RESULT-LET-1: the names 'resolveKnownResult' gives payloads,
+-- @_bv_res_<n>_@. The last underscore keeps them apart from 'freshName', which
+-- calls a user's own @res@ @_bv_res_<n>@: a name that is both a source name and
+-- a solver name makes a match lose the link to its scrutinee.
+resTmpPrefix :: Text
+resTmpPrefix = "_bv_res_"
+
+-- | SCRUT-RESULT-LET-1: a body as 'bodyToPredM' reads it, for the scans that
+-- look for a parameter by its source name. 'resolveKnownResult' runs, and then
+-- each name-to-name binding it made is replaced by the name it stands for, as
+-- the renaming env does in the translator. A binder that would capture such a
+-- name is renamed, so a match on a shadow is never counted for the parameter.
+-- For scans only: the result is not translated.
+resolvedForScan :: Expr -> Expr
+resolvedForScan = resolvedScanWith id
+
+-- | SCRUT-RESULT-LET-1: 'resolvedForScan', but a name that is read as the
+-- payload of a resolved @ok@ or @err@ carries 'viaMark'.
+resolvedViaScan :: Expr -> Expr
+resolvedViaScan = resolvedScanWith (\n -> if viaMark `T.isPrefixOf` n then n else viaMark <> n)
+
+-- | SCRUT-RESULT-LET-1: BV-NAME-RESERVE-1 keeps it out of every source binder.
+viaMark :: Text
+viaMark = "_bv_via_"
+
+resolvedScanWith :: (Name -> Name) -> Expr -> Expr
+resolvedScanWith payload e0
+  | buildsResult e0 = go Map.empty (resolveKnownResult (lowerPatternLets e0))
+  | otherwise       = e0
+  where
+    look env v = Map.findWithDefault v v env
+    go env e = case e of
+      EVar v        -> EVar (look env v)
+      ELet bs b     -> goLet env [] bs b
+      EMatch s arms -> EMatch (go env s)
+                         [ (p', go env' b) | (p, b) <- arms, let (env', p') = enter env p ]
+      EApp f as     -> EApp (look env f) (map (go env) as)
+      EPrim p s as  -> EPrim p s (map (go env) as)
+      EIf c t f     -> EIf (go env c) (go env t) (go env f)
+      EPair a b     -> EPair (go env a) (go env b)
+      EAwait a      -> EAwait (go env a)
+      ELambda ps b  ->
+        let env' = foldl (\m (x, _) -> fst (name m x)) env ps
+        in ELambda [ (look env' x, t) | (x, t) <- ps ] (go env' b)
+      EDo steps     -> EDo (goSteps env steps)
+      ELit _        -> e
+      EHole _       -> e
+    goLet env acc [] b = case acc of
+      [] -> go env b
+      _  -> ELet (reverse acc) (go env b)
+    goLet env acc ((p, mt, rhs) : bs) b = case (p, rhs) of
+      (PVar v, EVar c) | any (resTmpPrefix `T.isPrefixOf`) [v, c] ->
+        goLet (Map.insert v (payload (look env c)) env) acc bs b
+      _ -> let (env', p') = enter env p
+           in goLet env' ((p', mt, go env rhs) : acc) bs b
+    goSteps _ [] = []
+    goSteps env (DoStep n x d : ss) =
+      let (env', n') = maybe (env, Nothing) (fmap Just . name env) n
+      in DoStep n' (go env x) d : goSteps env' ss
+    enter env p = case p of
+      PVar x            -> PVar <$> name env x
+      PConstructor c ps -> let (env', rev) = foldl (\(m, acc) q -> (: acc) <$> enter m q) (env, []) ps
+                           in (env', PConstructor c (reverse rev))
+      _                 -> (env, p)
+    name env x
+      | x `elem` Map.elems env || (viaMark <> x) `elem` Map.elems env = let x' = "_bv_shadow_" <> x in (Map.insert x x' env, x')
+      | otherwise              = (Map.delete x env, x)
+
+-- | SCRUT-RESULT-LET-1: does the expression build an @ok@ or @err@ anywhere?
+buildsResult :: Expr -> Bool
+buildsResult e = case e of
+  BCall b [_] | b `elem` [BOk, BErr] -> True
+  _                                  -> any buildsResult (subExprs e)
+
+-- | SCRUT-RESULT-LET-1: does the expression read the variable @x@ of the scope
+-- around it? A read under a binder of the same name does not count. An
+-- application head counts, and so does every mention in a @do@ block.
+readsVar :: Name -> Expr -> Bool
+readsVar x = go
+  where
+    go e = case e of
+      EVar v               -> v == x
+      EApp f as            -> f == x || any go as
+      ELet [] b            -> go b
+      ELet ((p, _, r) : bs) b -> go r || (not (binds p) && go (ELet bs b))
+      EMatch s arms        -> go s || any (\(p, b) -> not (binds p) && go b) arms
+      ELambda ps b         -> x `notElem` map fst ps && go b
+      _                    -> any go (subExprs e)
+    binds p = case p of
+      PVar v            -> v == x
+      PConstructor _ ps -> any binds ps
+      _                 -> False
 
 -- | LEVER-A2 (§5.1, the pipeline shape): substitute PURE map-typed
 -- let-bindings into their bodies BEFORE ANF/translation, reducing the
@@ -4823,33 +5072,35 @@ expandMapLets callNames e0
     mentionsCallName (EPair a b)   = mentionsCallName a || mentionsCallName b
     mentionsCallName (EAwait e)    = mentionsCallName e
     mentionsCallName _             = False
-    -- Capture-safe-enough substitution: stop at any construct that rebinds v.
-    substVar v r = sub
-      where
-        sub e@(EVar x) | x == v = r
-                       | otherwise = e
-        sub (EApp f args) = EApp f (map sub args)
-        sub (EPrim p s args) = EPrim p s (map sub args)
-        sub (EIf c t e)   = EIf (sub c) (sub t) (sub e)
-        sub el@(ELet [(PVar x, mt, rhs)] body)
-          | x == v    = ELet [(PVar x, mt, sub rhs)] body   -- v rebound: RHS still sees outer v
-          | otherwise = ELet [(PVar x, mt, sub rhs)] (sub body)
-        sub (ELet (b:bs@(_:_)) body) = sub (ELet [b] (ELet bs body))
-        sub (ELet [] body) = sub body
-        -- LET-PAT-HANG-1: a kept pattern; v rebound by it stops the body.
-        sub (ELet [(p, mt, rhs)] body) =
-          ELet [(p, mt, sub rhs)] (if v `Set.member` patVars p then body else sub body)
-        sub (EMatch s as) = EMatch (sub s)
-          [ (p, if v `Set.member` patVars p then b else sub b) | (p, b) <- as ]
-        sub (ELambda ps b)
-          | v `elem` map fst ps = ELambda ps b
-          | otherwise           = ELambda ps (sub b)
-        sub (EPair a b) = EPair (sub a) (sub b)
-        sub (EAwait e)  = EAwait (sub e)
-        sub e = e
-        patVars (PVar x)            = Set.singleton x
-        patVars (PConstructor _ ps) = Set.unions (map patVars ps)
-        patVars _                   = Set.empty
+-- | Substitution that stops where @v@ is rebound. The caller makes sure that no
+-- binder can capture a name of @r@.
+substVar :: Name -> Expr -> Expr -> Expr
+substVar v r = sub
+  where
+    sub e@(EVar x) | x == v = r
+                   | otherwise = e
+    sub (EApp f args) = EApp f (map sub args)
+    sub (EPrim p s args) = EPrim p s (map sub args)
+    sub (EIf c t e)   = EIf (sub c) (sub t) (sub e)
+    sub el@(ELet [(PVar x, mt, rhs)] body)
+      | x == v    = ELet [(PVar x, mt, sub rhs)] body   -- v rebound: RHS still sees outer v
+      | otherwise = ELet [(PVar x, mt, sub rhs)] (sub body)
+    sub (ELet (b:bs@(_:_)) body) = sub (ELet [b] (ELet bs body))
+    sub (ELet [] body) = sub body
+    -- LET-PAT-HANG-1: a kept pattern; v rebound by it stops the body.
+    sub (ELet [(p, mt, rhs)] body) =
+      ELet [(p, mt, sub rhs)] (if v `Set.member` patVars p then body else sub body)
+    sub (EMatch s as) = EMatch (sub s)
+      [ (p, if v `Set.member` patVars p then b else sub b) | (p, b) <- as ]
+    sub (ELambda ps b)
+      | v `elem` map fst ps = ELambda ps b
+      | otherwise           = ELambda ps (sub b)
+    sub (EPair a b) = EPair (sub a) (sub b)
+    sub (EAwait e)  = EAwait (sub e)
+    sub e = e
+    patVars (PVar x)            = Set.singleton x
+    patVars (PConstructor _ ps) = Set.unions (map patVars ps)
+    patVars _                   = Set.empty
 
 -- | LEVER-A1: does a contract clause apply a bytes op to @result@? Used by the
 -- call-site post-assumption guard (an ill-sorted reflected term over an
@@ -6790,11 +7041,14 @@ data CallCtorEqCtx = CallCtorEqCtx
     -- parameter is declared at this sort; over any other list only an unused
     -- payload is admitted.
   , cceListElemSorts :: SortEnv
+    -- SCRUT-RESULT-LET-1: the function's own post does not name @result@. Then
+    -- a body that returns a let-bound `ok` or `err` keeps its body VC.
+  , cceResultUnread :: Bool
   }
 
 -- | No rewrite: every caller without the context ('bodyToPredFromRS').
 emptyCallCtorEqCtx :: CallCtorEqCtx
-emptyCallCtorEqCtx = CallCtorEqCtx Set.empty Map.empty Map.empty Map.empty Map.empty Map.empty
+emptyCallCtorEqCtx = CallCtorEqCtx Set.empty Map.empty Map.empty Map.empty Map.empty Map.empty False
 
 -- | CALLEE-POST-CTOR-EQ-1: the 'CallCtorEqCtx' of a function with these
 -- parameters and this function-level 'scrutTagMap'.
@@ -6810,7 +7064,8 @@ buildCallCtorEqCtx am params stm =
        , cceNullary = Map.fromList [ (c, tags) | (c, [(True, tags)]) <- Map.toList grouped ]
        , cceEnumArity = Map.empty
        , cceGuardSorts = lengthCarrierSorts am params
-       , cceListElemSorts = listElemSorts am params }
+       , cceListElemSorts = listElemSorts am params
+       , cceResultUnread = False }
 
 -- | AoC B5 (plan D7): the element sort of each @list[int]@, @list[bool]@ or
 -- @list[string]@ parameter, for 'cceListElemSorts'.
@@ -6895,7 +7150,7 @@ bodyToPredFromRSC seed sortEnv refEnv scrutTags calleeSorts matchCtx proved call
   -- §5.1 pipeline shape to the composite form. Inert for map-let-free bodies.
   let callNames = anfCallNames cenv
       (result, finalCounter) = runStateFrom seed $ do
-        expr' <- aNormalizeBodyR callNames (expandMapLets (Map.keysSet cenv) (lowerPatternLets expr))
+        expr' <- aNormalizeBodyR callNames (expandMapLets (Map.keysSet cenv) (resolveKnownResult (lowerPatternLets expr)))
         runReaderT (bodyToPredM Map.empty sortEnv cenv sccSet expr') (refEnv, scrutTags, calleeSorts, matchCtx, proved, callCtorEq)
   in (finalCounter, result)
   where
@@ -8297,6 +8552,16 @@ bodyToPredM env se cenv sccSet (ELet [(PVar v, _mType, EVar c)] body)
   , v `Set.member` matchedScrutVars body
   = bodyToPredM (Map.insert v c' env) se cenv sccSet body
 
+-- SCRUT-RESULT-LET-1: a binding 'resolveKnownResult' made whose right side is a
+-- name: the payload @[t v]@ of @(ok v)@, or an arm's own binder @[a t]@. The new
+-- name IS the old one, so it is entered in the renaming env and nothing is
+-- bound. A 'LetBinding' would need the value's sort, which this function does
+-- not know for a string, bytes, list or map parameter. The env holds solver
+-- names, which are unique, so a later binder cannot capture it.
+bodyToPredM env se cenv sccSet (ELet [(PVar v, _, EVar c)] body)
+  | any (resTmpPrefix `T.isPrefixOf`) [v, c]
+  = bodyToPredM (Map.insert v (fromMaybe c (Map.lookup c env)) env) se cenv sccSet body
+
 -- LET-PAT-HANG-1: a projection of a split value whose sort is known and is not
 -- a pair. `check` accepts a pair pattern on such a value; the term would be
 -- ill-sorted and stop the solver, so the body falls back.
@@ -8436,6 +8701,17 @@ bodyToPredM env se cenv sccSet (ELet [(PVar v, _mType, rhs)] body) = do
                        (bodyToPredM env' se' cenv sccSet body)
       case mBodyVC of
         Nothing -> return Nothing
+        -- SCRUT-RESULT-LET-1: an `ok` or `err` term has no sort here (the other
+        -- payload's type is not known), and at int it stops the solver. When a
+        -- predicate of the body names the binder, the body falls back. Otherwise
+        -- the binding is left out: the solver does not need it. A leaf that
+        -- returns the binder holds the term itself, as a direct `(ok e)` does,
+        -- and it is admitted when the post does not name `result`.
+        Just bvc | FQApp f [_] <- rhsPred, f `elem` map builtinSpelling [BOk, BErr] -> do
+          (_, _, _, _, _, cceR) <- ask
+          let bvc'  = mapLeafResults (applySubst (Map.singleton renamed rhsPred)) bvc
+              reads vc = sanitizeFQId renamed `Set.member` vcSymbols vc
+          return (if reads (if cceResultUnread cceR then bvc' else bvc) then Nothing else Just bvc')
         Just (SimpleVC lbs resultP) ->
           return (Just (SimpleVC (lb : lbs) resultP))
         Just (BranchVC gp bs tvc evc) ->
@@ -8563,6 +8839,17 @@ bodyToPredM env se cenv sccSet (ELet [] body) = bodyToPredM env se cenv sccSet b
 -- arm tags and a skolem of its own; with every tag defaulted to 0 a wildcard
 -- arm's guard was false, and with the raw name two nested lets shared one tag,
 -- so in both cases an arm's VCs were vacuous.
+--
+-- SCRUT-RESULT-LET-1: a payload that is a Result parameter, @(ok c)@, is matched
+-- as that parameter. An env value is never shadowed; @c@ must not be a key,
+-- because its raw "$ok" and "$err" keys are read by source name.
+bodyToPredM env se cenv sccSet (EMatch (EVar t) arms)
+  | resTmpPrefix `T.isPrefixOf` t
+  , Just c <- Map.lookup t env
+  , Map.notMember c env
+  , Map.member (c <> "$ok") se
+  = bodyToPredM env se cenv sccSet (EMatch (EVar c) arms)
+
 bodyToPredM env se cenv sccSet (EMatch (EVar r) arms)
   | not (shadowedParam env se r)
   , Just (sV, sB, eV, eB) <- classifyResultArms arms
@@ -8696,7 +8983,7 @@ bodyToPredM env se cenv sccSet (EMatch scr arms)
     -- that reaches recursion (fields = Nothing) takes neither path.
     sumArms r se' tags fields ctorArms mWild = do
       (refEnv, _, _, _, _, _) <- ask
-      let linked = isDataSort (Map.lookup r se') && Map.notMember r env
+      let linked = isDataSort (Map.lookup r se')
           key c  = r <> "$" <> c
           dead v b = not (payloadUsed v b)
           armOk (_, Nothing, _) = True
@@ -8987,7 +9274,7 @@ buildOpaqueSumBranch env se cenv sccSet scrutVar tag1 (mp1, b1) (mp2, b2) = do
       -- and arm 2 is Error (`err`, tag 1). Only when the scrutinee has a
       -- declared Result value binder; otherwise the .fq is unchanged.
       linked = case Map.lookup scrutVar se of
-        Just (FQDataApp "Result" _) -> Map.notMember scrutVar env && tag1 == 0
+        Just (FQDataApp "Result" _) -> tag1 == 0
         _                           -> False
       -- SCRUT-IF-FREEVAR-1: as in 'buildOpaqueSumBranchN', a link that names a
       -- path-local value binder (a let binder or a call result: the `_bv_`
@@ -8996,7 +9283,21 @@ buildOpaqueSumBranch env se cenv sccSet scrutVar tag1 (mp1, b1) (mp2, b2) = do
       -- path. A function-wide (parameter) value binder keeps it on the binder.
       pathLocal = "_bv_" `T.isPrefixOf` scrutVar
       linkPred k ctor r = FQOr [ FQNot (FQBinPred FQEq (FQVar tagVar) (FQLit k))
-                               , FQBinPred FQEq (FQVar scrutVar) (FQApp ctor [FQVar r]) ]
+                               , FQBinPred FQEq (FQVar scrutVar) (FQApp ctor [payloadTerm k ctor r]) ]
+      -- SCRUT-RESULT-LET-1: a payload binder whose declared sort is not the
+      -- field's cannot stand in the link: the term is ill-sorted and stops the
+      -- solver for the whole file. The selector can, `tag = k => v = ok (ok_0 v)`:
+      -- it is true of every run and still ties the value to its tag.
+      payloadTerm k ctor r
+        | k `elem` illSorted = FQApp (ctor <> "_0") [FQVar scrutVar]
+        | otherwise          = FQVar r
+      -- The arms (0 is Success) whose payload binder is not at the field's sort.
+      illSorted = case Map.lookup scrutVar se of
+        Just (FQDataApp "Result" fs) | linked -> [ k | (k, Just (_, s, _), f) <- zip3 [0, 1] [mp1, mp2] fs, s /= f ]
+        _                                     -> []
+      -- Such a binder is tied to nothing, so an arm that reads it could refute
+      -- correct code, or name it in an ill-sorted term. The match is refused.
+      readsIllSorted = or [ readsVar v b | (k, Just (v, _, _), b) <- zip3 [0, 1] [mp1, mp2] [b1, b2], k `elem` illSorted ]
       -- PAYLOAD-REFINE-GUARD-1: as in 'buildOpaqueSumBranchN', a payload's
       -- declared refinement holds only on its own arm, `tag /= k ∨ p`.
       guardRef k bs = [ (r, s, if p == FQTrue then p
@@ -9007,22 +9308,23 @@ buildOpaqueSumBranch env se cenv sccSet scrutVar tag1 (mp1, b1) (mp2, b2) = do
                            in if p == FQTrue then l else FQAnd [p, l])
                        | (r, s, p) <- bs ]
       movedLinks k ctor bs = [ linkPred k ctor r | linked, pathLocal, (r, _, _) <- bs ]
-  (env1, se1, binders1a) <- bindArm mp1
-  let binders1 = link 0 "ok" (guardRef tag1 binders1a)
-  mvc1 <- bodyToPredM env1 se1 cenv sccSet b1
-  (env2, se2, binders2a) <- bindArm mp2
-  let binders2 = link 1 "err" (guardRef (1 - tag1) binders2a)
-  mvc2 <- bodyToPredM env2 se2 cenv sccSet b2
-  -- The fresh name is taken after both arms are translated, as in the N builder.
-  let factConj = movedLinks 0 "ok" binders1a ++ movedLinks 1 "err" binders2a
-  mFactName <- if null factConj then return Nothing else Just <$> freshName "tagfact"
-  let withFact vc = maybe vc (\fn -> prependLB (LetFact fn FQBool (FQAnd factConj)) vc) mFactName
-  return $ case (mvc1, mvc2) of
-    (Just vc1, Just vc2) ->
-      Just (markUnread unread (withFact (BranchVC guardP
-                     ((tagVar, FQInt, rangeF) : binders1 ++ binders2)
-                     vc1 vc2)))
-    _ -> Nothing
+  if readsIllSorted then return Nothing else do
+    (env1, se1, binders1a) <- bindArm mp1
+    let binders1 = link 0 "ok" (guardRef tag1 binders1a)
+    mvc1 <- bodyToPredM env1 se1 cenv sccSet b1
+    (env2, se2, binders2a) <- bindArm mp2
+    let binders2 = link 1 "err" (guardRef (1 - tag1) binders2a)
+    mvc2 <- bodyToPredM env2 se2 cenv sccSet b2
+    -- The fresh name is taken after both arms are translated, as in the N builder.
+    let factConj = movedLinks 0 "ok" binders1a ++ movedLinks 1 "err" binders2a
+    mFactName <- if null factConj then return Nothing else Just <$> freshName "tagfact"
+    let withFact vc = maybe vc (\fn -> prependLB (LetFact fn FQBool (FQAnd factConj)) vc) mFactName
+    return $ case (mvc1, mvc2) of
+      (Just vc1, Just vc2) ->
+        Just (markUnread unread (withFact (BranchVC guardP
+                       ((tagVar, FQInt, rangeF) : binders1 ++ binders2)
+                       vc1 vc2)))
+      _ -> Nothing
   where
     unread = or [ refUnread mref | Just (_, _, mref) <- [mp1, mp2] ]
     -- COMP-4 (b): declare a payload at its DECLARED refinement (sound because the
@@ -9134,9 +9436,14 @@ buildOpaqueSumBranchN env se cenv sccSet scrutVar tags arms mWild = do
   -- refuse `_bv_` in a source binder, so only emitter-made (let, call result,
   -- payload) binders carry it.
   -- Without a value binder nothing changes (byte-identical .fq).
+  -- SCRUT-RESULT-LET-1: @scrutVar@ is a solver name: every caller resolves the
+  -- source name through the env first. So the link is about the value that is
+  -- matched even when the body rebinds that spelling, as in
+  -- @(match (ok b) ((Success a) (let [[b ..]] (match a ..))) ..)@. A test for
+  -- @scrutVar@ among the env's source names here refuted that correct body.
   (_, stm, _, (_, _, _, ctorData), _, _) <- ask
   let linked = case Map.lookup scrutVar se of
-        Just (FQData _) -> Map.notMember scrutVar env
+        Just (FQData _) -> True
         _               -> False
       pathLocal = "_bv_" `T.isPrefixOf` scrutVar
       -- ADV-1 (as for the tester facts below): only a sum this .fq declares
@@ -10357,6 +10664,74 @@ rematchedSumParams body =
       PConstructor _ ps -> concatMap patVars ps
       _                 -> []
 
+-- | SCRUT-RESULT-LET-1: a 'viaRereads' name of a payload, not of a parameter.
+isPayloadPath :: Name -> Bool
+isPayloadPath = T.any (== '\t')
+
+-- | SCRUT-RESULT-LET-1: over a 'resolvedViaScan' body, the free variables whose
+-- payload one run can read in two or more matches, at least one of them through
+-- a resolved @ok@ or @err@ (a 'viaMark' name). Matches in two branches of an
+-- @if@ or in two arms never run together, so they do not add up. A match counts
+-- when an arm reads a variable of a constructor pattern. A @let@ of a name and a
+-- variable arm, @(match r (w ..))@, are aliases. The payload of a constructor
+-- @C@ of @r@ is one value however often it is bound, named @r@, tab, @C@; it is
+-- counted when it is matched as a Result, because a payload that is a user sum
+-- is refused by the translator, and whether or not the match reads its own
+-- payload, because the tag of a nested Result is not linked either. Any other binder is a shadow.
+viaRereads :: Expr -> Set.Set Name
+viaRereads = Map.keysSet . Map.filter (\(_, v) -> maybe False (>= 2) v) . go Map.empty
+  where
+    -- For each variable: the most reads on one path that has no read through
+    -- @ok@ or @err@, and on one that has ('Nothing': there is no such path).
+    andThen = Map.unionWith $ \(p1, v1) (p2, v2) ->
+      (p1 + p2, maximum [ (+ p2) <$> v1, (p1 +) <$> v2, (+) <$> v1 <*> v2 ])
+    orElse a b = Map.unionWith (\(p1, v1) (p2, v2) -> (max p1 p2, max v1 v2)) a b
+    root env v = case T.stripPrefix viaMark v of
+      Just v' -> via <$> root env v'
+      Nothing -> Map.findWithDefault (Just v) v env
+    via n = if viaMark `T.isPrefixOf` n then n else viaMark <> n
+    bindTo env p mr = case p of
+      PVar x            -> Map.insert x mr env
+      PConstructor c [q@(PVar _)] -> bindTo env q ((<> T.cons '\t' c) <$> mr)
+      PConstructor _ ps -> foldl (\m q -> bindTo m q Nothing) env ps
+      _                 -> env
+    nameOf env e = case e of
+      EVar v -> root env v
+      _      -> Nothing
+    allOf env = foldr (andThen . go env) Map.empty
+    go :: Map.Map Name (Maybe Name) -> Expr -> Map.Map Name (Int, Maybe Int)
+    go env e = case e of
+      EMatch s arms ->
+        let r    = nameOf env s
+            here = case r of
+              Just n | any (if isPayloadPath n then resultArm else reads) arms -> case T.stripPrefix viaMark n of
+                Just n' -> Map.singleton n' (0, Just 1)
+                Nothing -> Map.singleton n (1, Nothing)
+              _                       -> Map.empty
+        in here `andThen` go env s
+             `andThen` foldr (orElse . (\(p, b) -> go (bindTo env p r) b)) Map.empty arms
+      ELet bs b     ->
+        let step (acc, env') (p, _, x) = (acc `andThen` go env' x, bindTo env' p (nameOf env' x))
+            (found, envB) = foldl step (Map.empty, env) bs
+        in found `andThen` go envB b
+      EIf c t f     -> go env c `andThen` (go env t `orElse` go env f)
+      EApp _ as     -> allOf env as
+      EPrim _ _ as  -> allOf env as
+      EPair a b     -> allOf env [a, b]
+      ELambda ps b  -> go (foldl (\m (x, _) -> Map.insert x Nothing m) env ps) b
+      EAwait a      -> go env a
+      EDo steps     ->
+        let step (acc, env') (DoStep n x _) =
+              (acc `andThen` go env' x, maybe env' (\v -> Map.insert v Nothing env') n)
+        in fst (foldl step (Map.empty, env) steps)
+      _             -> Map.empty
+    resultArm (p, _) = case p of
+      PConstructor c _ -> c `elem` ["Success", "Error"]  -- spelling-ok: pattern constructors, not calls
+      _                -> False
+    reads (p, b) = case p of
+      PConstructor _ _ -> any (`readsVar` b) (Set.toList (exprBinders (ELet [(p, Nothing, ELit LitUnit)] (ELit LitUnit))))
+      _                -> False
+
 strEqOperandVars :: Expr -> Set.Set Name
 strEqOperandVars e = case e of
   BCall b [l, r] | isEqNeq b ->
@@ -11097,6 +11472,24 @@ setCallVCContinuation (CallVC cal args argEs mPre mPost pParts rVar rSort cont c
   | isIdentityCont rVar cont =
   CallVC cal args argEs mPre mPost pParts rVar rSort newCont ck pu pp
 setCallVCContinuation bvc _newCont = bvc  -- no-op for non-CallVC (shouldn't happen)
+
+-- | SCRUT-RESULT-LET-1: rewrite the result term of every leaf.
+mapLeafResults :: (FQPred -> FQPred) -> BodyVC -> BodyVC
+mapLeafResults f vc = case vc of
+  SimpleVC lbs r    -> SimpleVC lbs (f r)
+  BranchVC g bs t e -> BranchVC g bs (mapLeafResults f t) (mapLeafResults f e)
+  CallVC {}         -> vc { cvContinuation = mapLeafResults f (cvContinuation vc) }
+
+-- | SCRUT-RESULT-LET-1: every symbol a predicate of a body VC names, in emitted
+-- form ('predSymbols'). The argument list of a call ('cvArgs') is not read: it
+-- reaches the solver only through the callee's pre and post, which are.
+vcSymbols :: BodyVC -> Set.Set Text
+vcSymbols vc = case vc of
+  SimpleVC lbs r      -> Set.unions (predSymbols r : map (predSymbols . lbRhs) lbs)
+  BranchVC g bs t e   -> Set.unions (predSymbols g : [ predSymbols p | (_, _, p) <- bs ] ++ [vcSymbols t, vcSymbols e])
+  CallVC { cvPreObligation = mPre, cvPostAssumption = mPost, cvPostParts = parts
+         , cvContinuation = k, cvPreParts = pos } ->
+    Set.unions (vcSymbols k : map predSymbols (catMaybes [mPre, mPost] ++ map snd parts ++ map poPred pos))
 
 -- | LET-CALL-CONT-1: is this CallVC continuation the identity — no let
 -- bindings, result = the call's own result var? Every call arm of

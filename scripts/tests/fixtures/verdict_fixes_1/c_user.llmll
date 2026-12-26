@@ -1,0 +1,1 @@
+(type Box (| Fn int)) (def-shell f [n: int] -> int (post (= result n)) (let [[r (Fn n)]] (match r ((Fn a) a))))

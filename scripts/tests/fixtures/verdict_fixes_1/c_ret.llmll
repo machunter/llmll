@@ -1,0 +1,1 @@
+(def-shell f [n: int] -> Result[int, string] (post (is-ok result)) (let [[r (ok 5)]] r))

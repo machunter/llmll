@@ -1,0 +1,1 @@
+(def-shell f [n: int] -> int (post (>= result 0)) (match (ok 5) ((Success a) a) ((Error e) 0)))

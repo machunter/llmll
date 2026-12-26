@@ -1,0 +1,1 @@
+(def-shell f [s: string] -> string (post (= result s)) (let [[r (ok s)]] (match r ((Success a) a) ((Error e) s))))

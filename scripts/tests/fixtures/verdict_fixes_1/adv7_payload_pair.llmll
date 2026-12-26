@@ -1,0 +1,1 @@
+(def-shell f [r: Result[(Result[int, string], int), string]] -> int (pre (= r (ok (pair (ok 1) 7)))) (post (= result 7)) (match r ((Success b) (second b)) ((Error k) 7)))

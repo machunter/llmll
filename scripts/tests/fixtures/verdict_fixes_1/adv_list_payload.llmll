@@ -1,0 +1,1 @@
+(type Tok (| Num int) (| Eof)) (def-shell f [t: Tok] -> int (post (match t ((Num x) (= result x)) ((Eof) (= result -1)))) (let [[q (ok t)]] (match q ((Success a) (match a ((Num i) i) ((Eof) -1))) ((Error e) 0))))
