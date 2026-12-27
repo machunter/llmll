@@ -54,6 +54,20 @@ A second case of the same kind: an imported generic with a `post` and no `pre`, 
 
 **PLAN:** In `Specialize.unverifiedGenerics`, follow the calls of a contract-free generic that has a use at an unknown type, and name it when it reaches a function with a contract. Decide whether the importer names an imported generic in the same case. Count the tracked programs that move from strict exit 0 to 1 first.
 
+### XMOD-NOPOST-UNCHECKED-1
+
+**XMOD-NOPOST-UNCHECKED-1** (an imported function with no contract that can stop, or that is an unfilled hole, is not disclosed in the importer, which gets `✅ SAFE`) `[CT]`
+
+**Group:** G1 (P1) — The verdict: soundness and disclosure · **Marker:** PLAN · **Filed:** 2026-12-27
+
+#### Status
+
+**OPEN.** Filed 2026-12-27, HIGH, from the `EVIDENCE-MODULES-1` design review; reproduced on 0.53.0. `lib.llmll` holds `(def-shell bad [n: int] -> int (/ 10 n))` and `(def-shell hole [n: int] -> int ?later)`. An entry with `(def-shell a [n: int] -> int (post true) (lib.bad n))` and `(def-shell b [n: int] -> int (post (= result result)) (lib.hole n))` is `✅ SAFE`, `all_proved` is true, and `--strict-verified-core` exits 0. No key names the two imports; `--trust-report` counts them as `no contract`. Control: the same callee in the entry file fails the strict gate as `bad (no-post)`, and `lib.llmll` alone fails it for both. `STRICT-XMOD-1` (v0.26.5) refuses an imported contract that is not proved, and these functions declare none.
+
+#### Next action
+
+**PLAN:** Name each imported function that the entry reaches and that has no body proof, in the headline, in JSON and in the strict gate. First count the tracked programs that this moves from strict exit 0 to 1. Settle it with `NOPOST-BODY-VC-1`: its body VC with `post true` gives an imported function the evidence this check reads, so the two may ship together. It changes what the strict gate accepts.
+
 ### EXPORT-FN-ARG-1
 
 **EXPORT-FN-ARG-1** (a `haskell.*` export inside a function argument is taken as total, so a program that stops in it is `✅ SAFE`) `[CT][SPEC]`
