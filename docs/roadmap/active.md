@@ -216,6 +216,50 @@
 
 **PLAN:** Re-check a `let`-bound lambda body against the parameter type at its application, or refuse a used untyped parameter of a `let`-bound lambda passed to a call, with "annotate the parameter".
 
+### EVAL-ORDER-1
+
+**EVAL-ORDER-1** (the verifier uses an earlier call's `post` to prove a later call's `pre`, but the built program can run the later call first) `[CT][SPEC]`
+
+**Group:** G1 (P1) — The verdict: soundness and disclosure · **Marker:** PLAN · **Filed:** 2026-12-27
+
+#### Status
+
+**OPEN.** Filed 2026-12-27 from a review of the type designs; reproduced on v0.52.0. `LLMLL.md` §4.7 leaves the order of arguments and of independent `let` bindings unspecified. The verifier assumes left to right:
+
+```lisp
+(def-shell needpos [n: int] -> int (pre (> n 0)) (post (= result (+ n 1))) (+ n 1))
+(def-shell ensure [i: int] -> int (post (and (> i 0) (= result i))) (if (> i 0) i (ensure i)))
+(def-shell g [k: int] -> int (post true) (+ (ensure k) (needpos k)))
+```
+
+`verify` proves `g`, with the label "proved only if they terminate". With the two operands exchanged, `g` is refuted. A program built with `llmll build` that calls `(g 0)` stops with `Precondition violated in needpos`: the second call ran although the first never returns.
+
+**Evidence 2026-12-27.** The generated code is a nested `case` with bang patterns, from left to right, but GHC may reorder strict evaluations. The emitted functions, compiled alone with GHC 9.6.6: with a first operand that does not end, `+` keeps the order at `-O0` and loses it at `-O1` and `-O2`; two `let` bindings lose it at `-O2`. When both operands fail with an error, the first failure was seen in all eight forms tried, at all three levels. Replacing each bang by `pseq` kept the order in all ten forms at `-O1` and `-O2`.
+
+**Evidence 2026-12-27, cost.** All 36 Advent of Code 2026 solutions on their real inputs, generated Haskell patched by script, GHC 9.6.6 `-O1`, best CPU time of five runs, on a machine with other load:
+
+| Version | Total CPU time | Geometric mean, 14 programs of 0.2 s or more | Worst of the 14 |
+|---|---|---|---|
+| Today | 77.95 s | 1.00 | |
+| `pseq` at every site | 84.82 s (+8.8%) | 1.12 | 1.35 |
+| `pseq` only where the evaluated expression makes a call | 79.76 s (+2.3%) | 1.04 | 1.24 (`day07-b`) |
+
+All versions gave the same output. Peak memory, one run each: `day10-b` rose from 456 MB to 642 MB (every site) and 788 MB (selective); the cause is not known. The selective rule was a text pattern, not a proof that a skipped expression cannot fail.
+
+**Why it matters.** Today the run-time `pre` still stops the program, and the verdict carries the termination label, so this is not a false unconditional proof. If checks are erased, as [`design/indexed-types-proposal.md`](../design/indexed-types-proposal.md) plans, nothing stops the second call.
+
+**Earlier decisions conflict.** `EVAL-STRICT-1` first promised left to right and withdrew it for this GHC reason ([`design/eval-strict-1-proposal.md`](../design/eval-strict-1-proposal.md), review log, item 1). Decision X5 of the indexed types proposal (user, 2026-12-20) chose left to right, on the statement that the generated code already has this order. That statement is wrong.
+
+#### Next action
+
+**PLAN:** The user confirmed left to right on 2026-12-27, knowing that it needs a code generation change. The cost is measured and is modest. Write the plan. (A, chosen) Left to right: `esForceArgs` and the `let` and `do` emitters sequence with `pseq` where the evaluated expression can fail or not end, and keep the bang elsewhere. The compiler must decide that from the AST, with "can fail" as the default. The plan also explains the `day10-b` memory, and measures the `EVAL-STRICT-1` path-lint run. (B, not chosen) Keep the order unspecified: the verifier may use an earlier call's `post` only when that call is proved to terminate. This loses proofs that pass today.
+
+With A, in the same change: a built-program test of the witness at the default optimisation level; `test_es_e2_either_failure_conforms` and its fixture then require the hang; the row in `docs/getting-started.md` on argument order; and this text in `LLMLL.md` §4.7. It is a draft and is **not applied**, because it is false of built programs until the code generation change ships:
+
+> - **Application.** `(f e₁ … eₙ)` evaluates each `eᵢ` to a value, from left to right, then applies `f`. `eᵢ₊₁` is not evaluated until `eᵢ` is a value. Builtins follow the same rule, except the non-strict forms below.
+> - **`let`.** The bindings are evaluated to values in the order written, then the body. A binding can see only the bindings before it.
+> - **Failure.** An evaluation fails when it reaches a failed `pre`, a hole, a runtime error, or does not terminate. Evaluation stops at the first sub-expression that fails, in this order, and that failure is the one observed.
+
 ### SHELL-CALL-PRE-1
 
 **SHELL-CALL-PRE-1** (a call from a `def-shell` body that falls back proves nothing about the callee's `pre`, and `verify` does not say so) `[CT][SPEC]`
