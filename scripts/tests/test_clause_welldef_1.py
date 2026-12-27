@@ -154,7 +154,7 @@ def test_verify_json_validates(tmp_path, name):
     doc = _doc(p)
     errors = sorted(v.iter_errors(doc), key=lambda e: list(e.path))
     assert not errors, "\n".join(f"{list(e.path)}: {e.message}" for e in errors)
-    assert doc["verify_json_version"] == "1.5.0"  # VERDICT-FIXES-1 added generic_unverified
+    assert doc["verify_json_version"] == "1.6.0"  # SOUNDNESS-2 widened generic_unverified
     assert doc["exit_code"] == p.returncode
 
 

@@ -42,7 +42,7 @@ module LLMLL.Specialize
   , emptyGenericStats
   , gsDefinitions
   , gsInstances
-  , uninstantiatedGenerics
+  , unreadGenerics
   , unverifiedGenerics
   , renderTypeArg
   , copyTypeArgsSuffix
@@ -51,14 +51,17 @@ module LLMLL.Specialize
 import Data.List (foldl')
 import qualified Data.Map.Strict as Map
 import Data.Map.Strict (Map)
-import Data.Maybe (fromMaybe, isJust, mapMaybe)
+import Data.Maybe (catMaybes, fromMaybe, isJust, mapMaybe)
 import qualified Data.Set as Set
 import Data.Set (Set)
 import Data.Text (Text)
 import qualified Data.Text as T
 
+import LLMLL.CallGraph (extractRefs, resolveIn)
+import LLMLL.Contracts (clauseGuardedOps)
 import LLMLL.FixpointEmit (augmentContractPost)
 import LLMLL.GuardClassifier (OrdShape(..), compareShapeName)
+import LLMLL.HoleAnalysis (extractCallsScoped)
 import LLMLL.PBT (canonicalExpr)
 import LLMLL.Syntax
 import LLMLL.TypeAdmissibility (AliasMap, buildAliasMap)
@@ -73,10 +76,17 @@ data GenericStats = GenericStats
   , gsSiteCopies    :: Map SiteKey Name
     -- ^ each generic call site of an entry root, mapped to the copy it now
     -- calls (the PBT @subject_key@ lift reads this)
+  , gsUntypedUses   :: [Name]
+    -- ^ the entry module's generics that the specialized program still calls or
+    -- names: a use whose type the checker does not know (a generic passed by
+    -- name over a list of unknown element type, a @def-main@ slot over a state
+    -- of unknown type). No copy stands for such a use, also when another call
+    -- gave the generic one. A @check@ body is not counted: the verifier emits
+    -- nothing for it.
   } deriving (Show, Eq)
 
 emptyGenericStats :: GenericStats
-emptyGenericStats = GenericStats [] Map.empty
+emptyGenericStats = GenericStats [] Map.empty []
 
 -- | Number of generic definitions reported (N in "N definitions").
 gsDefinitions :: GenericStats -> Int
@@ -86,27 +96,53 @@ gsDefinitions = length . gsPerDefinition
 gsInstances :: GenericStats -> Int
 gsInstances = sum . map snd . gsPerDefinition
 
--- | The generic definitions of the given (unspecialized) statements that got no
--- instance, in source order. The specialized program does not hold them, so
--- the verifier never reads them.
-uninstantiatedGenerics :: GenericStats -> [Statement] -> [Statement]
-uninstantiatedGenerics stats stmts =
+-- | The generic definitions of the given (unspecialized) statements that some
+-- use does not read through a copy, in source order: one with no instance, and
+-- one with a use at an unknown type ('gsUntypedUses'). The specialized program
+-- does not hold them, so the verifier never reads them as such.
+unreadGenerics :: GenericStats -> [Statement] -> [Statement]
+unreadGenerics stats stmts =
   [ s | s@SDefShell{defShellName = n, defShellTypeParams = (_ : _)} <- stmts
-      , lookup n (gsPerDefinition stats) == Just 0 ]
+      , lookup n (gsPerDefinition stats) == Just 0 || n `elem` gsUntypedUses stats ]
 
--- | GENERIC-UNINST-HEADLINE-1: the names of the 'uninstantiatedGenerics' that
--- carry a contract. Nothing checked that contract, so the SAFE headline, the
--- JSON @all_proved@ and the strict gate must not read it as proved. A contract
--- is a @pre@, a @post@, or a refined return type, which the verifier folds
--- into the post of an ordinary definition ('augmentContractPost'). The map
--- gives the checker's return type of a definition that declares none.
-unverifiedGenerics :: AliasMap -> Map Name Type -> GenericStats -> [Statement] -> [Name]
-unverifiedGenerics aliases retTypes stats stmts =
+-- | GENERIC-UNINST-HEADLINE-1, GENERIC-CALL-UNCHECKED-1: the names of the
+-- 'unreadGenerics' that owe a check nothing made, so the SAFE headline,
+-- the JSON @all_proved@ and the strict gate must not read them as proved. The
+-- reasons:
+--
+--   * a contract: a @pre@, a @post@, or a refined return type, which the
+--     verifier folds into the post of an ordinary definition
+--     ('augmentContractPost'). The map gives the checker's return type of a
+--     definition that declares none;
+--   * a @decreases@, whose descent nothing checked;
+--   * a body with a hole;
+--   * a body that calls, or names as a value, something with a precondition: a
+--     function in @requires@ (an imported one too) or a partial builtin
+--     ('clauseGuardedOps'). A lambda body counts. A name that a
+--     parameter or local binder shadows does not.
+--
+-- A generic with none of these has nothing to check and is not named.
+-- @requires@ is 'LLMLL.TrustReport.collectDeclaredRequires' of the same cache
+-- and statements; that module imports this one, so the caller passes it.
+unverifiedGenerics
+  :: ModuleCache -> Map Name Text -> AliasMap -> Map Name Type -> GenericStats -> [Statement] -> [Name]
+unverifiedGenerics cache requires aliases retTypes stats stmts =
   [ n
-  | SDefShell{defShellName = n, defShellReturn = mRet, defShellContract = c}
-      <- uninstantiatedGenerics stats stmts
+  | SDefShell{ defShellName = n, defShellParams = ps, defShellReturn = mRet
+             , defShellContract = c, defShellBody = b, defShellDecreases = ds }
+      <- unreadGenerics stats stmts
   , let effRet = maybe (Map.lookup n retTypes) Just mRet
-  , isJust (contractPre c) || isJust (contractPost (augmentContractPost aliases effRet c)) ]
+  , isJust (contractPre c) || isJust (contractPost (augmentContractPost aliases effRet c))
+    || not (null ds) || hasHole b || owesPre (map fst ps) b ]
+  where
+    owesPre params b = any hasPre (exprUses params b)
+                    || isJust (firstSubExpr partialOp b)
+    hasPre f = f `elem` clauseGuardedOps || any (`Map.member` requires) (resolveIn cache stmts f)
+    -- The operators, which 'extractCallsScoped' does not list. The resolver
+    -- made each an 'EPrim' only where no binder shadows it.
+    partialOp e = case e of
+      EPrim _ s _ -> psSpelling s `elem` clauseGuardedOps
+      _           -> False
 
 -- | Where a generic definition lives.
 data Origin = Entry | Imported ModulePath
@@ -160,7 +196,12 @@ specializeWithRet retTypes cache sites stmts
             , Just t <- [sourceRet o bare]
             , let t' = substTP (Map.fromList (zip (map fst tps) tys)) t
             , not (mentionsTP t'), not (hasTVar t') ]
-      in (kept ++ copies, GenericStats perDef siteCopies, copyRets)
+          -- Generic sources are gone and each copy has a new name, so an entry
+          -- generic's own name left in the output is a use with no copy.
+          entryNames = Set.fromList (map fst entryGenerics)
+          untyped   = Set.toList $ Set.fromList
+            [ n | s <- kept ++ copies, n <- stmtUses s, n `Set.member` entryNames ]
+      in (kept ++ copies, GenericStats perDef siteCopies untyped, copyRets)
   where
     sourceRet Entry bare        = Map.lookup bare retTypes
     sourceRet (Imported p) bare = Map.lookup p cache >>= Map.lookup bare . meRetTypes
@@ -325,6 +366,22 @@ specializeWithRet retTypes cache sites stmts
       SExpr e ->
         let RW e' r1 h1 = rw Set.empty e
         in RW (SExpr e') r1 h1
+      -- GENERIC-CALL-UNCHECKED-1: the harness runs these five expressions, so a
+      -- generic they call needs its copy, and 'CallGraph.defMainRefs' then
+      -- reads the copy's name. The checker keeps the sites of :on-done under
+      -- an owner of its own, so it is rewritten as a slot of that owner.
+      SDefMain mode i st d od ss ->
+        let RW i'  r1 h1 = rwMaybe Set.empty i
+            RW st' r2 h2 = rwSlot Set.empty st
+            RW d'  r3 h3 = maybeSlot d
+            RW od' r4 h4 = case od of
+              Nothing -> RW Nothing [] Map.empty
+              Just e  -> let RW m r h = rewriteStmt ctx (onDoneOwner owner) subst isCopy
+                                          (SDefMain mode Nothing e Nothing Nothing Nothing)
+                         in RW (Just (defMainStep m)) r h
+            RW ss' r5 h5 = maybeSlot ss
+        in RW (SDefMain mode i' st' d' od' ss')
+              (r1 ++ r2 ++ r3 ++ r4 ++ r5) (Map.unions [h1, h2, h3, h4, h5])
       _ -> RW s [] Map.empty
       where
         rwContract bound c =
@@ -345,6 +402,48 @@ specializeWithRet retTypes cache sites stmts
         rwList bound es =
           let outs = map (rw bound) es
           in RW [ e | RW e _ _ <- outs ] (concat [ r | RW _ r _ <- outs ]) (Map.unions [ h | RW _ _ h <- outs ])
+
+        maybeSlot Nothing  = RW Nothing [] Map.empty
+        maybeSlot (Just e) = let RW e' r h = rwSlot Set.empty e in RW (Just e') r h
+
+        -- | A def-main slot. The harness calls the slot's VALUE, so a generic
+        -- that is the value (directly, or through if, match, let) is read at
+        -- the type of that call: the checker's site with no arguments
+        -- ('TypeCheck.recordSlotGenerics'). A generic named anywhere else in
+        -- the slot is not, and keeps its name.
+        rwSlot :: Set Name -> Expr -> RW Expr
+        rwSlot bound e = case e of
+          EVar v
+            | v `Set.notMember` bound
+            , Just tys <- Map.lookup (owner, v, []) (mcSites ctx)
+            , Just gk@(o, bare) <- resolveGeneric ctx v
+            , Just tys' <- mapM (finalizeArg subst) tys ->
+                RW (EVar (copyName o bare tys')) [(gk, tys')] Map.empty
+          EIf a b c ->
+            let RW a' r1 h1 = rw bound a
+                RW b' r2 h2 = rwSlot bound b
+                RW c' r3 h3 = rwSlot bound c
+            in RW (EIf a' b' c') (r1 ++ r2 ++ r3) (Map.unions [h1, h2, h3])
+          EMatch sc arms ->
+            let RW sc' r0 h0 = rw bound sc
+                outs = [ (p, rwSlot (Set.union bound (patVars p)) a) | (p, a) <- arms ]
+            in RW (EMatch sc' [ (p, a') | (p, RW a' _ _) <- outs ])
+                  (r0 ++ concat [ r | (_, RW _ r _) <- outs ])
+                  (Map.unions (h0 : [ h | (_, RW _ _ h) <- outs ]))
+          ELet ((p, mt, x) : rest) body ->
+            let -- A name used only as the slot's value carries the slot's type
+                -- to what it is bound to; any other use does not.
+                onlyValue = case p of
+                  PVar k -> not (usedInside k (if null rest then body else ELet rest body))
+                  _      -> False
+                RW x' r1 h1 = (if onlyValue then rwSlot else rw) bound x
+                RW b' r2 h2 = rwSlot (Set.union bound (patVars p))
+                                     (if null rest then body else ELet rest body)
+                (rest', body') = case b' of
+                  ELet bs b | not (null rest) -> (bs, b)
+                  _                           -> ([], b')
+            in RW (ELet ((p, mt, x') : rest') body') (r1 ++ r2) (Map.union h1 h2)
+          _ -> rw bound e
 
         rw :: Set Name -> Expr -> RW Expr
         rw bound e = case e of
@@ -417,6 +516,41 @@ specializeWithRet retTypes cache sites stmts
                        (q : _) -> T.intercalate "." q <> "." <> v
                        []      -> v
           | otherwise = v
+
+-- | True when an expression uses the name other than as its own value: in a
+-- condition, a scrutinee, a binding, a call or a lambda.
+usedInside :: Name -> Expr -> Bool
+usedInside k e = case e of
+  EVar _        -> False
+  EIf c t f     -> uses c || usedInside k t || usedInside k f
+  EMatch s arms -> uses s || or [ usedInside k a | (p, a) <- arms, k `Set.notMember` patVars p ]
+  ELet [] b     -> usedInside k b
+  ELet ((p, _, x) : rest) b
+    | k `Set.member` patVars p -> uses x
+    | otherwise                -> uses x || usedInside k (ELet rest b)
+  _             -> uses e
+  where uses x = k `elem` exprUses [] x
+
+-- | The free names an expression calls or names as a value.
+exprUses :: [Name] -> Expr -> [Name]
+exprUses params e = extractCallsScoped params e ++ extractRefs params e
+
+-- | The free names a statement that 'specializeWithRet' rewrites calls or
+-- names, its contract and measures included. A @check@ gives none
+-- ('gsUntypedUses').
+stmtUses :: Statement -> [Name]
+stmtUses s = case s of
+  SDefShell _ ps _ c b ds _  -> uses ps (b : ds ++ clauses c)
+  SDef _ ps _ c b            -> uses ps (b : clauses c)
+  SDefLogic _ ps _ c b       -> uses ps (b : clauses c)
+  SDefInvariant _ ps _ c b   -> uses ps (b : clauses c)
+  SLetrec _ ps _ c d b       -> uses ps (b : d : clauses c)
+  SExpr e                    -> exprUses [] e
+  SDefMain _ i st d od ss    -> concatMap (exprUses []) (st : catMaybes [i, d, od, ss])
+  _                          -> []
+  where
+    uses ps    = concatMap (exprUses (map fst ps))
+    clauses c  = catMaybes [contractPre c, contractPost c]
 
 -- | A rewritten value, the instances it requires, and the root sites it hit.
 data RW a = RW a [Instance] (Map SiteKey Name)

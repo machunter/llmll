@@ -121,7 +121,7 @@ import RecheckSpec (recheckSpec)
 import DivSpec (divSpec, divStep2Spec)
 import DeterminacySpec (determinacySpec)
 import LLMLL.EvidenceKey (evidenceKey, evidenceKeys, moduleKeyEnv)  -- HASH-PRE-ASYM; TRUST-REPORT-GATE-1
-import LLMLL.Specialize (specialize, specializeWithRet, GenericStats(..), emptyGenericStats, gsDefinitions, gsInstances, copyTypeArgsSuffix, uninstantiatedGenerics, unverifiedGenerics)  -- GENERICS-1 S5
+import LLMLL.Specialize (specialize, specializeWithRet, GenericStats(..), emptyGenericStats, gsDefinitions, gsInstances, copyTypeArgsSuffix, unreadGenerics, unverifiedGenerics)  -- GENERICS-1 S5
 import LLMLL.CodegenHs (typeParamContext, constraintHsClasses)  -- GENERICS-1 S6
 import LLMLL.TrustReport (genericNotInstantiatedLabel)  -- GENERICS-1 S5
 -- PBT-EVAL-PARITY-1
@@ -30461,10 +30461,10 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
     -- trust report version does not move (design decision 4).
     -- CALL-RESULT-MARK-1: 1.3.0 (the lh-may-fail diagnostics kind).
     -- CALLPRE-HEADLINE-JSON-1: 1.4.0 (the call_pre_unchecked key).
-    -- VERDICT-FIXES-1: 1.5.0 (the generic_unverified key).
-    it "H-3 trust_report_version is 1.14.0 and verify_json_version is 1.5.0" $ do
+    -- SOUNDNESS-2: 1.6.0 (generic_unverified names more generics).
+    it "H-3 trust_report_version is 1.14.0 and verify_json_version is 1.6.0" $ do
       trustReportEmitVersion `shouldBe` "1.14.0"
-      verifyJsonVersion `shouldBe` "1.5.0"
+      verifyJsonVersion `shouldBe` "1.6.0"
 
   -- CLAUSE-WELLDEF-1 (commit 3 of 3): the run-time guard (clause-welldef-
   -- proposal.md Rev 3 §4.6). A partial operation inside a clause check stops
@@ -34416,7 +34416,7 @@ verdictFixes1Spec = describe "VERDICT-FIXES-1" $ do
                        (_, st, _)       = specializeWithRet rets Map.empty sites ss
                    in (rets, st)
         named src = let ss = parsed src; (rets, st) = stats ss
-                    in unverifiedGenerics (cacheAwareAliasMap ss Map.empty) rets st ss
+                    in unverifiedGenerics Map.empty (collectDeclaredRequires Map.empty ss) (cacheAwareAliasMap ss Map.empty) rets st ss
         nat0 = "(type Nat0 (where [x: int] (>= x 0)))"
         g    = "(def-shell g :type-params [a] [x: a n: int] -> int (post (= result n)) n)"
 
@@ -34429,8 +34429,8 @@ verdictFixes1Spec = describe "VERDICT-FIXES-1" $ do
     it "S5-2 a generic with no contract is not named, but it has no instance" $ do
       let ss = parsed ["(def-shell h :type-params [a] [x: a n: int] -> int n)"]
           (rets, st) = stats ss
-      [ defShellName s | s <- uninstantiatedGenerics st ss ] `shouldBe` ["h"]
-      unverifiedGenerics Map.empty rets st ss `shouldBe` []
+      [ defShellName s | s <- unreadGenerics st ss ] `shouldBe` ["h"]
+      unverifiedGenerics Map.empty Map.empty Map.empty rets st ss `shouldBe` []
 
     it "S5-3 one call from a definition or a check gives it an instance; a call from a generic with none does not" $ do
       named [g, "(def-shell u [n: int] -> int (g true n))"] `shouldBe` []
@@ -34443,7 +34443,7 @@ verdictFixes1Spec = describe "VERDICT-FIXES-1" $ do
           ss      = parsed ["(import glib)", "(def-shell ok1 [n: int] -> int (post (= result n)) n)"]
           (_, rets, sites) = typeCheckWithCacheRetSites GrammarCoreInversion cache emptyEnv ss
           (_, st, _) = specializeWithRet rets cache sites ss
-      unverifiedGenerics (cacheAwareAliasMap ss cache) rets st ss `shouldBe` []
+      unverifiedGenerics cache Map.empty (cacheAwareAliasMap ss cache) rets st ss `shouldBe` []
 
     it "S5-5 the schema lists generic_unverified as an array of names" $ do
       raw <- BLC.readFile "../docs/llmll-verify.schema.json"
@@ -34556,6 +34556,102 @@ soundness2Spec = describe "SOUNDNESS-2" $ do
     it "A2 a partial builtin by name is not a pure arm of a let-bound if; a total one is" $
       map (isPureIfArmR Set.empty . NRR.resolveExprIn Set.empty . EVar) ["unwrap", "mod", "string-length", "x"]
         `shouldBe` [False, False, True, True]
+
+  describe "step 3: generic calls that nothing checks (GENERIC-CALL-UNCHECKED-1)" $ do
+    let resolved src = NRR.unResolved (NRR.resolveProgram
+          (either (error . show) id (parseTopLevel GrammarCoreInversion "s3.llmll" (T.unlines src))))
+        -- as 'doVerify' computes it: check, specialize, then read the source
+        spec1 ss = let (rep, rets, sites) = typeCheckWithCacheRetSites GrammarCoreInversion Map.empty emptyEnv ss
+                       (out, st, _)       = specializeWithRet rets Map.empty sites ss
+                   in (rep, rets, out, st)
+        named src = let ss = resolved src; (_, rets, _, st) = spec1 ss
+                    in unverifiedGenerics Map.empty (collectDeclaredRequires Map.empty ss)
+                                          (cacheAwareAliasMap ss Map.empty) rets st ss
+        need  = "(def-shell need :type-params [a] [x: a n: int] -> int (pre (> n 5)) (post (= result n)) n)"
+        gd    = "(def-shell gd :type-params [a] [x: a] -> bool (pre false) true)"
+        gb    = "(def-shell gb :type-params [a] [x: a] -> Command (wasi.io.stdout \"x\"))"
+        progS ty i st d od ss =
+          [ "(import wasi.io (capability stdout))", need, gd, gb
+          , "(def-shell ini [n: int] (pair n (wasi.io.stdout \"hi\")))"
+          , "(def-shell stp [s: " <> ty <> " r: Response] (pair s (wasi.io.stdout \"s\")))"
+          , "(def-shell dn [s: " <> ty <> "] -> bool true)"
+          , "(def-shell bye [s: " <> ty <> "] -> Command (wasi.io.stdout \"bye\"))"
+          , "(def-shell cd [s: " <> ty <> "] -> int 0)"
+          , "(def-main :mode cli :init " <> i <> " :step " <> st <> " :done? " <> d
+            <> " :on-done " <> od <> " :status " <> ss <> ")" ]
+        prog = progS "int"
+        edges src = let (_, _, out, _) = spec1 (resolved src) in FSCG.defMainRefs Map.empty out
+        d params extra b = "(def-shell d :type-params [a] [" <> params <> "] -> int " <> extra <> b <> ")"
+        zn = d "z: a n: int" ""
+        pre = "(def-shell nd [n: int] -> int (pre (> n 5)) (post (= result n)) n)"
+
+    it "S3-1 a generic called in each def-main slot gets a copy, and def-main refers to the copy" $
+      mapM_ (\src -> edges src `shouldSatisfy` elem "need@[bool]")
+        [ prog "(ini (need true 1))" "stp" "dn" "bye" "cd"
+        , prog "(ini 0)" "(fn [s: int r: Response] (pair (need true 1) (wasi.io.stdout \"s\")))" "dn" "bye" "cd"
+        , prog "(ini 0)" "stp" "(fn [s: int] (> (need true 1) 0))" "bye" "cd"
+        , prog "(ini 0)" "stp" "dn" "(fn [s: int] (wasi.io.stdout (int-to-string (need true 1))))" "cd"
+        , prog "(ini 0)" "stp" "dn" "bye" "(fn [s: int] (need true 1))" ]
+
+    it "S3-2 a generic named in a slot is copied at the state's type" $ do
+      edges (prog "(ini 0)" "stp" "gd" "gb" "cd") `shouldBe` ["ini", "stp", "gd@[int]", "gb@[int]", "cd"]
+      edges (progS "string" "(pair \"a\" (wasi.io.stdout \"hi\"))" "stp" "gd" "gb" "cd")
+        `shouldBe` ["stp", "gd@[string]", "gb@[string]", "cd"]
+
+    it "S3-2b a generic that is the slot's value through if or let is copied; one passed on inside a slot or shadowed is not" $ do
+      let doneEdges d = edges (prog "(ini 0)" "stp" d "bye" "cd")
+      doneEdges "(if true gd dn)" `shouldSatisfy` elem "gd@[int]"
+      doneEdges "(let [(k gd)] k)" `shouldSatisfy` elem "gd@[int]"
+      doneEdges "(let [(gd dn)] gd)" `shouldSatisfy` notElem "gd@[int]"
+      doneEdges "(fn [s: int] (list-contains (list-map (list-append (list-empty) \"a\") gd) true))"
+        `shouldSatisfy` notElem "gd@[int]"
+
+    it "S3-3 check says nothing new about :on-done, and an :on-done it cannot type leaves the generic reported" $ do
+      let at od = let (rep, _, out, st) = spec1 (resolved (prog "(ini 0)" "stp" "dn" od "(fn [s: int] (need true s))"))
+                  in (reportSuccess rep, gsUntypedUses st, [ defShellName s | s@SDefShell{} <- out, "need@" `T.isPrefixOf` defShellName s ])
+      at "(fn [s: int] (wasi.io.stdout s))" `shouldBe` (True, [], ["need@[bool]"])
+      at "(fn [s] (wasi.io.stdout (int-to-string (need s 1))))" `shouldBe` (True, [], ["need@[int]", "need@[bool]"])
+      -- The status slot's call has the same text; its copy must not serve here.
+      at "(fn [s: int] (wasi.io.stdout (need true s)))" `shouldBe` (True, ["need"], ["need@[bool]"])
+
+    it "S3-3b a slot over a state of unknown type gives no copy, and the use is reported beside a copy" $ do
+      let good = "(def-shell good [n: int] -> bool (gd n))"
+          run' step d = let ss = resolved (good : progS "int" "(ini 0)" step d "bye" "cd")
+                            (rep, _, out, st) = spec1 ss
+                        in (reportSuccess rep, gsUntypedUses st, [ defShellName s | s@SDefShell{} <- out, "gd@" `T.isPrefixOf` defShellName s ], named (good : progS "int" "(ini 0)" step d "bye" "cd"))
+          open_ = "(fn [s r] (pair s (wasi.io.stdout \"s\")))"
+      run' "stp" "gd" `shouldBe` (True, [], ["gd@[int]"], ["need"])
+      mapM_ (\d' -> run' open_ d' `shouldBe` (True, ["gd"], ["gd@[int]"], ["need", "gd"]))
+        ["gd", "(if true gd dn)", "(match (+ 1 1) (2 gd) (_ dn))", "(let [(k gd)] k)"]
+      -- A let name that is the value and is also used inside is not read at the state's type.
+      run' "stp" "(let [(k gd)] (if (list-contains (list-map (list-append (list-empty) \"a\") k) true) k dn))"
+        `shouldBe` (True, ["gd"], ["gd@[int]"], ["need", "gd"])
+
+    it "S3-4 an uncalled generic with a measure, a hole, or a callee with a pre is named" $ do
+      let hit src = named src `shouldBe` ["d"]
+      hit [d "z: a n: int" "(decreases n) " "(d z n)"]
+      hit [zn "?h"]
+      hit [pre, zn "(nd n)"]
+      hit [pre, d "z: a xs: list[int]" "" "(list-length (list-map xs nd))"]
+      hit [pre, d "z: a xs: list[int]" "" "(list-length (list-map xs (fn [y: int] (nd y))))"]
+      hit [zn "(/ 10 n)"]
+      hit [d "z: a r: Result[int, string]" "" "(unwrap r)"]
+      hit [d "z: a xs: list[Result[int, string]]" "" "(list-length (list-map xs unwrap))"]
+
+    it "S3-5 an uncalled generic that owes nothing is not named" $ do
+      let miss src = named src `shouldBe` []
+      miss [zn "n"]
+      miss [zn "(d z n)"]
+      miss ["(type C (| Red int) (| Blue int))", d "z: a c: C" "" "(match c ((Red n) n) ((Blue m) m))"]
+      miss [pre, d "z: a nd: (fn [int] -> int) n: int" "" "(nd n)"]
+      miss [d "z: a mod: int n: int" "" "(+ mod n)"]
+
+    it "S3-6 a contracted generic source counts as contracted, not verified, and lowers both ratios" $ do
+      let ss  = resolved [need, "(def-shell ok1 [n: int] -> int (post (= result n)) n)"]
+          lv  = Map.fromList [("ok1", DLVerified "liquid-fixpoint"), ("need", DLVerified "liquid-fixpoint")]
+          sm  = crSummary (runCoverageWithLevels ss Map.empty lv)
+      (csContracted sm, csVerified sm, csTotal sm, csGenericUnverified sm) `shouldBe` (2, 1, 2, 1)
+      (csEffective sm, csSpecCoverage sm) `shouldBe` (0.5, 0.5)
 
 -- | NAME-RESOLVE-1 A0 (docs/design/name-resolve-proposal.md Rev 3): the one
 -- builtin table ('LLMLL.Builtin') and the nine hand lists now derived from
