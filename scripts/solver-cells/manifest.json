@@ -246,6 +246,10 @@
    "passed": 5,
    "seconds": 12.3
   },
+  "test_soundness_2.py": {
+   "passed": 55,
+   "seconds": 13.1
+  },
   "test_verdict_fixes_1.py": {
    "passed": 226,
    "seconds": 63.9

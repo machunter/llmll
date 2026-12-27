@@ -4,7 +4,7 @@
 --
 -- The LLMLL patch lifecycle:
 --   1. Validate token against lock file (auto-expire stale)
---   2. Scope check: all op paths are descendant-or-self of checkout pointer
+--   2. Scope check: every op path is the checkout pointer or below it
 --   3. Load source .ast.json as Value
 --   4. Apply RFC 6902 ops (replace/add/remove/test)
 --   5. Re-parse Value → [Statement] via parseJSONASTValue
@@ -47,7 +47,7 @@ import qualified Data.Aeson.Types as AT
 import qualified Data.ByteString.Lazy as BL
 import Data.Text (Text)
 import qualified Data.Text as T
-import Data.Maybe (fromMaybe)
+import Data.Maybe (fromMaybe, isJust)
 import GHC.Generics (Generic)
 
 import LLMLL.JsonPointer (resolvePointer, setAtPointer, removeAtPointer, parsePointer)
@@ -76,6 +76,7 @@ import qualified Crypto.Hash.SHA256 as SHA256
 import qualified Data.ByteString as BS
 import Data.Word (Word8)
 import Numeric (showHex)
+import Text.Read (readMaybe)
 
 -- ---------------------------------------------------------------------------
 -- Data Types
@@ -257,23 +258,43 @@ parsePatchOp = \val -> case AT.parseEither parser val of
 -- Scope Validation (§2.2)
 -- ---------------------------------------------------------------------------
 
--- | Scope containment check.
--- All op paths must be descendant-or-self of the checkout pointer.
--- NOTE: test ops are also scope-checked in v0.3. Cross-scope test
--- (e.g., asserting a sibling function's signature) is deferred to v0.4.
--- Agents can read the JSON-AST independently to assert pre-conditions
--- outside the checkout subtree.
+-- | Scope containment check: a checkout token covers the hole and nothing else.
+-- Every op path, a @test@ op's too, must be the checkout pointer or below it.
+--
+-- PATCH-SCOPE-1: a path above the hole was accepted as well, so a token for a
+-- body could replace the whole definition with one that has a weaker contract,
+-- rewrite another function, or remove both. Agents can read the JSON-AST
+-- independently to assert pre-conditions outside the checkout subtree.
+--
+-- At the hole itself, @add@ and @remove@ are refused when the hole is an array
+-- element: they edit the array, not the element. In RFC 6902 an @add@ there
+-- inserts beside the hole, and after a @remove@ the next element answers to the
+-- hole's path, so a later op in the same patch could rewrite it.
 validateScope :: Text -> [PatchOp] -> Either Text ()
 validateScope checkoutPtr ops = mapM_ checkOp ops
   where
     checkoutSegs = parsePointer checkoutPtr
-    checkOp op =
-      let opPath = opPathOf op
-          opSegs = parsePointer opPath
-      in if checkoutSegs `isPrefixOf'` opSegs || opSegs `isPrefixOf'` checkoutSegs
-           then Right ()
-           else Left $ "scope violation: op path " <> opPath
-                       <> " is outside checkout scope " <> checkoutPtr
+    checkOp op
+      | not (checkoutSegs `isPrefixOf'` opSegs) =
+          Left $ "scope violation: op path " <> opPath
+                 <> " is outside checkout scope " <> checkoutPtr
+      | opSegs == checkoutSegs, holeInArray, Just verb <- shiftsSiblings op =
+          Left $ "scope violation: op '" <> verb <> "' at " <> opPath
+                 <> " edits the array that holds the hole, not only the hole; use 'replace'"
+      | otherwise = Right ()
+      where
+        opPath = opPathOf op
+        opSegs = parsePointer opPath
+
+    -- The same reader as 'LLMLL.JsonPointer' uses for an index, so "00" counts.
+    holeInArray = case reverse checkoutSegs of
+      (s : _) -> s == "-" || isJust (readMaybe (T.unpack s) :: Maybe Int)  -- spelling-ok: the past-the-end index of a JSON Pointer, not the builtin
+      []      -> False
+
+    shiftsSiblings :: PatchOp -> Maybe Text
+    shiftsSiblings PatchAdd{}    = Just "add"
+    shiftsSiblings PatchRemove{} = Just "remove"
+    shiftsSiblings _             = Nothing
 
     opPathOf (PatchReplace p _) = p
     opPathOf (PatchAdd p _)     = p

@@ -1,0 +1,231 @@
+"""SOUNDNESS-2: three wrong successes that v0.52.0 gave.
+
+Step 1 (PATCH-SCOPE-1): a checkout token covers the hole and nothing else. A
+patch op on a path above the hole was accepted, so a token for a body could
+replace the whole function with one that has a weaker post, rewrite another
+function, or remove both, and `patch --require-proof` said PatchSuccess. At a
+hole that is an array element, `remove` moved a sibling to the hole's path, and
+a second op rewrote it.
+
+Each scope cell runs three ways: `patch`, `patch --require-proof`, and the
+`serve` route POST /patch. A refused cell checks that the file has the same
+bytes and that the same token still fills the hole, so the lock was kept.
+
+Each cell works on a copy in `tmp_path`, so no lock file or `.verified.json` is
+written in the repo.
+"""
+import contextlib
+import json
+import os
+import shutil
+import socket
+import subprocess
+import time
+import urllib.request
+from pathlib import Path
+
+import pytest
+
+pytestmark = pytest.mark.skipif(
+    not os.environ.get("LLMLL_BIN") or shutil.which("fixpoint") is None,
+    reason="set LLMLL_BIN to a built llmll; needs fixpoint")
+
+LIMIT_S = 60
+FIX = Path(__file__).resolve().parent / "fixtures" / "soundness_2"
+
+
+def _run(cwd, *args):
+    p = subprocess.run([os.environ["LLMLL_BIN"], *args], cwd=cwd,
+                       capture_output=True, text=True, timeout=LIMIT_S)
+    return p.returncode, p.stdout, p.stderr
+
+
+# ---- step 1: PATCH-SCOPE-1 ---------------------------------------------------
+
+X = {"kind": "var", "name": "x"}
+RESULT = {"kind": "var", "name": "result"}
+
+
+def _int(n):
+    return {"kind": "lit-int", "value": n}
+
+
+def _op(op, path, value=None):
+    return {"op": op, "path": path} if op == "remove" else {"op": op, "path": path, "value": value}
+
+
+def _cli_patch(*flags):
+    def send(f, body):
+        (f.parent / "q.json").write_text(json.dumps(body), encoding="utf-8")
+        rc, out, err = _run(f.parent, "--json", "patch", f.name, "q.json", *flags)
+        doc = json.loads(out)
+        assert (rc == 0) == (doc["result"] == "PatchSuccess"), out + err
+        return doc
+    return send
+
+
+@contextlib.contextmanager
+def _server(home):
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    base = f"http://127.0.0.1:{port}"
+    p = subprocess.Popen([os.environ["LLMLL_BIN"], "serve", "--port", str(port), "--token", ""],
+                         cwd=home, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        for _ in range(200):
+            assert p.poll() is None, "the server stopped"
+            try:
+                urllib.request.urlopen(base + "/health", timeout=2).close()
+                break
+            except OSError:
+                time.sleep(0.05)
+        else:
+            pytest.fail("the server did not start")
+        yield base
+    finally:
+        p.terminate()
+        p.wait(timeout=10)
+
+
+@pytest.fixture(params=["patch", "patch-require-proof", "serve"])
+def send(request, tmp_path):
+    """Sends one patch request for a file and gives the JSON result."""
+    if request.param == "patch":
+        yield _cli_patch()
+    elif request.param == "patch-require-proof":
+        yield _cli_patch("--require-proof")
+    else:
+        with _server(tmp_path) as base:
+            def post(f, body):
+                req = urllib.request.Request(
+                    base + "/patch", data=json.dumps({"file": str(f), **body}).encode(),
+                    headers={"Content-Type": "application/json"})
+                with urllib.request.urlopen(req, timeout=LIMIT_S) as r:
+                    return json.loads(r.read())
+            yield post
+
+
+def _open(tmp_path, name, pointer):
+    """Emit a fixture to JSON-AST and check out one hole: (file, statements, token)."""
+    shutil.copy(FIX / f"{name}.llmll", tmp_path)
+    rc, out, err = _run(tmp_path, "build", f"{name}.llmll", "--emit", "-o", "out")
+    assert rc == 0, out + err
+    f = tmp_path / f"{name}.ast.json"
+    shutil.copy(tmp_path / "out" / f.name, f)
+    rc, out, err = _run(tmp_path, "--json", "checkout", f.name, pointer)
+    assert rc == 0, out + err
+    return f, json.loads(f.read_text(encoding="utf-8"))["statements"], json.loads(out)["token"]
+
+
+def _refused(send, f, token, ops, good=None):
+    before = f.read_bytes()
+    doc = send(f, {"token": token, "patch": ops})
+    assert doc["result"] == "PatchAuthError" and "scope violation" in doc["message"], doc
+    assert f.read_bytes() == before
+    # the lock is kept
+    rc, out, err = _run(f.parent, "--json", "checkout", f.name, "--status", token)
+    assert rc == 0, out + err
+    if good is None:
+        return
+    # and the same token still fills the hole
+    doc = send(f, {"token": token, "patch": [good]})
+    assert doc["result"] == "PatchSuccess", doc
+
+
+BODY = "/statements/1/body"
+CLAMP_FILL = {"kind": "if", "cond": {"kind": "op", "op": ">=", "args": [X, _int(0)]},
+              "then_branch": X, "else_branch": _int(0)}
+
+
+def _weak(st):
+    """`clamp` with its hole filled by 0 and a post that 0 meets."""
+    return dict(st[1], body=_int(0), post={"kind": "op", "op": ">=", "args": [RESULT, _int(0)]})
+
+
+def _both(st):
+    """`clamp` weakened and `fee`, which the token does not name, rewritten."""
+    fee = dict(st[0], body=_int(0), post={"kind": "op", "op": "=", "args": [RESULT, _int(0)]})
+    return [fee, _weak(st)]
+
+
+ABOVE = {
+    "replace-function": lambda st: [_op("replace", "/statements/1", _weak(st))],
+    "replace-statements": lambda st: [_op("replace", "/statements", _both(st))],
+    "replace-root": lambda st: [_op("replace", "", {"statements": _both(st)})],
+    "add-function": lambda st: [_op("add", "/statements/1", _weak(st))],
+    "remove-function": lambda st: [_op("remove", "/statements/1")],
+    "test-function": lambda st: [_op("test", "/statements/1", st[1])],
+    # an op in scope does not carry one that is not
+    "fill-then-replace-function": lambda st: [_op("replace", BODY, _int(0)),
+                                              _op("replace", "/statements/1", _weak(st))],
+}
+
+
+@pytest.mark.parametrize("case", list(ABOVE))
+def test_an_op_above_the_hole_is_refused(tmp_path, send, case):
+    f, st, token = _open(tmp_path, "ps_body", BODY)
+    ops = ABOVE[case](st)
+    if case == "replace-root":
+        ops[0]["value"] = dict(json.loads(f.read_text(encoding="utf-8")), **ops[0]["value"])
+    _refused(send, f, token, ops, _op("replace", BODY, CLAMP_FILL))
+
+
+ARG = "/statements/0/body/args/0"
+SIBLING = {
+    "remove-remove-add-add": [_op("remove", ARG), _op("remove", ARG),
+                              _op("add", ARG, _int(1)), _op("add", ARG, X)],
+    "remove": [_op("remove", ARG)],
+    "add": [_op("add", ARG, X)],
+    "replace-all-arguments": [_op("replace", "/statements/0/body/args", [_int(1), X])],
+}
+
+
+@pytest.mark.parametrize("case", list(SIBLING))
+def test_an_op_that_edits_the_array_of_the_hole_is_refused(tmp_path, send, case):
+    f, _, token = _open(tmp_path, "ps_h", ARG)
+    _refused(send, f, token, SIBLING[case], _op("replace", ARG, X))
+
+
+@pytest.mark.parametrize("ops", [
+    [_op("remove", ARG)],
+    [_op("remove", ARG), _op("replace", ARG, {"kind": "lit-bool", "value": False})],
+], ids=["remove", "remove-then-replace-the-sibling"])
+def test_a_sibling_cannot_be_moved_to_the_path_of_the_hole(tmp_path, send, ops):
+    """The file has an `and` with three arguments, which does not typecheck, and
+    one `remove` gives it two. So v0.52.0 wrote both patches: the first drops the
+    hole, the second also writes over `(> x 0)`. No fill at the hole is right
+    here, so this cell reads the lock only."""
+    f, _, token = _open(tmp_path, "ps_and", ARG)
+    _refused(send, f, token, ops)
+
+
+@pytest.mark.parametrize("ops", [
+    [_op("replace", BODY, CLAMP_FILL)],
+    [_op("add", BODY, CLAMP_FILL)],            # an object key has no siblings to move
+    [_op("test", BODY, {"kind": "hole-named", "name": "body"}), _op("replace", BODY, CLAMP_FILL)],
+    [_op("replace", BODY, dict(CLAMP_FILL, else_branch=X)),
+     _op("test", BODY + "/else_branch", X),
+     _op("replace", BODY + "/else_branch", _int(0))],
+    [_op("replace", BODY, dict(CLAMP_FILL, cond={"kind": "op", "op": ">=", "args": [X, X, _int(0)]})),
+     _op("remove", BODY + "/cond/args/0")],    # an array below the hole is the fill's own
+], ids=["replace", "add", "test", "below", "remove-below"])
+def test_ops_at_or_below_the_hole_are_accepted(tmp_path, send, ops):
+    f, st, token = _open(tmp_path, "ps_body", BODY)
+    doc = send(f, {"token": token, "patch": ops})
+    assert doc["result"] == "PatchSuccess", doc
+    assert doc["verification"] == [{"fn": "clamp", "body_faithful": True}], doc
+    after = json.loads(f.read_text(encoding="utf-8"))["statements"]
+    assert after == [st[0], dict(st[1], body=CLAMP_FILL)]
+
+
+def test_refine_refuses_a_replace_above_the_hole(tmp_path):
+    f, st, token = _open(tmp_path, "ps_body", BODY)
+    before = f.read_bytes()
+    (tmp_path / "q.json").write_text(json.dumps(
+        {"token": token, "patch": [_op("replace", "/statements/1", _weak(st))]}), encoding="utf-8")
+    rc, out, _ = _run(tmp_path, "--json", "refine", f.name, "q.json")
+    doc = json.loads(out)
+    assert rc == 1 and doc["result"] == "PatchAuthError", doc
+    assert "must target the checkout hole" in doc["message"]
+    assert f.read_bytes() == before

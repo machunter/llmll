@@ -1,0 +1,7 @@
+(def fee [x: int] -> int
+  (pre (>= x 0))
+  (post (= result (+ x 1)))
+  (+ x 1))
+(def clamp [x: int] -> int
+  (post (and (>= result 0) (>= result x)))
+  ?body)

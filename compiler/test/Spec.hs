@@ -99,7 +99,7 @@ import LLMLL.DivergenceCheck
   , DivergenceReport(..), DivergenceVerdict(..), VerifiedBucket(..)
   , DistinguishingWitness(..), buildDivergenceReport, divergenceReportJson, fillStatusLabel
   , verdictLabel, probeSet )
-import LLMLL.PatchApply (applyOp, applyOps, validateScope, parsePatchOp, PatchOp(..), toPatchOpInfos, PatchResult(..), PatchedFn(..), VerifyUnavailable(..), PatchRequest(..), CalleePreUnmet(..), applyPatch, applyPatchWithMode, PatchScopeMode(..), hasContracts, patchTargetFns, notProvedMessage)
+import LLMLL.PatchApply (applyOp, applyOps, validateScope, validateRefineScope, parsePatchOp, PatchOp(..), toPatchOpInfos, PatchResult(..), PatchedFn(..), VerifyUnavailable(..), PatchRequest(..), CalleePreUnmet(..), applyPatch, applyPatchWithMode, PatchScopeMode(..), hasContracts, patchTargetFns, notProvedMessage)
 import LLMLL.AbstractionVerdict (AbstractionOutcome(..), applyAbstractionVerdict, aoFallbackFns, aoReportCtx, aoCitedResult)
 import LLMLL.AbstractionCone (ConeRec(..), emptyConeRec, coneHits, clause1SeedUFs, clause1SeedOwner, coneFrozenHeads, exactLengthBuiltins, ConeInput(..), coneInput, atomsOf)
 import System.FilePath ((</>), takeFileName)
@@ -32613,6 +32613,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
   aocSound1Spec
   -- VERDICT-FIXES-1: correct code that got a wrong verdict
   verdictFixes1Spec
+  soundness2Spec
   -- NAME-RESOLVE-1 A0: the builtin table and the lists derived from it
   nameResolveSpec
 
@@ -34448,6 +34449,53 @@ verdictFixes1Spec = describe "VERDICT-FIXES-1" $ do
       let field k v = case v of { Just (Object o) -> KM.lookup k o; _ -> Nothing }
       field "type" (field "items" (field "generic_unverified" (field "properties" (decode raw))))
         `shouldBe` Just (String "string")
+
+-- | SOUNDNESS-2: three wrong successes that v0.52.0 gave.
+soundness2Spec :: Spec
+soundness2Spec = describe "SOUNDNESS-2" $ do
+  describe "step 1: a token covers the hole and nothing else (PATCH-SCOPE-1)" $ do
+    let v = String "x"
+        everyOp p = [PatchReplace p v, PatchAdd p v, PatchRemove p, PatchTest p v]
+        refused ptr op = case validateScope ptr [op] of
+          Left err -> err `shouldSatisfy` T.isPrefixOf "scope violation: op "
+          Right () -> expectationFailure (show op <> " was accepted for a token at " <> T.unpack ptr)
+        accepted ptr op = validateScope ptr [op] `shouldBe` Right ()
+
+    it "refuses every op at each path above the hole, the root too" $
+      mapM_ (refused "/statements/1/body/args/0")
+        (concatMap everyOp ["", "/", "/statements", "/statements/1", "/statements/1/body", "/statements/1/body/args"])
+
+    it "refuses every op beside the hole" $
+      mapM_ (refused "/statements/1/body")
+        (concatMap everyOp ["/statements/0/body", "/statements/1/post", "/statements/-", "/statements/10/body"])
+
+    it "accepts every op at a hole under an object key, and below any hole" $ do
+      mapM_ (accepted "/statements/1/body") (everyOp "/statements/1/body")
+      mapM_ (accepted "/statements/1/body") (concatMap everyOp ["/statements/1/body/args/0", "/statements/1/body/args/-"])
+      mapM_ (accepted "/statements/1/body/args/0") (everyOp "/statements/1/body/args/0/args/1")
+
+    it "at a hole in an array accepts replace and test, and refuses add and remove" $
+      mapM_ (\ptr -> do
+        mapM_ (accepted ptr) [PatchReplace ptr v, PatchTest ptr v]
+        mapM_ (refused ptr) [PatchAdd ptr v, PatchRemove ptr])
+        ["/statements/1/body/args/0", "/statements/1/body/args/12", "/statements/1/body/args/00", "/statements/1/body/args/-"]
+
+    it "refuses a patch when one op of several is above the hole" $
+      case validateScope "/statements/1/body" [PatchReplace "/statements/1/body" v, PatchRemove "/statements/1"] of
+        Left err -> err `shouldBe` "scope violation: op path /statements/1 is outside checkout scope /statements/1/body"
+        Right () -> expectationFailure "an op above the hole was accepted"
+
+    it "refine takes one replace at the hole and only appends beside it" $ do
+      let hole  = "/statements/0/body"
+          doc   = object ["statements" .= [object ["name" .= ("f" :: T.Text)]]]
+          call  = object ["kind" .= ("app" :: T.Text), "fn" .= ("g" :: T.Text)]
+          spawn = object ["name" .= ("g" :: T.Text), "body" .= object ["kind" .= ("hole-named" :: T.Text)]]
+          fill  = PatchReplace hole call
+          no ops = validateRefineScope hole ops doc `shouldSatisfy` either (const True) (const False)
+      validateRefineScope hole [fill, PatchAdd "/statements/-" spawn] doc `shouldBe` Right ()
+      mapM_ (\p -> no [PatchReplace p call]) ["", "/statements", "/statements/0"]
+      mapM_ (\op -> no [fill, op])
+        [PatchReplace "/statements/0" spawn, PatchAdd "/statements/0" spawn, PatchRemove "/statements/0", PatchTest "/statements/0" spawn]
 
 -- | NAME-RESOLVE-1 A0 (docs/design/name-resolve-proposal.md Rev 3): the one
 -- builtin table ('LLMLL.Builtin') and the nine hand lists now derived from
