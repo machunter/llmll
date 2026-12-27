@@ -22,9 +22,9 @@ This is the public summary. The team's internal work log, with every open item, 
 The order below was settled on 2026-12-23 after a review of the whole project ([`docs/design/assessment-2026-12.md`](docs/design/assessment-2026-12.md)). Tags in parentheses name the matching item in the internal log.
 
 1. **Correct answers on ordinary programs.** Known wrong or missing answers:
-   - A lambda or a function name passed to a user function is not checked, so the program can stop with an error under a `✅` headline (LAMBDA-USER-CALL-1).
-   - A call to a generic function from `def-main`, and the body of a generic function that has no contract and that nothing calls, are not checked, and the headline can still be `✅ SAFE` (GENERIC-CALL-UNCHECKED-1).
-   - `patch --require-proof` accepts an edit above the checked-out hole, so a fill can weaken the contract it had to meet (PATCH-SCOPE-1).
+   - Filling a hole inside a `pre` does not check the callers again, so `patch --require-proof` can report success on a file that `verify` then refutes (PATCH-CONTRACT-HOLE-1).
+   - A generic function with no contract, used where its type is not known, can hide a contracted generic function that was checked only at another type (GENERIC-REACH-1).
+   - A Haskell export used inside a function argument is assumed to return, with no mark in the headline (EXPORT-FN-ARG-1).
    - A value that breaks a refinement inside a pair or a list can be passed under a `✅` headline (PAIR-REFINE-ENTRY-1, LIST-REFINE-ENTRY-1).
    - Some correct programs are refuted: a `match` on a `let`-bound `(ok 5)` (SCRUT-RESULT-LET-1), and a `match` on `(first p)` whose arm returns `(first p)` (MATCH-PROJ-REFUTE-1).
    - The solver stops, with no verdict for the whole file, on a boolean map read in an `if` (BOOLMAP-GUARD-1) and a function that returns a refined string (STR-SOLVER-SORT-1).

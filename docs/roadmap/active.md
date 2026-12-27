@@ -22,47 +22,51 @@
 
 ## G1 (P1) — The verdict: soundness and disclosure
 
-### LAMBDA-USER-CALL-1
+### PATCH-CONTRACT-HOLE-1
 
-**LAMBDA-USER-CALL-1** (a lambda or a function name passed to a user function is not checked, so a program that stops with an error is `✅ SAFE`) `[CT]`
-
-**Group:** G1 (P1) — The verdict: soundness and disclosure · **Marker:** PLAN · **Filed:** 2026-12-27
-
-#### Status
-
-**OPEN.** Filed 2026-12-27, HIGH; reproduced on v0.52.0. With `(def-shell app [f: (fn [int] -> int) x: int] -> int (post true) (f x))` and `(def-shell go [x: int] -> int (post true) (app (fn [y: int] (/ 10 y)) x))`, `verify --strict-verified-core` exits 0, and the built program that calls `(go 0)` stops with `divide by zero`. `unwrap` passed by name, a hole in the lambda, and a `match` in the lambda that names only some literals also give strict exit 0. Controls: the same division outside a lambda is refuted; a lambda that calls a user function with a `pre` fails the strict gate as `call-pre unchecked`; the same lambda passed to a list builtin falls back. Likely cause, read and not traced: `fnArgMayStop` is applied only to the arguments of list builtins.
-
-#### Next action
-
-**PLAN:** Apply the check to function arguments of user calls, and fall back. First count, over the corpus, the verified functions that this would move to fallback. It closes a false `verified`, so `checker_soundness_version` increases. Scheduled for the release after `VERDICT-FIXES-1`, before `NOPOST-BODY-VC-1`.
-
-### GENERIC-CALL-UNCHECKED-1
-
-**GENERIC-CALL-UNCHECKED-1** (a generic called only from `def-main`, or with no contract and no caller, hides an unproved callee `pre` or a bad `decreases` under `✅ SAFE`) `[CT]`
+**PATCH-CONTRACT-HOLE-1** (filling a hole inside a `pre` does not check the callers again, so `patch --require-proof` succeeds on a file that `verify` refutes) `[CT]`
 
 **Group:** G1 (P1) — The verdict: soundness and disclosure · **Marker:** PLAN · **Filed:** 2026-12-27
 
 #### Status
 
-**OPEN.** Filed 2026-12-27, HIGH; the half of `GENERIC-UNINST-HEADLINE-1` that stays open. Pre-existing on v0.52.0, reproduced on `b1fb4e74`. (1) `(def-shell need :type-params [a] [x: a n: int] -> int (pre (> n 5)) (post (= result n)) n)`, with one good caller in the file and `(need true 1)` in `def-main`: `✅ SAFE`, strict exit 0, and `llmll run` stops with `Precondition violated in need`. The non-generic form is listed as `def-main -> need`. (2) A generic with no contract and no caller whose body calls a function with a `pre`, or whose `decreases` does not descend: `✅ SAFE`, strict exit 0; the non-generic form exits 1. (3) `Specialize.rewriteStmt` does not read `SDefMain`, so a generic with a contract that only `def-main` calls is reported with the wrong reason, `no call gives it a type`. (4) `verify --spec-coverage` leaves out a generic with no instance and can report 100%.
+**OPEN.** Filed 2026-12-27, HIGH, from the `SOUNDNESS-2` step 1 adversary pass (F1); the same on v0.53.0, reproduced on `fbff05ea`. `(def-shell g [x: int] -> int (pre ?p) (post (= result x)) x)` with `(def-shell f [y: int] -> int (post (= result 1)) (g 1))`: check out `/statements/0/pre`, replace it with `(> x 5)`, and `patch --require-proof` gives `PatchSuccess` and lists only `g`. `verify` on the written file then refutes `f` (`call-site precondition of 'g' not satisfied`). Cause: `patchTargetFns` in `PatchApply.hs` limits the new check to the patched function, and its comment says that a patch never changes a contract; `checkoutHoleWithContext` accepts any `hole-*` node. The same wrong success occurs with a hole nested in a `pre`, with `refine` when it only fills, and with `POST /patch`. A wrong fill in a `post` hole is refused.
+
+Also from this pass: `remove` at a hole that is a whole `pre` or `post` is accepted and deletes the clause.
 
 #### Next action
 
-**PLAN:** Read `SDefMain` in the instance walk; add the edge from `def-main` to `call_pre_unchecked`; name an uncalled generic also when its body calls something with a `pre` or it has a `decreases`; count uncalled contracted generics in the coverage report. It changes what the strict gate accepts, so it is a breaking change for that gate. Proposed for the same release as `LAMBDA-USER-CALL-1`.
+**PLAN:** Return `Nothing` from `patchTargetFns` unless every operation is below `/statements/N/body`, so the whole file is verified; or refuse a contract hole at `checkout`. Decide also whether `remove` may delete a whole clause. Tests: the witness through `patch`, `refine` and `serve`, with a caller that meets the new `pre` as the control.
 
-### PATCH-SCOPE-1
+### GENERIC-REACH-1
 
-**PATCH-SCOPE-1** (a hole token accepts edits above the hole, so `patch --require-proof` can weaken or remove the contract it had to meet) `[CT]`
+**GENERIC-REACH-1** (a generic with no contract, used at an unknown type, hides a contracted generic that it calls and that was proved only at another type) `[CT]`
 
 **Group:** G1 (P1) — The verdict: soundness and disclosure · **Marker:** PLAN · **Filed:** 2026-12-27
 
 #### Status
 
-**OPEN.** Filed 2026-12-27, HIGH; reproduced on v0.52.0. A token for `/statements/1/body` accepts, with `--require-proof`, a patch that replaces `/statements/1` with a function that has a weaker `post`, a patch that rewrites `/statements` (another function included), and `remove /statements/1`. Each one returns success. Cause: `validateScope` in `PatchApply.hs` accepts a path that is a prefix of the checked-out path, as well as a path below it. This contradicts `LLMLL.md` §11.2 (scope containment). `serve` uses the same check through `applyPatch` (read, not run). `refine` refuses a replace above the hole.
+**OPEN.** Filed 2026-12-27, MEDIUM, from the `SOUNDNESS-2` step 3 re-check (P1); the same on v0.53.0. A generic `k` with a `post` is called at `int` by one function. A generic `c` with no contract calls `k`, and `:done? c` runs it at `string`, over a state whose type the step does not give. Only `k@[int]` is checked; the headline is `✅` and the strict gate exits 0. No run was found that breaks a `post`. `GENERIC-CALL-UNCHECKED-1` names a generic with no contract only for a `decreases`, a hole, or a use of something with a precondition, and `k` has a copy, so neither is named. Without the call at `int`, `k` is named.
+
+A second case of the same kind: an imported generic with a `post` and no `pre`, used at an unknown type, is not reported in the importer (`:done? hlib.c` with an unannotated step gives `✅ SAFE`). With a `pre`, the edge is listed.
 
 #### Next action
 
-**PLAN:** Drop the prefix case. `checkout` returns only hole nodes, so this should be enough; not tested. Tests: `replace`, `add`, `remove` and `test` operations at each ancestor and at the root, through `patch` and `serve`. Same release as `LAMBDA-USER-CALL-1`.
+**PLAN:** In `Specialize.unverifiedGenerics`, follow the calls of a contract-free generic that has a use at an unknown type, and name it when it reaches a function with a contract. Decide whether the importer names an imported generic in the same case. Count the tracked programs that move from strict exit 0 to 1 first.
+
+### EXPORT-FN-ARG-1
+
+**EXPORT-FN-ARG-1** (a `haskell.*` export inside a function argument is taken as total, so a program that stops in it is `✅ SAFE`) `[CT][SPEC]`
+
+**Group:** G1 (P1) — The verdict: soundness and disclosure · **Marker:** DECIDE · **Filed:** 2026-12-27
+
+#### Status
+
+**OPEN.** Filed 2026-12-27, MEDIUM, from the `SOUNDNESS-2` step 2 adversary pass (A3); the same on v0.53.0. With `findMin` imported from `haskell.containers` and `app [f: (fn [int] -> int) x: int]`, the call `(app (fn [y: int] (second (findMin m))) x)` is `✅ SAFE`, strict exit 0, and the program stops on an empty map. The direct call `(second (findMin m))` falls back (`Refused by: app:findMin`). The same holds for `findMin` passed by name, and for `list-map` with either form. The trust report prints `≈ assumes haskell.containers export findMin`; `LLMLL.md` §7 says that a verdict assumes an export returns a value. Cause: `fnArgMayStop` treats a call to an export as total.
+
+#### Next action
+
+**DECIDE:** Whether an export in a function argument makes the caller fall back, as a direct call does, or stays an assumption that only the trust report shows. The first changes what the strict gate accepts; count the tracked programs that move first.
 
 ### MATCH-PROJ-REFUTE-1
 
