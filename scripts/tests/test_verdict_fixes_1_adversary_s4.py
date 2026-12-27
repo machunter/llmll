@@ -5,9 +5,14 @@ must not make `m` depend on `k`. Every program here breaks its post whatever `k`
 is, so it stays REFUTED. Needs LLMLL_BIN, liquid-fixpoint and z3.
 """
 import os
+import shutil
 import subprocess
 
 import pytest
+
+pytestmark = pytest.mark.skipif(
+    not os.environ.get("LLMLL_BIN") or shutil.which("fixpoint") is None,
+    reason="set LLMLL_BIN to a built llmll; needs fixpoint")
 
 T = "(type S4 (where [s: int] (< s 4)))"
 NK = T + "(def-shell nk [n: int] -> Result[S4, string] (ok 3))"

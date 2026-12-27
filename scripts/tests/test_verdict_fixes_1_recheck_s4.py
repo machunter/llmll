@@ -1,9 +1,14 @@
 """PAYLOAD-FACT-DROP-1 (step 4), re-check: parts of the payload cone that no
 Python cell covers. Needs LLMLL_BIN, liquid-fixpoint and z3."""
 import os
+import shutil
 import subprocess
 
 import pytest
+
+pytestmark = pytest.mark.skipif(
+    not os.environ.get("LLMLL_BIN") or shutil.which("fixpoint") is None,
+    reason="set LLMLL_BIN to a built llmll; needs fixpoint")
 
 H = "(type S4 (where [s: int] (< s 4)))(def-shell mk [n: int] -> Result[S4, string] (ok 3))"
 RET = "(def-shell c [n: int] -> Result[int, string] (post (match result ((Success v) %s) ((Error e) %s))) (let [[r (mk n)]] (match r ((Success k) r) ((Error e) r))))"

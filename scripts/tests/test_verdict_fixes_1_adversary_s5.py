@@ -7,7 +7,14 @@ call-pre clause beside a generic clause (M11, M14), and the solver-less
 """
 import json
 import os
+import shutil
 import subprocess
+
+import pytest
+
+pytestmark = pytest.mark.skipif(
+    not os.environ.get("LLMLL_BIN") or shutil.which("fixpoint") is None,
+    reason="set LLMLL_BIN to a built llmll; needs fixpoint")
 
 LIMIT_S = 60
 NAT = "(type Nat0 (where [x: int] (>= x 0)))\n"

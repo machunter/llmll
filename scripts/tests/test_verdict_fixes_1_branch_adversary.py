@@ -7,7 +7,14 @@ reached. Needs LLMLL_BIN, liquid-fixpoint and z3.
 import json
 import os
 import shlex
+import shutil
 import subprocess
+
+import pytest
+
+pytestmark = pytest.mark.skipif(
+    not os.environ.get("LLMLL_BIN") or shutil.which("fixpoint") is None,
+    reason="set LLMLL_BIN to a built llmll; needs fixpoint")
 
 S4 = "(type S4 (where [s: int] (< s 4)))\n"
 
