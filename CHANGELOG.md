@@ -4,9 +4,9 @@
 
 <a id="Latest"></a>
 
-## Unreleased: a hole token covers only its hole; a function argument that can stop, and a generic used from `def-main`, no longer hide under `✅` (breaking for the strict gate); `checker_soundness_version` 25 (2026-12-27)
+## v0.54.0: a hole token covers only its hole; a function argument that can stop, and a generic used from `def-main`, no longer hide under `✅` (breaking for the strict gate); `checker_soundness_version` 25 (2026-12-27)
 
-**Not released. `checker_soundness_version` 24 → 25: every sidecar written by v0.53.0 or earlier is
+**`checker_soundness_version` 24 → 25: every sidecar written by v0.53.0 or earlier is
 rechecked once. `verify_json_version` 1.5.0 → 1.6.0. The JSON-AST schema, `trust_report_version`,
 `proof_artifact_version`, `pbtGeneratorTag` and `codegen_semantics_version` are unchanged. Breaking for
 `--strict-verified-core`: a caller that passes a function that can stop to a user function, and a file
