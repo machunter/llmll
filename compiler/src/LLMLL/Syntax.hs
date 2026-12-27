@@ -107,6 +107,7 @@ module LLMLL.Syntax
   , ModuleCache
   , SiteKey
   , GenericSites
+  , onDoneOwner
 
     -- * Grammar Mode (LT-INV v0.11)
   , GrammarMode(..)
@@ -119,6 +120,7 @@ module LLMLL.Syntax
   , constArith
   , constArithAdmitted
   , firstNonConstProduct
+  , firstSubExpr
   , firstVarDivision
   , varDivisions
 
@@ -1661,6 +1663,12 @@ type SiteKey = (Name, Name, [Text])
 -- enclosing definition's own 'TParam's; @TVar "?unfixed"@ marks a type the
 -- call never fixes (AMBIG-TVAR-1), which specialization takes at @int@.
 type GenericSites = Map SiteKey [Type]
+
+-- | GENERIC-CALL-UNCHECKED-1: the owner of the sites inside @:on-done@, given
+-- the owner of its @def-main@. The checker infers that slot apart from the
+-- others and may drop it, so its sites must not share their keys.
+onDoneOwner :: Name -> Name
+onDoneOwner owner = owner <> "/on-done"
 
 -- | In-memory module cache: populated by post-order DFS load, read by
 -- type-checker and codegen.  Empty for single-file inputs (full backward compat).

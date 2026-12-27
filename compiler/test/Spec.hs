@@ -99,7 +99,7 @@ import LLMLL.DivergenceCheck
   , DivergenceReport(..), DivergenceVerdict(..), VerifiedBucket(..)
   , DistinguishingWitness(..), buildDivergenceReport, divergenceReportJson, fillStatusLabel
   , verdictLabel, probeSet )
-import LLMLL.PatchApply (applyOp, applyOps, validateScope, parsePatchOp, PatchOp(..), toPatchOpInfos, PatchResult(..), PatchedFn(..), VerifyUnavailable(..), PatchRequest(..), CalleePreUnmet(..), applyPatch, applyPatchWithMode, PatchScopeMode(..), hasContracts, patchTargetFns, notProvedMessage)
+import LLMLL.PatchApply (applyOp, applyOps, validateScope, validateRefineScope, parsePatchOp, PatchOp(..), toPatchOpInfos, PatchResult(..), PatchedFn(..), VerifyUnavailable(..), PatchRequest(..), CalleePreUnmet(..), applyPatch, applyPatchWithMode, PatchScopeMode(..), hasContracts, patchTargetFns, notProvedMessage)
 import LLMLL.AbstractionVerdict (AbstractionOutcome(..), applyAbstractionVerdict, aoFallbackFns, aoReportCtx, aoCitedResult)
 import LLMLL.AbstractionCone (ConeRec(..), emptyConeRec, coneHits, clause1SeedUFs, clause1SeedOwner, coneFrozenHeads, exactLengthBuiltins, ConeInput(..), coneInput, atomsOf)
 import System.FilePath ((</>), takeFileName)
@@ -121,7 +121,7 @@ import RecheckSpec (recheckSpec)
 import DivSpec (divSpec, divStep2Spec)
 import DeterminacySpec (determinacySpec)
 import LLMLL.EvidenceKey (evidenceKey, evidenceKeys, moduleKeyEnv)  -- HASH-PRE-ASYM; TRUST-REPORT-GATE-1
-import LLMLL.Specialize (specialize, specializeWithRet, GenericStats(..), emptyGenericStats, gsDefinitions, gsInstances, copyTypeArgsSuffix, uninstantiatedGenerics, unverifiedGenerics)  -- GENERICS-1 S5
+import LLMLL.Specialize (specialize, specializeWithRet, GenericStats(..), emptyGenericStats, gsDefinitions, gsInstances, copyTypeArgsSuffix, unreadGenerics, unverifiedGenerics)  -- GENERICS-1 S5
 import LLMLL.CodegenHs (typeParamContext, constraintHsClasses)  -- GENERICS-1 S6
 import LLMLL.TrustReport (genericNotInstantiatedLabel)  -- GENERICS-1 S5
 -- PBT-EVAL-PARITY-1
@@ -142,7 +142,7 @@ import LLMLL.FixpointEmit (scopedContractEnv, localBinderNames, sigmaAutoPred)
 import LLMLL.FixpointEmit (addCongruence, congruenceFact, conjoinAll)
 import LLMLL.FixpointEmit (abstractedBuiltins, exactBitBuiltins, BitExact(..), bitExact, bitExactTerm, wdSiteText, wdGoalInContext, bytesCallNames, bytesParamSorts)
 import LLMLL.FixpointEmit (sccMembership)
-import LLMLL.FixpointEmit (isPureIfArm, joinPureIf)      -- AoC B4 R2 (PATH-CAP-TERM-1)
+import LLMLL.FixpointEmit (isPureIfArm, isPureIfArmR, joinPureIf)      -- AoC B4 R2 (PATH-CAP-TERM-1)
 import LLMLL.FixpointEmit (measureArgVars)                -- AoC B4 DECREASES-IF-GUARD-1
 import LLMLL.FixpointEmit (markTailArrLeaves)              -- AoC B4 MAP-IF-1 (D9 (a))
 import LLMLL.FixpointEmit (markCtorRefs)                   -- UPPER-BINDER-VERIFY-1
@@ -23916,11 +23916,11 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
       -- SCRUT-SHADOW-TAG-1 / PAYLOAD-REFINE-GUARD-1 to "13", BV-NAME-RESERVE-1
       -- to "14", AoC B2a to "15", AoC B2b to "16", AoC B2c to "17", AoC B4 to
       -- "18", AoC B5 to "19", AoC S1 to "20", LAMBDA-BYTES-LEN-1 to "21",
-      -- LAMBDA-BYTES-LEN-1 step 3 to "22", NAME-RESOLVE-1 to "23", MAP-LET-CAPTURE-1 to "24" (pinned by
+      -- LAMBDA-BYTES-LEN-1 step 3 to "22", NAME-RESOLVE-1 to "23", MAP-LET-CAPTURE-1 to "24", LAMBDA-USER-CALL-1 to "25" (pinned by
       -- T-V24); FS-13 pins "3" as
       -- discarded.
-      it "RF-P4 checker_soundness_version is \"24\" (MAP-LET-CAPTURE-1): a sidecar stamped \"1\" or \"2\" is discarded" $ do
-        checkerSoundnessVersion `shouldBe` "24"
+      it "RF-P4 checker_soundness_version is \"25\" (LAMBDA-USER-CALL-1): a sidecar stamped \"1\" or \"2\" is discarded" $ do
+        checkerSoundnessVersion `shouldBe` "25"
         sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "2")]) `shouldBe` True
         sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "1")]) `shouldBe` True
 
@@ -29853,7 +29853,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
     -- past "11", SCRUT-SHADOW-TAG-1 / PAYLOAD-REFINE-GUARD-1 past "12",
     -- BV-NAME-RESERVE-1 past "13", AoC B2a past "14", AoC B2b past "15", AoC B2c
     -- past "16", AoC B4 past "17", AoC B5 past "18", AoC S1 past "19",
-    -- LAMBDA-BYTES-LEN-1 past "20" and "21", NAME-RESOLVE-1 past "22", MAP-LET-CAPTURE-1 past "23" (T-V24 pins "24").
+    -- LAMBDA-BYTES-LEN-1 past "20" and "21", NAME-RESOLVE-1 past "22", MAP-LET-CAPTURE-1 past "23", LAMBDA-USER-CALL-1 past "24" (T-V24 pins "25").
     it "AGP-9 a sidecar stamped \"5\" or \"7\" is discarded" $ do
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "5")]) `shouldBe` True
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "7")]) `shouldBe` True
@@ -30412,7 +30412,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
 
     it "A4 the writer emits the epoch member" $ do
       let js = BLC.unpack (encode liveComposedVersions)
-      js `shouldSatisfy` isInfixOf "\"checker_soundness_version\":\"24\""
+      js `shouldSatisfy` isInfixOf "\"checker_soundness_version\":\"25\""
 
     it "A5 proof_artifact_version is 0.4.0 (BYTES-TABULATE-1)" $
       proofArtifactVersion `shouldBe` "0.4.0"
@@ -30461,10 +30461,10 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
     -- trust report version does not move (design decision 4).
     -- CALL-RESULT-MARK-1: 1.3.0 (the lh-may-fail diagnostics kind).
     -- CALLPRE-HEADLINE-JSON-1: 1.4.0 (the call_pre_unchecked key).
-    -- VERDICT-FIXES-1: 1.5.0 (the generic_unverified key).
-    it "H-3 trust_report_version is 1.14.0 and verify_json_version is 1.5.0" $ do
+    -- SOUNDNESS-2: 1.6.0 (generic_unverified names more generics).
+    it "H-3 trust_report_version is 1.14.0 and verify_json_version is 1.6.0" $ do
       trustReportEmitVersion `shouldBe` "1.14.0"
-      verifyJsonVersion `shouldBe` "1.5.0"
+      verifyJsonVersion `shouldBe` "1.6.0"
 
   -- CLAUSE-WELLDEF-1 (commit 3 of 3): the run-time guard (clause-welldef-
   -- proposal.md Rev 3 §4.6). A partial operation inside a clause check stops
@@ -32381,8 +32381,8 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "10")]) `shouldBe` True
     it "T-V23 a sidecar stamped \"11\" (v0.44.0) is discarded (DESCENT-SCC-1 step 2b)" $
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "11")]) `shouldBe` True
-    it "T-V24 checker_soundness_version is \"24\" (MAP-LET-CAPTURE-1): a sidecar stamped \"12\", \"13\", \"14\", \"15\", \"16\" or \"17\" is discarded" $ do
-      checkerSoundnessVersion `shouldBe` "24"
+    it "T-V24 checker_soundness_version is \"25\" (LAMBDA-USER-CALL-1): a sidecar stamped \"12\", \"13\", \"14\", \"15\", \"16\" or \"17\" is discarded" $ do
+      checkerSoundnessVersion `shouldBe` "25"
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "12")]) `shouldBe` True
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "13")]) `shouldBe` True
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "14")]) `shouldBe` True
@@ -32406,7 +32406,8 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
     it "T-V31 a sidecar stamped \"21\" is revalidated (LAMBDA-BYTES-LEN-1 step 3)" $ sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "21")]) `shouldBe` True
     it "T-V32 a sidecar stamped \"22\" is revalidated" $ sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "22")]) `shouldBe` True
     it "T-V33 a sidecar stamped \"23\" is revalidated (MAP-LET-CAPTURE-1)" $ sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "23")]) `shouldBe` True
-    it "T-V34 a sidecar stamped \"24\" is not revalidated" $ sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "24")]) `shouldBe` False
+    it "T-V34 a sidecar stamped \"24\" is revalidated (LAMBDA-USER-CALL-1)" $ sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "24")]) `shouldBe` True
+    it "T-V35 a sidecar stamped \"25\" is not revalidated" $ sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "25")]) `shouldBe` False
 
   -- -----------------------------------------------------------------------
   -- BYTE-IO step 3, S6 (BYTES-READ-1): the sixth Response arm, RBytes. It sits
@@ -32613,6 +32614,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
   aocSound1Spec
   -- VERDICT-FIXES-1: correct code that got a wrong verdict
   verdictFixes1Spec
+  soundness2Spec
   -- NAME-RESOLVE-1 A0: the builtin table and the lists derived from it
   nameResolveSpec
 
@@ -34414,7 +34416,7 @@ verdictFixes1Spec = describe "VERDICT-FIXES-1" $ do
                        (_, st, _)       = specializeWithRet rets Map.empty sites ss
                    in (rets, st)
         named src = let ss = parsed src; (rets, st) = stats ss
-                    in unverifiedGenerics (cacheAwareAliasMap ss Map.empty) rets st ss
+                    in unverifiedGenerics Map.empty (collectDeclaredRequires Map.empty ss) (cacheAwareAliasMap ss Map.empty) rets st ss
         nat0 = "(type Nat0 (where [x: int] (>= x 0)))"
         g    = "(def-shell g :type-params [a] [x: a n: int] -> int (post (= result n)) n)"
 
@@ -34427,8 +34429,8 @@ verdictFixes1Spec = describe "VERDICT-FIXES-1" $ do
     it "S5-2 a generic with no contract is not named, but it has no instance" $ do
       let ss = parsed ["(def-shell h :type-params [a] [x: a n: int] -> int n)"]
           (rets, st) = stats ss
-      [ defShellName s | s <- uninstantiatedGenerics st ss ] `shouldBe` ["h"]
-      unverifiedGenerics Map.empty rets st ss `shouldBe` []
+      [ defShellName s | s <- unreadGenerics st ss ] `shouldBe` ["h"]
+      unverifiedGenerics Map.empty Map.empty Map.empty rets st ss `shouldBe` []
 
     it "S5-3 one call from a definition or a check gives it an instance; a call from a generic with none does not" $ do
       named [g, "(def-shell u [n: int] -> int (g true n))"] `shouldBe` []
@@ -34441,13 +34443,215 @@ verdictFixes1Spec = describe "VERDICT-FIXES-1" $ do
           ss      = parsed ["(import glib)", "(def-shell ok1 [n: int] -> int (post (= result n)) n)"]
           (_, rets, sites) = typeCheckWithCacheRetSites GrammarCoreInversion cache emptyEnv ss
           (_, st, _) = specializeWithRet rets cache sites ss
-      unverifiedGenerics (cacheAwareAliasMap ss cache) rets st ss `shouldBe` []
+      unverifiedGenerics cache Map.empty (cacheAwareAliasMap ss cache) rets st ss `shouldBe` []
 
     it "S5-5 the schema lists generic_unverified as an array of names" $ do
       raw <- BLC.readFile "../docs/llmll-verify.schema.json"
       let field k v = case v of { Just (Object o) -> KM.lookup k o; _ -> Nothing }
       field "type" (field "items" (field "generic_unverified" (field "properties" (decode raw))))
         `shouldBe` Just (String "string")
+
+-- | SOUNDNESS-2: three wrong successes that v0.52.0 gave.
+soundness2Spec :: Spec
+soundness2Spec = describe "SOUNDNESS-2" $ do
+  describe "step 1: a token covers the hole and nothing else (PATCH-SCOPE-1)" $ do
+    let v = String "x"
+        everyOp p = [PatchReplace p v, PatchAdd p v, PatchRemove p, PatchTest p v]
+        refused ptr op = case validateScope ptr [op] of
+          Left err -> err `shouldSatisfy` T.isPrefixOf "scope violation: op "
+          Right () -> expectationFailure (show op <> " was accepted for a token at " <> T.unpack ptr)
+        accepted ptr op = validateScope ptr [op] `shouldBe` Right ()
+
+    it "refuses every op at each path above the hole, the root too" $
+      mapM_ (refused "/statements/1/body/args/0")
+        (concatMap everyOp ["", "/", "/statements", "/statements/1", "/statements/1/body", "/statements/1/body/args"])
+
+    it "refuses every op beside the hole" $
+      mapM_ (refused "/statements/1/body")
+        (concatMap everyOp ["/statements/0/body", "/statements/1/post", "/statements/-", "/statements/10/body"])
+
+    it "accepts every op at a hole under an object key, and below any hole" $ do
+      mapM_ (accepted "/statements/1/body") (everyOp "/statements/1/body")
+      mapM_ (accepted "/statements/1/body") (concatMap everyOp ["/statements/1/body/args/0", "/statements/1/body/args/-"])
+      mapM_ (accepted "/statements/1/body/args/0") (everyOp "/statements/1/body/args/0/args/1")
+
+    it "at a hole in an array accepts replace and test, and refuses add and remove" $
+      mapM_ (\ptr -> do
+        mapM_ (accepted ptr) [PatchReplace ptr v, PatchTest ptr v]
+        mapM_ (refused ptr) [PatchAdd ptr v, PatchRemove ptr])
+        ["/statements/1/body/args/0", "/statements/1/body/args/12", "/statements/1/body/args/00", "/statements/1/body/args/-"]
+
+    it "refuses a patch when one op of several is above the hole" $
+      case validateScope "/statements/1/body" [PatchReplace "/statements/1/body" v, PatchRemove "/statements/1"] of
+        Left err -> err `shouldBe` "scope violation: op path /statements/1 is outside checkout scope /statements/1/body"
+        Right () -> expectationFailure "an op above the hole was accepted"
+
+    it "refine takes one replace at the hole and only appends beside it" $ do
+      let hole  = "/statements/0/body"
+          doc   = object ["statements" .= [object ["name" .= ("f" :: T.Text)]]]
+          call  = object ["kind" .= ("app" :: T.Text), "fn" .= ("g" :: T.Text)]
+          spawn = object ["name" .= ("g" :: T.Text), "body" .= object ["kind" .= ("hole-named" :: T.Text)]]
+          fill  = PatchReplace hole call
+          no ops = validateRefineScope hole ops doc `shouldSatisfy` either (const True) (const False)
+      validateRefineScope hole [fill, PatchAdd "/statements/-" spawn] doc `shouldBe` Right ()
+      mapM_ (\p -> no [PatchReplace p call]) ["", "/statements", "/statements/0"]
+      mapM_ (\op -> no [fill, op])
+        [PatchReplace "/statements/0" spawn, PatchAdd "/statements/0" spawn, PatchRemove "/statements/0", PatchTest "/statements/0" spawn]
+
+  describe "step 2: a function argument that may stop is not skipped (LAMBDA-USER-CALL-1)" $ do
+    let resT = "Result[int, string]"
+        app  = "(def-shell app [f: (fn [int] -> int) x: int] -> int (post true) (f x))"
+        appr = "(def-shell appr [f: (fn [" <> resT <> "] -> int) r: " <> resT <> "] -> int (post true) (f r))"
+        go ps ret b = "(def-shell go [" <> ps <> "] -> " <> ret <> " (post true) " <> b <> ")"
+        goX = go "x: int" "int"
+        goR = go ("r: " <> resT) "int"
+        bad = "(fn [y: int] (/ 10 y))"
+        emitR src = emitFixpointWith (defaultEmitOptions { emitBodyVCs = True }) "s2.llmll"
+          (NRR.unResolved (NRR.resolveProgram (either (error . show) id (parseTopLevel GrammarCoreInversion "s2.llmll" (T.unlines src)))))
+        faithful src = do
+          er <- emitR src
+          erBodyFaithfulFns er `shouldSatisfy` elem "go"
+          erBodyFallback er `shouldBe` []
+        fallsBack cons src = do
+          er <- emitR src
+          erBodyFaithfulFns er `shouldNotSatisfy` elem "go"
+          lookup "go" (erBodyFallbackCauses er) `shouldBe` Just FallbackBody
+          lookup "go" (erFallbackConstructs er) `shouldBe` Just cons
+
+    it "a lambda that may stop makes the caller fall back, and the construct is the lambda" $
+      mapM_ (\b -> fallsBack ["lambda"] [app, goX b])
+        [ "(app " <> bad <> " x)"
+        , "(app (fn [y: int] (mod 10 y)) x)"
+        , "(let [(a (app " <> bad <> " x))] (+ a 1))"
+        , "(if (> (app " <> bad <> " x) 0) 1 0)"
+        , "(app (fn [z: int] (app " <> bad <> " z)) x)" ]
+
+    it "a literal match with no catch-all in the lambda makes the caller fall back" $
+      fallsBack ["match-arm-shape"] [app, goX "(app (fn [y: int] (match y (0 1) (1 2))) x)"]
+
+    it "a call through a function-typed parameter is read the same way" $
+      fallsBack ["lambda"] [go "h: (fn [(fn [int] -> int) int] -> int) x: int" "int" ("(h " <> bad <> " x)")]
+
+    it "unwrap passed by name makes the caller fall back, through a type alias too" $ do
+      fallsBack ["app:appr"] [appr, goR "(appr unwrap r)"]
+      fallsBack ["app:appr"]
+        [ "(type F (fn [" <> resT <> "] -> int))"
+        , "(def-shell appr [f: F r: " <> resT <> "] -> int (post true) (f r))", goR "(appr unwrap r)" ]
+
+    it "unwrap put in a list makes the function fall back" $
+      fallsBack ["app:list-prepend"]
+        [ let l = "list[(fn [" <> resT <> "] -> int)]" in go ("fs: " <> l) l "(list-prepend unwrap fs)" ]
+
+    it "a function argument that cannot stop keeps the proof" $ do
+      faithful [app, goX "(app (fn [y: int] (+ 10 y)) x)"]
+      faithful [app, goX "(app (fn [y: int] (match y (0 1) (_ 2))) x)"]
+      faithful [app, "(def-shell inc [y: int] -> int (post (= result (+ y 1))) (+ y 1))", goX "(app inc x)"]
+      faithful [ "(def-shell aps [f: (fn [string] -> int) s: string] -> int (post true) (f s))"
+               , go "s: string" "int" "(aps string-length s)" ]
+
+    it "an int parameter with the name of a partial builtin is a plain argument" $
+      faithful ["(def-shell idi [x: int] -> int (post (= result x)) x)", go "mod: int" "int" "(idi mod)"]
+
+    -- isPureIfArm resolves applied heads only, so it does not see a bare builtin name.
+    it "A2 a partial builtin by name is not a pure arm of a let-bound if; a total one is" $
+      map (isPureIfArmR Set.empty . NRR.resolveExprIn Set.empty . EVar) ["unwrap", "mod", "string-length", "x"]
+        `shouldBe` [False, False, True, True]
+
+  describe "step 3: generic calls that nothing checks (GENERIC-CALL-UNCHECKED-1)" $ do
+    let resolved src = NRR.unResolved (NRR.resolveProgram
+          (either (error . show) id (parseTopLevel GrammarCoreInversion "s3.llmll" (T.unlines src))))
+        -- as 'doVerify' computes it: check, specialize, then read the source
+        spec1 ss = let (rep, rets, sites) = typeCheckWithCacheRetSites GrammarCoreInversion Map.empty emptyEnv ss
+                       (out, st, _)       = specializeWithRet rets Map.empty sites ss
+                   in (rep, rets, out, st)
+        named src = let ss = resolved src; (_, rets, _, st) = spec1 ss
+                    in unverifiedGenerics Map.empty (collectDeclaredRequires Map.empty ss)
+                                          (cacheAwareAliasMap ss Map.empty) rets st ss
+        need  = "(def-shell need :type-params [a] [x: a n: int] -> int (pre (> n 5)) (post (= result n)) n)"
+        gd    = "(def-shell gd :type-params [a] [x: a] -> bool (pre false) true)"
+        gb    = "(def-shell gb :type-params [a] [x: a] -> Command (wasi.io.stdout \"x\"))"
+        progS ty i st d od ss =
+          [ "(import wasi.io (capability stdout))", need, gd, gb
+          , "(def-shell ini [n: int] (pair n (wasi.io.stdout \"hi\")))"
+          , "(def-shell stp [s: " <> ty <> " r: Response] (pair s (wasi.io.stdout \"s\")))"
+          , "(def-shell dn [s: " <> ty <> "] -> bool true)"
+          , "(def-shell bye [s: " <> ty <> "] -> Command (wasi.io.stdout \"bye\"))"
+          , "(def-shell cd [s: " <> ty <> "] -> int 0)"
+          , "(def-main :mode cli :init " <> i <> " :step " <> st <> " :done? " <> d
+            <> " :on-done " <> od <> " :status " <> ss <> ")" ]
+        prog = progS "int"
+        edges src = let (_, _, out, _) = spec1 (resolved src) in FSCG.defMainRefs Map.empty out
+        d params extra b = "(def-shell d :type-params [a] [" <> params <> "] -> int " <> extra <> b <> ")"
+        zn = d "z: a n: int" ""
+        pre = "(def-shell nd [n: int] -> int (pre (> n 5)) (post (= result n)) n)"
+
+    it "S3-1 a generic called in each def-main slot gets a copy, and def-main refers to the copy" $
+      mapM_ (\src -> edges src `shouldSatisfy` elem "need@[bool]")
+        [ prog "(ini (need true 1))" "stp" "dn" "bye" "cd"
+        , prog "(ini 0)" "(fn [s: int r: Response] (pair (need true 1) (wasi.io.stdout \"s\")))" "dn" "bye" "cd"
+        , prog "(ini 0)" "stp" "(fn [s: int] (> (need true 1) 0))" "bye" "cd"
+        , prog "(ini 0)" "stp" "dn" "(fn [s: int] (wasi.io.stdout (int-to-string (need true 1))))" "cd"
+        , prog "(ini 0)" "stp" "dn" "bye" "(fn [s: int] (need true 1))" ]
+
+    it "S3-2 a generic named in a slot is copied at the state's type" $ do
+      edges (prog "(ini 0)" "stp" "gd" "gb" "cd") `shouldBe` ["ini", "stp", "gd@[int]", "gb@[int]", "cd"]
+      edges (progS "string" "(pair \"a\" (wasi.io.stdout \"hi\"))" "stp" "gd" "gb" "cd")
+        `shouldBe` ["stp", "gd@[string]", "gb@[string]", "cd"]
+
+    it "S3-2b a generic that is the slot's value through if or let is copied; one passed on inside a slot or shadowed is not" $ do
+      let doneEdges d = edges (prog "(ini 0)" "stp" d "bye" "cd")
+      doneEdges "(if true gd dn)" `shouldSatisfy` elem "gd@[int]"
+      doneEdges "(let [(k gd)] k)" `shouldSatisfy` elem "gd@[int]"
+      doneEdges "(let [(gd dn)] gd)" `shouldSatisfy` notElem "gd@[int]"
+      doneEdges "(fn [s: int] (list-contains (list-map (list-append (list-empty) \"a\") gd) true))"
+        `shouldSatisfy` notElem "gd@[int]"
+
+    it "S3-3 check says nothing new about :on-done, and an :on-done it cannot type leaves the generic reported" $ do
+      let at od = let (rep, _, out, st) = spec1 (resolved (prog "(ini 0)" "stp" "dn" od "(fn [s: int] (need true s))"))
+                  in (reportSuccess rep, gsUntypedUses st, [ defShellName s | s@SDefShell{} <- out, "need@" `T.isPrefixOf` defShellName s ])
+      at "(fn [s: int] (wasi.io.stdout s))" `shouldBe` (True, [], ["need@[bool]"])
+      at "(fn [s] (wasi.io.stdout (int-to-string (need s 1))))" `shouldBe` (True, [], ["need@[int]", "need@[bool]"])
+      -- The status slot's call has the same text; its copy must not serve here.
+      at "(fn [s: int] (wasi.io.stdout (need true s)))" `shouldBe` (True, ["need"], ["need@[bool]"])
+
+    it "S3-3b a slot over a state of unknown type gives no copy, and the use is reported beside a copy" $ do
+      let good = "(def-shell good [n: int] -> bool (gd n))"
+          run' step d = let ss = resolved (good : progS "int" "(ini 0)" step d "bye" "cd")
+                            (rep, _, out, st) = spec1 ss
+                        in (reportSuccess rep, gsUntypedUses st, [ defShellName s | s@SDefShell{} <- out, "gd@" `T.isPrefixOf` defShellName s ], named (good : progS "int" "(ini 0)" step d "bye" "cd"))
+          open_ = "(fn [s r] (pair s (wasi.io.stdout \"s\")))"
+      run' "stp" "gd" `shouldBe` (True, [], ["gd@[int]"], ["need"])
+      mapM_ (\d' -> run' open_ d' `shouldBe` (True, ["gd"], ["gd@[int]"], ["need", "gd"]))
+        ["gd", "(if true gd dn)", "(match (+ 1 1) (2 gd) (_ dn))", "(let [(k gd)] k)"]
+      -- A let name that is the value and is also used inside is not read at the state's type.
+      run' "stp" "(let [(k gd)] (if (list-contains (list-map (list-append (list-empty) \"a\") k) true) k dn))"
+        `shouldBe` (True, ["gd"], ["gd@[int]"], ["need", "gd"])
+
+    it "S3-4 an uncalled generic with a measure, a hole, or a callee with a pre is named" $ do
+      let hit src = named src `shouldBe` ["d"]
+      hit [d "z: a n: int" "(decreases n) " "(d z n)"]
+      hit [zn "?h"]
+      hit [pre, zn "(nd n)"]
+      hit [pre, d "z: a xs: list[int]" "" "(list-length (list-map xs nd))"]
+      hit [pre, d "z: a xs: list[int]" "" "(list-length (list-map xs (fn [y: int] (nd y))))"]
+      hit [zn "(/ 10 n)"]
+      hit [d "z: a r: Result[int, string]" "" "(unwrap r)"]
+      hit [d "z: a xs: list[Result[int, string]]" "" "(list-length (list-map xs unwrap))"]
+
+    it "S3-5 an uncalled generic that owes nothing is not named" $ do
+      let miss src = named src `shouldBe` []
+      miss [zn "n"]
+      miss [zn "(d z n)"]
+      miss ["(type C (| Red int) (| Blue int))", d "z: a c: C" "" "(match c ((Red n) n) ((Blue m) m))"]
+      miss [pre, d "z: a nd: (fn [int] -> int) n: int" "" "(nd n)"]
+      miss [d "z: a mod: int n: int" "" "(+ mod n)"]
+
+    it "S3-6 a contracted generic source counts as contracted, not verified, and lowers both ratios" $ do
+      let ss  = resolved [need, "(def-shell ok1 [n: int] -> int (post (= result n)) n)"]
+          lv  = Map.fromList [("ok1", DLVerified "liquid-fixpoint"), ("need", DLVerified "liquid-fixpoint")]
+          sm  = crSummary (runCoverageWithLevels ss Map.empty lv)
+      (csContracted sm, csVerified sm, csTotal sm, csGenericUnverified sm) `shouldBe` (2, 1, 2, 1)
+      (csEffective sm, csSpecCoverage sm) `shouldBe` (0.5, 0.5)
 
 -- | NAME-RESOLVE-1 A0 (docs/design/name-resolve-proposal.md Rev 3): the one
 -- builtin table ('LLMLL.Builtin') and the nine hand lists now derived from

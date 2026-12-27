@@ -1,0 +1,2 @@
+(def-shell app [f: (fn [int] -> int) x: int] -> int (post true) (f x))
+(def-shell go [x: int] -> int (post true) (app (fn [y: int] (/ 10 y)) x))

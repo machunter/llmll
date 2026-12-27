@@ -246,6 +246,30 @@
    "passed": 5,
    "seconds": 12.3
   },
+  "test_soundness_2.py": {
+   "passed": 141,
+   "seconds": 19.0
+  },
+  "test_soundness_2_def_main_slots.py": {
+   "passed": 10,
+   "seconds": 3.0
+  },
+  "test_soundness_2_fn_in_data.py": {
+   "passed": 13,
+   "seconds": 3.0
+  },
+  "test_soundness_2_step_line_type.py": {
+   "passed": 2,
+   "seconds": 1.0
+  },
+  "test_soundness_2_step_result_type.py": {
+   "passed": 4,
+   "seconds": 1.0
+  },
+  "test_soundness_2_untyped_use_sites.py": {
+   "passed": 3,
+   "seconds": 1.0
+  },
   "test_verdict_fixes_1.py": {
    "passed": 226,
    "seconds": 63.9

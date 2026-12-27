@@ -70,8 +70,13 @@ data VerifyEnvelope = VerifyEnvelope
 -- with a contract and no instance); 'all_proved' is false when it is
 -- non-empty. 'strict_errors' admits the cause @generic_uninstantiated@, and
 -- 'abstraction_fallback' the value @payload-fact:<name>@.
+-- GENERIC-CALL-UNCHECKED-1 (1.6.0): 'generic_unverified' and the cause
+-- @generic_uninstantiated@ also name a generic with no instance and no contract
+-- that has a @decreases@, a hole, or a call to something with a precondition,
+-- and a generic with an instance that is also used where its type is not known;
+-- no key is added.
 verifyJsonVersion :: Text
-verifyJsonVersion = "1.5.0"
+verifyJsonVersion = "1.6.0"
 
 -- | The fixed key of each nested report, in emit order (design §3.3).
 nestedReportKeys :: [Text]

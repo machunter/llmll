@@ -125,6 +125,7 @@ module LLMLL.FixpointEmit
   , aNormalizeBody                -- AND-GUARD-PRE-1: unit tests read the lowering
   , measureArgVars                -- AoC B4 DECREASES-IF-GUARD-1 (unit tests)
   , isPureIfArm                   -- AoC B4 R2 (PATH-CAP-TERM-1): the one purity predicate (unit tests)
+  , isPureIfArmR                  -- LAMBDA-USER-CALL-1: the same, on resolved syntax (unit tests)
   , joinPureIf                    -- AoC B4 R2: the join of a pure let-bound if (unit tests)
   , anfCallNames                  -- AoC B4 R2: the call set aNormalizeBody and isPureIfArm share
   , arrTypeRelevant               -- AoC B4 MAP-IF-1 (D8): the gate's type leg, shared with the classifier mirrors
@@ -5704,8 +5705,9 @@ bodyHasOverflowArithR = go
 
 -- | LAMBDA-BODY-OBLIG-1 (AoC B5 step 3, operator amendment 5), LAMBDA-HOLE-1
 -- (amendment 6), LAMBDA-MATCH-1 (amendment 10): True when a function argument
--- of a list arm may stop at run time. The list arm never translates a function
--- argument, so nothing in it is checked; the arm falls back instead.
+-- of a list arm, or (LAMBDA-USER-CALL-1) of a user call, may stop at run time.
+-- Neither arm translates a function argument, so nothing in it is checked; the
+-- arm falls back instead.
 --
 -- An ALLOW-LIST of total constructs (amendment 10), not a deny-list: the
 -- deny-list missed a partial builtin's call-pre (amendment 5), a hole
@@ -7435,8 +7437,11 @@ bodyToPredM env se cenv _sccSet (EApp fname args)
           mvc <- bodyToPredM env se cenv _sccSet a
           return $ case mvc of Just (SimpleVC [] p) -> Just p; _ -> Nothing
         -- FN-PARAM-UF-1 (R3): an argument in a FUNCTION-TYPED parameter
-        -- position is not translated (a variable, a named function and a
-        -- lambda are all accepted). No translated clause of the callee can
+        -- position is not translated. LAMBDA-USER-CALL-1: nothing in it is
+        -- checked either, so one that may stop at run time ('fnArgMayStop', the
+        -- list arm's test) is 'Nothing' and the caller falls back; any other
+        -- variable, named function or lambda is accepted (a user callee inside
+        -- it keeps its call-pre edge). No translated clause of the callee can
         -- mention that parameter, so the argument needs no term; the slot
         -- holds a placeholder that the substitution never reads, and
         -- 'fnPosNames' below makes any clause that did mention it fall back.
@@ -7453,7 +7458,7 @@ bodyToPredM env se cenv _sccSet (EApp fname args)
           (_, Just t) | syntEncodableMapTy t -> pureMapArgPair (mapParamElemSort t) env se a
           _ -> Nothing
         translateArgAt (a, mt) = case mt of
-          Just t | isFnTy t -> return (Just FQTrue)
+          Just t | isFnTy t -> return (if fnArgMayStop a then Nothing else Just FQTrue)
           _ | isJust (mapTermPair (a, mt)) -> return (Just FQTrue)
           _                 -> translateCallArg a
     mArgPredsList <- mapM translateArgAt (zip args (map Just calleeParamTys ++ repeat Nothing))
@@ -11424,12 +11429,19 @@ anyCallNamed e           = builtinCallNamed e
 
 -- | A name in value position: a variable, or a builtin used as a value
 -- (@(list-map string-length xs)@), which prints as the variable of its name.
+--
+-- LAMBDA-USER-CALL-1: a partial builtin ('clauseGuardedOps') is not one. The
+-- arms that take a 'VarLike' argument as an opaque term check nothing about it,
+-- so @unwrap@ passed at a parameter whose type is an alias or an instance of a
+-- function type, or put in a list, a pair or a constructor, was accepted while
+-- a lambda there falls back. Refused here, it falls back at each of them.
 pattern VarLike :: Name -> Expr
 pattern VarLike v <- (valueName -> Just v)
 
 valueName :: Expr -> Maybe Name
 valueName (EVar v)                          = Just v
-valueName (EPrim _ (PrimSrc FormVar v) _)   = Just v
+valueName (EPrim _ (PrimSrc FormVar v) _)
+  | v `notElem` clauseGuardedOps            = Just v
 valueName _                                 = Nothing
 
 isEqNeq :: Builtin -> Bool

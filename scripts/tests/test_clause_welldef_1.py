@@ -154,7 +154,7 @@ def test_verify_json_validates(tmp_path, name):
     doc = _doc(p)
     errors = sorted(v.iter_errors(doc), key=lambda e: list(e.path))
     assert not errors, "\n".join(f"{list(e.path)}: {e.message}" for e in errors)
-    assert doc["verify_json_version"] == "1.5.0"  # VERDICT-FIXES-1 added generic_unverified
+    assert doc["verify_json_version"] == "1.6.0"  # SOUNDNESS-2 widened generic_unverified
     assert doc["exit_code"] == p.returncode
 
 
@@ -167,7 +167,7 @@ def test_proof_artifact_carries_epoch_and_ill_defined(tmp_path):
     # DIV-POST-WD-EVIDENCE-1 to "11";
     # BYTES-TABULATE-1 moved the artifact alone, to 0.4.0.
     assert art["proof_artifact_version"] == "0.4.0"
-    assert art["composed_versions"]["checker_soundness_version"] == "24"
+    assert art["composed_versions"]["checker_soundness_version"] == "25"
     mk = next(f for f in art["functions"] if f["name"] == "mk")
     assert mk["ill_defined"] is True
     assert mk["evidence_level"] != "verified"

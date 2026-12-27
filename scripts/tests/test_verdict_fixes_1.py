@@ -598,7 +598,7 @@ def test_a_contracted_generic_with_no_instance_is_not_a_proof(tmp_path, name, li
     assert doc["all_proved"] is False and doc["generic_unverified"] == names, doc
     rc, out = _generic(tmp_path, name, "--strict-verified-core")
     assert rc == 1 and S5_HEAD not in out, out
-    (err,) = [l for l in out.splitlines() if "with a contract are not verified" in l]
+    (err,) = [l for l in out.splitlines() if "not verified (no call gives it a type), call each" in l]
     assert err.startswith("ERROR: --strict-verified-core: ") and err.endswith(": " + ", ".join(names)), out
 
 
@@ -612,7 +612,7 @@ def test_a_call_gives_the_generic_a_type_and_it_is_refuted(tmp_path):
     for flags in ([], ["--strict-verified-core"]):
         rc, out = _generic(tmp_path, "gen_caller", *flags)
         assert rc == 1 and "REFUTED (liquid-fixpoint): tl@[int]" in out, out
-        assert "with a contract are not verified" not in out, out
+        assert "not verified (no call gives it a type), call each" not in out, out
 
 
 def test_a_generic_with_no_contract_is_not_named(tmp_path):
@@ -641,7 +641,7 @@ def test_an_imported_generic_is_the_library_s_own_result(tmp_path):
 def test_the_published_schema_admits_what_verify_prints(tmp_path):
     props = json.loads(SCHEMA.read_text(encoding="utf-8"))["properties"]
     _, doc = _generic_json(tmp_path, "c_g1")
-    assert doc["verify_json_version"] == props["verify_json_version"]["const"] == "1.5.0"
+    assert doc["verify_json_version"] == props["verify_json_version"]["const"] == "1.6.0"
     assert props["generic_unverified"]["items"] == {"type": "string"}
     # step 4's construct; the 1.4.0 pattern rejected it
     _, doc = _json(tmp_path, "c_p3")

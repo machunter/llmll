@@ -3017,7 +3017,8 @@ checkStatement (SExpr expr) = do
   pure ()
 
 checkStatement (SDefMain { defMainMode = mode, defMainInit = mInit, defMainStep = stepE
-                         , defMainDone = doneE, defMainStatus = statusE }) = do
+                         , defMainDone = doneE, defMainOnDone = onDoneE
+                         , defMainStatus = statusE }) = do
   -- Type-check the step and done? expressions
   stepTy <- inferExpr stepE
   checkStepArity mode stepTy
@@ -3048,6 +3049,100 @@ checkStatement (SDefMain { defMainMode = mode, defMainInit = mInit, defMainStep 
           ":done? must return bool in :mode cli, where it is the only exit of the loop; found a non-bool return type (MODE-CLI-1)."
         ModeConsole -> tcWarn ":done? should return bool; found a non-bool return type"
   checkStatusField mode doneE statusE
+  recordSlotGenerics mode stepTy [(stepE, True)]
+  recordSlotGenerics mode stepTy [ (e, False) | e <- catMaybes [doneE, statusE] ]
+  mapM_ (recordOnDoneSites mode stepTy) onDoneE
+
+-- | GENERIC-CALL-UNCHECKED-1: @:on-done@ is not type-checked, so a generic
+-- called there had no entry in the site table and got no copy. When it names a
+-- generic it is inferred here for its sites only: every diagnostic and every
+-- other state change is dropped, so @check@ says what it said before. When the
+-- inference fails no site is kept, and 'LLMLL.Specialize' reports the generic
+-- as used at an unknown type ('gsUntypedUses').
+--
+-- Its sites have their own owner ('onDoneOwner'). With the statement's, a call
+-- whose inference failed could read the entry another slot made for a call with
+-- the same text.
+recordOnDoneSites :: EntryMode -> Type -> Expr -> TC ()
+recordOnDoneSites mode stepTy e = do
+  generics <- gets tcGenericDecls
+  when (any (`Map.member` generics) (extractCalls e ++ extractRefs [] e)) $ do
+    owner <- siteOwner
+    stepR <- expandAlias stepTy
+    saved <- get
+    modify $ \s -> s { tcErrors = [], tcCurrentFn = Just (onDoneOwner owner) }
+    _ <- case stepR of
+      TFn (st : _) _ -> checkLambdaAgainst [st] e
+      _              -> inferExpr e
+    recordSlotGenerics mode stepTy [(e, False)]
+    after <- get
+    put $ if any ((== SevError) . diagSeverity) (tcErrors after)
+            then saved
+            else saved { tcGenericSites = tcGenericSites after }
+
+-- | GENERIC-CALL-UNCHECKED-1: a generic named, not called, in a slot of
+-- @def-main@ (@:done? gd@). The harness calls it with the state, and a @:step@
+-- (the 'True' slots) also with the Response, in console after the line. That
+-- call is what gives it a type: record it in the site table with no arguments.
+-- The state's type is the step's own parameter.
+--
+-- A type parameter that no parameter type mentions stays unfixed, as at any
+-- other site. One that the call should fix, but whose type is not known (an
+-- unannotated step), records NO site: taking it at int would let a proof at
+-- int stand for the state's real type. 'LLMLL.Specialize' then reports the use.
+-- So a generic step over a state that mentions its type parameter gives the
+-- other slots no type, also when @:init@ is @(list-empty)@: a parameter or the
+-- result of the step may fix the element type later.
+--
+-- Only a name that IS the slot's value counts ('slotValueNames'). One passed on
+-- inside the slot (@(list-map xs g)@) is not called with the state.
+recordSlotGenerics :: EntryMode -> Type -> [(Expr, Bool)] -> TC ()
+recordSlotGenerics mode stepTy slots = do
+  generics <- gets tcGenericDecls
+  env      <- gets tcEnv
+  am       <- gets tcAliasMap
+  stepR    <- expandAlias stepTy
+  let response = TCustom "Response"
+      actuals isStep = case stepR of
+        TFn (st : _) _
+          | not isStep          -> [st]
+          | mode == ModeConsole -> [st, TString, response]
+          | otherwise           -> [st, response]
+        _ -> []
+      known t
+        | mentionsUntyped t || mentionsTParam t || not (Set.null (freeTVarNames t)) = Nothing
+        | otherwise = Just t
+  forM_ (nub [ (g, isStep) | (e, isStep) <- slots, g <- slotValueNames e ]) $ \(g, isStep) ->
+    case (Map.lookup g generics, Map.lookup g env) of
+      (Just declared, Just rawTy) -> do
+        (instTy, inst) <- instantiateGeneric rawTy
+        let params  = case instTy of { TFn ps _ -> ps; _ -> [] }
+            fixed   = concat (zipWith (rawAtParam am) params (actuals isStep))
+            tyArg p = case Map.lookup p inst of
+              Just v | any (Set.member v . freeTVarNames) params ->
+                         listToMaybe [ t' | (v', t) <- fixed, v' == v, Just t' <- [known t] ]
+              _ -> Just (TVar "?unfixed")
+        mapM_ (recordGenericSite g []) (mapM (tyArg . fst) declared)
+      _ -> pure ()
+
+-- | The names an expression may evaluate to: through @if@, @match@ and @let@,
+-- with a @let@ name read as what it is bound to.
+slotValueNames :: Expr -> [Name]
+slotValueNames = go Map.empty
+  where
+    go env e = case e of
+      EVar v        -> Map.findWithDefault [v] v env
+      EIf _ t f     -> go env t ++ go env f
+      EMatch _ arms -> concat [ go (hide p env) b | (p, b) <- arms ]
+      ELet binds b  -> go (foldl bind env binds) b
+      _             -> []
+    bind env (PVar v, _, x) = Map.insert v (go env x) env
+    bind env (p, _, _)      = hide p env
+    hide p env = foldr (`Map.insert` []) env (binders p)
+    binders p = case p of
+      PVar v            -> [v]
+      PConstructor _ ps -> concatMap binders ps
+      _                 -> []
 
 -- | PROC-BOUNDARY-1 §4: the @:status@ field's check-time surface.
 --
@@ -5122,14 +5217,17 @@ recordGenericSite func args tys = do
         <> T.intercalate ", " (map typeLabel tys) <> "]; a name is shadowed between the two."
         <> " Rename one of the bindings"
     _ -> modify $ \s -> s { tcGenericSites = Map.insert key tys (tcGenericSites s) }
-  where
-    siteOwner = do
-      mFn <- gets tcCurrentFn
-      ptr <- gets tcPointerStack
-      pure $ case (mFn, ptr) of
-        (Just f, _)                    -> f
-        (Nothing, "statements" : i : _) -> "/statements/" <> i
-        (Nothing, _)                    -> "/"
+
+-- | The owner of the sites at this point: the enclosing definition, or the
+-- statement's pointer.
+siteOwner :: TC Name
+siteOwner = do
+  mFn <- gets tcCurrentFn
+  ptr <- gets tcPointerStack
+  pure $ case (mFn, ptr) of
+    (Just f, _)                    -> f
+    (Nothing, "statements" : i : _) -> "/statements/" <> i
+    (Nothing, _)                    -> "/"
 
 -- | Structural unification with substitution tracking.
 -- When a TVar in the expected type first encounters a concrete actual type,

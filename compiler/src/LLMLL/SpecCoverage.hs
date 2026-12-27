@@ -30,7 +30,7 @@ import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
 import Data.Text (Text)
 import qualified Data.Text as T
-import Data.List (nub, sortOn)
+import Data.List (nub, partition, sortOn)
 import Data.Aeson (object, (.=))
 import Data.Aeson.Text (encodeToLazyText)
 import qualified Data.Text.Lazy as TL
@@ -62,11 +62,15 @@ data FunctionEntry = FunctionEntry
     -- (Position B): a function's own pre never floors its tier, so this is the
     -- post-side effective level, not @isVer pre && isVer post@.
   , feReason    :: Maybe Text        -- ^ weakness-ok reason (if suppressed)
+  , feGenericUnverified :: Bool
+    -- ^ GENERIC-CALL-UNCHECKED-1: a contracted generic that no call gives a
+    -- type. It counts as contracted and asserted, never as verified, and the
+    -- coverage ratios do not credit it.
   } deriving (Show, Eq)
 
 -- | Aggregate summary.
 data CoverageSummary = CoverageSummary
-  { csContracted       :: Int
+  { csContracted       :: Int  -- ^ includes 'csGenericUnverified'
   , csSuppressed       :: Int
   , csUnspecified      :: Int
   , csTotal            :: Int
@@ -76,6 +80,7 @@ data CoverageSummary = CoverageSummary
   -- stability, matching 'TrustReport.summaryJson'.
   , csTested           :: Int  -- ^ Functions with tested (but not solver-backed) clauses
   , csAsserted         :: Int  -- ^ Functions with asserted clauses
+  , csGenericUnverified :: Int -- ^ GENERIC-CALL-UNCHECKED-1: 'feGenericUnverified' entries
   , csEffective        :: Double  -- ^ effective_coverage in [0, 1]
   , csSpecCoverage     :: Double  -- ^ v0.8.0 SUPP-DEBT: contracted / total (excludes suppressions)
   , csSuppressionDebt  :: Double  -- ^ v0.8.0 SUPP-DEBT: suppressed / total
@@ -160,7 +165,7 @@ runCoverageWithLevels stmts csMap levelMap =
                    ]
 
       -- WO-1: Check for weakness-ok targets that don't match any function
-      functionNames = map fst functions
+      functionNames = [ n | (n, _, _) <- functions ]
       wo1Warnings = [ mkWO1Warning name reason
                     | (name, reason) <- suppressions
                     , name `notElem` functionNames
@@ -188,20 +193,24 @@ runCoverageWithLevels stmts csMap levelMap =
 -- Internal: function extraction and classification
 -- ---------------------------------------------------------------------------
 
--- | Extract (name, contract) pairs from SDefLogic / SLetrec statements.
--- Excludes SDefInterface, SCheck, SDefMain, imports, etc.
-extractFunctions :: [Statement] -> [(Name, Contract)]
+-- | Extract (name, contract, is a generic source) from SDefLogic / SLetrec
+-- statements. Excludes SDefInterface, SCheck, SDefMain, imports, etc.
+--
+-- GENERIC-CALL-UNCHECKED-1: the statements are the specialized program plus its
+-- 'LLMLL.Specialize.unreadGenerics', so a definition that still has type
+-- parameters is a generic that no call gives a type.
+extractFunctions :: [Statement] -> [(Name, Contract, Bool)]
 extractFunctions stmts =
-  [ (name, contract)
+  [ entry
   | stmt <- stmts
-  , (name, contract) <- case stmt of
-      SDefLogic n _ _ c _   -> [(n, c)]
-      SLetrec   n _ _ c _ _ -> [(n, c)]
+  , entry <- case stmt of
+      SDefLogic n _ _ c _   -> [(n, c, False)]
+      SLetrec   n _ _ c _ _ -> [(n, c, False)]
       -- LT-INV (v0.11)
-      SDef      n _ _ c _   -> [(n, c)]
-      SDefShell n _ _ c _ _ _   -> [(n, c)]
+      SDef      n _ _ c _   -> [(n, c, False)]
+      SDefShell n _ _ c _ _ tps -> [(n, c, not (null tps))]
       -- v0.12.1
-      SDefInvariant n _ _ c _ -> [(n, c)]
+      SDefInvariant n _ _ c _ -> [(n, c, False)]
       _                     -> []
   ]
 
@@ -210,9 +219,9 @@ classifyEntry
   :: Map Name Text           -- ^ suppression map (name -> reason)
   -> Map Name ContractStatus -- ^ sidecar data (own pre/post evidence, display)
   -> Map Name DisplayLevel   -- ^ COVERAGE-TIER: headline level for the tier count
-  -> (Name, Contract)        -- ^ (function name, contract)
+  -> (Name, Contract, Bool)  -- ^ (function name, contract, is a generic source)
   -> FunctionEntry
-classifyEntry suppMap csMap levelMap (name, contract) =
+classifyEntry suppMap csMap levelMap (name, contract, isGeneric) =
   let hasSuppression = Map.member name suppMap
       reason = Map.lookup name suppMap
       cls = classifyFunction contract hasSuppression reason
@@ -226,6 +235,7 @@ classifyEntry suppMap csMap levelMap (name, contract) =
        , fePostLevel = postLevel
        , feHeadlineLevel = Map.lookup name levelMap
        , feReason    = reason
+       , feGenericUnverified = isGeneric && cls == FCContracted
        }
 
 -- | Compute the aggregate summary from entries.
@@ -235,15 +245,18 @@ computeSummary entries =
       suppressed  = [e | e <- entries, feClass e == FCSuppressed]
       unspecified = [e | e <- entries, feClass e == FCUnspecified]
       total       = length entries
+      -- GENERIC-CALL-UNCHECKED-1: nothing read the contract of these.
+      (unread, readC) = partition feGenericUnverified contracted
       -- SC-PO-1: division guard — 0 functions → 100%
       effective   = if total == 0
                     then 1.0
-                    else fromIntegral (length contracted + length suppressed)
+                    else fromIntegral (length readC + length suppressed)
                          / fromIntegral total
-      -- v0.8.0 SUPP-DEBT: spec_coverage = contracted / total (excludes suppressions)
+      -- v0.8.0 SUPP-DEBT: spec_coverage = contracted / total (excludes suppressions
+      -- and, GENERIC-CALL-UNCHECKED-1, 'unread')
       specCov     = if total == 0
                     then 1.0
-                    else fromIntegral (length contracted) / fromIntegral total
+                    else fromIntegral (length readC) / fromIntegral total
       -- v0.8.0 SUPP-DEBT: suppression_debt = suppressed / total
       suppDebt    = if total == 0
                     then 0.0
@@ -254,10 +267,10 @@ computeSummary entries =
       -- own pre is 'asserted' at its own site and must not floor its tier — the
       -- prior @isVer pre && isVer post@ conjunct counted every verified function
       -- as asserted (COVERAGE-TIER, F-1982-1).
-      verified = length [e | e <- contracted, isVer (feHeadlineLevel e)]
-      tested   = length [e | e <- contracted, isTst (feHeadlineLevel e)
+      verified = length [e | e <- readC, isVer (feHeadlineLevel e)]
+      tested   = length [e | e <- readC, isTst (feHeadlineLevel e)
                                              , not (isVer (feHeadlineLevel e))]
-      asserted = length contracted - verified - tested
+      asserted = length contracted - verified - tested  -- 'unread' included
   in CoverageSummary
        { csContracted = length contracted
        , csSuppressed = length suppressed
@@ -266,6 +279,7 @@ computeSummary entries =
        , csVerified   = verified
        , csTested     = tested
        , csAsserted   = asserted
+       , csGenericUnverified = length unread
        , csEffective  = effective
        , csSpecCoverage    = specCov
        , csSuppressionDebt = suppDebt
@@ -328,6 +342,9 @@ formatCoverageText report =
                     , "    Tested:                     " <> tshow (csTested s)
                     , "    Asserted:                   " <> tshow (csAsserted s)
                    ]
+                   ++ [ "      not verified, no call gives it a type: " <> T.intercalate ", " unread
+                      | not (null unread) ]
+      unread = [ feName e | e <- crEntries report, feGenericUnverified e ]
       suppressionLines =
         let suppEntries = [e | e <- crEntries report, feClass e == FCSuppressed]
         in if null suppEntries then []
@@ -350,7 +367,7 @@ formatCoverageText report =
       effectiveLine = [ separator
                       , "  Effective coverage: "
                         <> tshow (round (100 * csEffective s) :: Int) <> "%"
-                        <> " (" <> tshow (csContracted s + csSuppressed s)
+                        <> " (" <> tshow (csContracted s - csGenericUnverified s + csSuppressed s)
                         <> "/" <> tshow (csTotal s) <> ")"
                       ]
       warningLines = if null (crWarnings report) then []
@@ -387,7 +404,7 @@ formatCoverageJsonWith discarded report =
       , "post_level" .= fmap dlLabel (fePostLevel e)
       , "reason"     .= feReason e
       ]
-    summaryJson s = object
+    summaryJson s = object $
       [ "contracted"         .= csContracted s
       , "suppressed"         .= csSuppressed s
       , "unspecified"        .= csUnspecified s
@@ -401,6 +418,9 @@ formatCoverageJsonWith discarded report =
       , "spec_coverage"      .= csSpecCoverage s
       , "suppression_debt"   .= csSuppressionDebt s
       ]
+      -- GENERIC-CALL-UNCHECKED-1: present only when some contracted generic has
+      -- no instance, so every other coverage report keeps its shape.
+      ++ [ "generic_unverified" .= csGenericUnverified s | csGenericUnverified s > 0 ]
     warnJson d = object
       [ "code"    .= diagCode d
       , "message" .= diagMessage d

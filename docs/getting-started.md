@@ -287,8 +287,8 @@ $ stack exec llmll -- verify ../examples/payments-core/conserve.llmll
 ✅ ../examples/payments-core/conserve.llmll — SAFE (liquid-fixpoint)
    .verified.json written to ../examples/payments-core/conserve.llmll.verified.json
 
-# ✅ means every function with a postcondition was proved (one known gap:
-# a generic function that nothing calls is not checked), and no proof rests on
+# ✅ means every function with a postcondition was proved (known gap: a generic
+# can be proved at one type and used at another, GENERIC-REACH-1), and no proof rests on
 # an unproved import or on a recursion with no (decreases …) measure (those are
 # named as "proved on unproved imported contracts" / "proved only if it
 # terminates"). When some were not proved (the body fell back from the SMT
@@ -822,7 +822,7 @@ The patch request is a JSON envelope containing the checkout token and RFC 6902 
 
 Supported operations: `replace`, `add`, `remove`, `test`. The `test` op guards against stale patches. `move` and `copy` are not supported — use `remove` + `add` instead.
 
-**Scope containment:** All patch operations must target nodes within the checked-out subtree. A token for `/statements/2/body` cannot mutate `/statements/0/body`.
+**Scope containment:** All patch operations must target nodes within the checked-out subtree. A token for `/statements/2/body` cannot mutate `/statements/0/body`, and an operation on a parent of the hole, such as `/statements/2`, is refused too. At a hole that is an array element, such as a call argument, use `replace`; `add` and `remove` are refused there.
 
 **On success:** the updated `.ast.json` is written and the lock is cleared. **On failure:** the original file is unchanged, the lock is preserved for retry, and diagnostics reference the responsible patch operation (e.g., `patch-op/1/body`). **No solver, no patch:** when the patched program carries contracts and `liquid-fixpoint` / `z3` is missing or returns no verdict, the result is `PatchVerifyUnavailable` (`"verified": false`, `solver_available`, and `solver_error` when the solver ran), the file is not written, the lock is kept, and `patch` exits 3 with a `SOLVER NOT FOUND -- PATCH NOT APPLIED` banner on stderr. A rejection on the merits exits 1. `refine` behaves the same way.
 
@@ -1846,16 +1846,18 @@ Mistakes the checker names:
 - **A generic `def`.** `(def f :type-params …)` is `type-params-not-supported`; write a `def-shell`.
   A `def` cannot call a generic `def-shell` either (`generic-callee-in-def`).
 
-**A generic that nothing calls is not verified.** `verify` checks copies, so a generic with a
-contract and no caller in the file has nothing to check. The headline names it, `all_proved` is
-false, and `--strict-verified-core` exits 1:
+**A generic that nothing calls is not verified.** `verify` checks copies, so a generic with
+no caller in the file has nothing to check. If it has a contract, a `decreases` or a hole, or uses a
+function with a `pre` or a partial builtin such as `/`, the headline names it, `all_proved` is false,
+and `--strict-verified-core` exits 1:
 
 ```
 ⚠️  lib.llmll — SAFE (liquid-fixpoint), 1 of 1 contracted functions proved; 1 generic not verified (no call gives it a type): tl
 ```
 
-In a library of generics, call each one once at a concrete type, from a `def-shell` with a `post` or
-from a `check`. A call in `def-main` does not count.
+In a library of generics, call each one once at a concrete type, from a `def-shell` with a `post`, from
+a `check` or from `def-main`. A generic that has a caller is still named if another use has no known
+type, such as a use by name over a list of unknown element type: annotate that binding.
 
 ---
 

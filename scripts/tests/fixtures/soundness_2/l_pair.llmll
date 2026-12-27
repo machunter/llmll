@@ -1,0 +1,2 @@
+(def-shell ap [p: (int, int) f: (fn [int] -> int)] -> int (post true) (f (first p)))
+(def-shell go [x: int] -> int (post true) (ap (pair x 1) (fn [y: int] (mod 10 y))))

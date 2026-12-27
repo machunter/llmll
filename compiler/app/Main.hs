@@ -86,13 +86,13 @@ import LLMLL.Contracts (ContractsMode(..), instrumentClosure, applyContractsMode
 import LLMLL.VerifiedCache (saveVerified, saveVerifiedWith, saveVerifiedWithAxioms, loadVerified, verifiedPath, demotePositiveRecords)
 import LLMLL.EvidenceKey (evidenceKey, evidenceKeys, moduleKeyEnv)  -- HASH-PRE-ASYM; TRUST-REPORT-GATE-1
 -- GENERICS-1 (S5): the verifier reads the specialized program.
-import LLMLL.Specialize (specializeWithRet, GenericStats(..), gsDefinitions, gsInstances, uninstantiatedGenerics, unverifiedGenerics)
+import LLMLL.Specialize (specializeWithRet, GenericStats(..), gsDefinitions, gsInstances, unreadGenerics, unverifiedGenerics)
 import LLMLL.Replay (parseEventLog, EventLogEntry(..), runReplay, ReplayResult(..), runCapturingExit)
 import LLMLL.LeanTranslate (translateObligation, TranslateResult(..))
 import LLMLL.MCPClient (MCPResult(..), callLeanstral, proveWithLeanstral, sanitizeProof, defaultMCPConfig, MCPConfig(..))
 import LLMLL.ProofCache (loadProofCache, saveProofCache, lookupProof, insertProof, ProofEntry(..), computeObligationHash, upgradeLeanstralPosts, liveObligationHashes)
 import LLMLL.ProgramGraph (qualifiedCallGraph, undischargedCycleMembers, cachedDischargedFns, withImportDischarge, importUnprovedFns, importProvedFns, importUncheckedCallPres, callerClosure)
-import LLMLL.TrustReport (markExactPosts, downgradeStaleVerifiedSidecarIn, carryForwardTested, markBodyFallback, markBuiltinAxioms, markInheritedAxioms, markGroundFacts, buildTrustReport, buildTrustReportWithCDP, formatTrustReport, formatTrustReportJson, formatTrustReportWith, formatTrustReportJsonWith, TrustReport(..), TrustEntry(..), CallerObligation(..), markRefuted, markMeasureNotDecreasing, markIllDefined, markDescentDischarged, markTerminationAssumed, sidecarDischargedSet, uncheckedCallPres, refutedClosure, downgradeContradictedTiers, callerObligationJson, injectOpenedAliases, entryHeadlineLevel)
+import LLMLL.TrustReport (markExactPosts, downgradeStaleVerifiedSidecarIn, carryForwardTested, markBodyFallback, markBuiltinAxioms, markInheritedAxioms, markGroundFacts, buildTrustReport, buildTrustReportWithCDP, formatTrustReport, formatTrustReportJson, formatTrustReportWith, formatTrustReportJsonWith, TrustReport(..), TrustEntry(..), CallerObligation(..), markRefuted, markMeasureNotDecreasing, markIllDefined, markDescentDischarged, markTerminationAssumed, sidecarDischargedSet, uncheckedCallPres, refutedClosure, downgradeContradictedTiers, callerObligationJson, injectOpenedAliases, entryHeadlineLevel, collectDeclaredRequires)
 import LLMLL.ProofArtifact
 import qualified Crypto.Hash.SHA256 as PASHA
 import qualified Data.ByteString as PABS
@@ -1438,10 +1438,13 @@ doVerify json gm fp mFqOut lsOpts trustReportArg weaknessCheckArg obligations sp
           -- in the trust report's statements, where it renders as
           -- "unverified (generic, not instantiated)". It never reaches the
           -- emitter.
-          trStmts = stmts ++ uninstantiatedGenerics genStats srcStmts
-          -- GENERIC-UNINST-HEADLINE-1: those of them that carry a contract.
+          trStmts = stmts ++ unreadGenerics genStats srcStmts
+          -- GENERIC-UNINST-HEADLINE-1: those of them that owe a check (a
+          -- contract, a measure, a hole, a callee with a pre).
+          -- One with an instance is named too when another use has no known type.
           -- An imported generic is not in 'srcStmts', so it is never named.
-          genericUnverified = unverifiedGenerics (cacheAwareAliasMap srcStmts _cache)
+          genericUnverified = unverifiedGenerics _cache (collectDeclaredRequires _cache srcStmts)
+                                                 (cacheAwareAliasMap srcStmts _cache)
                                                  retTypes0 genStats srcStmts
       -- HASH-PRE-ASYM: the KeyEnv the emitter reads in this run; every record
       -- this run writes or re-reads is keyed with it.
@@ -1616,13 +1619,17 @@ doVerify json gm fp mFqOut lsOpts trustReportArg weaknessCheckArg obligations sp
                    | not (null uncheckedGate)
                    ]
                 -- GENERIC-UNINST-HEADLINE-1: a generic is verified per
-                -- instance, so the contract of one with no instance was not
-                -- checked. The source declares it, so the gate refuses it.
+                -- instance, so nothing checked one with no instance that owes a
+                -- check ('unverifiedGenerics'). The gate refuses it.
                 ++ [ ("generic_uninstantiated", genericUnverified
                     , tshow (length genericUnverified)
-                      <> " generic(s) with a contract are not verified, no call gives them a type "
-                      <> "(call each once at a concrete type in this file to verify it): "
-                      <> T.intercalate ", " genericUnverified)
+                      <> " generic(s) not verified (no call gives it a type), "
+                      <> "call each once at a concrete type in this file to verify it: "
+                      <> T.intercalate ", " genericUnverified
+                      <> (case filter (`elem` gsUntypedUses genStats) genericUnverified of
+                            [] -> ""
+                            ns -> "; a use of " <> T.intercalate ", " ns <> " in this file has no known type: "
+                                  <> "annotate the binding, or the def-main step, that it comes from"))
                    | not (null genericUnverified)
                    ]
             uncheckedGate = [ e | e@(f, _) <- uncheckedS, f `notElem` fallbacks ]
@@ -2294,7 +2301,9 @@ doVerify json gm fp mFqOut lsOpts trustReportArg weaknessCheckArg obligations sp
                     covLevels = Map.fromList [ (teName e, l)
                                              | e <- trEntries covTrust
                                              , Just l <- [entryHeadlineLevel e] ]
-                    coverageReport = runCoverageWithLevels stmts covSidecar covLevels
+                    -- GENERIC-CALL-UNCHECKED-1: 'trStmts', as 'doSpecCoverage'
+                    -- reads: a generic with no instance is counted.
+                    coverageReport = runCoverageWithLevels trStmts covSidecar covLevels
                 if json
                   then nest "spec_coverage" (formatCoverageJson coverageReport)
                   else TIO.putStr (formatCoverageText coverageReport)
@@ -2487,7 +2496,7 @@ loadForRender json gm fp = do
       let (_, preRetTypes0, sites) = typeCheckWithCacheRetSites gm cache emptyEnv srcStmts
           (specStmts, genStats, copyRets) = specializeWithRet preRetTypes0 cache sites srcStmts
           preRetTypes = Map.union copyRets preRetTypes0
-          stmts = specStmts ++ uninstantiatedGenerics genStats srcStmts
+          stmts = specStmts ++ unreadGenerics genStats srcStmts
           preKe = buildKeyEnv cache preRetTypes specStmts
           (sidecar, staleDiags) = downgradeStaleVerifiedSidecarIn cache preKe specStmts raw
           (tcReport, _) = typeCheckStrictWithCacheAndStatusRet gm cache sidecar emptyEnv srcStmts
@@ -3453,8 +3462,8 @@ data HeadlineCounts = HeadlineCounts
     -- STRICT-XMOD-1: proved functions (not already in 'hcTermAssumed') whose
     -- proof uses an unproved imported contract, each with that import.
   , hcImportAssumed :: [(Name, Name)]
-    -- GENERIC-UNINST-HEADLINE-1: generics of this file with a contract and no
-    -- instance ('unverifiedGenerics'). They are not in 'hcContracted', which
+    -- GENERIC-UNINST-HEADLINE-1: generics of this file with no instance that
+    -- owe a check ('unverifiedGenerics'). They are not in 'hcContracted', which
     -- counts the definitions the verifier read.
   , hcGenericUnverified :: [Name]
   }
@@ -3503,7 +3512,7 @@ allUncheckedCallPres cache stmts faithful =
   uncheckedCallPres cache stmts faithful ++ importUncheckedCallPres cache stmts
 
 -- | True only when there is something proved, nothing assumed, and no
--- contracted generic left without an instance. A program
+-- generic that owes a check left without an instance. A program
 -- with no contracted function is NOT all-proved: vacuous truth here is the
 -- defect this row removes.
 headlineAllProved :: HeadlineCounts -> Bool
@@ -3525,8 +3534,8 @@ safeHeadlineLines :: FilePath -> HeadlineCounts -> [(Name, Name)] -> [T.Text]
 safeHeadlineLines fp h unchecked
   | headlineAllProved h && null unchecked = [ "\x2705 " <> verdict ]
   | null (hcContracted h) =
-      -- GENERIC-UNINST-HEADLINE-1: a generic with no instance may carry a
-      -- postcondition, so the reason is that generic.
+      -- GENERIC-UNINST-HEADLINE-1: a generic with no instance may owe a
+      -- check, so the reason is that generic.
       (warn <> verdict <> ", nothing proved: "
         <> T.intercalate "; " ((if null generics then ["no function carries a postcondition"] else genericClause)
                                ++ uncheckedClause))

@@ -4,6 +4,64 @@
 
 <a id="Latest"></a>
 
+## Unreleased: a hole token covers only its hole; a function argument that can stop, and a generic used from `def-main`, no longer hide under `✅` (breaking for the strict gate); `checker_soundness_version` 25 (2026-12-27)
+
+**Not released. `checker_soundness_version` 24 → 25: every sidecar written by v0.53.0 or earlier is
+rechecked once. `verify_json_version` 1.5.0 → 1.6.0. The JSON-AST schema, `trust_report_version`,
+`proof_artifact_version`, `pbtGeneratorTag` and `codegen_semantics_version` are unchanged. Breaking for
+`--strict-verified-core`: a caller that passes a function that can stop to a user function, and a file
+with a generic that owes a check and is not read at every type it is used at, now exit 1. Breaking for
+`patch` and `serve`: an operation above the checked-out hole is refused.**
+
+### Soundness fixes: wrong successes present in earlier releases
+
+- **A lambda or builtin that can stop the program, passed to a user function, no longer leaves its caller
+  `SAFE`** (`LAMBDA-USER-CALL-1`). With `app [f: (fn [int] -> int) x: int]`, the call
+  `(app (fn [y: int] (/ 10 y)) x)` was `✅ SAFE`, strict exit 0, and the program stopped with
+  `divide by zero`. The caller now falls back (`Refused by: lambda`). This covers a partial builtin
+  (`/`, `mod`, `unwrap`, `map-get`, `bytes-get` and the others with a run-time condition), a hole, a `match`
+  that is not visibly complete, and a partial builtin's name put in a list, a pair, `ok`, `err` or a
+  constructor. `list-map`, `list-filter` and `list-sort-by` already had this rule. `e723a2aa`.
+- **A checkout token covers its hole and nothing above it** (`PATCH-SCOPE-1`). `patch --require-proof` and
+  `POST /patch` accepted an operation on a parent of the hole, so a fill could weaken the contract it had
+  to meet, or rewrite another function, and still get `PatchSuccess`. Such an operation is now
+  `PatchAuthError` (`scope violation`); the file is not written and the lock is kept. At a hole that is an
+  array element, such as a call argument, only `replace` and `test` are accepted. `34ce4ae1`.
+- **A generic used from `def-main` is verified** (`GENERIC-CALL-UNCHECKED-1`). `verify` reads the calls in
+  `:init`, `:step`, `:done?`, `:on-done` and `:status`, and lists a `pre` that nothing checks, as in
+  `def-main -> need@[bool]`. Before, such a file could be `✅ SAFE` and stop with
+  `Precondition violated in need`. `fbff05ea`.
+
+### Verdicts
+
+- **Breaking for the strict gate: more generics are named as not verified** (`GENERIC-CALL-UNCHECKED-1`).
+  A generic that no call gives a type is named also when it has no contract but has a `decreases`, a hole, or
+  a body that uses a function with a `pre` or a partial builtin. A generic that has a verified copy is
+  named too when another use in the file has no known type, such as a use by name over a list of unknown
+  element type. The headline starts with `⚠️`, `generic_unverified` lists the names, and
+  `--strict-verified-core` exits 1. To pass, call the generic once at a concrete type in its own file, or
+  annotate the binding that the use reads. `fbff05ea`.
+- **The coverage report counts a contracted generic with no instance** as contracted and not verified, and
+  names it. Before, it was left out, and the report could say 100%. `fbff05ea`.
+- **Some `REFUTED` callers are now "not proved".** A caller that passes a function that can stop has no body
+  proof any more, so plain `verify` reports `⚠️` and exits 0 where it exited 1 before. The strict gate
+  still fails it.
+- **Lost proofs.** The rule does not evaluate the argument: `(fn [y: int] (/ y 2))` falls back too, and so
+  does a complete `match` with payloads and no catch-all. Pass a named function that has a `post` and
+  guards the operation in its body, `(if (> y 0) (/ 10 y) 0)`. A named function with a `pre` still fails the
+  strict gate, as `call-pre unchecked`.
+- **Corpus:** 1986 tracked programs compared with v0.53.0, with no unexpected difference.
+- **Known and not fixed:** filling a hole inside a `pre` does not check the callers again
+  (`PATCH-CONTRACT-HOLE-1`); a generic with no contract, used at an unknown type, can hide a contracted
+  generic that it calls (`GENERIC-REACH-1`); a `haskell.*` export used in a function argument is accepted
+  with no mark in the headline (`EXPORT-FN-ARG-1`). All three are present in v0.53.0.
+- **Closed:** `LAMBDA-USER-CALL-1`, `GENERIC-CALL-UNCHECKED-1`, `PATCH-SCOPE-1`. **Filed:**
+  `PATCH-CONTRACT-HOLE-1`, `GENERIC-REACH-1`, `EXPORT-FN-ARG-1`.
+- **Tests:** hspec 4103 → 4126, 0 failures; pytest 3386 → 3559 passed, 39 skipped. New: the six
+  `test_soundness_2*.py` files, listed in `scripts/solver-cells/manifest.json`.
+
+---
+
 ## v0.53.0: `verify` answers on pattern `let`s and solver keywords; two false proofs closed; a contracted generic that nothing calls fails the strict gate (breaking); `checker_soundness_version` 24 (2026-12-27)
 
 **`checker_soundness_version` 23 → 24: every sidecar written by v0.52.0 or earlier is

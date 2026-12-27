@@ -1,0 +1,1 @@
+(def-shell f [x: int] -> bool (post (or (not result) (> x 0))) (and ?h (> x 0) true))
