@@ -22,9 +22,8 @@ def _tree(tmp):
     for d in (os.path.join("compiler", "src", "LLMLL"), os.path.join("compiler", "app")):
         shutil.copytree(os.path.join(ROOT, d), os.path.join(t, d),
                         ignore=shutil.ignore_patterns("*.o", "*.hi"))
-    os.makedirs(os.path.join(t, "scripts", "spelling-lint"))
-    shutil.copy(os.path.join(ROOT, "scripts", "spelling-lint", "baseline.json"),
-                os.path.join(t, "scripts", "spelling-lint", "baseline.json"))
+    shutil.copytree(os.path.join(ROOT, "scripts", "spelling-lint"),
+                    os.path.join(t, "scripts", "spelling-lint"))
     return t
 
 
@@ -118,3 +117,145 @@ def test_strict_fall_fails(tmp_path):
     p = _lint(t, "--strict")
     assert p.returncode == 1, p.stdout
     assert "below the baseline" in p.stdout
+
+
+# SPELLING-LINT-SCOPE-1 / EMITTER-STRUCTURE-1: subfolders, and moves.
+
+def _sub(t, name, text):
+    """Write a module in the subfolder compiler/src/LLMLL/Emit."""
+    d = os.path.join(t, "compiler", "src", "LLMLL", "Emit")
+    os.makedirs(d, exist_ok=True)
+    with open(os.path.join(d, name), "w", encoding="utf-8") as fh:
+        fh.write("module LLMLL.Emit.%s where\n\n%s\n" % (name[:-3], text))
+
+
+def _move_one(t):
+    """Move one table literal from FixpointEmit.hs to Emit/Probe.hs."""
+    path = os.path.join(t, "compiler", "src", "LLMLL", "FixpointEmit.hs")
+    src = open(path, encoding="utf-8").read()
+    lit = _a_literal(t)
+    line = next(l for l in src.split("\n")
+                if '"%s"' % lit in l and not l.lstrip().startswith("--") and "spelling-ok" not in l)
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.write(src.replace(line, line.replace('"%s"' % lit, "movedLit", 1), 1))
+    _sub(t, "Probe.hs", 'movedLit = "%s"' % lit)
+
+
+def _a_literal(t):
+    """A table spelling that FixpointEmit.hs holds as a literal."""
+    totals = json.load(open(os.path.join(t, "scripts", "spelling-lint", "totals.json"), encoding="utf-8"))
+    src = open(os.path.join(t, "compiler", "src", "LLMLL", "FixpointEmit.hs"), encoding="utf-8").read()
+    code = "\n".join(l for l in src.split("\n") if not l.lstrip().startswith("--"))
+    return next(s for s in sorted(totals["table"]) if '["%s"' % s in code or ' "%s"' % s in code)
+
+
+def _commit(t):
+    git = ["git", "-C", t, "-c", "user.name=t", "-c", "user.email=t@example.invalid"]
+    if not os.path.isdir(os.path.join(t, ".git")):
+        subprocess.run(git + ["init", "-q"], check=True)
+    subprocess.run(git + ["add", "scripts"], check=True)
+    subprocess.run(git + ["commit", "-q", "--no-gpg-sign", "-m", "x"], check=True)
+
+
+def test_low1_subdir_module_literal_counted(tmp_path):
+    t = _tree(tmp_path)
+    _sub(t, "Probe.hs", 'probe = "list-length"')
+    p = _lint(t)
+    assert p.returncode == 1, p.stdout
+    assert "compiler/src/LLMLL/Emit/Probe.hs: not in the baseline, table 1, retired 0" in p.stdout
+    assert 'table spelling "list-length"' in p.stdout
+
+
+def test_move_between_files_passes(tmp_path):
+    t = _tree(tmp_path)
+    _move_one(t)
+    p = _lint(t)
+    assert p.returncode == 0, p.stdout + p.stderr
+
+
+def test_strict_asks_for_the_new_baseline_after_a_move(tmp_path):
+    t = _tree(tmp_path)
+    _move_one(t)
+    p = _lint(t, "--strict")
+    assert p.returncode == 1 and "run --write-baseline" in p.stdout, p.stdout
+    assert _lint(t, "--write-baseline").returncode == 0
+    p = _lint(t, "--strict")
+    assert p.returncode == 0, p.stdout
+    # A stale totals.json alone is refused too.
+    path = os.path.join(t, "scripts", "spelling-lint", "totals.json")
+    totals = json.load(open(path, encoding="utf-8"))
+    totals["table"]["list-length"] += 1
+    with open(path, "w", encoding="utf-8") as fh:
+        json.dump(totals, fh, indent=2, sort_keys=True)
+        fh.write("\n")
+    p = _lint(t, "--strict")
+    assert p.returncode == 1, p.stdout
+    assert "totals.json is not the present state" in p.stdout and "run --write-baseline" in p.stdout
+
+
+def test_new_file_with_a_different_spelling_fails(tmp_path):
+    """The total count is equal, but the spelling is another one."""
+    t = _tree(tmp_path)
+    _move_one(t)
+    other = "list-length" if _a_literal(t) != "list-length" else "map-get"
+    _sub(t, "Probe.hs", 'movedLit = "%s"' % other)
+    p = _lint(t)
+    assert p.returncode == 1, p.stdout
+    assert "Emit/Probe.hs" in p.stdout and 'table spelling "%s"' % other in p.stdout
+
+
+def test_no_rise_from_accepts_a_move_and_refuses_a_rise(tmp_path):
+    t = _tree(tmp_path)
+    _commit(t)
+    _move_one(t)
+    _lint(t, "--write-baseline")
+    p = _lint(t, "--strict", "--no-rise-from", "HEAD")
+    assert p.returncode == 0, p.stdout + p.stderr
+    _append(t, "TypeCheck.hs", 'nrLintProbe = "list-length"')
+    _lint(t, "--write-baseline")
+    p = _lint(t, "--strict", "--no-rise-from", "HEAD")
+    assert p.returncode == 1, p.stdout
+    assert "compiler/src/LLMLL/TypeCheck.hs: baseline table" in p.stdout
+    assert 'table spelling "list-length"' in p.stdout
+    # A REF from before totals.json compares the sum over all files.
+    os.remove(os.path.join(t, "scripts", "spelling-lint", "totals.json"))
+    subprocess.run(["git", "-C", t, "checkout", "-q", "HEAD", "--", "scripts/spelling-lint/baseline.json"], check=True)
+    _commit(t)
+    _lint(t, "--write-baseline")
+    p = _lint(t, "--strict", "--no-rise-from", "HEAD")
+    assert p.returncode == 1 and "all table literals: total" in p.stdout, p.stdout
+
+
+def test_no_rise_from_an_empty_ref_is_an_error(tmp_path):
+    t = _tree(tmp_path)
+    _commit(t)  # `git show :path` would read this index and pass
+    p = _lint(t, "--no-rise-from", "")
+    assert p.returncode == 2, p.stdout + p.stderr
+    assert "the REF is empty" in p.stderr
+
+
+def test_no_rise_from_a_ref_that_does_not_resolve_is_an_error(tmp_path):
+    """Only a REF without a baseline is skipped; a misspelt one is not."""
+    t = _tree(tmp_path)
+    _commit(t)
+    for ref in ("nosuchref", "HEAD~9", "--quiet"):
+        p = _lint(t, "--no-rise-from=" + ref)
+        assert p.returncode == 2, p.stdout + p.stderr
+        assert "git does not resolve" in p.stderr and "ok" not in p.stdout
+    subprocess.run(["git", "-C", t, "rm", "-q", "-r", "--cached", "scripts"], check=True)
+    subprocess.run(["git", "-C", t, "add", "compiler/app"], check=True)
+    subprocess.run(["git", "-C", t, "-c", "user.name=t", "-c", "user.email=t@example.invalid",
+                    "commit", "-q", "--no-gpg-sign", "-m", "no baseline"], check=True)
+    p = _lint(t, "--no-rise-from", "HEAD")
+    assert p.returncode == 0 and "no baseline at HEAD; --no-rise-from skipped" in p.stdout, p.stdout + p.stderr
+
+
+def test_namesake_in_a_subfolder_is_not_exempt(tmp_path):
+    t = _tree(tmp_path)
+    _sub(t, "Parser.hs", "probe = builtinBySpelling")
+    p = _lint(t)
+    assert p.returncode == 1 and "Emit/Parser.hs:3: builtinBySpelling" in p.stdout, p.stdout
+    t2 = _tree(tmp_path / "b")
+    _sub(t2, "Builtin.hs", 'probe = "list-length"')
+    p = _lint(t2)
+    assert p.returncode == 1 and "Emit/Builtin.hs: not in the baseline" in p.stdout, p.stdout

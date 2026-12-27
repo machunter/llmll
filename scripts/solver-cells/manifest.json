@@ -171,6 +171,10 @@
    "passed": 5,
    "seconds": 23.7
   },
+  "test_emit_equiv_solver.py": {
+   "passed": 3,
+   "seconds": 24.4
+  },
   "test_fallback_attrib_1.py": {
    "passed": 2,
    "seconds": 0.3
@@ -311,6 +315,10 @@
   "test_driver_ll_a2.py",
   "test_driver_ll_callers.py",
   "test_driver_ll_stage_m.py",
+  "test_emit_equiv.py",
+  "test_emit_equiv_adv_mutants.py",
+  "test_emit_equiv_adv_unwritten.py",
+  "test_emit_equiv_recheck.py",
   "test_mul_var_1_differential.py",
   "test_refute_crux_ll.py",
   "test_rfc_coverage.py",

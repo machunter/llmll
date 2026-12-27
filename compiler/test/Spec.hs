@@ -481,8 +481,8 @@ specMain = hspec $ do
       isLeft r `shouldBe` True
 
     it "BE-3: no compiler module writes a file through TIO.writeFile or TIO.appendFile" $ do
-      mods <- SD.listDirectory "src/LLMLL"
-      let paths = "app/Main.hs" : [ "src/LLMLL" </> m | m <- mods, ".hs" `isSuffixOf` m ]
+      mods <- haskellFilesUnder "src/LLMLL"
+      let paths = "app/Main.hs" : mods
       hits <- fmap concat $ mapM (\p -> do
                 src <- TIO.readFile p
                 pure [ p <> ": " <> T.unpack (T.strip l)
@@ -491,6 +491,17 @@ specMain = hspec $ do
                      , any (`T.isInfixOf` l) [T.pack "TIO.writeFile", T.pack "TIO.appendFile"] ])
               paths
       hits `shouldBe` []
+
+    it "BE-3b: the module list of BE-3 reads subfolders" $ do
+      tmp <- SD.getTemporaryDirectory
+      let dir = tmp </> "llmll-be3b"
+      SD.createDirectoryIfMissing True (dir </> "Emit" </> "Body")
+      mapM_ (\f -> BSS.writeFile (dir </> f) BSS.empty)
+        ["Top.hs", "note.txt", "Emit" </> "Tag.hs", "Emit" </> "Body" </> "Let.hs"]
+      found <- haskellFilesUnder dir
+      SD.removeDirectoryRecursive dir
+      Set.fromList found `shouldBe` Set.fromList
+        [dir </> "Top.hs", dir </> "Emit" </> "Tag.hs", dir </> "Emit" </> "Body" </> "Let.hs"]
 
   describe "TypeCheck (where binding scope)" $ do
     it "string where-type binding name preserved in AST" $ do
@@ -6740,6 +6751,15 @@ specMain = hspec $ do
   -- =========================================================================
 
   holeAnalysisV033Tests
+
+-- | BUILD-ENCODING-1 (BE-3): every .hs file under a folder, subfolders included.
+haskellFilesUnder :: FilePath -> IO [FilePath]
+haskellFilesUnder dir = do
+  entries <- SD.listDirectory dir
+  fmap concat $ mapM (\e -> do
+    let p = dir </> e
+    isDir <- SD.doesDirectoryExist p
+    if isDir then haskellFilesUnder p else pure [p | ".hs" `isSuffixOf` e]) entries
 
 -- | Helper to remove a file if it exists (used for test cleanup).
 -- | MODE-CLI-1 T-C2..T-C4, RESERVED-NAME-1: build a generated program the way
