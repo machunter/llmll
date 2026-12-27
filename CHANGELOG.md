@@ -54,9 +54,11 @@ with a generic that owes a check and is not read at every type it is used at, no
 - **Known and not fixed:** filling a hole inside a `pre` does not check the callers again
   (`PATCH-CONTRACT-HOLE-1`); a generic with no contract, used at an unknown type, can hide a contracted
   generic that it calls (`GENERIC-REACH-1`); a `haskell.*` export used in a function argument is accepted
-  with no mark in the headline (`EXPORT-FN-ARG-1`). All three are present in v0.53.0.
+  with no mark in the headline (`EXPORT-FN-ARG-1`); an imported function with no contract that can stop, or
+  that is an unfilled hole, is not named in the file that imports it, which gets `✅ SAFE`
+  (`XMOD-NOPOST-UNCHECKED-1`). All four are present in v0.53.0.
 - **Closed:** `LAMBDA-USER-CALL-1`, `GENERIC-CALL-UNCHECKED-1`, `PATCH-SCOPE-1`. **Filed:**
-  `PATCH-CONTRACT-HOLE-1`, `GENERIC-REACH-1`, `EXPORT-FN-ARG-1`.
+  `PATCH-CONTRACT-HOLE-1`, `GENERIC-REACH-1`, `EXPORT-FN-ARG-1`, `XMOD-NOPOST-UNCHECKED-1`.
 - **Tests:** hspec 4103 → 4126, 0 failures; pytest 3386 → 3559 passed, 39 skipped. New: the six
   `test_soundness_2*.py` files, listed in `scripts/solver-cells/manifest.json`.
 
