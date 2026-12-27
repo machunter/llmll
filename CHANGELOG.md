@@ -4,9 +4,9 @@
 
 <a id="Latest"></a>
 
-## Unreleased: `verify` answers on pattern `let`s and solver keywords; two false proofs closed; a contracted generic that nothing calls fails the strict gate (breaking); `checker_soundness_version` 24 (2026-12-27)
+## v0.53.0: `verify` answers on pattern `let`s and solver keywords; two false proofs closed; a contracted generic that nothing calls fails the strict gate (breaking); `checker_soundness_version` 24 (2026-12-27)
 
-**Not released. `checker_soundness_version` 23 → 24: every sidecar written by v0.52.0 or earlier is
+**`checker_soundness_version` 23 → 24: every sidecar written by v0.52.0 or earlier is
 rechecked once. `verify_json_version` 1.4.0 → 1.5.0. The JSON-AST schema, `trust_report_version`,
 `proof_artifact_version`, `pbtGeneratorTag` and `codegen_semantics_version` are unchanged. Breaking for
 `--strict-verified-core`: a file that declares a generic with a contract and gives it no instance
