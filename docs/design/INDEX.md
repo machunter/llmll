@@ -126,6 +126,7 @@ Per **DOC-CONSOLIDATE M6** (settled 2026-05-24, shipped at `1a8733f`), entries b
 | [indexed-types-review.md](indexed-types-review.md) | Professor: review of indexed types Rev 0 | **Standalone; folded into Rev 1** |
 | [indexed-types-review-2.md](indexed-types-review-2.md) | Professor: review of indexed types Rev 1; found `LAMBDA-BYTES-LEN-1` | **Standalone; folded into Rev 2** |
 | [value-param-types-proposal.md](value-param-types-proposal.md) | Types that take values, checked by run-time conditions, then by proof | **SUPERSEDED 2026-12-20** by `indexed-types-proposal.md` (X3); not implemented |
+| [evidence-modules-proposal.md](evidence-modules-proposal.md) | Separate modules whose types carry proofs, checked by Lean and erased | **SETTLED 2026-12-27 as a design** (`EVIDENCE-MODULES-1`); D1-D19 decided; both reviews folded; tried in a Python prototype; no compiler code approved |
 | [value-param-types-review.md](value-param-types-review.md) | Professor: review of value-parameter types Rev 1 | **Standalone; not folded** (proposal superseded) |
 | [impossible-cases-note.md](impossible-cases-note.md) | An `(impossible)` arm the verifier must prove unreachable | **Rev 0, NOTE 2026-12-20**; not reviewed; I1-I3 open for the user |
 | [reflection-proposal.md](reflection-proposal.md) | Opt-in refinement reflection with bounded unfolding for recursive list predicates | **Rev 3, SHELVED 2026-12-19** (user); D1-D3 approved; no rows filed |

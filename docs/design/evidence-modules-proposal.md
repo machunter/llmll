@@ -1,11 +1,11 @@
 ---
-title: "Proposal: evidence modules for LLMLL"
-type: query
-aliases: ["evidence modules", "evidence types proposal", "EVIDENCE-TYPES"]
-tags: [query, llmll-design, proposal, dependent-types, first-class-types, evidence, lean, erasure]
-created: 2026-12-26
-updated: 2026-12-27
-sources: [llmll-spec-v0.52.0, llmll-design-indexed-types-proposal]
+name: evidence-modules-proposal
+title: "Evidence modules: proofs written and checked in separate modules"
+status: "SETTLED 2026-12-27 as a design (D1 to D19). Both reviews folded; rules tried in a Python prototype. Nothing implemented; compiler code needs the user's approval."
+date: 2026-12-27
+author: language-team
+rows: "EVIDENCE-MODULES-1"
+consumers: [user, professor, compiler-engineer, documentation-lead]
 ---
 
 # Proposal: evidence modules for LLMLL
@@ -330,10 +330,11 @@ A new script with the revised rules, about 590 lines, and its tests. It is a thr
 - **R4. The fingerprint can miss the real promise (serious).** **Decided 2026-12-27 as proposed: D15.** All six programs export a `step` with the plain result `(State, Out)`. The promise that it obeys the rules is on an internal function. RAN: `step` was changed to ignore every line. It was accepted, and **the fingerprint did not change**. *Proposed: an exported result may be `(such-that [r: T] P)`. The promise is then in the specification, and ordinary code gets a plain `T`.* RAN: the same change is then refused. The report should also warn about an exported function whose result has no constraint.
 - **R5. How does a proof use a counting function?** **Decided 2026-12-27 as proposed: D19.** Lean does not compute such a function by `Refl`. *Proposed: a form `(unfold f arguments)`, evidence that the call equals the body.*
 
-Files: `loop-runs/verdict-fixes-1/design-inbox/evidence-prototype-2/`.
+The prototype script and its tests are not in this repository.
 
 ## Related
 
-[[evidence-types-for-llmll]] · [[types-vs-contracts-test-plan]] · [[first-class-types-for-llmll]] · [[dependent-types-for-llmll]] · [[../concepts/proof-irrelevance]] · [[../concepts/verification-boundary]] · [[../entities/lean]]
+- [indexed-types-proposal.md](indexed-types-proposal.md): types indexed by values, checked without written proofs.
+- [reflection-proposal.md](reflection-proposal.md): the shelved proposal for proofs about recursive predicates through the solver.
 
-[^spec]: [[../../sources/llmll-spec-v0.52.0]] — §3.1 type table (`int`), §3.4.2 non-goals, §3.4.5 Theorem A. The design documents and `active.md` were read in the working copy at `62a6a2c8`, 2026-12-26.
+[^spec]: [`LLMLL.md`](../../LLMLL.md) at v0.52.0: §3.1 type table (`int`), §3.4.2 non-goals, §3.4.5 Theorem A. The design documents and `active.md` were read in the working copy at `62a6a2c8`, 2026-12-26.
