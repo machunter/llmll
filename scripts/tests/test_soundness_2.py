@@ -11,6 +11,11 @@ Each scope cell runs three ways: `patch`, `patch --require-proof`, and the
 `serve` route POST /patch. A refused cell checks that the file has the same
 bytes and that the same token still fills the hole, so the lock was kept.
 
+Step 2 (LAMBDA-USER-CALL-1): a lambda or a function name passed to a user
+function was accepted unread, so a caller whose lambda divides by zero was
+SAFE. An argument that may stop at run time now makes the caller fall back, as
+it does for a list builtin.
+
 Each cell works on a copy in `tmp_path`, so no lock file or `.verified.json` is
 written in the repo.
 """
@@ -229,3 +234,154 @@ def test_refine_refuses_a_replace_above_the_hole(tmp_path):
     assert rc == 1 and doc["result"] == "PatchAuthError", doc
     assert "must target the checkout hole" in doc["message"]
     assert f.read_bytes() == before
+
+
+# ---- step 2: LAMBDA-USER-CALL-1 ----------------------------------------------
+
+RES = "Result[int, string]"
+APP = "(def-shell app [f: (fn [int] -> int) x: int] -> int (post true) (f x))\n"
+APPR = f"(def-shell appr [f: (fn [{RES}] -> int) r: {RES}] -> int (post true) (f r))\n"
+INV = "(def-shell inv [y: int] -> int (pre (> y 0)) (post true) (/ 10 y))\n"
+BAD = "(fn [y: int] (/ 10 y))"
+
+
+def _go(body, params="x: int", ret="int"):
+    return f"(def-shell go [{params}] -> {ret} (post true) {body})\n"
+
+
+def _strict(tmp_path, src, name="p.llmll"):
+    (tmp_path / name).write_text(src, encoding="utf-8")
+    rc, out, err = _run(tmp_path, "verify", "--strict-verified-core", name)
+    return rc, out + err
+
+
+def _go_fell_back(rc, text, cause="body-outside-fragment"):
+    assert rc == 1, text
+    assert "SAFE" not in text and "REFUTED" not in text and "SOLVER ERROR" not in text, text
+    line = next(x for x in text.splitlines() if "fell back from body-faithful verification:" in x)
+    assert f"go ({cause})" in line, text
+
+
+# l_gen is written here, not in a fixture file: hspec G1-S5-1 reads each fixture
+# outside fixtures/generics as a program without generics.
+RECORD = {
+    "l_div": (FIX / "l_div.llmll").read_text(encoding="utf-8"),
+    "l_pair": (FIX / "l_pair.llmll").read_text(encoding="utf-8"),
+    "l_gen": "(def-shell app :type-params [a] [f: (fn [a] -> int) x: a] -> int (post true) (f x))\n"
+             + _go(f"(app {BAD} x)"),
+}
+
+
+@pytest.mark.parametrize("name", list(RECORD))
+def test_a_lambda_that_may_stop_makes_the_caller_fall_back(tmp_path, name):
+    rc, text = _strict(tmp_path, RECORD[name])
+    _go_fell_back(rc, text)
+    assert "Refused by: lambda." in text
+
+
+MAY_STOP = {
+    "unwrap-by-name": APPR + _go("(appr unwrap r)", f"r: {RES}"),
+    # The parameter's type is not written as a function type at the call.
+    "unwrap-at-an-alias": f"(type F (fn [{RES}] -> int))\n"
+                          f"(def-shell appr [f: F r: {RES}] -> int (post true) (f r))\n"
+                          + _go("(appr unwrap r)", f"r: {RES}"),
+    "unwrap-at-a-type-parameter": "(def-shell k :type-params [a] [f: a x: int] -> int (post true) x)\n"
+                                  + _go("(k unwrap x)"),
+    "unwrap-in-a-list": _go("(list-prepend unwrap fs)", f"fs: list[(fn [{RES}] -> int)]",
+                            f"list[(fn [{RES}] -> int)]"),
+    "literal-match": APP + _go("(app (fn [y: int] (match y (0 1) (1 2))) x)"),
+    "map-get": APP + _go("(app (fn [y: int] (map-get m y)) x)", "m: map[int,int] x: int"),
+    "in-a-let": APP + _go(f"(let [[a (app {BAD} x)]] (+ a 1))"),
+    "in-a-branch": APP + _go(f"(if (> x 0) (app {BAD} x) 0)"),
+    "in-a-condition": APP + _go(f"(if (> (app {BAD} x) 0) 1 0)"),
+    "in-an-operand": APP + _go(f"(+ 1 (app {BAD} x))"),
+    "in-a-scrutinee": f"(def-shell apo [f: (fn [int] -> int) x: int] -> {RES} (post true) (ok x))\n"
+                      + _go(f"(match (apo {BAD} x) ((Success v) v) ((Error e) 0))"),
+    "in-a-lambda": APP + _go(f"(app (fn [z: int] (app {BAD} z)) x)"),
+    "one-call-of-two": APP + _go(f"(+ (app (fn [y: int] y) x) (app {BAD} x))"),
+    "function-parameter-callee": _go(f"(h {BAD} x)", "h: (fn [(fn [int] -> int) int] -> int) x: int"),
+    "call-for-its-pre-only": "(def-shell ap [f: (fn [int] -> int) x: int] -> int (pre (> x 0)) (post true) (f x))\n"
+                             + _go(f"(let [[a (ap {BAD} 1)]] x)"),
+    "recursive-caller": APP + "(def-shell go [n: int] -> int (pre (>= n 0)) (post true) (decreases n) "
+                              f"(if (= n 0) 0 (app {BAD} (go (- n 1)))))\n",
+}
+
+
+@pytest.mark.parametrize("case", list(MAY_STOP))
+def test_every_way_to_pass_a_function_that_may_stop_falls_back(tmp_path, case):
+    _go_fell_back(*_strict(tmp_path, MAY_STOP[case]))
+
+
+def test_a_hole_in_the_lambda_is_an_unfilled_hole_of_the_caller(tmp_path):
+    _go_fell_back(*_strict(tmp_path, APP + _go("(app (fn [y: int] ?h) x)")), cause="unfilled-hole")
+
+
+LIB = (APP + f"(type F (fn [{RES}] -> int))\n"
+       f"(def-shell appr [f: F r: {RES}] -> int (post true) (f r))\n(export app appr)\n")
+
+
+@pytest.mark.parametrize("head,body,params,safe", [
+    ("(import lib)\n", f"(lib.app {BAD} x)", "x: int", False),
+    ("(import lib)\n(open lib)\n", f"(app {BAD} x)", "x: int", False),
+    ("(import lib)\n(open lib)\n", "(appr unwrap r)", f"r: {RES}", False),
+    ("(import lib)\n(open lib)\n", "(app (fn [y: int] (+ 1 y)) x)", "x: int", True),
+], ids=["qualified", "opened", "unwrap-at-an-alias", "cannot-stop"])
+def test_an_imported_callee_is_read_the_same_way(tmp_path, head, body, params, safe):
+    (tmp_path / "lib.llmll").write_text(LIB, encoding="utf-8")
+    assert _run(tmp_path, "verify", "lib.llmll")[0] == 0
+    rc, text = _strict(tmp_path, head + _go(body, params))
+    if safe:
+        assert rc == 0 and "SAFE" in text, text
+    else:
+        _go_fell_back(rc, text)
+
+
+CANNOT_STOP = {
+    "l_ok": (FIX / "l_ok.llmll").read_text(encoding="utf-8"),
+    "named-function": APP + "(def-shell inc [y: int] -> int (post (= result (+ y 1))) (+ y 1))\n"
+                      + _go("(app inc x)"),
+    "total-builtin": "(def-shell aps [f: (fn [string] -> int) s: string] -> int (post true) (f s))\n"
+                     + _go("(aps string-length s)", "s: string"),
+    "captured-variable": APP + _go("(app (fn [y: int] (+ y x)) x)"),
+    "match-with-a-catch-all": APP + _go("(app (fn [y: int] (match y (0 1) (_ 2))) x)"),
+    "int-parameter-named-mod": "(def-shell idi [x: int] -> int (post (= result x)) x)\n"
+                               + _go("(idi mod)", "mod: int"),
+}
+
+
+@pytest.mark.parametrize("case", list(CANNOT_STOP))
+def test_a_function_that_cannot_stop_keeps_the_proof(tmp_path, case):
+    rc, text = _strict(tmp_path, CANNOT_STOP[case])
+    assert rc == 0 and "SAFE" in text, text
+    assert "body-fallback" not in text, text
+
+
+@pytest.mark.parametrize("arg", ["inv", "(fn [y: int] (inv y))"], ids=["by-name", "in-a-lambda"])
+def test_a_callee_with_a_pre_keeps_its_disclosure(tmp_path, arg):
+    rc, text = _strict(tmp_path, APP + INV + _go(f"(app {arg} x)"))
+    assert rc == 1, text
+    assert "call-pre unchecked: go -> inv" in text
+    assert "body-fallback" not in text, text
+
+
+def test_a_sidecar_of_the_old_compiler_is_rechecked(tmp_path):
+    """llmll 0.53.0 wrote this sidecar for l_div.llmll: `go` verified, under stamp
+    "24". The hashes are the file's real ones, so only the stamp discards it."""
+    shutil.copy(FIX / "l_div.llmll", tmp_path)
+    side = json.loads((FIX / "l_div.v0.53.0.sidecar.json").read_text(encoding="utf-8"))
+    assert side["checker_soundness_version"] == "24"
+    assert side["go"]["post"]["display_level"]["level"] == "verified"
+    f = tmp_path / "l_div.llmll.verified.json"
+
+    def levels():
+        rc, out, err = _run(tmp_path, "--json", "trust-report", "l_div.llmll")
+        assert rc == 0, out + err
+        return {e["name"]: e["post_level"] for e in json.loads(out)["entries"]}
+
+    f.write_text(json.dumps(side), encoding="utf-8")
+    assert levels() == {"app": "asserted", "go": "asserted"}
+    assert _run(tmp_path, "verify", "l_div.llmll")[0] == 0
+    new = json.loads(f.read_text(encoding="utf-8"))
+    assert new["checker_soundness_version"] == "25"
+    assert new["go"]["post"]["display_level"]["level"] == "asserted"
+    assert {k: v.split(" ")[0] for k, v in levels().items()} == {"app": "verified", "go": "asserted"}

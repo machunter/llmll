@@ -247,8 +247,12 @@
    "seconds": 12.3
   },
   "test_soundness_2.py": {
-   "passed": 55,
-   "seconds": 13.1
+   "passed": 88,
+   "seconds": 19.0
+  },
+  "test_soundness_2_fn_in_data.py": {
+   "passed": 13,
+   "seconds": 3.0
   },
   "test_verdict_fixes_1.py": {
    "passed": 226,

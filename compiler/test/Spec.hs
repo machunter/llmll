@@ -142,7 +142,7 @@ import LLMLL.FixpointEmit (scopedContractEnv, localBinderNames, sigmaAutoPred)
 import LLMLL.FixpointEmit (addCongruence, congruenceFact, conjoinAll)
 import LLMLL.FixpointEmit (abstractedBuiltins, exactBitBuiltins, BitExact(..), bitExact, bitExactTerm, wdSiteText, wdGoalInContext, bytesCallNames, bytesParamSorts)
 import LLMLL.FixpointEmit (sccMembership)
-import LLMLL.FixpointEmit (isPureIfArm, joinPureIf)      -- AoC B4 R2 (PATH-CAP-TERM-1)
+import LLMLL.FixpointEmit (isPureIfArm, isPureIfArmR, joinPureIf)      -- AoC B4 R2 (PATH-CAP-TERM-1)
 import LLMLL.FixpointEmit (measureArgVars)                -- AoC B4 DECREASES-IF-GUARD-1
 import LLMLL.FixpointEmit (markTailArrLeaves)              -- AoC B4 MAP-IF-1 (D9 (a))
 import LLMLL.FixpointEmit (markCtorRefs)                   -- UPPER-BINDER-VERIFY-1
@@ -23916,11 +23916,11 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
       -- SCRUT-SHADOW-TAG-1 / PAYLOAD-REFINE-GUARD-1 to "13", BV-NAME-RESERVE-1
       -- to "14", AoC B2a to "15", AoC B2b to "16", AoC B2c to "17", AoC B4 to
       -- "18", AoC B5 to "19", AoC S1 to "20", LAMBDA-BYTES-LEN-1 to "21",
-      -- LAMBDA-BYTES-LEN-1 step 3 to "22", NAME-RESOLVE-1 to "23", MAP-LET-CAPTURE-1 to "24" (pinned by
+      -- LAMBDA-BYTES-LEN-1 step 3 to "22", NAME-RESOLVE-1 to "23", MAP-LET-CAPTURE-1 to "24", LAMBDA-USER-CALL-1 to "25" (pinned by
       -- T-V24); FS-13 pins "3" as
       -- discarded.
-      it "RF-P4 checker_soundness_version is \"24\" (MAP-LET-CAPTURE-1): a sidecar stamped \"1\" or \"2\" is discarded" $ do
-        checkerSoundnessVersion `shouldBe` "24"
+      it "RF-P4 checker_soundness_version is \"25\" (LAMBDA-USER-CALL-1): a sidecar stamped \"1\" or \"2\" is discarded" $ do
+        checkerSoundnessVersion `shouldBe` "25"
         sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "2")]) `shouldBe` True
         sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "1")]) `shouldBe` True
 
@@ -29853,7 +29853,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
     -- past "11", SCRUT-SHADOW-TAG-1 / PAYLOAD-REFINE-GUARD-1 past "12",
     -- BV-NAME-RESERVE-1 past "13", AoC B2a past "14", AoC B2b past "15", AoC B2c
     -- past "16", AoC B4 past "17", AoC B5 past "18", AoC S1 past "19",
-    -- LAMBDA-BYTES-LEN-1 past "20" and "21", NAME-RESOLVE-1 past "22", MAP-LET-CAPTURE-1 past "23" (T-V24 pins "24").
+    -- LAMBDA-BYTES-LEN-1 past "20" and "21", NAME-RESOLVE-1 past "22", MAP-LET-CAPTURE-1 past "23", LAMBDA-USER-CALL-1 past "24" (T-V24 pins "25").
     it "AGP-9 a sidecar stamped \"5\" or \"7\" is discarded" $ do
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "5")]) `shouldBe` True
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "7")]) `shouldBe` True
@@ -30412,7 +30412,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
 
     it "A4 the writer emits the epoch member" $ do
       let js = BLC.unpack (encode liveComposedVersions)
-      js `shouldSatisfy` isInfixOf "\"checker_soundness_version\":\"24\""
+      js `shouldSatisfy` isInfixOf "\"checker_soundness_version\":\"25\""
 
     it "A5 proof_artifact_version is 0.4.0 (BYTES-TABULATE-1)" $
       proofArtifactVersion `shouldBe` "0.4.0"
@@ -32381,8 +32381,8 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "10")]) `shouldBe` True
     it "T-V23 a sidecar stamped \"11\" (v0.44.0) is discarded (DESCENT-SCC-1 step 2b)" $
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "11")]) `shouldBe` True
-    it "T-V24 checker_soundness_version is \"24\" (MAP-LET-CAPTURE-1): a sidecar stamped \"12\", \"13\", \"14\", \"15\", \"16\" or \"17\" is discarded" $ do
-      checkerSoundnessVersion `shouldBe` "24"
+    it "T-V24 checker_soundness_version is \"25\" (LAMBDA-USER-CALL-1): a sidecar stamped \"12\", \"13\", \"14\", \"15\", \"16\" or \"17\" is discarded" $ do
+      checkerSoundnessVersion `shouldBe` "25"
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "12")]) `shouldBe` True
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "13")]) `shouldBe` True
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "14")]) `shouldBe` True
@@ -32406,7 +32406,8 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
     it "T-V31 a sidecar stamped \"21\" is revalidated (LAMBDA-BYTES-LEN-1 step 3)" $ sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "21")]) `shouldBe` True
     it "T-V32 a sidecar stamped \"22\" is revalidated" $ sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "22")]) `shouldBe` True
     it "T-V33 a sidecar stamped \"23\" is revalidated (MAP-LET-CAPTURE-1)" $ sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "23")]) `shouldBe` True
-    it "T-V34 a sidecar stamped \"24\" is not revalidated" $ sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "24")]) `shouldBe` False
+    it "T-V34 a sidecar stamped \"24\" is revalidated (LAMBDA-USER-CALL-1)" $ sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "24")]) `shouldBe` True
+    it "T-V35 a sidecar stamped \"25\" is not revalidated" $ sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "25")]) `shouldBe` False
 
   -- -----------------------------------------------------------------------
   -- BYTE-IO step 3, S6 (BYTES-READ-1): the sixth Response arm, RBytes. It sits
@@ -34496,6 +34497,65 @@ soundness2Spec = describe "SOUNDNESS-2" $ do
       mapM_ (\p -> no [PatchReplace p call]) ["", "/statements", "/statements/0"]
       mapM_ (\op -> no [fill, op])
         [PatchReplace "/statements/0" spawn, PatchAdd "/statements/0" spawn, PatchRemove "/statements/0", PatchTest "/statements/0" spawn]
+
+  describe "step 2: a function argument that may stop is not skipped (LAMBDA-USER-CALL-1)" $ do
+    let resT = "Result[int, string]"
+        app  = "(def-shell app [f: (fn [int] -> int) x: int] -> int (post true) (f x))"
+        appr = "(def-shell appr [f: (fn [" <> resT <> "] -> int) r: " <> resT <> "] -> int (post true) (f r))"
+        go ps ret b = "(def-shell go [" <> ps <> "] -> " <> ret <> " (post true) " <> b <> ")"
+        goX = go "x: int" "int"
+        goR = go ("r: " <> resT) "int"
+        bad = "(fn [y: int] (/ 10 y))"
+        emitR src = emitFixpointWith (defaultEmitOptions { emitBodyVCs = True }) "s2.llmll"
+          (NRR.unResolved (NRR.resolveProgram (either (error . show) id (parseTopLevel GrammarCoreInversion "s2.llmll" (T.unlines src)))))
+        faithful src = do
+          er <- emitR src
+          erBodyFaithfulFns er `shouldSatisfy` elem "go"
+          erBodyFallback er `shouldBe` []
+        fallsBack cons src = do
+          er <- emitR src
+          erBodyFaithfulFns er `shouldNotSatisfy` elem "go"
+          lookup "go" (erBodyFallbackCauses er) `shouldBe` Just FallbackBody
+          lookup "go" (erFallbackConstructs er) `shouldBe` Just cons
+
+    it "a lambda that may stop makes the caller fall back, and the construct is the lambda" $
+      mapM_ (\b -> fallsBack ["lambda"] [app, goX b])
+        [ "(app " <> bad <> " x)"
+        , "(app (fn [y: int] (mod 10 y)) x)"
+        , "(let [(a (app " <> bad <> " x))] (+ a 1))"
+        , "(if (> (app " <> bad <> " x) 0) 1 0)"
+        , "(app (fn [z: int] (app " <> bad <> " z)) x)" ]
+
+    it "a literal match with no catch-all in the lambda makes the caller fall back" $
+      fallsBack ["match-arm-shape"] [app, goX "(app (fn [y: int] (match y (0 1) (1 2))) x)"]
+
+    it "a call through a function-typed parameter is read the same way" $
+      fallsBack ["lambda"] [go "h: (fn [(fn [int] -> int) int] -> int) x: int" "int" ("(h " <> bad <> " x)")]
+
+    it "unwrap passed by name makes the caller fall back, through a type alias too" $ do
+      fallsBack ["app:appr"] [appr, goR "(appr unwrap r)"]
+      fallsBack ["app:appr"]
+        [ "(type F (fn [" <> resT <> "] -> int))"
+        , "(def-shell appr [f: F r: " <> resT <> "] -> int (post true) (f r))", goR "(appr unwrap r)" ]
+
+    it "unwrap put in a list makes the function fall back" $
+      fallsBack ["app:list-prepend"]
+        [ let l = "list[(fn [" <> resT <> "] -> int)]" in go ("fs: " <> l) l "(list-prepend unwrap fs)" ]
+
+    it "a function argument that cannot stop keeps the proof" $ do
+      faithful [app, goX "(app (fn [y: int] (+ 10 y)) x)"]
+      faithful [app, goX "(app (fn [y: int] (match y (0 1) (_ 2))) x)"]
+      faithful [app, "(def-shell inc [y: int] -> int (post (= result (+ y 1))) (+ y 1))", goX "(app inc x)"]
+      faithful [ "(def-shell aps [f: (fn [string] -> int) s: string] -> int (post true) (f s))"
+               , go "s: string" "int" "(aps string-length s)" ]
+
+    it "an int parameter with the name of a partial builtin is a plain argument" $
+      faithful ["(def-shell idi [x: int] -> int (post (= result x)) x)", go "mod: int" "int" "(idi mod)"]
+
+    -- isPureIfArm resolves applied heads only, so it does not see a bare builtin name.
+    it "A2 a partial builtin by name is not a pure arm of a let-bound if; a total one is" $
+      map (isPureIfArmR Set.empty . NRR.resolveExprIn Set.empty . EVar) ["unwrap", "mod", "string-length", "x"]
+        `shouldBe` [False, False, True, True]
 
 -- | NAME-RESOLVE-1 A0 (docs/design/name-resolve-proposal.md Rev 3): the one
 -- builtin table ('LLMLL.Builtin') and the nine hand lists now derived from

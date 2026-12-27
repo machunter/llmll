@@ -541,8 +541,13 @@ reservedCallerObligationsKey = "caller_obligations"
 -- proof. A let-bound map term was moved under a later binder that reuses a name
 -- the term reads, so a map read saw the wrong value. verified -> fallback for
 -- such a body. Every sidecar is rechecked.
+-- "25" (SOUNDNESS-2, LAMBDA-USER-CALL-1): a "24" sidecar can carry a false
+-- all-proved headline: a function argument of a user call that may stop (a
+-- division, a hole or a partial match in a lambda, or unwrap by name) was
+-- accepted unread. verified -> fallback for such a caller. Every sidecar is
+-- rechecked.
 checkerSoundnessVersion :: Text
-checkerSoundnessVersion = "24"
+checkerSoundnessVersion = "25"
 
 -- | SAFE-ARG: reserved top-level sidecar key carrying 'checkerSoundnessVersion'.
 reservedCheckerSoundnessKey :: Text
