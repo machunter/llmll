@@ -4,6 +4,60 @@
 
 <a id="Latest"></a>
 
+## Unreleased: `verify` answers on pattern `let`s and solver keywords; two false proofs closed; a contracted generic that nothing calls fails the strict gate (breaking); `checker_soundness_version` 24 (2026-12-27)
+
+**Not released. `checker_soundness_version` 23 → 24: every sidecar written by v0.52.0 or earlier is
+rechecked once. `verify_json_version` 1.4.0 → 1.5.0. The JSON-AST schema, `trust_report_version`,
+`proof_artifact_version`, `pbtGeneratorTag` and `codegen_semantics_version` are unchanged. Breaking for
+`--strict-verified-core`: a file that declares a generic with a contract and gives it no instance
+now exits 1.**
+
+### Soundness fixes: false proofs present in earlier releases
+
+- **A map bound by `let` was moved under a later binder of a name it reads** (`MAP-LET-CAPTURE-1`).
+  `(let [(m2 (map-put m 5 (+ k 0))) (k 7)] (map-get m2 5))` was `✅ SAFE` against `(= result 7)`,
+  and it returns the outer `k`. Such a map is no longer moved, and the function falls back. `ca23b8a6`.
+- **A parameter named `app` was read as the solver's own function.**
+  `(def g [app: int x: int] -> int (pre (> app 0)) (post (> result app)) x)` was `✅ SAFE`. It now falls
+  back with `W-FQ-NAME-COLLIDE`. `bcee6568`.
+
+### Verdicts
+
+- **`verify` finishes on a pattern `let`** (`LET-PAT-HANG-1`). A pair pattern, nested and with `_`, is
+  proved as `first` and `second` of the value. A pattern that holds a constructor or a literal, or that
+  binds a name twice, falls back with `Refused by: let-pattern`. Before, `verify` ran without end.
+  `ca23b8a6`.
+- **A parameter named like a solver keyword verifies** (`FQ-RESERVED-NAME-1`): `data`, `mod`, `class`, `in`,
+  `as` and the other words that liquid-fixpoint reserves. A name of a function that the solver defines, such as
+  `concat` or `not`, withdraws only the functions that use it. Before, either one stopped the solver for the
+  whole file. `bcee6568`.
+- **A failure that rests on an unassumed payload refinement is "not proved", not `REFUTED`**
+  (`PAYLOAD-FACT-DROP-1`). It applies when the callee has no `post`, or when the refinement is inside a pair,
+  a list or a nested payload. `verify` prints `abstraction fallback: f (payload-fact:<name>)` and exits 0;
+  `--strict-verified-core` exits 1. A true violation that reads such a payload is reported the same way. A
+  proved payload refinement is now carried through a `let` of an `if` over calls. `9ab7e8b7`.
+- **Breaking for the strict gate: a generic with a contract and no instance is not shown as proved**
+  (`GENERIC-UNINST-HEADLINE-1`). The headline starts with `⚠️` and says
+  `1 generic not verified (no call gives it a type): tl`; `verify --json` lists it in the new key
+  `generic_unverified`, and `all_proved` is false; `--strict-verified-core` exits 1 with cause
+  `generic_uninstantiated`. A refined return type counts as a contract. To pass, call the generic once in
+  its own file, from a definition or a `check`. `b1fb4e74`.
+- **Lost proofs.** A function with a `let`-bound map whose term names a variable that a later binder binds
+  again falls back, also when nothing reads the map: four of about 11,000 generated functions.
+- **Behaviour changes in tests:** `test_callres_match_nopost_callee_no_fact` (REFUTED → not proved, by
+  `PAYLOAD-FACT-DROP-1`), the `mod` and `not` cells of `test_adv12_value_binder_sweep.py`, and `DV-E-11e`
+  (the solver file now holds `kw##mod`).
+- **Known and not fixed:** a `match` on a known `(ok 5)` can still refute correct code
+  (`SCRUT-RESULT-LET-1`); a fix was built and taken out because it refuted other correct programs
+  (`91ef39ee`, `b5195ee4`).
+- **Closed:** `LET-PAT-HANG-1`, `FQ-RESERVED-NAME-1`, `PAYLOAD-FACT-DROP-1`, `GENERIC-UNINST-HEADLINE-1`.
+  **Filed:** `LAMBDA-USER-CALL-1`, `GENERIC-CALL-UNCHECKED-1` and `PATCH-SCOPE-1` (each a wrong success, all
+  present in v0.52.0), `MATCH-PROJ-REFUTE-1`, `PATCH-GENERIC-CRASH-1`, `EVIDENCE-MODULES-1`.
+- **Tests:** hspec 4064 → 4103, 0 failures; pytest 3139 → 3386 passed, 39 skipped. New: the five
+  `test_verdict_fixes_1*.py` files, listed in `scripts/solver-cells/manifest.json`.
+
+---
+
 ## v0.52.0: names are resolved once (NAME-RESOLVE-1 release 1); two false proofs through names and payload refinements closed; a JSON-AST `op` node outside the schema is refused (breaking); `checker_soundness_version` 23 (2026-12-23)
 
 **`checker_soundness_version` 22 → 23 and `pbtGeneratorTag` `gen5` → `gen6`: every

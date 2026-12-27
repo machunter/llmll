@@ -22,19 +22,61 @@
 
 ## G1 (P1) — The verdict: soundness and disclosure
 
-### FQ-RESERVED-NAME-1
+### LAMBDA-USER-CALL-1
 
-**FQ-RESERVED-NAME-1** (a parameter with the name of a solver keyword, such as `data`, stops the solver for the whole file) `[CT]`
+**LAMBDA-USER-CALL-1** (a lambda or a function name passed to a user function is not checked, so a program that stops with an error is `✅ SAFE`) `[CT]`
 
-**Group:** G1 (P1) — The verdict: soundness and disclosure · **Marker:** PLAN · **Filed:** 2026-12-23
+**Group:** G1 (P1) — The verdict: soundness and disclosure · **Marker:** PLAN · **Filed:** 2026-12-27
 
 #### Status
 
-**OPEN.** Filed 2026-12-23; until now recorded only as evidence in `NAME-RESOLVE-1`. Reproduced on v0.52.0 with `(def-shell g [data: int] -> int (post (= result data)) data)`: `unexpected reserved word "data"`, `SOLVER ERROR`, nothing proved or refuted in the file. The parameter names `as`, `mod`, `in` and `infix` do the same.
+**OPEN.** Filed 2026-12-27, HIGH; reproduced on v0.52.0. With `(def-shell app [f: (fn [int] -> int) x: int] -> int (post true) (f x))` and `(def-shell go [x: int] -> int (post true) (app (fn [y: int] (/ 10 y)) x))`, `verify --strict-verified-core` exits 0, and the built program that calls `(go 0)` stops with `divide by zero`. `unwrap` passed by name, a hole in the lambda, and a `match` in the lambda that names only some literals also give strict exit 0. Controls: the same division outside a lambda is refuted; a lambda that calls a user function with a `pre` fails the strict gate as `call-pre unchecked`; the same lambda passed to a list builtin falls back. Likely cause, read and not traced: `fnArgMayStop` is applied only to the arguments of list builtins.
 
 #### Next action
 
-**PLAN:** Escape the reserved words of liquid-fixpoint in every emitted name, from one list, with a test per word.
+**PLAN:** Apply the check to function arguments of user calls, and fall back. First count, over the corpus, the verified functions that this would move to fallback. It closes a false `verified`, so `checker_soundness_version` increases. Scheduled for the release after `VERDICT-FIXES-1`, before `NOPOST-BODY-VC-1`.
+
+### GENERIC-CALL-UNCHECKED-1
+
+**GENERIC-CALL-UNCHECKED-1** (a generic called only from `def-main`, or with no contract and no caller, hides an unproved callee `pre` or a bad `decreases` under `✅ SAFE`) `[CT]`
+
+**Group:** G1 (P1) — The verdict: soundness and disclosure · **Marker:** PLAN · **Filed:** 2026-12-27
+
+#### Status
+
+**OPEN.** Filed 2026-12-27, HIGH; the half of `GENERIC-UNINST-HEADLINE-1` that stays open. Pre-existing on v0.52.0, reproduced on `b1fb4e74`. (1) `(def-shell need :type-params [a] [x: a n: int] -> int (pre (> n 5)) (post (= result n)) n)`, with one good caller in the file and `(need true 1)` in `def-main`: `✅ SAFE`, strict exit 0, and `llmll run` stops with `Precondition violated in need`. The non-generic form is listed as `def-main -> need`. (2) A generic with no contract and no caller whose body calls a function with a `pre`, or whose `decreases` does not descend: `✅ SAFE`, strict exit 0; the non-generic form exits 1. (3) `Specialize.rewriteStmt` does not read `SDefMain`, so a generic with a contract that only `def-main` calls is reported with the wrong reason, `no call gives it a type`. (4) `verify --spec-coverage` leaves out a generic with no instance and can report 100%.
+
+#### Next action
+
+**PLAN:** Read `SDefMain` in the instance walk; add the edge from `def-main` to `call_pre_unchecked`; name an uncalled generic also when its body calls something with a `pre` or it has a `decreases`; count uncalled contracted generics in the coverage report. It changes what the strict gate accepts, so it is a breaking change for that gate. Proposed for the same release as `LAMBDA-USER-CALL-1`.
+
+### PATCH-SCOPE-1
+
+**PATCH-SCOPE-1** (a hole token accepts edits above the hole, so `patch --require-proof` can weaken or remove the contract it had to meet) `[CT]`
+
+**Group:** G1 (P1) — The verdict: soundness and disclosure · **Marker:** PLAN · **Filed:** 2026-12-27
+
+#### Status
+
+**OPEN.** Filed 2026-12-27, HIGH; reproduced on v0.52.0. A token for `/statements/1/body` accepts, with `--require-proof`, a patch that replaces `/statements/1` with a function that has a weaker `post`, a patch that rewrites `/statements` (another function included), and `remove /statements/1`. Each one returns success. Cause: `validateScope` in `PatchApply.hs` accepts a path that is a prefix of the checked-out path, as well as a path below it. This contradicts `LLMLL.md` §11.2 (scope containment). `serve` uses the same check through `applyPatch` (read, not run). `refine` refuses a replace above the hole.
+
+#### Next action
+
+**PLAN:** Drop the prefix case. `checkout` returns only hole nodes, so this should be enough; not tested. Tests: `replace`, `add`, `remove` and `test` operations at each ancestor and at the root, through `patch` and `serve`. Same release as `LAMBDA-USER-CALL-1`.
+
+### MATCH-PROJ-REFUTE-1
+
+**MATCH-PROJ-REFUTE-1** (a `match` on `(first p)` with a `Result` component refutes a correct function, and a `let` of it stops the solver) `[CT]`
+
+**Group:** G1 (P1) — The verdict: soundness and disclosure · **Marker:** PLAN · **Filed:** 2026-12-27
+
+#### Status
+
+**OPEN.** Filed 2026-12-27. Pre-existing on v0.52.0, reproduced on `b1fb4e74`. (1) `(def-shell c [p: (Result[int, string], int)] -> Result[int, string] (post (match result ((Success v) (< v 4)) ((Error e) true))) (match (first p) ((Success k) (if (< k 4) (first p) (ok 0))) ((Error e) (first p))))` is REFUTED, and no run breaks the post. The arm binder is linked to one copy of `(first p)`, and the returned `(first p)` is not joined to it. (2) `(let [[r (first p)]] (match r …))` gives `SOLVER ERROR` for the whole file. Way round for (1): `(let [((pair a b) p)] (match a …))` verifies.
+
+#### Next action
+
+**PLAN:** Give a projection of a pair with a `Result` component one datatype-sorted name for the whole body, as the pair pattern does. Acceptance: both witnesses verify, and the twin with `(< v 3)` stays refuted.
 
 ### BOOLMAP-GUARD-1
 
@@ -77,6 +119,20 @@
 #### Next action
 
 **DECIDE:** Language-team: which exit status, whether an unproved import or an unproved termination also counts, what `--strict-verified-core` then adds, and how existing gates migrate.
+
+### EVIDENCE-MODULES-1
+
+**EVIDENCE-MODULES-1** (separate modules in which proofs are written and checked, for facts the solver cannot prove) `[CT][SPEC]`
+
+**Group:** G1 (P1) — The verdict: soundness and disclosure · **Marker:** DECIDE · **Filed:** 2026-12-27
+
+#### Status
+
+**OPEN.** Filed 2026-12-27 on a user decision of 2026-12-26. A proposal exists outside this repository: indexed types and proof terms, allowed only in evidence modules, checked by the compiler and exported to Lean. It would reverse items 2 to 6 of `LLMLL.md` §3.4.2 for these modules only; ordinary modules keep the present rules. What is approved is this row and a design review. No code and no agent trial is approved.
+
+#### Next action
+
+**DECIDE:** Bring the proposal into `docs/design/` and review it (language-team, then professor). Questions to settle: (1) indices are erased, so ordinary code could pass a value at the wrong index; (2) an ordinary lambda given to an evidence function can stop or not end; (3) which assumptions the Lean export may contain, and what an unproved assumption can make reachable; (4) whether an agent trial comes before or after the first stage.
 
 ### ADV-RESIDUE-LIST-1
 
@@ -126,23 +182,11 @@
 
 **PLAN:** Sort refined string payloads and returns, and a bool map read in a body guard; rename the refinement's binders before substitution; scope `markIntBuiltins`; correct the message and its copy in `LLMLL.md` §8.5.
 
+**Added 2026-12-27 from `VERDICT-FIXES-1`** (loop run `verdict-fixes-1`); each item fails safe. (1) A true refutation becomes "not proved" when the function reads a part of the payload that the refinement does not cover, such as `(second q)` of a `Result[(Nat, int), string]`; a seed per pair component would keep it. (2) `(match (let [[u (mk x)]] u) …)`, and an `ok` or `err` inside a pair bound by `let`, give `SOLVER ERROR`. (3) An import that calls its own generic is never proved for the importer (`call-pre unchecked: lib.w -> lib.g`). (4) A map bound by `let` whose term names a variable that a later binder binds again falls back, also when nothing reads the map; four cases in about 11,000 generated functions were `✅` on v0.52.0. (5) `check` accepts a pair pattern on a value that is not a pair; `verify` falls back with `let`. (6) A JSON-AST parameter named `kw##data_7` prints as `data_7` in a report, which can be another parameter. (7) `Feasibility.sanitizeId` writes parameter names to z3 with no escape, so a parameter `as` may make that check abstain (read, not run).
+
 #### Next action
 
 **PLAN:** Work through the items below when their code is next touched. The missing CI pins close together when CI runs every solver cell (step 2 of the assessment order).
-
-### GENERIC-UNINST-HEADLINE-1
-
-**GENERIC-UNINST-HEADLINE-1** (a generic function that nothing calls is not verified, and the headline can still be `✅ SAFE`) `[CT]`
-
-**Group:** G1 (P1) — The verdict: soundness and disclosure · **Marker:** PLAN · **Filed:** 2026-12-20
-
-#### Status
-
-**OPEN.** Filed 2026-12-20 from [`design/indexed-types-review-2.md`](../design/indexed-types-review-2.md) K9, measured on a clean build of `72c1b7b3` (v0.50.0). A generic `tl` with a wrong `post`, in a file with one proved function and no caller of `tl`, gives `✅ SAFE`, exit 0 (`experiments/value-types-1/indexed/review2/g1_uninst.llmll`). A file with only the generic says `nothing proved: no function carries a postcondition`, which is also incorrect, and `--strict-verified-core` gives exit 0. The trust report is correct: `unverified (generic, not instantiated)`. A run-time program is not affected, because a call creates an instance. The author of a generic library sees `SAFE` for a wrong function.
-
-#### Next action
-
-**PLAN:** Name each generic definition with no instance and a contract in the headline (`⚠️ … not verified (no instance): f`) and in `--json`, and fail it under `--strict-verified-core`. Acceptance: `g1_uninst` does not print `✅`; with one caller it is refuted as today. Whether `verify` also proves one instance at an opaque type is a separate question.
 
 ### BYTES-PARAM-RT-LEN-1
 
@@ -247,32 +291,6 @@
 #### Next action
 
 **DECIDE:** What one summary line counts (a function at its meet, or each channel), and whether imports are counted or listed separately; then make the text and JSON summaries follow it and pin it in the trust-report schema.
-
-### LET-PAT-HANG-1
-
-**LET-PAT-HANG-1** (a `let` pair pattern in a contracted function makes `verify` run without end) `[CT]`
-
-**Group:** G1 (P1) — The verdict: soundness and disclosure · **Marker:** MEASURE · **Filed:** 2026-10-31
-
-#### Status
-
-**OPEN.** Filed 2026-10-31 from the Netpbm codec builds ([`examples/netpbm/FRICTION.md`](../../examples/netpbm/FRICTION.md), [`examples/netpbm-swarm/FRICTION.md`](../../examples/netpbm-swarm/FRICTION.md); netpbm F2). `LLMLL.md` §13.4 documents nested `let` destructuring as supported. `check` passes. Minimal witness on 0.33.2: `(def w5 [h: (int, int)] -> int (post (>= result 0)) (let [((pair c w) h)] (if (>= w 0) w 0)))`: after 30 s no `.fq` file has been written (the `/tmp/llmll-w5-*` file never appears), no solver process is running, and the `llmll` process holds 1.5 to 2.9 GB RSS; killed. The same body with no `post` finishes at once, and the same body as a `def-shell` with the post also hangs. So the loop is in the compiler's own emission for pattern binders, before the solver. The netpbm three-level form hangs the same way.
-
-**Evidence 2026-12-19** (AoC soundness batch S1, `F8-LETPAT-CTOR-HANG`; the same on v0.49.0). The constructor-pattern twin: `(type Box (| Fn int))` and `(def-shell a [bx: Box] -> int (post (>= result 0)) (let [[(Fn k) bx]] 0))` pass `check`, and `verify` prints nothing within 45 s on `ccfc037c` (an earlier run was stopped after more than 15 minutes).
-
-**Merged 2026-12-23 from `VERIFY-DESTR-LET-HANG-1`.** **OPEN.** Filed 2026-12-10 from the AoC batch B2b plan (M13). `(def-shell f [n: int] -> int (post (>= result 0)) (let [((pair oct b) (pair n n))] (if (>= oct 0) oct 0)))` does not finish `verify`: killed after more than 6 minutes on v0.46.1 with no solver process, and stopped by a 60 s timeout on v0.47.0 (2026-12-10). The uppercase twin hung the same way, so the name is not the cause.
-
-**Evidence 2026-12-11** (AoC batch B4 adversary passes, steps 4 and 5; pre-existing). Two more witnesses hang on v0.47.1 and on the B4 branch, with `llmll` at 100% CPU and no solver process, while `llmll check` returns at once: the int-only `(def-shell pl3 [o: int] -> int (post (= result o)) (let [((pair b n) (pair o 1))] b))` (stopped at 40 s on both), and a pair pattern that shadows a map parameter in front of a map-returning tail `if`, `(let [[(pair g x) (pair h 1)]] (if c g (put1 g k d)))` (stopped after more than 2 minutes). `(let [[(pair a x) (pair h 1)]] a)` returns on v0.47.1.
-
-**Evidence 2026-12-14** (AoC batch B5, the step 9 full adversary pass, F5, and its recheck; pre-existing on v0.48.0). A refutable `let` pattern in a direct body hangs `verify` the same way, with no solver process, and `--time-limit` does not apply: `(def-shell g [r: Result[int, string]] -> int (post (= result 5)) (let [[(Success v) r]] 5))` printed nothing for more than 3 minutes on the B5 branch, and `(let [[(pair a 0) (pair y y)]] a)` ran for at least 60 s (one run 6 minutes). It fails closed. The B5 hand-offs asked for a row of its own; it is recorded here because the construct (a destructuring `let` pattern) and the symptom are the same.
-
-**Next action was:**
-
-**MEASURE:** Find the loop (emitter or checker) with a profile or a stack sample, then fix it or refuse the shape at check.
-
-#### Next action
-
-**MEASURE:** Locate the non-terminating step (pattern-let desugaring or VC emission; a `+RTS -xc` or heap profile of the 2-line witness), then plan; until fixed, a pattern `let` in a contracted function should be refused with a diagnostic rather than hang.
 
 ### PBT-COMPILED-1
 
@@ -916,6 +934,8 @@
 
 **OPEN.** Filed 2026-12-08 from the AoC batch B2a plan (open question 2) and the step-2 adversary pass (`n5`, `n5top`). `(def-shell f [n: int] -> int (post (>= result 0)) (let [[r (ok 5)]] (match r ((Success a) a) ((Error e) 0))))` is REFUTED on v0.45.2, v0.46.0 and the B2a build, and `llmll test` passes it. The let binder is declared `int` (`_bv_r_0 : { v : int | v = (ok n) }`) and the `Success` payload binder is linked to nothing. It is the `Result` twin of `SCRUT-UNLINKED-REFUTE-1`.
 
+**Evidence 2026-12-27** (loop run `verdict-fixes-1`, step 3). A fix was built and then taken out of the release (`91ef39ee`, reverted by `b5195ee4`): it resolved a `match` on a known `ok` or `err` before emission, and each adversary pass found another correct program that it refuted or that stopped the solver. The defect does not need a `let`: `(match (ok 5) …)` is refuted too, and an alias or a string payload stops the solver. The attempt is on the local branch `wip/scrut-result-let-1` (not pushed). Open there: finding R1 (a safety net refutes a correct body) with a reviewer's trial fix, and R2 (one gate has no test).
+
 #### Next action
 
 **PLAN:** Declare a `let`-bound `Result` value at its datatype sort and link each arm's payload to it, as `SCRUT-UNLINKED-REFUTE-1` does for a user sum; the witness then verifies and its flipped twin stays refuted.
@@ -1079,20 +1099,6 @@
 #### Next action
 
 **PLAN:** Declare the opaque result of such a call at its `Result` sort, or make the function fall back.
-
-### PAYLOAD-FACT-DROP-1
-
-**PAYLOAD-FACT-DROP-1** (a payload refinement fact is dropped with no mark, so a correct caller is refuted) `[CT]`
-
-**Group:** G1 (P1) — The verdict: soundness and disclosure · **Marker:** PLAN · **Filed:** 2026-12-23
-
-#### Status
-
-**OPEN.** Filed 2026-12-23 from NAME-RESOLVE-1 release 1, step 6 recheck (P2 to P4, HIGH, pre-existing on v0.51.0; loop run `name-resolve-1`, `step-6/attempt-4/recheck/report.md`). Never a false `verified`. Three shapes give `❌ REFUTED` on a program whose `llmll test` passes: (P2) a readable fact through an `if`-let, `(let [(r (if b (mk cap) (mk cap)))] (match r ...))`, because `graftFrom` carries only unread refinements; (P3) a callee with no `post`, `mk -> Result[(where [s: int] (< s 4)), string]`, because `callRetRefs` skips it (condition R3); (P4) a nested payload such as `Result[Result[(where ...), string], string]`, whose inner refinement is never keyed. Release 1 made the unreadable-fact case fall back (`payload-sub`); these three drop the fact before that mark.
-
-#### Next action
-
-**PLAN:** Decide, per shape, whether the fact is carried (a proof) or the function falls back with `payload-sub`; then mark or carry it at `graftFrom`, `callRetRefs` and the nested key. Witnesses in the recheck report.
 
 ### PAYLOAD-MATCH-UNUSED-1
 
@@ -1367,6 +1373,20 @@
 #### Next action
 
 **PLAN:** Run the pre-scan on the patch document's raw bytes before decoding, or carry the original number text to `parseJSONASTValue`, so both paths give `float-literal-range`. Add a patch-op regression case.
+
+### PATCH-GENERIC-CRASH-1
+
+**PATCH-GENERIC-CRASH-1** (`llmll patch` stops with an internal error on any file that declares a contracted generic) `[CT]`
+
+**Group:** G3 (P2) — One verdict across `check`, `build` and diagnostics · **Marker:** PLAN · **Filed:** 2026-12-27
+
+#### Status
+
+**OPEN.** Filed 2026-12-27; pre-existing on v0.52.0. `internal error (GENERICS-1): the generic def-shell 'g' … reached the verifier unspecialized`, exit 1, also when the patched hole is in another function. The patch is not written.
+
+#### Next action
+
+**PLAN:** Run the specialization pass in `PatchApply` before the emitter. Test: a hole beside a generic, and a hole in a caller of a generic.
 
 ### PATCH-SEXP-1
 
@@ -1897,6 +1917,8 @@
 #### Status
 
 **OPEN, low.** Filed 2026-12-19 from the AoC soundness batch S1 (loop run `aoc-sound1`), step 14 adversary; pre-existing on v0.49.0, measured again on `ccfc037c`. `(let [[f true] [f 3]] (+ f x))` is refused (`type mismatch in '+': expected int, got bool`) although the second `f` is an int, and `(let [[f 2] [f true]] (+ f x))` passes `check`. With `(post (= result 5))`, `(let [[f 5] [f true]] f)` passes `check` and gives SOLVER ERROR in `verify`. A nested `let` types correctly.
+
+**Evidence 2026-12-27** (`verdict-fixes-1`, branch adversary, P6). `(let [[w 1] [w y]] (second w))` with `y` a pair is refused: `type mismatch in 'second'`. Same on v0.52.0.
 
 #### Next action
 

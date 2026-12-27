@@ -32,7 +32,7 @@ The verifier shows that code matches its contract, not that the contract is what
 - Prefix calls: `(f a b)`. There are no loops, no mutation and no early return.
 - Operators take **exactly two** arguments: `+ - * / mod = != < <= > >= and or => <=>`. Nest for more: `(and a (and b c))`. `not` takes one. Negate with `(- 0 x)`; `-1` is a literal.
 - `(if c a b)` always has both branches.
-- `(let [[a (+ x 1)] [b (+ a 2)]] b)` binds in order. Each binding has its own brackets.
+- `(let [[a (+ x 1)] [b (+ a 2)]] b)` binds in order. Each binding has its own brackets. `(let [((pair a b) p)] …)` takes a pair apart.
 - Parameters have types and no commas: `[x: int s: string]`. The return type follows `->`.
 - `(pair a b)`, `(first p)`, `(second p)`; the type is `(int, string)`.
 - `;;` starts a comment.
@@ -197,9 +197,11 @@ An empty map is `(map-empty)` and an empty list is `(list-empty)`, with parenthe
 | `fell back … Refused by: X` | The verifier cannot model `X`. The `post` is **assumed, not proved** | Move `X` out of this function, or rewrite it |
 | `abstraction-unsafe`, `knows only part of what 'X' returns` | The `post` failed, but the reason may be `X` and not your code. It is **not proved** | Check the body by hand. Then give `X` a stronger `post`, or claim less about its result |
 | `callee-post-unassumed`, `Refused by: post-unassumed:app:g` | `g`'s `post` is in a form that callers cannot use | Restate `g`'s `post` over its parameters (section 4) |
+| `abstraction fallback: f (payload-fact:g)` | `f` relies on a condition on `g`'s payload that nothing proved. `f` is **not proved** | Give `g` a `post`, or test the value in the `match` arm |
+| `generic not verified (no call gives it a type)` | A generic is checked only at the types it is called with | Call it once from a function with a `post` |
 | `call-pre unchecked: f -> g` | Nothing checked `g`'s `pre` in `f` | Give `f` a `post`; move the call out of a lambda |
 | `ill-defined` | A contract reads a map, buffer or quotient without a guard | Guard it: `(=> (map-has m k) (= (map-get m k) v))` |
-| `SOLVER ERROR`, no verdict | The solver stopped. Nothing in the file is proved | Rename variables listed in section 2; remove functions to find the cause |
+| `SOLVER ERROR`, no verdict | The solver stopped. Nothing in the file is proved | See the known defects below; remove functions to find the cause |
 
 This body is wrong when `x` is negative, and `verify` names the branch:
 
@@ -225,9 +227,9 @@ This body is wrong when `x` is negative, and `verify` names the branch:
 - The arms of a `match` must be conditions: `(match i ((Push n) (= result n)) ((Add) (= result 1)))`. `(= result (match …))` falls back.
 - It cannot compare whole maps, as in `(= result m)`. Compare the presence and value at each key you care about.
 
-**Avoid (v0.52.0 defects):**
-- `(let [((pair a b) p)] …)` makes `verify` hang. Use `first` and `second`.
+**Avoid (known defects):**
 - `match` on a value just built with `ok` in a `let` can refute correct code. Match on the call.
+- A lambda, or a function name, passed to **your own** function is not checked: a `/` or an `unwrap` inside it can stop the program although `verify` says `✅`. Use a direct call.
 - A `map[int, bool]` read in an `if`, and a returned `string` type with a condition, stop the solver.
 
 ## 7. A program
