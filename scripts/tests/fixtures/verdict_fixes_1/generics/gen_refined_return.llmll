@@ -1,0 +1,3 @@
+(type Nat0 (where [x: int] (>= x 0)))
+(def-shell g :type-params [a] [x: a] -> Nat0 (- 0 5))
+(def-shell ok1 [n: int] -> int (post (= result n)) n)

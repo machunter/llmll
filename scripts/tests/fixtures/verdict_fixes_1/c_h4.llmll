@@ -1,0 +1,1 @@
+(def-shell g [y: int] -> int (post true) (let [[(pair a 0) (pair y y)]] a))

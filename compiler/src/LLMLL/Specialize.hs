@@ -42,6 +42,8 @@ module LLMLL.Specialize
   , emptyGenericStats
   , gsDefinitions
   , gsInstances
+  , uninstantiatedGenerics
+  , unverifiedGenerics
   , renderTypeArg
   , copyTypeArgsSuffix
   ) where
@@ -49,12 +51,13 @@ module LLMLL.Specialize
 import Data.List (foldl')
 import qualified Data.Map.Strict as Map
 import Data.Map.Strict (Map)
-import Data.Maybe (fromMaybe, mapMaybe)
+import Data.Maybe (fromMaybe, isJust, mapMaybe)
 import qualified Data.Set as Set
 import Data.Set (Set)
 import Data.Text (Text)
 import qualified Data.Text as T
 
+import LLMLL.FixpointEmit (augmentContractPost)
 import LLMLL.GuardClassifier (OrdShape(..), compareShapeName)
 import LLMLL.PBT (canonicalExpr)
 import LLMLL.Syntax
@@ -82,6 +85,28 @@ gsDefinitions = length . gsPerDefinition
 -- | Number of copies made (M in "M instances").
 gsInstances :: GenericStats -> Int
 gsInstances = sum . map snd . gsPerDefinition
+
+-- | The generic definitions of the given (unspecialized) statements that got no
+-- instance, in source order. The specialized program does not hold them, so
+-- the verifier never reads them.
+uninstantiatedGenerics :: GenericStats -> [Statement] -> [Statement]
+uninstantiatedGenerics stats stmts =
+  [ s | s@SDefShell{defShellName = n, defShellTypeParams = (_ : _)} <- stmts
+      , lookup n (gsPerDefinition stats) == Just 0 ]
+
+-- | GENERIC-UNINST-HEADLINE-1: the names of the 'uninstantiatedGenerics' that
+-- carry a contract. Nothing checked that contract, so the SAFE headline, the
+-- JSON @all_proved@ and the strict gate must not read it as proved. A contract
+-- is a @pre@, a @post@, or a refined return type, which the verifier folds
+-- into the post of an ordinary definition ('augmentContractPost'). The map
+-- gives the checker's return type of a definition that declares none.
+unverifiedGenerics :: AliasMap -> Map Name Type -> GenericStats -> [Statement] -> [Name]
+unverifiedGenerics aliases retTypes stats stmts =
+  [ n
+  | SDefShell{defShellName = n, defShellReturn = mRet, defShellContract = c}
+      <- uninstantiatedGenerics stats stmts
+  , let effRet = maybe (Map.lookup n retTypes) Just mRet
+  , isJust (contractPre c) || isJust (contractPost (augmentContractPost aliases effRet c)) ]
 
 -- | Where a generic definition lives.
 data Origin = Entry | Imported ModulePath

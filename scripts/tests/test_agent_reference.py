@@ -143,12 +143,3 @@ def test_the_stated_contract_limits_hold(tmp_path, post, construct):
     (tmp_path / "l.llmll").write_text(src, encoding="utf-8")
     code, out = llmll(tmp_path, "verify", "l.llmll", "--strict-verified-core")
     assert code == 1 and "fell back" in out and construct in out, out
-
-
-@needs_llmll
-@pytest.mark.parametrize("word", ["data", "as", "in", "mod", "infix"])
-def test_the_listed_names_still_stop_the_solver(tmp_path, word):
-    """When FQ-RESERVED-NAME-1 is fixed this fails: remove the warning from the page."""
-    (tmp_path / "k.llmll").write_text(
-        f"(def-shell g [{word}: int] -> int (post (= result {word})) {word})\n", encoding="utf-8")
-    assert "SOLVER ERROR" in llmll(tmp_path, "verify", "k.llmll")[1]

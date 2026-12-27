@@ -1,0 +1,1 @@
+(def-shell f [p: (int, int)] -> int (post (= result (first p))) (let [((pair a b) p)] (+ a b)))

@@ -144,9 +144,11 @@ KEYWORDS = ["pair"]
 # W-FQ-NAME-COLLIDE. Expected difference, in the RESULT program only.
 FQ_CTORS = ["ok", "err"]
 
-# ADV12-FQ-WORDS (pre-existing on v0.49.0, fails closed): `mod` and `not` are
-# reserved words of the solver's input language, and a value binder prints
-# under its own name there, so the file is a SOLVER ERROR. Expected difference.
+# ADV12-FQ-WORDS: `not` is an operator of the solver's input language, so a
+# function whose constraint names a binder `not` is withdrawn with
+# W-FQ-NAME-COLLIDE (FQ-RESERVED-NAME-1). Expected difference. `mod`, a reserved
+# word there, is escaped since then and keeps the verdict; both have one cell
+# of their own.
 FQ_WORDS = ["mod", "not"]
 
 MUST = ["and", "or", "not", "mod", "bytes-length", "string-length", "list-length", "first", "second",
@@ -244,10 +246,21 @@ def test_sweep_keyword_is_refused_as_a_binder(name):
 
 @pytest.mark.parametrize("name", FQ_WORDS)
 def test_sweep_expected_difference_adv12_fq_words(name):
-    """ADV12-FQ-WORDS: a SOLVER ERROR, never a pass. When it is fixed, this cell
-    fails: move the name out of FQ_WORDS."""
-    got = _verify({"p.llmll": _sources(GOOD, name)})
-    assert got["rc"] == 1 and got.get("verdict") != "safe" and not got.get("all_proved"), got
+    """ADV12-FQ-WORDS: `mod` keeps the verdict of every program. For `not`, the
+    functions that use the name are withdrawn and the others are still proved,
+    never a full pass."""
+    if name == "mod":
+        for which in PROGRAMS:
+            assert _verify({"p.llmll": _sources(PROGRAMS[which], name)}) == _neutral(which, ()), which
+        return
+    got, twin = _verify({"p.llmll": _sources(GOOD, name)}), _neutral("good", ())
+    assert (got["rc"], got["verdict"], got["all_proved"]) == (0, "safe", False), got
+    assert got["fallback"] and got["faithful"], got
+    assert sorted(got["faithful"] + got["fallback"]) == twin["faithful"], (got, twin)
+    # no wrong function is proved under this name
+    bad = _verify({"p.llmll": _sources(BAD, name)})
+    refuted = {fn for _, fn in bad["refuted"]}
+    assert refuted | set(bad["fallback"]) >= {fn for _, fn in _neutral("bad", ())["refuted"]}, bad
 
 
 def test_sweep_applied_list_is_exact_and_refused():

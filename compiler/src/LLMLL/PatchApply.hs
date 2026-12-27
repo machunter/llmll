@@ -737,6 +737,13 @@ notProvedMessage f
   , c == divisionConstruct =
   "'" <> pfName f <> "' was not proved: a division is in the failing constraint, and native z3 found no counterexample ("
     <> c <> "). Its postcondition was assumed."
+  -- PAYLOAD-FACT-DROP-1: the construct names where the payload comes from.
+  | pfCause f == Just (renderFallbackCause FallbackAbstraction)
+  , (c : _) <- pfConstructs f
+  , Just g <- T.stripPrefix "payload-fact:" c =
+  "'" <> pfName f <> "' was not proved: the counterexample may break a refinement that the type of '"
+    <> g <> "' declares inside a payload, which the verifier does not assume (" <> c
+    <> "). Its postcondition was assumed."
   -- ABSTRACTION-VERDICT-1: the solver did answer UNSAFE here, so "passed the
   -- solver" would be false; and the construct is a callee, not a construct to
   -- rewrite away.

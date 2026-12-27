@@ -1,0 +1,1 @@
+(def-shell f [c: bool x: int] -> int (post (>= result x)) (let [((pair a b) (if c (pair x 1) (pair 2 x)))] (if c b a)))

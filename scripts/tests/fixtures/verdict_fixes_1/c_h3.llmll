@@ -1,0 +1,1 @@
+(def-shell g [r: Result[int, string]] -> int (post (= result 5)) (let [[(Success v) r]] 5))

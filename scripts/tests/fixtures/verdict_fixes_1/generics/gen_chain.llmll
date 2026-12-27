@@ -1,0 +1,3 @@
+(def-shell g :type-params [a] [x: a] -> a (post true) x)
+(def-shell h :type-params [a] [x: a] -> a (post true) (g x))
+(def-shell ok1 [n: int] -> int (post (= result n)) n)

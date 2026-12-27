@@ -1,0 +1,2 @@
+(def-shell mk [x: int] -> (int, int) (pre (> x 0)) (post (and (= (first result) x) (= (second result) (+ x 1)))) (pair x (+ x 1)))
+(def-shell f [n: int] -> int (pre (> n 0)) (post (= result (+ n (+ n 1)))) (let [((pair a b) (mk n))] (+ a b)))

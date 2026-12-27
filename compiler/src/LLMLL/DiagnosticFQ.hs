@@ -120,7 +120,8 @@ data WdReportCtx = WdReportCtx
   , wrMarkCause :: Map FQConstraintId Text
     -- ^ CALL-RESULT-MARK-1 (H4): for each id in 'wrMarkedIds', the construct
     -- of the mark that hit it (@abstraction:app:<g>@,
-    -- @post-unassumed:app:<g>@ or @abstraction:nonlinear:*@)
+    -- @post-unassumed:app:<g>@, @payload-fact:<name>@ or
+    -- @abstraction:nonlinear:*@)
   } deriving (Show, Eq)
 
 emptyWdReportCtx :: WdReportCtx

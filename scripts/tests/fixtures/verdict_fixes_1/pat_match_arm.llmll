@@ -1,0 +1,1 @@
+(def-shell f [r: Result[int, string]] -> int (post (>= result 0)) (match r ((Success v) (let [((pair a b) (pair v 1))] (if (> a b) a b))) ((Error e) 0)))

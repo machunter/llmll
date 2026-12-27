@@ -66,8 +66,12 @@ data VerifyEnvelope = VerifyEnvelope
 -- CALLPRE-HEADLINE-JSON-1 (1.4.0): the SAFE verdict key
 -- 'call_pre_unchecked' (caller/callee edges whose callee pre nothing
 -- checked); 'all_proved' is false when it is non-empty.
+-- VERDICT-FIXES-1 (1.5.0): the SAFE verdict key 'generic_unverified' (generics
+-- with a contract and no instance); 'all_proved' is false when it is
+-- non-empty. 'strict_errors' admits the cause @generic_uninstantiated@, and
+-- 'abstraction_fallback' the value @payload-fact:<name>@.
 verifyJsonVersion :: Text
-verifyJsonVersion = "1.4.0"
+verifyJsonVersion = "1.5.0"
 
 -- | The fixed key of each nested report, in emit order (design §3.3).
 nestedReportKeys :: [Text]

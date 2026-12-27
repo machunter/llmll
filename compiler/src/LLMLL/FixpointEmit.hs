@@ -208,6 +208,7 @@ module LLMLL.FixpointEmit
   , partialPre
   , bytesSetSpec                 -- the bytes-set row of the table (unit tests)
   , mapRetChain, MapRetTree(..), MapRetStep(..)  -- the map-return presence step (unit tests)
+  , lowerPatternLets             -- LET-PAT-HANG-1: pair patterns as projections (unit tests)
     -- * Refinement resolution (exported for the refine feasibility gate, LLMLL.Feasibility)
   , resolveAllRefinements
   , resolveAliasTy
@@ -274,7 +275,7 @@ import qualified LLMLL.ProductNF as PNF
 import qualified LLMLL.ProductFacts as PF
 import LLMLL.ProductFacts (hasProduct, hasVarDiv)
 import LLMLL.DiagnosticFQ (ConstraintOrigin(..), ConstraintTable, isWdClause, FQVerifyResult(..))
-import LLMLL.AbstractionCone (ConeRec(..), emptyConeRec, coneHits, atomsOf, exactLengthBuiltins, lengthHeads, clause1SeedUFs, clause1SeedOwner)
+import LLMLL.AbstractionCone (ConeRec(..), emptyConeRec, coneHits, payloadConeHits, PostFlows, valueSymbols, atomsOf, exactLengthBuiltins, lengthHeads, clause1SeedUFs, clause1SeedOwner)
 import LLMLL.Diagnostic (Diagnostic(..), mkWarning, mkError, mkBodyFallbackWarning, mkDecreasesUndischarged, mkBodyFallbackProduct, ProductWhy(..))
 import LLMLL.HoleAnalysis (buildCallGraph, tabulateGensScoped)
 import LLMLL.GuardClassifier (classifyGuardM, lookupPredOp, lookupArithOp, constArithTerm, intBuiltinTag, reflectCompare, isReflectedCompare, reflectMinMaxAbs, projTerm)
@@ -478,6 +479,13 @@ data EmitResult = EmitResult
     -- at that call ('cvPostUnassumed'), mapped to that callee (the first by
     -- name). Metadata only: the .fq does not change.
     -- 'LLMLL.AbstractionVerdict' reads it after the solver ran.
+  , erPayloadUnassumed   :: Map FQConstraintId Text
+    -- ^ PAYLOAD-FACT-DROP-1: each kept constraint whose goal or path depends on
+    -- a match payload whose declared type has a refinement the verifier does not
+    -- assume ('LetSeed'), mapped to the parameter or callee the payload comes
+    -- from (the first by name). The refinement itself is in no constraint: the
+    -- place that makes the value does not check it. Metadata only: the .fq does
+    -- not change. 'LLMLL.AbstractionVerdict' reads it after the solver ran.
   , erProductMarked      :: Set.Set FQConstraintId
     -- ^ MUL-VAR-1: each kept constraint that names a monomial symbol
     -- (@mul##k@) in an environment refinement, its @lhs@ or its @rhs@. An
@@ -919,13 +927,31 @@ data LetBinding
   { lbName :: Text     -- ^ fresh binder name
   , lbSort :: FQSort   -- ^ always 'FQBool'
   , lbRhs  :: FQPred   -- ^ the fact the binder's refinement asserts
+  }
+  -- | PAYLOAD-FACT-DROP-1: a note, never a binder. The payload binder '_lbSeed'
+  -- was declared at a type with a refinement the verifier does not assume. The
+  -- driver takes every note out ('splitSeeds') before it reads the tree.
+  | LetSeed
+  { lbName :: Text     -- ^ always 'seedMark'
+  , lbSort :: FQSort   -- ^ always 'FQBool'
+  , lbRhs  :: FQPred   -- ^ always 'FQTrue'
+  , _lbSeed :: Name    -- ^ the payload's solver name
+  , _lbDecl :: DeclTy  -- ^ its declared type and where the value comes from
   } deriving (Show, Eq)
+
+-- | PAYLOAD-FACT-DROP-1: the declared type of a value, with the parameter or the
+-- callee it comes from. A pair the body builds has one entry per component.
+data DeclTy
+  = DeclTy Type Name
+  | DeclPair (Maybe DeclTy) (Maybe DeclTy)
+  deriving (Show, Eq)
 
 -- | The refinement a let binder is declared with: @v = rhs@ for a
 -- 'LetBinding', the fact itself for a 'LetFact' (bound name kept clear of the
 -- fact's own names, as 'selfEqReft' does).
 lbReft :: LetBinding -> FQReft
 lbReft (LetBinding _ srt t) = selfEqReft srt t
+lbReft (LetSeed _ srt t _ _) = FQReft "v" srt t
 lbReft (LetFact _ srt t) =
   let named = predSymbols t
       w = head [ c | c <- "v" : [ "v" <> T.pack (show i) | i <- [0 :: Int ..] ]
@@ -1305,6 +1331,7 @@ emitFixpointWithCache opts0 srcFile cache0 retTypes0 stmts0 = do
   groundFactsRef <- newIORef ([] :: [(Text, [Text])])  -- TRUST-AXIOM family C: per-fn ground-fact families
   bytesArrsRef <- newIORef (Map.empty :: Map Text (Set.Set Text))  -- ARR-RANGE-NAME: per-fn bytes evidence set
   callBindersRef <- newIORef (Map.empty :: Map Text (Map Name CallBinder))  -- ABSTRACTION-VERDICT-1, CALLEE-POST-UNASSUMED-1: per-fn binder → call
+  payloadSeedsRef <- newIORef (Map.empty :: Map Text (Map Name Name, PostFlows))  -- PAYLOAD-FACT-DROP-1: per-fn payload binder → source, and what each call post defines
   coneRecsRef <- newIORef (Map.empty :: Map FQConstraintId ConeRec)  -- CALL-RESULT-MARK-1: per-constraint cone records
   detRef <- newIORef ([] :: [DetPending])  -- IMAGE-LIB-1: determinacy VCs, assembled apart from the main file
 
@@ -1385,6 +1412,10 @@ emitFixpointWithCache opts0 srcFile cache0 retTypes0 stmts0 = do
   let addCallBinders n cbs =
         unless (null cbs) $ modifyIORef' callBindersRef
           (Map.insertWith Map.union n (Map.fromList cbs))
+  -- PAYLOAD-FACT-DROP-1: the payload binders of one function with a declared
+  -- refinement nothing assumes, each with the name its value comes from; and
+  -- what each call post of the body defines ('callPostFlows').
+  let addPayloadSeeds n sds = modifyIORef' payloadSeedsRef (Map.insert n sds)
   -- TRUST-AXIOM family C: the per-function recorder the bool-value wrapper uses.
   let addGroundFacts n fams =
         unless (null fams) $ modifyIORef' groundFactsRef (++ [(n, fams)])
@@ -1447,13 +1478,13 @@ emitFixpointWithCache opts0 srcFile cache0 retTypes0 stmts0 = do
       SDefLogic name params mRet contract body ->
         emitFnConstraints opts srcFile freshCid freshBid addBind addConst
           addQuals addSkip addOrigin addBodyFaithful addBodyFallback addDiag
-          addEmittedPre addEmittedPost addCallPre addOverflowTainted addBuiltinAxioms addCallBinders addGroundFacts addBytesArrs addConeRec addDet bodyCounterRef aliases localSums declaredSums cenv (ownScc name) measureMap respRefs
+          addEmittedPre addEmittedPost addCallPre addOverflowTainted addBuiltinAxioms addCallBinders addPayloadSeeds addGroundFacts addBytesArrs addConeRec addDet bodyCounterRef aliases localSums declaredSums cenv (ownScc name) measureMap respRefs
           name params (effRet retTypes name mRet) contract (Just body) Nothing idx
 
       SLetrec name params mRet contract dec body -> do
         emitFnConstraints opts srcFile freshCid freshBid addBind addConst
           addQuals addSkip addOrigin addBodyFaithful addBodyFallback addDiag
-          addEmittedPre addEmittedPost addCallPre addOverflowTainted addBuiltinAxioms addCallBinders addGroundFacts addBytesArrs addConeRec addDet bodyCounterRef aliases localSums declaredSums cenv (ownScc name) measureMap respRefs
+          addEmittedPre addEmittedPost addCallPre addOverflowTainted addBuiltinAxioms addCallBinders addPayloadSeeds addGroundFacts addBytesArrs addConeRec addDet bodyCounterRef aliases localSums declaredSums cenv (ownScc name) measureMap respRefs
           name params (effRet retTypes name mRet) contract Nothing (Just dec) idx
         -- STRICT-LETREC-1: a letrec gets no body VC ('mBody' is Nothing above),
         -- so it is never body-faithful. It used to reach neither
@@ -1477,7 +1508,7 @@ emitFixpointWithCache opts0 srcFile cache0 retTypes0 stmts0 = do
       SDef name params mRet contract body ->
         emitFnConstraints opts srcFile freshCid freshBid addBind addConst
           addQuals addSkip addOrigin addBodyFaithful addBodyFallback addDiag
-          addEmittedPre addEmittedPost addCallPre addOverflowTainted addBuiltinAxioms addCallBinders addGroundFacts addBytesArrs addConeRec addDet bodyCounterRef aliases localSums declaredSums cenv (ownScc name) measureMap respRefs
+          addEmittedPre addEmittedPost addCallPre addOverflowTainted addBuiltinAxioms addCallBinders addPayloadSeeds addGroundFacts addBytesArrs addConeRec addDet bodyCounterRef aliases localSums declaredSums cenv (ownScc name) measureMap respRefs
           name params (effRet retTypes name mRet) contract (Just body) Nothing idx
 
       -- REC-DESCENT (v0.14.25): a def-shell's k=1 measure is threaded as 'mDec'
@@ -1502,14 +1533,14 @@ emitFixpointWithCache opts0 srcFile cache0 retTypes0 stmts0 = do
             <> "' declares a decreases measure but is not self-recursive; no descent obligation is emitted."
         emitFnConstraints opts srcFile freshCid freshBid addBind addConst
           addQuals addSkip addOrigin addBodyFaithful addBodyFallback addDiag
-          addEmittedPre addEmittedPost addCallPre addOverflowTainted addBuiltinAxioms addCallBinders addGroundFacts addBytesArrs addConeRec addDet bodyCounterRef aliases localSums declaredSums cenv (ownScc name) measureMap respRefs
+          addEmittedPre addEmittedPost addCallPre addOverflowTainted addBuiltinAxioms addCallBinders addPayloadSeeds addGroundFacts addBytesArrs addConeRec addDet bodyCounterRef aliases localSums declaredSums cenv (ownScc name) measureMap respRefs
           name params (effRet retTypes name mRet) contract (Just body) Nothing idx
 
       -- v0.12.1: def-invariant emits constraints identically to SDefLogic.
       SDefInvariant name params mRet contract body ->
         emitFnConstraints opts srcFile freshCid freshBid addBind addConst
           addQuals addSkip addOrigin addBodyFaithful addBodyFallback addDiag
-          addEmittedPre addEmittedPost addCallPre addOverflowTainted addBuiltinAxioms addCallBinders addGroundFacts addBytesArrs addConeRec addDet bodyCounterRef aliases localSums declaredSums cenv (ownScc name) measureMap respRefs
+          addEmittedPre addEmittedPost addCallPre addOverflowTainted addBuiltinAxioms addCallBinders addPayloadSeeds addGroundFacts addBytesArrs addConeRec addDet bodyCounterRef aliases localSums declaredSums cenv (ownScc name) measureMap respRefs
           name params (effRet retTypes name mRet) contract (Just body) Nothing idx
 
       _ -> pure ()
@@ -1569,6 +1600,7 @@ emitFixpointWithCache opts0 srcFile cache0 retTypes0 stmts0 = do
   ovTainted <- readIORef overflowTaintedRef
   builtinAxioms <- readIORef builtinAxiomsRef  -- TRUST-AXIOM
   callBinders <- readIORef callBindersRef      -- ABSTRACTION-VERDICT-1
+  payloadSeeds <- readIORef payloadSeedsRef    -- PAYLOAD-FACT-DROP-1
   coneRecs    <- readIORef coneRecsRef         -- CALL-RESULT-MARK-1
   groundFacts0 <- readIORef groundFactsRef     -- TRUST-AXIOM family C
   dets      <- readIORef detRef                -- IMAGE-LIB-1
@@ -1770,7 +1802,7 @@ emitFixpointWithCache opts0 srcFile cache0 retTypes0 stmts0 = do
             { fqBinds      = [ b | b <- fqBinds f
                                  , Set.null (bindCollapse b) || bindId b `Set.member` keptEnv ]
             , fqQualifiers = [ q | q <- fqQualifiers f, Set.null (predCollapse (qualBody q)) ] }
-      fqFile     = dropCollapse (fqDropData dtouch fqFile0 { fqConstraints = keptCons })
+      fqFile     = fqDropTheoryOrphans (dropCollapse (fqDropData dtouch fqFile0 { fqConstraints = keptCons }))
       bfaithful' = [ n | n <- bfaithful, not (n `Set.member` routed) ]
       bfallback' = bfallback
                 ++ [ (n, if n `Set.member` collRouted then FallbackNameCollision
@@ -1809,6 +1841,16 @@ emitFixpointWithCache opts0 srcFile cache0 retTypes0 stmts0 = do
                <> ", which its own environment does not declare, and no origin"
                <> " attributes the constraint to a function."
            | (cid, syms) <- orphans ]
+        -- FQ-RESERVED-NAME-1: a clash with a function of the solver has one name,
+        -- so its text differs. Code and kind are the same.
+        ++ [ (mkWarning Nothing $ "W-FQ-NAME-COLLIDE: '" <> n
+               <> "' emitted a constraint that names " <> T.intercalate ", " (map quoteName (Set.toList thy))
+               <> ", which the solver defines itself."
+               <> " Its body VC is withdrawn and its post is assumed."
+               <> " Give the parameter or binder another name.")
+               { diagCode = Just "W-FQ-NAME-COLLIDE", diagKind = Just "fq-name-collision" }
+           | (n, syms) <- Map.toList collByFn
+           , let thy = Set.filter (isFQTheoryName . sanitizeFQId) syms, not (Set.null thy) ]
         ++ [ (mkWarning Nothing $ "W-FQ-NAME-COLLIDE: '" <> n
                <> "' emitted a constraint in which " <> T.intercalate ", " (map quoteName (Set.toList syms))
                <> " reach the solver as one symbol, so it could identify two values."
@@ -1817,7 +1859,9 @@ emitFixpointWithCache opts0 srcFile cache0 retTypes0 stmts0 = do
                <> " '-', '?', '.' or '_', and none spells an internal name"
                <> " (result, v, _bv_*, strlit_*, ctor_*).")
                { diagCode = Just "W-FQ-NAME-COLLIDE", diagKind = Just "fq-name-collision" }
-           | (n, syms) <- Map.toList collByFn ]
+           | (n, syms0) <- Map.toList collByFn
+           , let syms = Set.filter (not . isFQTheoryName . sanitizeFQId) syms0
+           , not (Set.null syms) ]
         ++ [ (mkError Nothing $ "fq-name-collision: constraint " <> T.pack (show cid)
                <> " holds " <> T.intercalate ", " (map quoteName syms)
                <> ", which reach the solver as one symbol, and no origin attributes"
@@ -1983,6 +2027,24 @@ emitFixpointWithCache opts0 srcFile cache0 retTypes0 stmts0 = do
                              , Just nm <- [Map.lookup bid bindNames]
                              , Just b <- [Map.lookup nm bmap]
                              , cbUnassumed b ]) ] ]
+      -- PAYLOAD-FACT-DROP-1: a constraint is marked when a payload binder of its
+      -- own environment, whose declared refinement nothing assumes, reaches its
+      -- goal or a path atom ('payloadConeHits'). Read on the constraint as the site
+      -- built it, before the product pass: the pass rewrites the recorded atoms
+      -- and adds facts over the factors, which join nothing new.
+      payloadUnassumed = Map.fromList
+        [ (conId c1, src)
+        | c1 <- keptCons
+        , Just owner <- [ownerOf c1]
+        , Just (seedMap, posts) <- [Map.lookup owner payloadSeeds]
+        , let c = Map.findWithDefault c1 (conId c1) built
+              here = [ (src, Set.singleton nm)
+                     | bid <- conEnv c, Just nm <- [Map.lookup bid bindNames]
+                     , Just src <- [Map.lookup nm seedMap] ]
+              hit = payloadConeHits bindById (Map.lookup (conId c) coneRecs) posts
+        , (src, _) : _ <- [ filter (\(_, sds) -> hit sds c)
+                              (Map.toAscList (Map.fromListWith Set.union here)) ] ]
+      built = Map.fromList [ (conId c, c) | c <- consts0 ]
   return EmitResult
     { erFQFile            = fqFile
     , erFQText            = emitFQFile fqFile
@@ -2017,6 +2079,7 @@ emitFixpointWithCache opts0 srcFile cache0 retTypes0 stmts0 = do
     , erAbstracted         = abstracted
     , erConeRecs           = Map.restrictKeys coneRecs keptIds
     , erPostUnassumed      = postUnassumed
+    , erPayloadUnassumed   = payloadUnassumed
     , erProductMarked      = Set.fromList
         [ conId c
         | c <- keptCons
@@ -2114,7 +2177,7 @@ buildDeterminacyFile mainFile mainBinds next0 faithful dets =
                          (allBinds0 ++ ppBinds pp) cons1
       bad       = Set.fromList (map fst (fqFreeSymbols arrayTheorySyms file0)
                                 ++ map fst (fqNameCollisions file0))
-      file      = file0 { fqConstraints = [ c | c <- cons1, not (conId c `Set.member` bad) ] }
+      file      = fqDropTheoryOrphans file0 { fqConstraints = [ c | c <- cons1, not (conId c `Set.member` bad) ] }
       -- A constraint whose goal the normal form proved is gone from the
       -- file and stays in the map: its VC holds. A refused or dropped one
       -- leaves both.
@@ -2205,6 +2268,7 @@ emitFnConstraints
   -> (Text -> IO ())       -- INT-1: record overflow-tainted function
   -> (Text -> [BuiltinAxiom] -> IO ())  -- TRUST-AXIOM: record the sealed-builtin axioms this body VC assumed
   -> (Text -> [(Name, CallBinder)] -> IO ())  -- ABSTRACTION-VERDICT-1: record the call-result binders
+  -> (Text -> (Map Name Name, PostFlows) -> IO ())    -- PAYLOAD-FACT-DROP-1: record the payload binders with an unassumed refinement
   -> (Text -> [Text] -> IO ())          -- TRUST-AXIOM family C: record the ground-fact families
   -> (Text -> Set.Set Text -> IO ())   -- ARR-RANGE-NAME: record the bytes-typed array names
   -> (FQConstraintId -> ConeRec -> IO ())  -- CALL-RESULT-MARK-1: record a constraint's cone data
@@ -2227,7 +2291,7 @@ emitFnConstraints
   -> IO ()
 emitFnConstraints opts srcFile freshCid freshBid addBind addConst0 addQuals
     addSkip addOrigin addBodyFaithful addBodyFallback addDiag
-    addEmittedPre addEmittedPost addCallPre addOverflowTainted addBuiltinAxioms addCallBinders addGroundFacts addBytesArrs addConeRec addDet bodyCounterRef aliases _localSums declaredSums cenvAll sccSet measureMap respRefs
+    addEmittedPre addEmittedPost addCallPre addOverflowTainted addBuiltinAxioms addCallBinders addPayloadSeeds addGroundFacts addBytesArrs addConeRec addDet bodyCounterRef aliases _localSums declaredSums cenvAll sccSet measureMap respRefs
     name params mRet contract0 mBody mDec stmtIdx = do
 
   -- FN-SHADOW-1 (fn-param-uf-1-proposal R1): a parameter or local binder
@@ -2919,7 +2983,7 @@ emitFnConstraints opts srcFile freshCid freshBid addBind addConst0 addQuals
             seedD <- readIORef bodyCounterRef
             let anfNames = anfCallNames cenv
                 (bodyD, seedD') = evalState
-                  (do r <- aNormalizeBodyR anfNames (expandMapLets (Map.keysSet cenv) body')
+                  (do r <- aNormalizeBodyR anfNames (expandMapLets (Map.keysSet cenv) (lowerPatternLets body'))
                       c <- get
                       return (r, c))
                   seedD
@@ -2951,7 +3015,12 @@ emitFnConstraints opts srcFile freshCid freshBid addBind addConst0 addQuals
             let (newSeed, mBodyVC0) =
                   if isJust mMapRetPair
                     then (seed, Nothing)
-                    else bodyToPredFromRSC seed sortEnv bodyRefEnv scrutTagMap calleeSorts (buildCtorSums aliases declaredSums, Map.union (pairParamSorts aliases params) (bytesParamSorts arrParams), buildDeclTags aliases, buildCtorData aliases declaredSums) provedCallees ((buildCallCtorEqCtx aliases params scrutTagMap) { cceEnumArity = buildCallEnumArity aliases cenv }) cenv sccSet
+                    else bodyToPredFromRSC seed sortEnv bodyRefEnv scrutTagMap calleeSorts (buildCtorSums aliases declaredSums, Map.union (pairParamSorts aliases params) (bytesParamSorts arrParams), buildDeclTags aliases, buildCtorData aliases declaredSums) provedCallees
+                           ((buildCallCtorEqCtx aliases params scrutTagMap)
+                             { cceEnumArity    = buildCallEnumArity aliases cenv
+                             , cceAliases      = aliases
+                             , cceDecls        = Map.fromList [ (p, DeclTy t p) | (p, t) <- params ] })
+                           cenv sccSet
                            -- MAP-IF-1 (AoC B4, D9 (a) / D10): the split map
                            -- parameters and the bytes parameters, each marked
                            -- only at a tail leaf.
@@ -2961,7 +3030,11 @@ emitFnConstraints opts srcFile freshCid freshBid addBind addConst0 addQuals
             writeIORef bodyCounterRef newSeed
             -- CALL-CONGRUENCE-1: the facts go in once, here, so every reader
             -- of the tree below (paths, call-pre, descent, binder map) agrees.
-            let mBodyVC = fmap addCongruence mBodyVC0
+            let (paySeeds, mBodyVC1) = case splitSeeds <$> mBodyVC0 of
+                  Just (sds, vc) -> (sds, Just vc)
+                  Nothing        -> (Map.empty, Nothing)
+                mBodyVC = fmap addCongruence mBodyVC1
+            unless (Map.null paySeeds) $ addPayloadSeeds name (paySeeds, maybe [] callPostFlows mBodyVC1)
             forM_ mBodyVC $ \bvc ->
               addBytesArrs name (bytesArrsOfVC aliases cenv bytesSeed bvc)
             case (mMapRetPair, mBodyVC) of
@@ -4629,8 +4702,10 @@ mapRetChainC cenv proved blocked esRet se0 = go se0
       tt <- go se t
       et <- go se e
       pure (Branch g tt et)
-    go se (ELet (b:bs) body) = go se (ELet [b] (ELet bs body))
+    go se (ELet (b:bs@(_:_)) body) = go se (ELet [b] (ELet bs body))
     go se (ELet [] body)     = go se body
+    -- LET-PAT-HANG-1: a pattern 'lowerPatternLets' kept. Not translated.
+    go _  (ELet [_] _)       = Nothing
     go se e                  = Leaf [] <$> mapPairTermsBWith esRet Map.empty se e
     guardM b = if b then Just () else Nothing
     -- AoC B5 (D13 (b)): one argument of a call step, as the substitution
@@ -4668,6 +4743,71 @@ flattenMapRetTree = go [] Nothing
     setProv side Nothing = Just side
     setProv _    p       = p
 
+-- | LET-PAT-HANG-1: rewrite each pair pattern of a @let@ to projections, before
+-- any pass that reads a @let@ one variable at a time. The binding
+-- @[(pair p q) e]@ becomes @[t e] [p (first t)] [q (second t)]@, recursively,
+-- and @[_ e]@ becomes @[t e]@. @t@ is a fresh name in the reserved @_bv_@ space
+-- (BV-NAME-RESERVE-1: no user binder has that spelling), numbered in traversal
+-- order, so @e@ is evaluated and its obligations are owed once, and no binder
+-- of the pattern can capture a name in @e@. The new bindings stay in the same
+-- @let@, which is sequential, so every scope is unchanged.
+--
+-- A pattern that can fail to match (a constructor or a literal anywhere in it)
+-- is kept whole, and so is one that binds a name twice ('projectablePattern').
+-- The translators refuse a kept pattern. A body with nothing to rewrite is
+-- returned unchanged.
+lowerPatternLets :: Expr -> Expr
+lowerPatternLets e0 = evalState (go e0) (0 :: Int)
+  where
+    go :: Expr -> State Int Expr
+    go e = case e of
+      ELet bs b    -> ELet . concat <$> mapM bind bs <*> go b
+      EApp f as    -> EApp f <$> mapM go as
+      EPrim p s as -> EPrim p s <$> mapM go as
+      EIf c t f    -> EIf <$> go c <*> go t <*> go f
+      EMatch s as  -> EMatch <$> go s <*> mapM (\(p, b) -> (,) p <$> go b) as
+      EPair a b    -> EPair <$> go a <*> go b
+      EAwait a     -> EAwait <$> go a
+      ELambda ps b -> ELambda ps <$> go b
+      EDo steps    -> EDo <$> mapM (\(DoStep n x d) -> (\x' -> DoStep n x' d) <$> go x) steps
+      ELit _       -> pure e
+      EVar _       -> pure e
+      EHole _      -> pure e
+    bind (p, mt, rhs) = do
+      rhs' <- go rhs
+      if projectablePattern p then project p mt rhs' else pure [(p, mt, rhs')]
+    project p mt rhs = case p of
+      PConstructor "pair" [a, b] -> do  -- spelling-ok: a pattern constructor, not a call
+        t  <- fresh
+        as <- project a Nothing (BCall BFirst [EVar t])
+        bs <- project b Nothing (BCall BSecond [EVar t])
+        pure ((PVar t, mt, rhs) : as ++ bs)
+      PWildcard -> (\t -> [(PVar t, mt, rhs)]) <$> fresh
+      _         -> pure [(p, mt, rhs)]
+    fresh = do { n <- get; put (n + 1); pure (T.snoc (patTmpPrefix <> T.pack (show n)) '_') }
+
+-- | LET-PAT-HANG-1: the names 'lowerPatternLets' gives the values it splits,
+-- @_bv_pat_<n>_@. The last underscore keeps them apart from 'freshName', which
+-- calls a user's own @pat@ @_bv_pat_<n>@.
+patTmpPrefix :: Text
+patTmpPrefix = "_bv_pat_"
+
+-- | LET-PAT-HANG-1: a pattern built only from pairs, variables and @_@, each
+-- variable once. It always matches, so it is a list of projections.
+projectablePattern :: Pattern -> Bool
+projectablePattern p0 = maybe False distinct (names p0)
+  where
+    names p = case p of
+      PVar x                     -> Just [x]
+      PWildcard                  -> Just []
+      PConstructor "pair" [a, b] -> (++) <$> names a <*> names b  -- spelling-ok: a pattern constructor, not a call
+      _                          -> Nothing
+    distinct xs = length xs == Set.size (Set.fromList xs)
+
+-- | LET-PAT-HANG-1: a @let@ binding whose pattern 'lowerPatternLets' keeps.
+keptPattern :: (Pattern, Maybe Type, Expr) -> Bool
+keptPattern (p, _, _) = not (projectablePattern p)
+
 -- | LEVER-A2 (§5.1, the pipeline shape): substitute PURE map-typed
 -- let-bindings into their bodies BEFORE ANF/translation, reducing the
 -- let-bound pipeline `(let [(m2 (map-put m k v))] (map-get m2 k))` to the
@@ -4678,6 +4818,14 @@ flattenMapRetTree = go [] Nothing
 -- duplicate its call obligations); anything else stays a normal let (and the
 -- enclosing map op then falls back — sound). Shadowing respected: substitution
 -- stops where the name is rebound.
+--
+-- MAP-LET-CAPTURE-1: a term that names a variable which the body binds again (a
+-- @let@, a pattern, a @match@ arm or a lambda parameter) is not expanded either.
+-- The substitution would carry the outer variable under the inner binder of the
+-- same name, and the term would read the wrong value: a false proof. A binder of
+-- @v@ itself is no danger, because 'substVar' stops there; so the pipeline that
+-- reuses one name, @(let [(m (map-put m 1 2)) (m (map-put m 3 4))] ..)@, still
+-- expands.
 expandMapLets :: Set.Set Name -> Expr -> Expr
 expandMapLets callNames e0
   -- Byte-inertness: a map-op-free body returns the ORIGINAL expression object
@@ -4689,11 +4837,15 @@ expandMapLets callNames e0
   where
     go :: Expr -> Expr
     go (ELet [(PVar v, mt, rhs)] body)
-      | isPureMapTerm rhs' = go (substVar v rhs' body)
+      | isPureMapTerm rhs'
+      , not (any (`exprMentionsVar` rhs') (Set.delete v (exprBinders body)))
+                           = go (substVar v rhs' body)
       | otherwise          = ELet [(PVar v, mt, rhs')] (go body)
       where rhs' = go rhs
-    go (ELet (b:bs) body) = go (ELet [b] (ELet bs body))
+    go (ELet (b:bs@(_:_)) body) = go (ELet [b] (ELet bs body))
     go (ELet [] body)     = go body
+    -- LET-PAT-HANG-1: a pattern 'lowerPatternLets' kept stays as it is.
+    go (ELet [(p, mt, rhs)] body) = ELet [(p, mt, go rhs)] (go body)
     -- F-011.3 (if-floating): push a single `if` out of a strict, pure, callFree
     -- argument of map-put/bytes-set/+/-, reducing the conditional-stored-value
     -- case to the map-valued-if case before mapRetChain runs. §6.1-exact: these
@@ -4744,8 +4896,11 @@ expandMapLets callNames e0
         sub el@(ELet [(PVar x, mt, rhs)] body)
           | x == v    = ELet [(PVar x, mt, sub rhs)] body   -- v rebound: RHS still sees outer v
           | otherwise = ELet [(PVar x, mt, sub rhs)] (sub body)
-        sub (ELet (b:bs) body) = case sub (ELet [b] (ELet bs body)) of e -> e
+        sub (ELet (b:bs@(_:_)) body) = sub (ELet [b] (ELet bs body))
         sub (ELet [] body) = sub body
+        -- LET-PAT-HANG-1: a kept pattern; v rebound by it stops the body.
+        sub (ELet [(p, mt, rhs)] body) =
+          ELet [(p, mt, sub rhs)] (if v `Set.member` patVars p then body else sub body)
         sub (EMatch s as) = EMatch (sub s)
           [ (p, if v `Set.member` patVars p then b else sub b) | (p, b) <- as ]
         sub (ELambda ps b)
@@ -4810,12 +4965,15 @@ moduleUsesPairs am = any stmtUsesPairs
         go (EApp _ args)          = any go args
         go (EPrim _ _ args)       = any go args
         go (EIf c t e)            = go c || go t || go e
-        go (ELet bs body)         = any (\(_, _, rhs) -> go rhs) bs || go body
+        -- LET-PAT-HANG-1: 'lowerPatternLets' turns a pair pattern into projections.
+        go (ELet bs body)         = any (\(p, _, rhs) -> isPairPat p || go rhs) bs || go body
         go (EMatch scr arms)      = go scr || any (go . snd) arms
         go (ELambda _ body)       = go body
         go (EDo steps)            = any (\(DoStep _ e _) -> go e) steps
         go (EAwait e)             = go e
         go _                      = False
+        isPairPat (PConstructor "pair" _) = True  -- spelling-ok: a pattern constructor, not a call
+        isPairPat _                       = False
 
 -- | COMP-4-RESULT: does the module CONSTRUCT a Result (so a Result FQData term/sort is
 -- emitted)? True for a `-> Result` return (its binder gets the FQData sort) or a body/
@@ -6198,7 +6356,9 @@ constructLabel (EApp op args)
 constructLabel (EPrim _ (PrimSrc FormVar v) _)      = constructLabel (EVar v)
 constructLabel (EPrim _ (PrimSrc _ op) args)        = appLabel op args
 constructLabel (EIf _ _ _)     = "if"
-constructLabel (ELet _ _)      = "let"
+constructLabel (ELet bs _)
+  | any keptPattern bs         = "let-pattern"  -- LET-PAT-HANG-1
+  | otherwise                  = "let"
 constructLabel (EMatch _ _)    = "match"
 constructLabel (EPair _ _)     = "pair"
 constructLabel (EAwait _)      = "await"
@@ -6286,7 +6446,9 @@ innerRefusals callees = tailR
   where
     tailR e = case e of
       EIf c t f      -> argR c ++ tailR t ++ tailR f
-      ELet bs b      -> concatMap tailR ([ x | (_, _, x) <- bs ] ++ [b])
+      -- LET-PAT-HANG-1: a kept pattern refuses the `let` by itself.
+      ELet bs b      -> [ constructLabel e | any keptPattern bs ]
+                        ++ concatMap tailR ([ x | (_, _, x) <- bs ] ++ [b])
       EMatch sc arms -> argR sc ++ concatMap (tailR . snd) arms
       EPair a b      -> tailR a ++ tailR b
       _              -> argR e
@@ -6690,11 +6852,16 @@ data CallCtorEqCtx = CallCtorEqCtx
     -- parameter is declared at this sort; over any other list only an unused
     -- payload is admitted.
   , cceListElemSorts :: SortEnv
+    -- PAYLOAD-FACT-DROP-1: the declared type of each solver name in scope that
+    -- has a known one (a parameter, a call result, a match payload, an alias or
+    -- a projection of these), and the aliases to read it with.
+  , cceAliases :: AliasMap
+  , cceDecls   :: Map Name DeclTy
   }
 
 -- | No rewrite: every caller without the context ('bodyToPredFromRS').
 emptyCallCtorEqCtx :: CallCtorEqCtx
-emptyCallCtorEqCtx = CallCtorEqCtx Set.empty Map.empty Map.empty Map.empty Map.empty Map.empty
+emptyCallCtorEqCtx = CallCtorEqCtx Set.empty Map.empty Map.empty Map.empty Map.empty Map.empty Map.empty Map.empty
 
 -- | CALLEE-POST-CTOR-EQ-1: the 'CallCtorEqCtx' of a function with these
 -- parameters and this function-level 'scrutTagMap'.
@@ -6710,7 +6877,9 @@ buildCallCtorEqCtx am params stm =
        , cceNullary = Map.fromList [ (c, tags) | (c, [(True, tags)]) <- Map.toList grouped ]
        , cceEnumArity = Map.empty
        , cceGuardSorts = lengthCarrierSorts am params
-       , cceListElemSorts = listElemSorts am params }
+       , cceListElemSorts = listElemSorts am params
+       , cceAliases = am
+       , cceDecls = Map.empty }
 
 -- | AoC B5 (plan D7): the element sort of each @list[int]@, @list[bool]@ or
 -- @list[string]@ parameter, for 'cceListElemSorts'.
@@ -6795,7 +6964,7 @@ bodyToPredFromRSC seed sortEnv refEnv scrutTags calleeSorts matchCtx proved call
   -- §5.1 pipeline shape to the composite form. Inert for map-let-free bodies.
   let callNames = anfCallNames cenv
       (result, finalCounter) = runStateFrom seed $ do
-        expr' <- aNormalizeBodyR callNames (expandMapLets (Map.keysSet cenv) expr)
+        expr' <- aNormalizeBodyR callNames (expandMapLets (Map.keysSet cenv) (lowerPatternLets expr))
         runReaderT (bodyToPredM Map.empty sortEnv cenv sccSet expr') (refEnv, scrutTags, calleeSorts, matchCtx, proved, callCtorEq)
   in (finalCounter, result)
   where
@@ -8197,6 +8366,18 @@ bodyToPredM env se cenv sccSet (ELet [(PVar v, _mType, EVar c)] body)
   , v `Set.member` matchedScrutVars body
   = bodyToPredM (Map.insert v c' env) se cenv sccSet body
 
+-- LET-PAT-HANG-1: a projection of a split value whose sort is known and is not
+-- a pair. `check` accepts a pair pattern on such a value; the term would be
+-- ill-sorted and stop the solver, so the body falls back.
+bodyToPredM env se _ _ (ELet [(PVar _, _, BCall b [EVar t])] _)
+  | b `elem` [BFirst, BSecond]
+  , patTmpPrefix `T.isPrefixOf` t
+  , Just s <- Map.lookup (fromMaybe t (Map.lookup t env)) se
+  , notPair s = return Nothing
+  where
+    notPair (FQDataApp "Pair2" _) = False
+    notPair _                     = True
+
 -- ELet with single PVar binding: alpha-rename, emit LetBinding, recurse
 bodyToPredM env se cenv sccSet (ELet [(PVar v, _mType, rhs)] body) = do
   -- AoC B4 R2 (PATH-CAP-TERM-1): a let-bound `if` whose condition and arms
@@ -8231,12 +8412,16 @@ bodyToPredM env se cenv sccSet (ELet [(PVar v, _mType, rhs)] body) = do
   -- path above the leaf declares (let binders, branch binders, call results);
   -- an undecided sort, or any leaf whose body fails to translate, is a whole
   -- fallback (Applicative Maybe short-circuit).
-  -- PAYLOAD-FACT-UNREAD: the walk also carries the unread payload refinements
-  -- ('unreadRefs') of the call results above the leaf, through the path's let
-  -- aliases to the grafted binder, so a match on it is marked and falls back.
-  (refG, _, _, _, _, _) <- ask
-  let graftLeaves = graftFrom (unreadRefs refG)
-      graftFrom reAcc seAcc (SimpleVC lbs result) =
+  -- PAYLOAD-FACT-DROP-1 (P2): the walk also carries the payload refinements of
+  -- the call results above the leaf, through the path's let aliases to the
+  -- grafted binder ('callAlias', the rule a plain alias has below). So a match on
+  -- @(if b (mk cap) (mk cap))@ reads what a match on @(mk cap)@ reads. Each leaf
+  -- has its own walk: it takes the refinements of the call on its own path only.
+  -- One with no reading is carried too, and marks the match (PAYLOAD-FACT-UNREAD).
+  -- The declared types ('cceDecls') take the same way.
+  (refG, _, _, _, _, cceGr) <- ask
+  let graftLeaves = graftFrom refG (cceDecls cceGr)
+      graftFrom reAcc deAcc seAcc (SimpleVC lbs result) =
         let seP = foldr (\lb m -> Map.insert (lbName lb) (lbSort lb) m) seAcc lbs
         in case leafSort seP result of
              Nothing  -> return Nothing
@@ -8245,19 +8430,22 @@ bodyToPredM env se cenv sccSet (ELet [(PVar v, _mType, rhs)] body) = do
                let env'' = Map.insert v rn env
                    se''  = Map.insert rn srt se
                    lb    = LetBinding rn srt result
-                   reP   = foldl (\re l -> Map.union (unreadAlias l re) re) reAcc (lbs ++ [lb])
-               mb <- local (\(re, a, b, c, d, e) -> (Map.union re (unreadAlias lb reP), a, b, c, d, e))
+                   reP   = foldl (\re l -> Map.union (callAlias l re) re) reAcc (lbs ++ [lb])
+                   deP   = foldl (\de l -> declareLB (cceAliases cceGr) l de) deAcc (lbs ++ [lb])
+                   declRn = Map.lookup rn deP
+               mb <- local (\(re, a, b, c, d, e) -> (Map.union re (callAlias lb reP), a, b, c, d, withDecl rn declRn e))
                            (bodyToPredM env'' se'' cenv sccSet body)
                return (prependLBs (lbs ++ [lb]) <$> mb)
-      graftFrom reAcc seAcc (BranchVC g bs t e) = do
+      graftFrom reAcc deAcc seAcc (BranchVC g bs t e) = do
         let seB = foldr (\(n, s, _) m -> Map.insert n s m) seAcc bs
-        mt <- graftFrom reAcc seB t
-        me <- graftFrom reAcc seB e
+        mt <- graftFrom reAcc deAcc seB t
+        me <- graftFrom reAcc deAcc seB e
         return (BranchVC g bs <$> mt <*> me)
-      graftFrom reAcc seAcc (CallVC cal cargs cargEs mPre mPost pParts rVar rSort cont ck pu pp) = do
+      graftFrom reAcc deAcc seAcc (CallVC cal cargs cargEs mPre mPost pParts rVar rSort cont ck pu pp) = do
         let seC = Map.insert rVar rSort seAcc
-            reC = Map.union (unreadRefs (callResultRefs (calleeRefAt (Map.keysSet env) cenv cal cargs) refG cal rVar)) reAcc
-        mc <- graftFrom reC seC cont
+            reC = Map.union (callResultRefs (calleeRefAt (Map.keysSet env) cenv cal cargs) refG cal rVar) reAcc
+            deC = maybe deAcc (\d -> Map.insert rVar d deAcc) (callDecl cenv cal)
+        mc <- graftFrom reC deC seC cont
         return ((\k -> CallVC cal cargs cargEs mPre mPost pParts rVar rSort k ck pu pp) <$> mc)
   case mRhsVC of
     Nothing -> return Nothing
@@ -8314,13 +8502,11 @@ bodyToPredM env se cenv sccSet (ELet [(PVar v, _mType, rhs)] body) = do
       -- refinements. Only call-result keys live under a `_bv_` root, so a
       -- parameter alias gains no fact here (unchanged), only the mark of one
       -- with no reading.
-      (refL, _, _, _, _, _) <- ask
-      let aliasRefs = case rhsPred of
-            FQVar x | "_bv_" `T.isPrefixOf` x ->
-              Map.fromList [ (renamed <> k, ref) | (k, ref) <- refsUnder x refL ]
-            _ -> unreadAlias lb refL
+      (refL, _, _, _, _, cceL) <- ask
+      let aliasRefs = callAlias lb refL
+          declL     = declOf (cceAliases cceL) (cceDecls cceL) rhsPred
       -- Recurse on body with updated env
-      mBodyVC <- local (\(re, a, b, c, d, e) -> (Map.union aliasRefs re, a, b, c, d, e))
+      mBodyVC <- local (\(re, a, b, c, d, e) -> (Map.union aliasRefs re, a, b, c, d, withDecl renamed declL e))
                        (bodyToPredM env' se' cenv sccSet body)
       case mBodyVC of
         Nothing -> return Nothing
@@ -8369,7 +8555,7 @@ bodyToPredM env se cenv sccSet (ELet [(PVar v, _mType, rhs)] body) = do
       -- value, for each arm's payload binder, guarded by that arm's tag.
       (refE, _, _, _, _, _) <- ask
       let seeded = callResultRefs (calleeRefAt (Map.keysSet env) cenv cal callArgs) refE cal rVar
-      mBodyVC <- local (\(re, a, b, c, d, e) -> (Map.union seeded re, a, b, c, d, e))
+      mBodyVC <- local (\(re, a, b, c, d, e) -> (Map.union seeded re, a, b, c, d, withDecl rVar (callDecl cenv cal) e))
                        (bodyToPredM env' se' cenv sccSet body)
       case mBodyVC of
         Nothing -> return Nothing
@@ -8407,8 +8593,13 @@ bodyToPredM env se cenv sccSet (ELet [(PVar v, _mType, rhs)] body) = do
     _ -> return Nothing
 
 -- ELet with multiple bindings: desugar to nested single-binding ELets
-bodyToPredM env se cenv sccSet (ELet (b:bs) body) =
+bodyToPredM env se cenv sccSet (ELet (b:bs@(_:_)) body) =
   bodyToPredM env se cenv sccSet (ELet [b] (ELet bs body))
+
+-- LET-PAT-HANG-1: one binding whose pattern 'lowerPatternLets' kept (a
+-- constructor or a literal in it). Not translated: the body falls back, with
+-- the construct @let-pattern@.
+bodyToPredM _ _ _ _ (ELet [_] _) = return Nothing
 
 -- ELet with no bindings (degenerate): just translate the body
 bodyToPredM env se cenv sccSet (ELet [] body) = bodyToPredM env se cenv sccSet body
@@ -8558,7 +8749,10 @@ bodyToPredM env se cenv sccSet (EMatch scr arms)
                    let lb  = LetBinding sHat s (FQApp (pick "pair2_0" "pair2_1") [FQVar v'])
                        se' = Map.insert sHat s (Map.union se (payKeys sHat pays))
                    case bindWildArm se' arms Nothing sHat mWild of
-                     Just mWild' -> fmap (prependLB lb) <$> sumArms sHat se' tags fields ctorArms mWild'
+                     Just mWild' -> fmap (prependLB lb) <$>
+                       local (\(re, a, b, c, d, e) ->
+                                (re, a, b, c, d, withDecl sHat (declOf (cceAliases e) (cceDecls e) (lbRhs lb)) e))
+                             (sumArms sHat se' tags fields ctorArms mWild')
                      Nothing     -> return Nothing
                  _ -> return Nothing
          _ -> return Nothing
@@ -8670,15 +8864,24 @@ bodyToPredM env se cenv sccSet (EMatch scrutinee arms)
         errorRenamed   <- freshName errorVar
         guardVar       <- freshName "_match_success"
 
+        -- PAYLOAD-FACT-DROP-1: the scrutinee's declared type gives each payload's.
+        let scrDecl = case scrutVC of
+              CallVC { cvCallee = c } -> callDecl cenv c
+              SimpleVC _ t            -> declOf (cceAliases cceB5) (cceDecls cceB5) t
+              _                       -> Nothing
+            okDecl  = payloadDecl (cceAliases cceB5) scrDecl "$ok"
+            errDecl = payloadDecl (cceAliases cceB5) scrDecl "$err"
+            declaring n d = local (\(re, a, b, c, dd, e) -> (re, a, b, c, dd, withDecl n d e))
+
         -- Success branch: bind payload variable, translate body
         let envS = Map.insert successVar successRenamed env
             seS  = Map.insert successRenamed okSort se
-        mSuccessVC <- bodyToPredM envS seS cenv sccSet successBody
+        mSuccessVC <- declaring successRenamed okDecl (bodyToPredM envS seS cenv sccSet successBody)
 
         -- Error branch: bind payload variable, translate body
         let envE = Map.insert errorVar errorRenamed env
             seE  = Map.insert errorRenamed errSort se
-        mErrorVC <- bodyToPredM envE seE cenv sccSet errorBody
+        mErrorVC <- declaring errorRenamed errDecl (bodyToPredM envE seE cenv sccSet errorBody)
 
         (refC, _, _, _, _, _) <- ask
         case (mSuccessVC, mErrorVC) of
@@ -8735,7 +8938,9 @@ bodyToPredM env se cenv sccSet (EMatch scrutinee arms)
                 factConj = (if pathLocal then [fst armLinks, snd armLinks] else []) ++ refFacts
             mFactName <- if pathLocal || not (null refFacts) then Just <$> freshName "tagfact" else return Nothing
             let withFact vc = maybe vc (\fn -> prependLB (LetFact fn FQBool (FQAnd factConj)) vc) mFactName
-                branch = markUnread unread (withFact (BranchVC (FQVar guardVar) matchBinders svc evc))
+                seeds = [ sd | (n, d, k) <- [(successRenamed, okDecl, "$ok"), (errorRenamed, errDecl, "$err")]
+                             , Just sd <- [payloadSeed (cceAliases cceB5) n d (isJust (callRef k))] ]
+                branch = prependLBs seeds (markUnread unread (withFact (BranchVC (FQVar guardVar) matchBinders svc evc)))
             case scrut of
              -- AoC B5, LIST-TAIL-MATCH-1 (plan D7): the builtin's 'CallVC',
              -- with the branch as its continuation. No pre (each is total).
@@ -8890,21 +9095,28 @@ buildOpaqueSumBranch env se cenv sccSet scrutVar tag1 (mp1, b1) (mp2, b2) = do
                            in if p == FQTrue then l else FQAnd [p, l])
                        | (r, s, p) <- bs ]
       movedLinks k ctor bs = [ linkPred k ctor r | linked, pathLocal, (r, _, _) <- bs ]
+  -- PAYLOAD-FACT-DROP-1: the declared type of each arm's payload.
+  (_, _, _, _, _, cceS) <- ask
+  let armDecl k = payloadDecl (cceAliases cceS) (Map.lookup scrutVar (cceDecls cceS)) (if k == tag1 then "$ok" else "$err")
+      inArm k bs = local (\(re, a, b, c, d, e) -> (re, a, b, c, d, foldr (\(r, _, _) -> withDecl r (armDecl k)) e bs))
+      seedsOf k mp bs = [ sd | (Just (_, _, mref), (r, _, _)) <- zip [mp] bs
+                             , Just sd <- [payloadSeed (cceAliases cceS) r (armDecl k) (isJust mref)] ]
   (env1, se1, binders1a) <- bindArm mp1
   let binders1 = link 0 "ok" (guardRef tag1 binders1a)
-  mvc1 <- bodyToPredM env1 se1 cenv sccSet b1
+  mvc1 <- inArm tag1 binders1a (bodyToPredM env1 se1 cenv sccSet b1)
   (env2, se2, binders2a) <- bindArm mp2
   let binders2 = link 1 "err" (guardRef (1 - tag1) binders2a)
-  mvc2 <- bodyToPredM env2 se2 cenv sccSet b2
+  mvc2 <- inArm (1 - tag1) binders2a (bodyToPredM env2 se2 cenv sccSet b2)
   -- The fresh name is taken after both arms are translated, as in the N builder.
   let factConj = movedLinks 0 "ok" binders1a ++ movedLinks 1 "err" binders2a
   mFactName <- if null factConj then return Nothing else Just <$> freshName "tagfact"
   let withFact vc = maybe vc (\fn -> prependLB (LetFact fn FQBool (FQAnd factConj)) vc) mFactName
   return $ case (mvc1, mvc2) of
     (Just vc1, Just vc2) ->
-      Just (markUnread unread (withFact (BranchVC guardP
+      Just (prependLBs (seedsOf tag1 mp1 binders1a ++ seedsOf (1 - tag1) mp2 binders2a)
+             (markUnread unread (withFact (BranchVC guardP
                      ((tagVar, FQInt, rangeF) : binders1 ++ binders2)
-                     vc1 vc2)))
+                     vc1 vc2))))
     _ -> Nothing
   where
     unread = or [ refUnread mref | Just (_, _, mref) <- [mp1, mp2] ]
@@ -9017,7 +9229,7 @@ buildOpaqueSumBranchN env se cenv sccSet scrutVar tags arms mWild = do
   -- refuse `_bv_` in a source binder, so only emitter-made (let, call result,
   -- payload) binders carry it.
   -- Without a value binder nothing changes (byte-identical .fq).
-  (_, stm, _, (_, _, _, ctorData), _, _) <- ask
+  (_, stm, _, (_, _, _, ctorData), _, cceN) <- ask
   let linked = case Map.lookup scrutVar se of
         Just (FQData _) -> Map.notMember scrutVar env
         _               -> False
@@ -9076,8 +9288,14 @@ buildOpaqueSumBranchN env se cenv sccSet scrutVar tags arms mWild = do
   -- SCRUT-IF-FREEVAR-1: for a path-local value binder the payload link leaves
   -- the payload binder (which keeps its guarded refinement) and is returned
   -- for the match's LetFact instead.
-  armVCs <- forM arms $ \(tag, mp, b) -> do
+  armResults <- forM arms $ \(tag, mp, b) -> do
     (env', se', bindersA) <- bindArm mp
+    -- PAYLOAD-FACT-DROP-1: the declared type of this arm's payload.
+    let armDecl = listToMaybe [ d | (c, k) <- Map.toList tags, k == tag
+                                  , Just d <- [payloadDecl (cceAliases cceN) (Map.lookup scrutVar (cceDecls cceN)) ("$" <> c)] ]
+        inArm   = local (\(re, a, m, c, d, e) -> (re, a, m, c, d, foldr (\(r, _, _) -> withDecl r armDecl) e bindersA))
+        seeds   = [ sd | (Just (_, _, mref), (r, _, _)) <- zip [mp] bindersA
+                       , Just sd <- [payloadSeed (cceAliases cceN) r armDecl (isJust mref)] ]
     let guardRef p = if p == FQTrue then p else FQOr [ FQNot (tagEq tag), p ]
         -- AoC B2c (CALLRES-MATCH-PAYLOAD-1, route (a)): a path-local
         -- scrutinee's payload refinement can only be a call result's (the
@@ -9093,13 +9311,14 @@ buildOpaqueSumBranchN env se cenv sccSet scrutVar tags arms mWild = do
                                  (if moveLinks then Nothing else armLink tag [FQVar r]))
                   | (r, s, p) <- binders0 ]
         movedLinks = [ l | moveLinks, (r, _, _) <- binders0, Just l <- [armLink tag [FQVar r]] ]
-    mvc <- bodyToPredM env' se' cenv sccSet b
-    return (tag, binders, movedLinks ++ movedRefs, mvc)
+    mvc <- inArm (bodyToPredM env' se' cenv sccSet b)
+    return ((tag, binders, movedLinks ++ movedRefs, mvc), seeds)
+  let armVCs = map fst armResults
   mWildVC <- traverse (bodyToPredM env se cenv sccSet) mWild
   let movedNullary = if moveLinks then nullaryLinks else []
       factConj     = testerFacts ++ movedNullary ++ concat [ ls | (_, _, ls, _) <- armVCs ]
   mFactName <- if null factConj then return Nothing else Just <$> freshName "tagfact"
-  let withFact vc = markUnread unread $
+  let withFact vc = prependLBs (concatMap snd armResults) $ markUnread unread $
         maybe vc (\fn -> prependLB (LetFact fn FQBool (FQAnd factConj)) vc) mFactName
   let allArmVCs = sequence [ mvc | (_, _, _, mvc) <- armVCs ]
       wildOk    = case mWild of
@@ -9344,6 +9563,137 @@ unreadAlias :: LetBinding -> RefEnv -> RefEnv
 unreadAlias lb re = case lb of
   LetBinding x _ (FQVar y) -> unreadRefs (Map.fromList [ (x <> k, ref) | (k, ref) <- refsUnder y re ])
   _                        -> Map.empty
+
+-- | The payload refinements a let alias passes on. An alias of a path-local
+-- binder (the @_bv_@ space, BV-NAME-RESERVE-1: never a parameter) is the same
+-- value, so it takes all of them: only a call result has keys there. An alias of
+-- a parameter takes only the unread ones, and assumes nothing.
+callAlias :: LetBinding -> RefEnv -> RefEnv
+callAlias lb re = case lb of
+  LetBinding x _ (FQVar y)
+    | "_bv_" `T.isPrefixOf` y -> Map.fromList [ (x <> k, ref) | (k, ref) <- refsUnder y re ]
+  _                           -> unreadAlias lb re
+
+-- ---------------------------------------------------------------------------
+-- PAYLOAD-FACT-DROP-1 (P3, P4): a declared refinement that is not assumed
+--
+-- Two kinds of payload refinement reach no constraint. The callee has no post,
+-- so nothing proves what it returns; or the refinement is below the top of the
+-- payload type (in a pair, a list or a nested sum), where the place that makes
+-- the value does not check it (PAIR-REFINE-ENTRY-1). To assume either could
+-- prove a false post. The match leaves a 'LetSeed' note per such payload
+-- instead, and a failed proof that depends on it is not a disproof.
+-- ---------------------------------------------------------------------------
+
+-- | The name of every 'LetSeed'. No user or 'freshName' binder holds @%@.
+seedMark :: Name
+seedMark = "_bv_payload%seed"
+
+-- | The declared type of a term: a known name, a projection, or a built pair.
+declOf :: AliasMap -> Map Name DeclTy -> FQPred -> Maybe DeclTy
+declOf am de t = case t of
+  FQVar x               -> Map.lookup x de
+  FQApp "pair2"   [a, b] -> Just (DeclPair (declOf am de a) (declOf am de b))
+  FQApp "pair2_0" [a]    -> comps a >>= fst
+  FQApp "pair2_1" [a]    -> comps a >>= snd
+  -- both sides have one LLMLL type; keep the one whose alias holds a refinement
+  FQIte _ a b            -> case declOf am de a of
+    Just d@(DeclTy ty _) | refinedBelowTop am ty -> Just d
+    da                                           -> declOf am de b <|> da
+  _                      -> Nothing
+  where
+    comps a = case declOf am de a of
+      Just (DeclPair x y) -> Just (x, y)
+      Just (DeclTy ty src) | TPair x y <- resolveAliasTy am ty
+                          -> Just (Just (DeclTy x src), Just (DeclTy y src))
+      _                   -> Nothing
+
+-- | The declared type of a call's result.
+callDecl :: ContractEnv -> Name -> Maybe DeclTy
+callDecl cenv c = case Map.lookup c cenv of
+  Just (_, _, Just rt) -> Just (DeclTy rt c)
+  _                    -> Nothing
+
+-- | The declared type of the payload under an arm key ('payloadArms').
+payloadDecl :: AliasMap -> Maybe DeclTy -> Text -> Maybe DeclTy
+payloadDecl am md key = case md of
+  Just (DeclTy t src) -> (`DeclTy` src) <$> lookup key (payloadArms am t)
+  _                   -> Nothing
+
+withDecl :: Name -> Maybe DeclTy -> CallCtorEqCtx -> CallCtorEqCtx
+withDecl n md cc = maybe cc (\d -> cc { cceDecls = Map.insert n d (cceDecls cc) }) md
+
+-- | What one entry of a path's let list adds to the declared types.
+declareLB :: AliasMap -> LetBinding -> Map Name DeclTy -> Map Name DeclTy
+declareLB am lb de = case lb of
+  LetSeed _ _ _ n d  -> Map.insert n d de
+  LetBinding x _ rhs -> maybe de (\d -> Map.insert x d de) (declOf am de rhs)
+  LetFact {}         -> de
+
+-- | The note for a payload binder, when its declared type has a refinement that
+-- is not assumed. The last argument: the match has the refinement at the top.
+payloadSeed :: AliasMap -> Name -> Maybe DeclTy -> Bool -> Maybe LetBinding
+payloadSeed am n md topAssumed = case md of
+  Just d@(DeclTy t _)
+    | (not topAssumed && isJust (payloadRefinementR am t)) || refinedBelowTop am t
+    -> Just (LetSeed seedMark FQBool FQTrue n d)
+  _ -> Nothing
+
+-- | Does a type hold a refinement below its top: in a pair, a list, a map, or a
+-- payload of a sum?
+refinedBelowTop :: AliasMap -> Type -> Bool
+refinedBelowTop am t0 = anyPart Set.empty (resolveAliasTy am t0)
+  where
+    anyPart seen t = case t of
+      TList a      -> refined seen a
+      TMap k v     -> refined seen k || refined seen v
+      TResult a b  -> refined seen a || refined seen b
+      TPair a b    -> refined seen a || refined seen b
+      TPromise a   -> refined seen a
+      TSumType cs  -> or [ refined seen a | (_, Just a) <- cs ]
+      _            -> False
+    refined seen t = case t of
+      TDependent {}               -> True
+      TCustom n | n `Set.member` seen -> False
+                | otherwise       -> maybe False (refined (Set.insert n seen)) (Map.lookup n am)
+      _                           -> anyPart seen t
+
+-- | Take the 'LetSeed' notes out of a tree: each payload binder with the
+-- parameter or callee its value comes from, and the tree without them.
+splitSeeds :: BodyVC -> (Map Name Name, BodyVC)
+splitSeeds vc = case vc of
+  SimpleVC lbs r ->
+    ( Map.fromList [ (n, src) | LetSeed _ _ _ n (DeclTy _ src) <- lbs ]
+    , SimpleVC [ lb | lb <- lbs, not (isSeed lb) ] r )
+  BranchVC g bs t e ->
+    let (st, t') = splitSeeds t
+        (se, e') = splitSeeds e
+    in (Map.union st se, BranchVC g bs t' e')
+  CallVC { cvContinuation = k } ->
+    let (sk, k') = splitSeeds k in (sk, vc { cvContinuation = k' })
+  where
+    isSeed LetSeed {} = True
+    isSeed _          = False
+
+-- | What each call-post atom of a body defines ('PostFlows'). The tree is the
+-- one before 'addCongruence': an atom of a call's own post defines the names
+-- that are not in the call's arguments. A congruence fact between two calls
+-- relates their results, so each result depends on its own arguments.
+callPostFlows :: BodyVC -> PostFlows
+callPostFlows vc0 = own ++ [ (a, congruent a) | a <- nub (concatMap (atoms . snd) (calls (addCongruence vc0))), a `notElem` map fst own ]
+  where
+    own = [ (a, [ ([a], names) | not (Set.null names) ])
+          | (args, p) <- calls0, a <- atoms p
+          , let names = valueSymbols a `Set.difference` Set.unions (map valueSymbols args) ]
+    calls0 = [ (args, p) | ((args, _), p) <- calls vc0 ]
+    congruent a = [ (args, Set.singleton r) | ((args, rv), _) <- calls vc0
+                                            , r <- Set.toList (valueSymbols (FQVar rv)), r `Set.member` valueSymbols a ]
+    atoms = maybe [] atomsOf
+    calls vc = case vc of
+      SimpleVC {}        -> []
+      BranchVC _ _ t e   -> calls t ++ calls e
+      CallVC { cvArgs = args, cvResultVar = rv, cvPostAssumption = p, cvContinuation = k }
+                         -> ((args, rv), p) : calls k
 
 -- | The marker's binder name. Never emitted: the driver withdraws the body VC
 -- first. No user or 'freshName' binder holds @%@.

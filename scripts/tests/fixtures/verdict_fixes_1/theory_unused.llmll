@@ -1,0 +1,1 @@
+(def-shell g [concat: int _: int x: int] -> int (post (= result x)) x)

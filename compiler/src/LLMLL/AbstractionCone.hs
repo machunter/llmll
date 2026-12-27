@@ -275,6 +275,9 @@ module LLMLL.AbstractionCone
   , coneInput
   , coneBit
   , coneHits
+  , payloadConeHits
+  , PostFlows
+  , valueSymbols
   , clause1SeedUFs
   , clause1SeedOwner
   , coneFrozenHeads
@@ -494,6 +497,194 @@ coneBit ci
 coneHits :: Map FQBindId FQBind -> Maybe ConeRec -> Set Text -> FQConstraint -> Bool
 coneHits bindById mRec seedNames c =
   maybe True coneBit (coneInput bindById mRec seedNames c)
+
+-- | PAYLOAD-FACT-DROP-1: what one call-post atom of a function defines. Each
+-- entry: the terms it reads, and the call's own names (its result and the
+-- payloads it declares) that get their value from them. An atom that names
+-- arguments only has no entry: it is true of them on every run.
+type PostFlows = [(FQPred, [([FQPred], Set Text)])]
+
+-- | PAYLOAD-FACT-DROP-1: can a payload binder in the set reach the goal or a
+-- path atom of the constraint? The binder's declared type has a refinement that
+-- the verifier does not assume, so a counterexample that depends on it may use a
+-- value the program never gets.
+--
+-- This is 'coneBit' for another kind of seed. A clause-1 seed is a value the
+-- verifier reflects in part; a payload is an ordinary value with one hypothesis
+-- missing. So the question is which values can change when the payload does, and
+-- a definition is read in one direction: @y = k + m@ and a post @y >= k + m@ make
+-- @y@ depend on @k@ and @m@, and never @m@ on @k@.
+--
+--   * Up: the value that holds the payload, through the arm link
+--     (@tag = k => r = C p@), an alias, a projection and an @if@ of these. The
+--     missing refinement is a fact about that value too.
+--   * Down: from there, a let binder from its right side, a payload from its
+--     value and its refinement's names, a call's own names from its post
+--     ('PostFlows'), the constraint's value variable from its equation.
+--   * Every environment atom is a fact; only an @lhs@ atom that is no call post,
+--     no injected fact and no value equation is a path atom. An injected fact is
+--     true of every value and joins nothing.
+--   * A link counts only when the path does not exclude its arm. It never joins
+--     the tag: a different payload does not change which constructor the value has.
+--   * A function head (a selector, a constructor, a measure) is not a symbol: it
+--     is the same function in every run. Its arguments are read.
+--   * A pair has a symbol for each component, so @second y@ does not read
+--     @first y@.
+--
+-- The constraint is the one the emitter built, before the product pass: its
+-- atoms are the ones on record, and a product reads as its factors.
+--
+-- The mark is not a soundness condition for a proof. Too narrow, a false
+-- refutation stays; too wide, a true one becomes "not proved".
+payloadConeHits :: Map FQBindId FQBind -> Maybe ConeRec -> PostFlows -> Set Text -> FQConstraint -> Bool
+payloadConeHits bindById mRec posts seedNames c =
+  any (touches dFinal . reads') (rhsAtoms ++ lhsPath)
+  where
+    rec      = maybe emptyConeRec id mRec
+    lhsAtoms = atomsOf (reftPred (conLhs c))
+    rhsAtoms = atomsOf (reftPred (conRhs c))
+    isPost a = a `elem` map fst posts || a `elem` crFacts rec
+    isFact a = definesValue a || ((isPost a || a `elem` crInjected rec) && a `notElem` crGuards rec)
+    definesValue (FQBinPred FQEq (FQVar x) _) =
+      x `elem` ["result", "result$has", "result$val", "_bv_payload"]  -- spelling-ok: the value variable of a constraint, not a builtin
+    definesValue _ = False
+    lhsPath  = filter (not . isFact) lhsAtoms
+    -- each environment refinement over the binder's name
+    envAtoms = [ (bindName b, atomsOf (renameVarFQ (reftVar r) (bindName b) (reftPred r)))
+               | i <- conEnv c, Just b <- [Map.lookup i bindById], let r = bindReft b ]
+    -- the definitions @x = rhs@: let binders, and the value variable
+    defs = Map.fromList $
+      [ (symOf x, rhs) | (x, as) <- envAtoms, FQBinPred FQEq (FQVar y) rhs <- as, y == x, rhs /= FQVar x ]
+      ++ [ (symOf x, rhs) | a@(FQBinPred FQEq (FQVar x) rhs) <- lhsAtoms, definesValue a ]
+    -- the arm links the path admits: the matched term and the payload names
+    linksOf as = [ (t, Set.unions (map valueSymbols ps))
+                 | FQOr [l, FQBinPred FQEq t (FQApp _ ps)] <- as, armExcluded l == Just False ]
+    links    = concatMap (linksOf . snd) envAtoms
+    aliases  = [ (symOf x, y) | (a, _) <- posts, a `elem` lhsAtoms, FQBinPred FQEq (FQVar x) y@(FQVar _) <- [a] ]
+
+    -- up: from the payloads to the values that hold them
+    seeds    = Set.map symOf seedNames `Set.difference` crParams rec
+    upFinal  = fixpoint upStep seeds
+    upStep u = Set.unions $ u : [ holders t | (t, ps) <- links, touches u ps ]
+                           ++ [ holders t | (x, t) <- Map.toList defs ++ aliases, x `Set.member` u ]
+    holders t = case norm t of
+      FQVar x                                   -> live (Set.singleton (symOf x))
+      FQApp h [t'] | h `elem` [proj0, proj1]    -> holders t'
+      FQIte _ a b                               -> holders a `Set.union` holders b
+      _                                         -> Set.empty
+
+    -- down: from there to every value defined from them
+    dFinal   = fixpoint downStep (Set.unions [ whole x | x <- Set.toList upFinal ])
+    downStep d = Set.unions (d : [ ts | (rs, ts) <- flows, touches d rs ])
+    flows    = [ (rs, notGuard ts) | (rs, ts) <- defFlows ++ postFlows ++ concatMap envFlows envAtoms ]
+    defFlows = [ (component i, live (Set.singleton (x <> sfx)))
+               | (x, rhs) <- Map.toList defs
+               , (i, sfx) <- [(rhs, ""), (FQApp proj0 [rhs], c0), (FQApp proj1 [rhs], c1)] ]
+    component = reads' . norm
+    postFlows = [ (Set.unions (map reads' ts), ownPart a own)
+                | (a, es) <- posts, a `elem` lhsAtoms, (ts, own) <- es ]
+    -- the parts of a call's own names that its atom reads
+    ownPart a own = let here = Set.filter ((`Set.member` own) . base) (reads' a)
+                    in if Set.null here then Set.unions (map whole (Set.toList own)) else here
+    envFlows (x, as) = concatMap flow as
+      where
+        payloads = Set.unions (map snd (linksOf as))
+        flow (FQBinPred FQEq (FQVar y) _) | y == x = []   -- in 'defs'
+        flow (FQOr [l, q]) | Just excluded <- armExcluded l =
+          if excluded || isTester q then [] else case q of
+            FQBinPred FQEq t (FQApp _ ps) -> [(reads' t, Set.unions (map reads' ps))]
+            _                             -> [refines q]
+        flow q = [refines q]
+        -- a refinement: of the binder itself, or of a payload the binder links
+        refines q =
+          let rs = reads' q
+              own | symOf x `Set.member` Set.map base rs = Set.singleton (symOf x)
+                  | otherwise                            = payloads
+              ts = Set.filter ((`Set.member` own) . base) rs
+          in (rs, if Set.null ts then rs else ts)
+
+    fixpoint f d = let d' = f d in if Set.size d' == Set.size d then d else fixpoint f d'
+    touches a b  = not (Set.null (Set.intersection a b))
+    live         = Set.filter ((`Set.notMember` crParams rec) . base)
+    whole x      = live (Set.fromList [x, x <> c0, x <> c1])
+
+    -- The symbols a predicate reads. A bare name reads both its components.
+    reads' p = live (go (norm p))
+      where
+        go q = case q of
+          FQApp h [FQVar x] | h == proj0 -> Set.singleton (symOf x <> c0)
+                            | h == proj1 -> Set.singleton (symOf x <> c1)
+          FQVar x          -> whole (symOf x)
+          FQApp _ as       -> Set.unions (map go as)
+          FQNot a          -> go a
+          FQAnd as         -> Set.unions (map go as)
+          FQOr as          -> Set.unions (map go as)
+          FQBinPred _ a b  -> go a `Set.union` go b
+          FQBinArith _ a b -> go a `Set.union` go b
+          FQKVar _ as      -> Set.unions (map go as)
+          FQIte a b e      -> Set.unions (map go [a, b, e])
+          FQImplies a b    -> go a `Set.union` go b
+          _                -> Set.empty
+    proj0 = "pair2_0"
+    proj1 = "pair2_1"
+    -- a suffix that no emitted name has
+    c0 = "#pair2_0"
+    c1 = "#pair2_1"
+    base x = case [ y | Just y <- [T.stripSuffix c0 x, T.stripSuffix c1 x] ] of { y : _ -> y; [] -> x }
+
+    -- A projection of a pair the environment builds reads as its component.
+    norm p = case p of
+      FQApp h [a] | h == proj0 || h == proj1 -> case builtPair defs a of
+        Just (x, y) -> norm (if h == proj0 then x else y)
+        Nothing     -> FQApp h [norm a]
+      FQApp f as       -> FQApp f (map norm as)
+      FQNot q          -> FQNot (norm q)
+      FQAnd ps         -> FQAnd (map norm ps)
+      FQOr ps          -> FQOr (map norm ps)
+      FQBinPred o a b  -> FQBinPred o (norm a) (norm b)
+      FQBinArith o a b -> FQBinArith o (norm a) (norm b)
+      FQKVar k as      -> FQKVar k (map norm as)
+      FQIte a b q      -> FQIte (norm a) (norm b) (norm q)
+      FQImplies a b    -> FQImplies (norm a) (norm b)
+      _                -> p
+    builtPair ds t = case t of
+      FQApp "pair2" [x, y] -> Just (x, y)
+      FQVar x | Just r <- Map.lookup (symOf x) ds -> builtPair (Map.delete (symOf x) ds) r
+      FQApp h [a] | h == proj0 -> builtPair ds a >>= builtPair ds . fst
+                  | h == proj1 -> builtPair ds a >>= builtPair ds . snd
+      _                    -> Nothing
+
+    -- An arm guard: @not g || x@ or @g || x@. 'Just True': the path excludes the arm.
+    armExcluded (FQNot g) | isArmGuard g = Just (FQNot g `elem` lhsAtoms || otherTag g)
+    armExcluded g | isArmGuard g         = Just (g `elem` lhsAtoms)
+    armExcluded _                        = Nothing
+    isArmGuard (FQBinPred FQEq (FQVar t) (FQLit _)) = isTagName t
+    isArmGuard (FQVar v)                            = isTagName v
+    isArmGuard _                                    = False
+    isTagName v = "$tag" `T.isSuffixOf` v || "_bv__match_success_" `T.isPrefixOf` v
+    guardNames  = Set.fromList [ symOf v | Just b <- map (`Map.lookup` bindById) (conEnv c)
+                                         , let v = bindName b, isTagName v ]
+    notGuard    = Set.filter ((`Set.notMember` guardNames) . base)
+    otherTag (FQBinPred FQEq (FQVar t) (FQLit k)) =
+      or [ True | FQBinPred FQEq (FQVar t') (FQLit k') <- lhsAtoms, t' == t, k' /= k ]
+    otherTag _ = False
+    isTester (FQNot p)   = isTester p
+    isTester (FQApp h _) = "is$" `T.isPrefixOf` h
+    isTester _           = False
+
+-- | The names a predicate reads as values: every variable, no function head.
+valueSymbols :: FQPred -> Set Text
+valueSymbols p = case p of
+  FQApp _ as       -> Set.unions (map valueSymbols as)
+  FQNot q          -> valueSymbols q
+  FQAnd ps         -> Set.unions (map valueSymbols ps)
+  FQOr ps          -> Set.unions (map valueSymbols ps)
+  FQBinPred _ a b  -> valueSymbols a `Set.union` valueSymbols b
+  FQBinArith _ a b -> valueSymbols a `Set.union` valueSymbols b
+  FQKVar _ as      -> Set.unions (map valueSymbols as)
+  FQIte a b q      -> Set.unions (map valueSymbols [a, b, q])
+  FQImplies a b    -> valueSymbols a `Set.union` valueSymbols b
+  _                -> predSymbols p
 
 -- | ABSTRACTION-LEN-EXACT-1: the length symbol of a defined result.
 lenSym :: Text -> Text

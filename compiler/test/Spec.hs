@@ -39,6 +39,7 @@ import LLMLL.DiagnosticFQ (ConstraintOrigin(..), FQVerifyResult(..), parseFQResu
 import LLMLL.SolverGuard (SolverLimits(..), defaultSolverLimits, setSolverLimits, renderLimits, parseLimits, StopKind(..), ResourceStop(..), runSolverGuarded, sumGroupRssKb, QualSyntax(..), decideQualSyntax)
 import LLMLL.FixpointEmit (bodyToPredFrom, BodyVC(..), LetBinding(..), SortEnv, flattenBodyVC, countPathsBounded, EmitResult(..), FallbackCause(..), renderFallbackCause, emitFixpoint, emitFixpointWith, emitFixpointWithCache, EmitOptions(..), defaultEmitOptions, exprToPred, strlitConst, strlitLen, ContractEnv, buildContractEnv, applySubst, isConstructorDependent, collectCallPreObligations, buildAliasMap, isIntLike, bodyHasOverflowArith, augmentContractPost, desugarCtorValues, desugarCtorValuesA, fnArgMayStop, buildCtorTagMap, pathBranchSides, collectBranchBinders, bodyToPredFromR, cacheAwareContractEnv, renderCallSite, BuiltinAxiom(..), payloadRefinement, payloadArms, admissibleDatatype, sortableComponent, resultReturnUnsafe, typeToSortA, typeToSort, typeSorts, fieldSort, buildCtorSums, sealedAxiomBuiltins, buildSortEnv, contractSigGuardsBlock, contractArrGuardsBlock, contractMentionsArrOp, exprMentionsArrOp, hasHole, refusedConstructs, buildKeyEnv, injectRangeFactsLabeled, envMeasureTerms, pairParamSorts, bodyRefusalLabels, aNormalizeBody, evalClosedFQ, exprToPredWD, WDObl(..), PartialOp(..), partialPre, bytesSetSpec, mapRetChain, MapRetTree(..), MapRetStep(..), selfEqReft, arrayTheorySyms, abstractedBuiltins, exactSealedBuiltins, flattenBodyVCTagged, collectLenDefs)
 import LLMLL.FixpointIR (FQPred(..), FQBinOp(..), FQSort(..), FQDataDecl(..), emitPred, emitDisclosure, emitFQFile, FQFile(..), FQQualifier(..), emptyFQFile, qualifiersToBraces, FQConstant(..), fqCtorSym, emitSort, FQConstraint(..), FQReft(..), FQBind(..), fqNameCollisions, fqFreeSymbols, fqCtorSymCollisions, CtorSymSource(..), CtorSymRole(..))
+import LLMLL.FixpointIR (sanitizeFQId, fqReservedWords, fqTheoryNames, isFQTheoryName, fqDropTheoryOrphans, emitterSymbolPrefixes)  -- VERDICT-FIXES-1 step 2 (FQ-RESERVED-NAME-1)
 import LLMLL.Feasibility (feasibilityOf, FeasVerdict(..), renderWitness, fqPredToSMT, minimizeWitness, buildQuery, Query(..), scriptOf, scriptOfOpt)
 import LLMLL.RefineReuse (ReuseSuggestion(..), reuseRetrieval, signatureCompatible, canonicalContractKey, buildSubsumptionFQ)
 import LLMLL.Diagnostic (reportPhase, reportSuccess, reportDiagnostics, formatReportJson, diagKind, diagCode, diagMessage, diagPointer, diagSeverity, diagHoleSensitive, Severity(..), Diagnostic(..), DiagnosticReport(..), mkError, PatchOpInfo(..), rebaseToPatch, mkTrustGapWarning, mkTrustGapDeclaredWarning, mkReuseWarning, megaparsecToDiagnostic, decodeSourceUtf8, firstInvalidUtf8Offset, writeFileUtf8, formatParseDiagSExp, mkBodyFallbackWarning)
@@ -120,7 +121,7 @@ import RecheckSpec (recheckSpec)
 import DivSpec (divSpec, divStep2Spec)
 import DeterminacySpec (determinacySpec)
 import LLMLL.EvidenceKey (evidenceKey, evidenceKeys, moduleKeyEnv)  -- HASH-PRE-ASYM; TRUST-REPORT-GATE-1
-import LLMLL.Specialize (specialize, specializeWithRet, GenericStats(..), emptyGenericStats, gsDefinitions, gsInstances, copyTypeArgsSuffix)  -- GENERICS-1 S5
+import LLMLL.Specialize (specialize, specializeWithRet, GenericStats(..), emptyGenericStats, gsDefinitions, gsInstances, copyTypeArgsSuffix, uninstantiatedGenerics, unverifiedGenerics)  -- GENERICS-1 S5
 import LLMLL.CodegenHs (typeParamContext, constraintHsClasses)  -- GENERICS-1 S6
 import LLMLL.TrustReport (genericNotInstantiatedLabel)  -- GENERICS-1 S5
 -- PBT-EVAL-PARITY-1
@@ -150,9 +151,13 @@ import LLMLL.FixpointEmit (anfCallNames, augmentContractPre, augmentContractPreR
 import LLMLL.FixpointEmit (foldClosedFQ)                   -- DECREASES-LIT-COMPONENT-1
 import LLMLL.TypeAdmissibility (isCtorRef)                 -- UPPER-BINDER-VERIFY-1
 import LLMLL.FixpointEmit (bodyToPredFromRS)
+import LLMLL.FixpointEmit (cacheAwareAliasMap)             -- VERDICT-FIXES-1 step 5 (GENERIC-UNINST-HEADLINE-1)
+import LLMLL.FixpointEmit (lowerPatternLets)               -- VERDICT-FIXES-1 step 1 (LET-PAT-HANG-1)
+import System.Timeout (timeout)                            -- VERDICT-FIXES-1 step 1
 import Data.Graph (SCC(..))
 import LLMLL.Checkout (bitCharFuncEntries)
 import LLMLL.AbstractionVerdict (abstractionRepair)
+import LLMLL.AbstractionCone (payloadConeHits)            -- VERDICT-FIXES-1 step 4 (PAYLOAD-FACT-DROP-1)
 import LLMLL.AbstractionVerdict (applyTabulateGenVerdict)  -- BYTES-TABULATE-1 step 3
 import LLMLL.ProductRecheck (recheckVerdict)               -- BYTES-TABULATE-1 step 3
 import LLMLL.DiagnosticFQ (tabulateObligationText)         -- BYTES-TABULATE-1 step 3
@@ -23911,11 +23916,11 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
       -- SCRUT-SHADOW-TAG-1 / PAYLOAD-REFINE-GUARD-1 to "13", BV-NAME-RESERVE-1
       -- to "14", AoC B2a to "15", AoC B2b to "16", AoC B2c to "17", AoC B4 to
       -- "18", AoC B5 to "19", AoC S1 to "20", LAMBDA-BYTES-LEN-1 to "21",
-      -- LAMBDA-BYTES-LEN-1 step 3 to "22", NAME-RESOLVE-1 to "23" (pinned by
+      -- LAMBDA-BYTES-LEN-1 step 3 to "22", NAME-RESOLVE-1 to "23", MAP-LET-CAPTURE-1 to "24" (pinned by
       -- T-V24); FS-13 pins "3" as
       -- discarded.
-      it "RF-P4 checker_soundness_version is \"23\" (NAME-RESOLVE-1 release 1): a sidecar stamped \"1\" or \"2\" is discarded" $ do
-        checkerSoundnessVersion `shouldBe` "23"
+      it "RF-P4 checker_soundness_version is \"24\" (MAP-LET-CAPTURE-1): a sidecar stamped \"1\" or \"2\" is discarded" $ do
+        checkerSoundnessVersion `shouldBe` "24"
         sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "2")]) `shouldBe` True
         sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "1")]) `shouldBe` True
 
@@ -29848,7 +29853,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
     -- past "11", SCRUT-SHADOW-TAG-1 / PAYLOAD-REFINE-GUARD-1 past "12",
     -- BV-NAME-RESERVE-1 past "13", AoC B2a past "14", AoC B2b past "15", AoC B2c
     -- past "16", AoC B4 past "17", AoC B5 past "18", AoC S1 past "19",
-    -- LAMBDA-BYTES-LEN-1 past "20" and "21", NAME-RESOLVE-1 past "22" (T-V24 pins "23").
+    -- LAMBDA-BYTES-LEN-1 past "20" and "21", NAME-RESOLVE-1 past "22", MAP-LET-CAPTURE-1 past "23" (T-V24 pins "24").
     it "AGP-9 a sidecar stamped \"5\" or \"7\" is discarded" $ do
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "5")]) `shouldBe` True
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "7")]) `shouldBe` True
@@ -30407,7 +30412,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
 
     it "A4 the writer emits the epoch member" $ do
       let js = BLC.unpack (encode liveComposedVersions)
-      js `shouldSatisfy` isInfixOf "\"checker_soundness_version\":\"23\""
+      js `shouldSatisfy` isInfixOf "\"checker_soundness_version\":\"24\""
 
     it "A5 proof_artifact_version is 0.4.0 (BYTES-TABULATE-1)" $
       proofArtifactVersion `shouldBe` "0.4.0"
@@ -30456,9 +30461,10 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
     -- trust report version does not move (design decision 4).
     -- CALL-RESULT-MARK-1: 1.3.0 (the lh-may-fail diagnostics kind).
     -- CALLPRE-HEADLINE-JSON-1: 1.4.0 (the call_pre_unchecked key).
-    it "H-3 trust_report_version is 1.14.0 and verify_json_version is 1.4.0" $ do
+    -- VERDICT-FIXES-1: 1.5.0 (the generic_unverified key).
+    it "H-3 trust_report_version is 1.14.0 and verify_json_version is 1.5.0" $ do
       trustReportEmitVersion `shouldBe` "1.14.0"
-      verifyJsonVersion `shouldBe` "1.4.0"
+      verifyJsonVersion `shouldBe` "1.5.0"
 
   -- CLAUSE-WELLDEF-1 (commit 3 of 3): the run-time guard (clause-welldef-
   -- proposal.md Rev 3 §4.6). A partial operation inside a clause check stops
@@ -32375,8 +32381,8 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "10")]) `shouldBe` True
     it "T-V23 a sidecar stamped \"11\" (v0.44.0) is discarded (DESCENT-SCC-1 step 2b)" $
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "11")]) `shouldBe` True
-    it "T-V24 checker_soundness_version is \"23\" (NAME-RESOLVE-1 release 1): a sidecar stamped \"12\", \"13\", \"14\", \"15\", \"16\" or \"17\" is discarded" $ do
-      checkerSoundnessVersion `shouldBe` "23"
+    it "T-V24 checker_soundness_version is \"24\" (MAP-LET-CAPTURE-1): a sidecar stamped \"12\", \"13\", \"14\", \"15\", \"16\" or \"17\" is discarded" $ do
+      checkerSoundnessVersion `shouldBe` "24"
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "12")]) `shouldBe` True
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "13")]) `shouldBe` True
       sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "14")]) `shouldBe` True
@@ -32399,7 +32405,8 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
     it "T-V30 a sidecar stamped \"20\" (AoC S1) is revalidated (LAMBDA-BYTES-LEN-1)" $ sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "20")]) `shouldBe` True
     it "T-V31 a sidecar stamped \"21\" is revalidated (LAMBDA-BYTES-LEN-1 step 3)" $ sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "21")]) `shouldBe` True
     it "T-V32 a sidecar stamped \"22\" is revalidated" $ sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "22")]) `shouldBe` True
-    it "T-V33 a sidecar stamped \"23\" is not revalidated" $ sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "23")]) `shouldBe` False
+    it "T-V33 a sidecar stamped \"23\" is revalidated (MAP-LET-CAPTURE-1)" $ sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "23")]) `shouldBe` True
+    it "T-V34 a sidecar stamped \"24\" is not revalidated" $ sidecarNeedsRevalidation (KM.fromList [("checker_soundness_version", String "24")]) `shouldBe` False
 
   -- -----------------------------------------------------------------------
   -- BYTE-IO step 3, S6 (BYTES-READ-1): the sixth Response arm, RBytes. It sits
@@ -32604,6 +32611,8 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
   b5DiscSpec
   -- AoC S1 (REFINED-PARAM-UNCHECKED-1): refined parameter and payload types are implicit pres
   aocSound1Spec
+  -- VERDICT-FIXES-1: correct code that got a wrong verdict
+  verdictFixes1Spec
   -- NAME-RESOLVE-1 A0: the builtin table and the lists derived from it
   nameResolveSpec
 
@@ -34082,6 +34091,363 @@ aocSound1Spec = describe "AOC-SOUND1" $ do
     baPredicate row `shouldSatisfy` T.isInfixOf "(is-ok result)"
     baPredicate row `shouldSatisfy` T.isInfixOf "(listLen t)"
     baPredicate row `shouldNotSatisfy` T.isInfixOf "_bv_"
+
+-- | VERDICT-FIXES-1: correct code that `verify` refuted, did not finish or
+-- stopped on.
+verdictFixes1Spec :: Spec
+verdictFixes1Spec = describe "VERDICT-FIXES-1" $ do
+  let emitV src = case parseStatements GrammarCoreInversion "test" (T.unlines src) of
+        Left err    -> error ("parse failed: " <> show err)
+        Right stmts -> emitFixpointWith (EmitOptions True Nothing Set.empty False) "test.llmll" stmts
+      -- The unpatched emitter does not finish on these bodies.
+      within20 act = timeout 20000000 act >>= maybe (error "no result within 20 s") pure
+      consOf n er = lookup n (erFallbackConstructs er)
+
+  describe "step 1: a pattern let (LET-PAT-HANG-1)" $ do
+    let v = PVar
+        pr a b = PConstructor "pair" [a, b]
+        t n = "_bv_pat_" <> T.pack (show (n :: Int)) <> "_"
+        first_ x = prim B.BFirst [EVar x]
+        second_ x = prim B.BSecond [EVar x]
+        int = ELit . LitInt
+
+    it "S1-1 a pair pattern becomes one binding of the value and two projections" $
+      lowerPatternLets (ELet [(pr (v "a") (v "b"), Nothing, EVar "p")] (EVar "a"))
+        `shouldBe` ELet [ (v (t 0), Nothing, EVar "p")
+                        , (v "a", Nothing, first_ (t 0))
+                        , (v "b", Nothing, second_ (t 0)) ] (EVar "a")
+
+    it "S1-2 a nested pair pattern is rewritten to the end, and `_` gets a fresh name" $
+      lowerPatternLets (ELet [(pr (pr (v "a") PWildcard) (v "c"), Nothing, EVar "p")] (EVar "c"))
+        `shouldBe` ELet [ (v (t 0), Nothing, EVar "p")
+                        , (v (t 1), Nothing, first_ (t 0))
+                        , (v "a", Nothing, first_ (t 1))
+                        , (v (t 2), Nothing, second_ (t 1))
+                        , (v "c", Nothing, second_ (t 0)) ] (EVar "c")
+
+    it "S1-3 bindings stay sequential, and an annotated or plain binding is unchanged" $
+      lowerPatternLets (ELet [ (v "x", Just TInt, int 1), (PWildcard, Nothing, EVar "x")
+                             , (pr (v "x") (v "y"), Nothing, EVar "x") ] (EVar "y"))
+        `shouldBe` ELet [ (v "x", Just TInt, int 1), (v (t 0), Nothing, EVar "x")
+                        , (v (t 1), Nothing, EVar "x")
+                        , (v "x", Nothing, first_ (t 1))
+                        , (v "y", Nothing, second_ (t 1)) ] (EVar "y")
+
+    it "S1-4 the rewrite reaches a let in a branch, an arm, a lambda and a right side" $ do
+      let one n b = ELet [ (v (t n), Nothing, EVar "p"), (v "a", Nothing, first_ (t n))
+                         , (v "b", Nothing, second_ (t n)) ] b
+          src b = ELet [(pr (v "a") (v "b"), Nothing, EVar "p")] b
+      lowerPatternLets (EIf (EVar "c") (src (EVar "a")) (EMatch (EVar "r") [(v "z", src (EVar "b"))]))
+        `shouldBe` EIf (EVar "c") (one 0 (EVar "a")) (EMatch (EVar "r") [(v "z", one 1 (EVar "b"))])
+      lowerPatternLets (ELet [(v "g", Nothing, ELambda [("p", TInt)] (src (EVar "a")))] (EVar "g"))
+        `shouldBe` ELet [(v "g", Nothing, ELambda [("p", TInt)] (one 0 (EVar "a")))] (EVar "g")
+
+    it "S1-5 a pattern that can fail, or that binds a name twice, is kept whole" $
+      forM_ [ PConstructor "Success" [v "a"], pr (v "a") (PLiteral (LitInt 0))
+            , pr (pr (v "a") (PConstructor "Fn" [v "k"])) (v "b"), pr (v "a") (v "a") ] $ \p -> do
+        let e = ELet [(p, Nothing, EVar "p")] (EVar "a")
+        lowerPatternLets e `shouldBe` e
+
+    it "S1-6 a documented pair pattern is body-faithful, through pair2_0 and pair2_1" $ do
+      er <- within20 $ emitV [ "(def-shell f [p: (int, int)] -> int (post (= result (- (first p) (second p))))"
+                             , "  (let [((pair a b) p)] (- a b)))" ]
+      erBodyFaithfulFns er `shouldBe` ["f"]
+      let fq = emitFQFile (erFQFile er)
+      fq `shouldSatisfy` T.isInfixOf "_bv_a_1 : { v : int | v = (pair2_0 "
+      fq `shouldSatisfy` T.isInfixOf "_bv_b_2 : { v : int | v = (pair2_1 "
+
+    it "S1-7 a call on the right side owes its pre once" $ do
+      er <- within20 $ emitV
+        [ "(def-shell mk [x: int] -> (int, int) (pre (> x 0)) (post (= (first result) x)) (pair x 1))"
+        , "(def-shell f [n: int] -> int (pre (> n 0)) (post (= result n)) (let [((pair a b) (mk n))] a))" ]
+      erBodyFaithfulFns er `shouldMatchList` ["mk", "f"]
+      length [ () | c <- fqConstraints (erFQFile er), "call-pre:mk" `elem` conTag c ] `shouldBe` 1
+
+    it "S1-8 a kept pattern falls back with the construct let-pattern" $ do
+      let falls body = do
+            er <- within20 $ emitV [ "(type Box (| Fn int))"
+                                   , "(def-shell a [c: bool bx: Box r: Result[int, string] y: int] -> int (post (>= result 0))"
+                                   , "  " <> body <> ")" ]
+            erBodyFaithfulFns er `shouldBe` []
+            lookup "a" (erBodyFallbackCauses er) `shouldBe` Just FallbackBody
+            consOf "a" er `shouldBe` Just ["let-pattern"]
+      falls "(let [[(Fn k) bx]] 0)"
+      falls "(let [[(Success q) r]] 5)"
+      falls "(let [[(pair q 0) (pair y y)]] q)"
+      falls "(if c (let [[(Fn k) bx]] 0) 1)"
+
+    it "S1-9 a kept pattern in the map lift and in its substitution finishes" $ do
+      forM_ [ "(let [((pair a 0) (pair y y))] (map-has m a))"
+            , "(let [(m2 (map-put m 5 k)) ((pair j 0) (pair 7 y))] (map-has m2 5))" ] $ \body -> do
+        er <- within20 $ emitV [ "(def-shell f [m: map[int, int] k: int y: int] -> bool (post result) " <> body <> ")" ]
+        erBodyFaithfulFns er `shouldBe` []
+        consOf "f" er `shouldSatisfy` maybe False ("let-pattern" `elem`)
+
+    it "S1-10 the map-return chain refuses a kept pattern" $ do
+      let se = Map.fromList [ ("m$has", FQArr FQInt FQInt), ("m$val", FQArr FQInt FQInt) ]
+          body = ELet [(pr (v "a") (PLiteral (LitInt 0)), Nothing, EVar "p")] (EVar "m")
+      r <- within20 $ evaluate (isNothing (fmap (const ()) (mapRetChain FQInt se body)))
+      r `shouldBe` True
+
+    it "S1-11 a lifted map term is not carried under a pattern binder it names" $ do
+      let prog pat = [ "(def-shell f [m: map[int, int] k: int] -> int (post (= result k))"
+                     , "  (let [(m2 (map-put m 5 (+ k 0))) (" <> pat <> " (pair 7 8))] (map-get m2 5)))" ]
+      ok  <- within20 $ emitV (prog "(pair j z)")
+      erBodyFaithfulFns ok `shouldBe` ["f"]
+      cap <- within20 $ emitV (prog "(pair k z)")
+      erBodyFaithfulFns cap `shouldBe` []
+
+    it "S1-12 a pair pattern on an int falls back and emits no projection" $ do
+      er <- within20 $ emitV [ "(def-shell f [x: int] -> int (post (= result x)) (let [((pair a b) x)] a))" ]
+      erBodyFaithfulFns er `shouldBe` []
+      emitFQFile (erFQFile er) `shouldNotSatisfy` T.isInfixOf "pair2_0 _bv"
+
+  describe "step 2: names the solver owns (FQ-RESERVED-NAME-1)" $ do
+    let param n = "(def-shell g [" <> n <> ": int] -> int (post (= result " <> n <> ")) " <> n <> ")"
+        text = emitFQFile . erFQFile
+        intB i n p = FQBind i n (FQReft "v" FQInt p)
+        ge x k = FQBinPred FQGe (FQVar x) (FQLit k)
+        con k env p = FQConstraint k env (FQReft "result" FQInt FQTrue) (FQReft "result" FQInt p) ["f", "post"]
+
+    it "S2-1 a reserved word is escaped once, and no other name changes" $ do
+      forM_ (Set.toList (Set.delete "automatic-instances" fqReservedWords)) $ \w -> do
+        sanitizeFQId w `shouldBe` "kw##" <> w
+        sanitizeFQId (sanitizeFQId w) `shouldBe` "kw##" <> w
+      sanitizeFQId "automatic-instances" `shouldBe` "automatic_instances"
+      sanitizeFQId "kw##data_0" `shouldBe` "kw##data_0"
+      sanitizeFQId "kw##a-b" `shouldBe` "kw##a_b"
+      map sanitizeFQId ["data-x", "data_kw", "Data", "kw", "mul##0", "is$ctor_data"]
+        `shouldBe` ["data_x", "data_kw", "Data", "kw", "mul##0", "is$ctor_data"]
+
+    it "S2-2 the two word lists have the counts read from liquid-fixpoint 0.9.6.3.7" $ do
+      Set.size fqReservedWords `shouldBe` 55
+      Set.size fqTheoryNames `shouldBe` 92
+      Set.intersection fqReservedWords fqTheoryNames `shouldBe` Set.empty
+
+    it "S2-3 the escape is not a product symbol" $ do
+      emitterSymbolPrefixes `shouldBe` ["mul##", "div##", "mod##", "is$"]
+      er <- emitV [param "mod"]
+      forM_ emitterSymbolPrefixes $ \p -> text er `shouldNotSatisfy` T.isInfixOf p
+
+    it "S2-4 every occurrence of the name in the file is the escaped one" $ do
+      er <- emitV [param "data"]
+      erBodyFaithfulFns er `shouldBe` ["g"]
+      let ls = filter (T.isInfixOf "data") (T.lines (text er))
+      length ls `shouldSatisfy` (>= 3)
+      forM_ ls $ \l -> T.count "data" l `shouldBe` T.count "kw##data" l
+      fqFreeSymbols arrayTheorySyms (erFQFile er) `shouldBe` []
+
+    it "S2-5 a datatype name and an uppercase constructor print as before" $ do
+      er <- emitV [ "(type SAT (| Data int) (| Other))"
+                  , "(def-shell g [n: int] -> SAT (post (= result (Data n))) (Data n))" ]
+      text er `shouldSatisfy` T.isInfixOf "data SAT 0 = [ | ctor_data { ctor_data_0 : int }"
+      text er `shouldNotSatisfy` T.isInfixOf "kw##"
+      fqCtorSym "data" `shouldBe` "kw##data"
+
+    it "S2-6 R3 flags a binder that spells a solver function only where it is named" $ do
+      let f n p = emptyFQFile { fqBinds = [intB 0 n FQTrue], fqConstraints = [con 0 [0] p] }
+      fqNameCollisions (f "concat" (ge "concat" 0)) `shouldBe` [(0, ["concat"])]
+      fqNameCollisions (f "lam-arg-x" (ge "lam-arg-x" 0)) `shouldBe` [(0, ["lam-arg-x"])]
+      fqNameCollisions (f "concat" (ge "result" 0)) `shouldBe` []
+      fqNameCollisions (f "concat_x" (ge "concat_x" 0)) `shouldBe` []
+      map isFQTheoryName ["not", "strLen", "lam_arg", "FF_add", "data"] `shouldBe` [True, True, True, False, False]
+
+    it "S2-7 a withdrawn function leaves no bind or qualifier that stops the solver" $ do
+      er <- emitV [ "(def-shell bad [concat: int] -> int (post (= result concat)) (let [(y (+ concat 1))] (- y 1)))"
+                  , "(def-shell good [n: int] -> int (post (= result n)) n)" ]
+      erBodyFaithfulFns er `shouldBe` ["good"]
+      lookup "bad" (erBodyFallbackCauses er) `shouldBe` Just FallbackNameCollision
+      text er `shouldNotSatisfy` T.isInfixOf "concat"
+      let ms = [ diagMessage d | d <- erDiagnostics er, diagCode d == Just "W-FQ-NAME-COLLIDE" ]
+      ms `shouldSatisfy` (\xs -> length xs == 1 && all (T.isInfixOf "names 'concat', which the solver defines itself") xs)
+
+    it "S2-8 fqDropTheoryOrphans keeps every other file, and every bind that is in use" $ do
+      let f n = emptyFQFile { fqBinds = [intB 0 n FQTrue, intB 1 "y" (ge "x" 0), intB 2 "x" FQTrue]
+                            , fqConstraints = [con 0 [0, 2] (ge "x" 0)] }
+      fqDropTheoryOrphans (f "n") `shouldBe` f "n"
+      map bindId (fqBinds (fqDropTheoryOrphans (f "concat"))) `shouldBe` [0, 2]
+
+    it "S2-9 the free-symbol report spells a reserved word as the program does" $ do
+      let f = emptyFQFile { fqConstraints = [con 0 [] (ge "data" 0)] }
+      fqFreeSymbols Set.empty f `shouldBe` [(0, ["data"])]
+
+    it "S2-10 a disclosed predicate spells a reserved word as the program does" $ do
+      let eq a b = FQBinPred FQEq (FQVar a) (FQApp "listLen" [FQVar b])
+      emitDisclosure (eq "in" "data") `shouldBe` "(in = (listLen data))"
+      emitDisclosure (FQAnd [eq "x" "mod", FQNot (ge "class" 0)]) `shouldBe` "(x = (listLen mod)) && (not (class >= 0))"
+      emitDisclosure (FQApp "kw##data_0" [FQVar "x"]) `shouldBe` "(data_0 x)"
+      -- A JSON-AST name that holds the prefix is no escape.
+      emitDisclosure (eq "foo" "kw##foo") `shouldBe` "(foo = (listLen kw##foo))"
+      emitPred (eq "in" "data") `shouldBe` "(kw##in = (listLen kw##data))"
+
+  describe "step 4: payload facts (PAYLOAD-FACT-DROP-1)" $ do
+    let mkSrc post = "(def-shell mk [n: int] -> Result[(where [s: int] (< s 4)), string] " <> post <> " (ok 3))"
+        mk9 = "(def-shell mk9 [n: int] -> Result[(where [s: int] (< s 9)), string] (post true) (ok 8))"
+        useMk = "(def-shell c [n: int] -> int (post (< result 4)) (match (mk n) ((Success k) k) ((Error e) 0)))"
+        ifLet = "(def-shell c [b: bool n: int] -> int (post (< result 9)) (let [[r (if b (mk n) (mk9 n))]] (match r ((Success k) k) ((Error e) 0))))"
+        s4 = "(type S4 (where [s: int] (< s 4)))"
+        -- (clause, id) of each constraint of c
+        ofC er = [ (coClause o, i) | (i, o) <- Map.toList (erConstraintTable er), coFunction o == "c" ]
+        marks er = [ (cl, Map.lookup i (erPayloadUnassumed er)) | (cl, i) <- ofC er ]
+        -- the facts of each body-post constraint of c that bound a value by a literal
+        boundsOf er = [ [ k | b <- fqBinds (erFQFile er), bindId b `elem` conEnv k', k <- lits (reftPred (bindReft b)) ]
+                      | k' <- fqConstraints (erFQFile er), "c" `elem` conTag k', any ("body-post" `T.isPrefixOf`) (conTag k') ]
+        lits p = case p of
+          FQBinPred FQLt _ (FQLit k) -> [k]
+          FQAnd ps -> concatMap lits ps
+          FQOr ps  -> concatMap lits ps
+          FQNot q  -> lits q
+          _        -> []
+
+    it "S4-1 each leaf of an if-let gets the fact of its own call" $ do
+      er <- emitV [mkSrc "(post true)", mk9, ifLet]
+      boundsOf er `shouldBe` [[4], [4], [9], [9]]
+      map snd (marks er) `shouldBe` replicate 4 Nothing
+
+    it "S4-2 a leaf whose callee has no post gets no fact, and only its own constraint is marked" $ do
+      er <- emitV [mkSrc "", mk9, ifLet]
+      boundsOf er `shouldBe` [[], [], [9], [9]]
+      map snd (marks er) `shouldBe` [Just "mk", Nothing, Nothing, Nothing]
+
+    it "S4-3 a callee with no post: the arm that reads the payload is marked, the other is not" $ do
+      er <- emitV [mkSrc "", useMk]
+      marks er `shouldBe` [("body-post-then", Just "mk"), ("body-post-else", Nothing)]
+
+    it "S4-4 the unproved fact is in no constraint and no binder" $ do
+      let hyps er = map (reftPred . bindReft) (fqBinds (erFQFile er)) ++ map (reftPred . conLhs) (fqConstraints (erFQFile er))
+      er <- emitV ["(def-shell mk [n: int] -> Result[(where [s: int] (< s 4)), string] (ok (+ n 9)))", useMk]
+      concatMap lits (hyps er) `shouldBe` []
+      emitFQFile (erFQFile er) `shouldNotSatisfy` T.isInfixOf "payload%"
+      -- the same callee with a post: the fact is there, and nothing is marked
+      er2 <- emitV [mkSrc "(post true)", useMk]
+      concatMap lits (hyps er2) `shouldSatisfy` elem 4
+      erPayloadUnassumed er2 `shouldBe` Map.empty
+
+    it "S4-5 a refinement below the top of the payload type marks the reader, with its source" $ do
+      let first' sig scr arm = emitV [s4, "(def-shell c " <> sig <> " -> int (post (< result 4)) (match " <> scr <> " ((Success q) " <> arm <> ") ((Error e) 0)))"]
+          inner = "(match q ((Success k) k) ((Error f) 0))"
+          sources er = nub [ m | (_, Just m) <- marks er ]
+      first' "[r: Result[(S4, int), string]]" "r" "(first q)" >>= (`shouldBe` ["r"]) . sources
+      first' "[r: Result[Result[S4, string], string]]" "r" inner >>= (`shouldBe` ["r"]) . sources
+      first' "[p: (Result[S4, string], int)]" "(first p)" "q" >>= (`shouldBe` ["p"]) . sources
+      -- a refinement at the top of a parameter's payload is assumed: every caller proves it
+      first' "[r: Result[S4, string]]" "r" "q" >>= (`shouldBe` []) . sources
+      -- no refinement in the type
+      first' "[r: Result[(int, int), string]]" "r" "(first q)" >>= (`shouldBe` []) . sources
+
+    it "S4-6 a constraint that does not depend on the payload is not marked" $ do
+      let c' arm = emitV [mkSrc "", "(def-shell c [n: int] -> int (post (< result 4)) (match (mk n) ((Success k) " <> arm <> ") ((Error e) 0)))"]
+      c' "7" >>= (`shouldBe` [Nothing, Nothing]) . map snd . marks
+      c' "(let [[z (+ k 1)]] 7)" >>= (`shouldBe` [Nothing, Nothing]) . map snd . marks
+      c' "(let [[z (+ k 1)]] z)" >>= (`shouldBe` [Just "mk", Nothing]) . map snd . marks
+      c' "(if (> k 0) 7 0)" >>= (`shouldBe` [Just "mk", Just "mk", Nothing]) . map snd . marks
+
+    it "S4-7 the cone joins a value and its payload, but not the match's tag" $ do
+      let bnd i n p = (i, FQBind i n (FQReft "v" FQInt p))
+          tagIs k = FQBinPred FQEq (FQVar "r$tag") (FQLit k)
+          link k c x = FQOr [FQNot (tagIs k), FQBinPred FQEq (FQVar "_bv_r_0") (FQApp c [FQVar x])]
+          binds' = Map.fromList [bnd 0 "_bv_r_0" FQTrue, bnd 1 "_bv_k_1" FQTrue, bnd 2 "f" (FQAnd [link 0 "ok" "_bv_k_1", link 1 "err" "_bv_e_2"])]
+          con' path goal = FQConstraint 0 [0, 1, 2] (FQReft "result" FQInt path) (FQReft "result" FQInt goal) ["c", "body-post"]
+          hits path goal = payloadConeHits binds' (Just emptyConeRec { crGuards = atomsOf path }) [] (Set.singleton "_bv_k_1") (con' path goal)
+          pos x = FQBinPred FQGt (FQVar x) (FQLit 0)
+      hits (tagIs 0) (pos "n") `shouldBe` False            -- the tag alone
+      hits (tagIs 0) (pos "_bv_r_0") `shouldBe` True       -- through the link
+      hits (tagIs 1) (pos "_bv_r_0") `shouldBe` False      -- the path excludes the payload's arm
+      hits (FQNot (tagIs 0)) (pos "_bv_r_0") `shouldBe` False
+      hits (tagIs 0) (pos "_bv_e_2") `shouldBe` False      -- the other arm's payload
+
+    it "S4-11 a definition is read in one direction: a value does not depend on what is computed from it" $ do
+      let c' defs body = emitV [mkSrc "", defs, "(def-shell c [b: bool n: int] -> int (post (<= result n)) (let [[m (+ n 9)]] (match (mk n) ((Success k) " <> body <> ") ((Error e) n))))"]
+          okArm = Map.lookup "body-post-then" . Map.fromList . marks
+          add p = "(def-shell add [x: int z: int] -> int (post " <> p <> ") (+ x z))"
+          up'   = "(def-shell up [x: int] -> int (post (>= result x)) x)"
+          mkp p = "(def-shell mkp [x: int z: int] -> (int, int) (post " <> p <> ") (pair x z))"
+          both  = "(and (= (first result) x) (= (second result) z))"
+          free d b' = c' d b' >>= (`shouldBe` Just Nothing) . okArm
+          tied d b' = c' d b' >>= (`shouldBe` Just (Just "mk")) . okArm
+      free "" "(let [[y (+ k m)]] m)"
+      tied "" "(let [[y (+ k m)]] y)"
+      free (add "(= result (+ x z))") "(let [[y (add k m)]] m)"
+      free (add "(>= result (+ x z))") "(let [[y (add k m)]] m)"
+      tied (add "(>= result (+ x z))") "(let [[y (add k m)]] y)"
+      -- a congruence fact between two calls does not join their arguments
+      free up' "(let [[y (up k)] [z (up m)]] z)"
+      free up' "(let [[z (up m)] [y (up k)]] z)"
+      tied up' "(let [[y (up k)] [z (up m)]] y)"
+      -- the components of a pair, built here or by a call
+      free "" "(let [[y (pair k m)]] (second y))"
+      tied "" "(let [[y (pair k m)]] (first y))"
+      free (mkp both) "(let [[y (mkp k m)]] (second y))"
+      tied (mkp both) "(let [[y (mkp k m)]] (first y))"
+
+    it "S4-8 a product symbol reads as the names it stands for" $ do
+      er <- emitV [mkSrc "", "(def-shell c [n: int] -> int (pre (> n 0)) (post (< result (* 4 n))) (match (mk n) ((Success k) (* k n)) ((Error e) 0)))"]
+      map snd (marks er) `shouldBe` [Just "mk", Nothing]
+
+    it "S4-9 every failing id marked: not refuted, cause abstraction-unsafe, construct payload-fact" $ do
+      er <- emitV [mkSrc "", useMk]
+      let i : j : _ = map snd (ofC er)
+          av = applyAbstractionVerdict Set.empty er (FQUnsafe [i])
+      aoResult av `shouldBe` FQSafe
+      aoFallbackFns av `shouldBe` ["c"]
+      aoAbstractionConstructs av `shouldBe` [("c", "payload-fact:mk")]
+      lookup "c" (erBodyFallbackCauses (aoEmit av)) `shouldBe` Just FallbackAbstraction
+      erBodyFaithfulFns (aoEmit av) `shouldNotSatisfy` elem "c"
+      -- one failing id without the mark keeps the refutation, and cites that id only
+      let both = applyAbstractionVerdict Set.empty er (FQUnsafe [i, j])
+      aoCitedResult both `shouldBe` FQUnsafe [j]
+      aoRefuted both `shouldBe` Set.singleton "c"
+      Map.lookup i (aoMarkCause both) `shouldBe` Just "payload-fact:mk"
+
+    it "S4-10 the callee-post mark names the construct before the payload mark" $ do
+      er <- emitV [mkSrc "", useMk]
+      let i = snd (head (ofC er))
+          av = applyAbstractionVerdict Set.empty er { erPostUnassumed = Map.singleton i "g" } (FQUnsafe [i])
+      aoUnassumed av `shouldBe` [("c", "g")]
+      aoAbstractionConstructs av `shouldBe` []
+
+  describe "step 5: generics with no instance (GENERIC-UNINST-HEADLINE-1)" $ do
+    let parsed src = either (\err -> error ("parse failed: " <> show err)) id
+                       (parseStatements GrammarCoreInversion "test" (T.unlines src))
+        -- as 'doVerify' computes it: check, specialize, then read the source
+        stats ss = let (_, rets, sites) = typeCheckWithCacheRetSites GrammarCoreInversion Map.empty emptyEnv ss
+                       (_, st, _)       = specializeWithRet rets Map.empty sites ss
+                   in (rets, st)
+        named src = let ss = parsed src; (rets, st) = stats ss
+                    in unverifiedGenerics (cacheAwareAliasMap ss Map.empty) rets st ss
+        nat0 = "(type Nat0 (where [x: int] (>= x 0)))"
+        g    = "(def-shell g :type-params [a] [x: a n: int] -> int (post (= result n)) n)"
+
+    it "S5-1 a generic with a pre, a post or a refined return is named, in source order" $
+      named [ nat0, g
+            , "(def-shell p :type-params [a] [x: a n: int] -> int (pre (> n 0)) n)"
+            , "(def-shell r :type-params [a] [x: a] -> Nat0 (- 0 5))"
+            , "(def-shell ok1 [n: int] -> int (post (= result n)) n)" ] `shouldBe` ["g", "p", "r"]
+
+    it "S5-2 a generic with no contract is not named, but it has no instance" $ do
+      let ss = parsed ["(def-shell h :type-params [a] [x: a n: int] -> int n)"]
+          (rets, st) = stats ss
+      [ defShellName s | s <- uninstantiatedGenerics st ss ] `shouldBe` ["h"]
+      unverifiedGenerics Map.empty rets st ss `shouldBe` []
+
+    it "S5-3 one call from a definition or a check gives it an instance; a call from a generic with none does not" $ do
+      named [g, "(def-shell u [n: int] -> int (g true n))"] `shouldBe` []
+      named [g, "(check \"c\" (for-all [n: int] (= (g n n) n)))"] `shouldBe` []
+      named [g, "(def-shell k :type-params [a] [x: a] -> int (g x 1))"] `shouldBe` ["g"]
+
+    it "S5-4 an imported generic with no instance is not named" $ do
+      let glibEnv = buildModuleEnv ["glib"] (parsed [g]) Map.empty emptyEnv
+          cache   = Map.singleton ["glib"] glibEnv
+          ss      = parsed ["(import glib)", "(def-shell ok1 [n: int] -> int (post (= result n)) n)"]
+          (_, rets, sites) = typeCheckWithCacheRetSites GrammarCoreInversion cache emptyEnv ss
+          (_, st, _) = specializeWithRet rets cache sites ss
+      unverifiedGenerics (cacheAwareAliasMap ss cache) rets st ss `shouldBe` []
+
+    it "S5-5 the schema lists generic_unverified as an array of names" $ do
+      raw <- BLC.readFile "../docs/llmll-verify.schema.json"
+      let field k v = case v of { Just (Object o) -> KM.lookup k o; _ -> Nothing }
+      field "type" (field "items" (field "generic_unverified" (field "properties" (decode raw))))
+        `shouldBe` Just (String "string")
 
 -- | NAME-RESOLVE-1 A0 (docs/design/name-resolve-proposal.md Rev 3): the one
 -- builtin table ('LLMLL.Builtin') and the nine hand lists now derived from

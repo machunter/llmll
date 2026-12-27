@@ -330,7 +330,7 @@ divSpec = describe "DIV-VAR-1 step 1b: the emitter, the gates and the recheck" $
       emitPred (FQVar "div##0") `shouldBe` "div##0"
       emitPred (FQVar "mod##12") `shouldBe` "mod##12"
       predSymbols (FQAnd [FQVar "div##0", FQVar "div_0", FQVar "mod##0", FQVar "mod"])
-        `shouldBe` Set.fromList ["div##0", "div_0", "mod##0", "mod"]
+        `shouldBe` Set.fromList ["div##0", "div_0", "mod##0", "kw##mod"]
 
   describe "the gates" $ do
     it "DV-E-12 sigmaAutoPred keeps its answer: a variable divisor is outside, a constant one inside" $ do

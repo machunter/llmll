@@ -21,11 +21,13 @@ This is the public summary. The team's internal work log, with every open item, 
 
 The order below was settled on 2026-12-23 after a review of the whole project ([`docs/design/assessment-2026-12.md`](docs/design/assessment-2026-12.md)). Tags in parentheses name the matching item in the internal log.
 
-1. **Correct answers on ordinary programs.** Known wrong or missing answers in v0.52.0:
-   - A generic function that nothing calls is not verified, and the headline can still be `✅ SAFE` (GENERIC-UNINST-HEADLINE-1).
+1. **Correct answers on ordinary programs.** Known wrong or missing answers:
+   - A lambda or a function name passed to a user function is not checked, so the program can stop with an error under a `✅` headline (LAMBDA-USER-CALL-1).
+   - A call to a generic function from `def-main`, and the body of a generic function that has no contract and that nothing calls, are not checked, and the headline can still be `✅ SAFE` (GENERIC-CALL-UNCHECKED-1).
+   - `patch --require-proof` accepts an edit above the checked-out hole, so a fill can weaken the contract it had to meet (PATCH-SCOPE-1).
    - A value that breaks a refinement inside a pair or a list can be passed under a `✅` headline (PAIR-REFINE-ENTRY-1, LIST-REFINE-ENTRY-1).
-   - Some correct programs are refuted: a `match` on a `let`-bound `(ok 5)` (SCRUT-RESULT-LET-1), and some callers of a function that returns a refined `Result` payload (PAYLOAD-FACT-DROP-1).
-   - `verify` hangs on a pair pattern in a `let` (LET-PAT-HANG-1), and the solver stops, with no verdict for the whole file, on a parameter named `data` (FQ-RESERVED-NAME-1), a boolean map read in an `if` (BOOLMAP-GUARD-1) and a function that returns a refined string (STR-SOLVER-SORT-1).
+   - Some correct programs are refuted: a `match` on a `let`-bound `(ok 5)` (SCRUT-RESULT-LET-1), and a `match` on `(first p)` whose arm returns `(first p)` (MATCH-PROJ-REFUTE-1).
+   - The solver stops, with no verdict for the whole file, on a boolean map read in an `if` (BOOLMAP-GUARD-1) and a function that returns a refined string (STR-SOLVER-SORT-1).
 2. **Evidence that stays true.** Run every solver regression test in CI; today some run only on a developer's machine. Compare verdicts with execution on randomly generated programs.
 3. **A compact language reference for agents**, built from tested examples.
 4. **Nothing unchecked goes unnoticed.** Check the calls made by a function that has no `post` (NOPOST-BODY-VC-1), and make plain `verify` exit non-zero when a stated `post` is only assumed (VERIFY-ASSUMED-EXIT-1). The second is a breaking change; today only `--strict-verified-core` fails.

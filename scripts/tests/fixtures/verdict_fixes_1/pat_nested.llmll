@@ -1,0 +1,1 @@
+(def f [h: ((int, int), (int, int))] -> int (post (= result (+ (first (first h)) (second (second h))))) (let [((pair (pair a b) (pair c d)) h)] (+ a d)))

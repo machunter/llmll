@@ -1,0 +1,1 @@
+(def-shell g [data: int mod: int] -> int (post (= result (+ 1 (* data mod)))) (* data mod))

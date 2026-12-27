@@ -1,0 +1,2 @@
+;; two names that a suffix escape would merge
+(def-shell g [data: int data_kw: int] -> int (post (= result data)) data)

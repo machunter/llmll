@@ -1,0 +1,1 @@
+(type Box (| Fn int) (| Gn)) (def-shell f [n: int m: int] -> int (post (= result n)) (let [[pat (Fn n)] [(pair a b) (pair 1 2)]] (match pat ((Fn k) k) ((Gn) 0))))

@@ -1,0 +1,1 @@
+(def-shell g [data: map[int, int] k: int] -> int (pre (map-has data k)) (post (= result (map-get data k))) (map-get data k))

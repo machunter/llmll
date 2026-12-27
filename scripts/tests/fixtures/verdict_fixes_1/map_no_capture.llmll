@@ -1,0 +1,1 @@
+(def-shell f [m: map[int, int] k: int] -> int (post (= result k)) (let [(m2 (map-put m 5 (+ k 0))) ((pair j z) (pair 7 8))] (map-get m2 5)))

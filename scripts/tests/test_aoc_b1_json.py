@@ -61,7 +61,7 @@ def test_b1_json_lambda(tmp_path):
     # false and the unchecked edge is named. Before 1.4.0: all_proved true.
     _w(tmp_path, "lam.llmll", LAMBDA)
     d = _json(tmp_path, "lam.llmll")
-    assert d["verify_json_version"] == "1.4.0", d
+    assert d["verify_json_version"] == "1.5.0", d
     assert d["solver_verdict"] == "safe", d
     assert d["call_pre_unchecked"] == [{"caller": "user", "callee": "pos-le"}], d
     assert d["all_proved"] is False, d

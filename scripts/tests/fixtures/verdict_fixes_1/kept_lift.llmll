@@ -1,0 +1,1 @@
+(def-shell f [m: map[int, int] y: int] -> bool (post (or result (not result))) (let [((pair a 0) (pair y y))] (map-has m a)))

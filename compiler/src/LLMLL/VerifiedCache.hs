@@ -537,8 +537,12 @@ reservedCallerObligationsKey = "caller_obligations"
 -- refuted: a call to a user function named rem is proved from its contract. A
 -- JSON-AST op node outside the schema is refused at load. Every sidecar is
 -- rechecked.
+-- "24" (VERDICT-FIXES-1, MAP-LET-CAPTURE-1): a "23" sidecar can carry a false
+-- proof. A let-bound map term was moved under a later binder that reuses a name
+-- the term reads, so a map read saw the wrong value. verified -> fallback for
+-- such a body. Every sidecar is rechecked.
 checkerSoundnessVersion :: Text
-checkerSoundnessVersion = "23"
+checkerSoundnessVersion = "24"
 
 -- | SAFE-ARG: reserved top-level sidecar key carrying 'checkerSoundnessVersion'.
 reservedCheckerSoundnessKey :: Text
