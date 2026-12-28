@@ -8590,6 +8590,11 @@ bodyToPredM env se cenv sccSet (ELet [(PVar v, _mType, rhs)] body) = do
               return (Just (BranchVC gp bs
                 (prependLBs (pathLBs ++ [lb]) tvc)
                 (prependLBs (pathLBs ++ [lb]) evc)))
+            -- Cannot run, and neither can this whole single-path arm:
+            -- 'flattenBodyVCTagged' gives at least one path for every tree and
+            -- joins both sides of a 'BranchVC', so a branch has at least two.
+            -- Named so that the match is complete; it falls back.
+            Just (CallVC {}) -> return Nothing
           | otherwise -> return Nothing
         -- Multi-path (MATCH-WIDEN-2, §S4 sequential matches): thread the branch
         -- into the body instead of falling back, via 'graftLeaves' above. When

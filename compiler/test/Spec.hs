@@ -481,8 +481,8 @@ specMain = hspec $ do
       isLeft r `shouldBe` True
 
     it "BE-3: no compiler module writes a file through TIO.writeFile or TIO.appendFile" $ do
-      mods <- SD.listDirectory "src/LLMLL"
-      let paths = "app/Main.hs" : [ "src/LLMLL" </> m | m <- mods, ".hs" `isSuffixOf` m ]
+      mods <- haskellFilesUnder "src/LLMLL"
+      let paths = "app/Main.hs" : mods
       hits <- fmap concat $ mapM (\p -> do
                 src <- TIO.readFile p
                 pure [ p <> ": " <> T.unpack (T.strip l)
@@ -491,6 +491,17 @@ specMain = hspec $ do
                      , any (`T.isInfixOf` l) [T.pack "TIO.writeFile", T.pack "TIO.appendFile"] ])
               paths
       hits `shouldBe` []
+
+    it "BE-3b: the module list of BE-3 reads subfolders" $ do
+      tmp <- SD.getTemporaryDirectory
+      let dir = tmp </> "llmll-be3b"
+      SD.createDirectoryIfMissing True (dir </> "Emit" </> "Body")
+      mapM_ (\f -> BSS.writeFile (dir </> f) BSS.empty)
+        ["Top.hs", "note.txt", "Emit" </> "Tag.hs", "Emit" </> "Body" </> "Let.hs"]
+      found <- haskellFilesUnder dir
+      SD.removeDirectoryRecursive dir
+      Set.fromList found `shouldBe` Set.fromList
+        [dir </> "Top.hs", dir </> "Emit" </> "Tag.hs", dir </> "Emit" </> "Body" </> "Let.hs"]
 
   describe "TypeCheck (where binding scope)" $ do
     it "string where-type binding name preserved in AST" $ do
@@ -4754,17 +4765,34 @@ specMain = hspec $ do
           erDisplayLevel er `shouldBe` DLAsserted
           erSource       er `shouldBe` Just "hand-written"
 
-    -- The writable set is {Asserted, Tested, Verified, VerifiedLean}.
-    -- 'DLTestedJoint' is deliberately absent: 'dlToJSON' has no clause for it
-    -- (pre-existing on main, unrelated to this change), because joint
-    -- reclassification is report-only and never reaches 'saveVerified'.
+    -- The writable set is every 'DisplayLevel'. 'DLTestedJoint' is in it since
+    -- EMITTER-STRUCTURE-1, although no run saves one: joint reclassification is
+    -- report-only and never reaches 'saveVerified'.
     it "nothing WRITES the retired level any more (the codec is read-only)" $ do
-      let written = map dlToJSON [ DLAsserted, DLTested 5, DLVerified "lf"
-                                 , DLVerifiedLean "ls" ]
+      let written = map dlToJSON [ DLAsserted, DLTestedJoint 5, DLTested 5
+                                 , DLVerified "lf", DLVerifiedLean "ls" ]
       show written `shouldNotContain` "contract-checked"
 
     it "an unknown level is still rejected (the rule did not open the codec)" $
       dlFromJSON (object ["level" .= ("wishful" :: T.Text)]) `shouldBe` Nothing
+
+  -- The sidecar codec is total over 'DisplayLevel'. Before, 'dlToJSON' had no
+  -- arm for 'DLTestedJoint' and threw. The build flags that find such a gap are
+  -- pinned by scripts/tests/test_match_flags.py.
+  describe "EMITTER-STRUCTURE-1" $ do
+    it "dlToJSON writes DLTestedJoint as level tested-joint with its samples" $
+      dlToJSON (DLTestedJoint 100) `shouldBe`
+        object [ "level" .= ("tested-joint" :: T.Text), "samples" .= (100 :: Int) ]
+
+    it "every display level survives dlToJSON and dlFromJSON" $ do
+      let levels = [ DLAsserted, DLTestedJoint 100, DLTested 100
+                   , DLVerified "lf", DLVerifiedLean "ls" ]
+      map (dlFromJSON . dlToJSON) levels `shouldBe` map Just levels
+
+    it "an EvidenceRecord at DLTestedJoint survives erToJSON and erFromJSON" $ do
+      let er = EvidenceRecord (DLTestedJoint 100) False (Just "joint") []
+                 False Nothing Nothing False Nothing False []
+      erFromJSON (erToJSON er) `shouldBe` Just er
 
   describe "TRUST-CC-1: proof-artifact read path (asymmetric codec)" $ do
     -- The artifact is a persisted, REPLAYABLE format and 'FromJSON FnRecord'
@@ -6740,6 +6768,15 @@ specMain = hspec $ do
   -- =========================================================================
 
   holeAnalysisV033Tests
+
+-- | BUILD-ENCODING-1 (BE-3): every .hs file under a folder, subfolders included.
+haskellFilesUnder :: FilePath -> IO [FilePath]
+haskellFilesUnder dir = do
+  entries <- SD.listDirectory dir
+  fmap concat $ mapM (\e -> do
+    let p = dir </> e
+    isDir <- SD.doesDirectoryExist p
+    if isDir then haskellFilesUnder p else pure [p | ".hs" `isSuffixOf` e]) entries
 
 -- | Helper to remove a file if it exists (used for test cleanup).
 -- | MODE-CLI-1 T-C2..T-C4, RESERVED-NAME-1: build a generated program the way

@@ -89,7 +89,7 @@ library
       GeneralizedNewtypeDeriving
       LambdaCase
       TupleSections
-  ghc-options: -Wall -Wcompat -Widentities -Wincomplete-record-updates -Wincomplete-uni-patterns -Wpartial-fields -Wredundant-constraints
+  ghc-options: -Wall -Wcompat -Widentities -Wincomplete-record-updates -Wincomplete-uni-patterns -Wpartial-fields -Wredundant-constraints -Werror=incomplete-patterns -Werror=incomplete-uni-patterns -Werror=overlapping-patterns
   build-depends:
       QuickCheck >=2.14
     , aeson >=2.1
@@ -135,7 +135,7 @@ executable llmll
       GeneralizedNewtypeDeriving
       LambdaCase
       TupleSections
-  ghc-options: -Wall -Wcompat -Widentities -Wincomplete-record-updates -Wincomplete-uni-patterns -Wpartial-fields -Wredundant-constraints -optP-Wno-nonportable-include-path -optc-Wno-nonportable-include-path
+  ghc-options: -Wall -Wcompat -Widentities -Wincomplete-record-updates -Wincomplete-uni-patterns -Wpartial-fields -Wredundant-constraints -optP-Wno-nonportable-include-path -optc-Wno-nonportable-include-path -Werror=incomplete-patterns -Werror=incomplete-uni-patterns -Werror=overlapping-patterns
   build-depends:
       QuickCheck >=2.14
     , aeson >=2.1
