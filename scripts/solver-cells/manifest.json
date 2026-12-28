@@ -239,8 +239,8 @@
    "seconds": 0.3
   },
   "test_patch_contract_hole_1.py": {
-   "passed": 12,
-   "seconds": 5.0
+   "passed": 43,
+   "seconds": 15.0
   },
   "test_patch_contract_hole_1_adv.py": {
    "passed": 16,
@@ -249,6 +249,10 @@
   "test_patch_contract_hole_1_adv2.py": {
    "passed": 2,
    "seconds": 1.0
+  },
+  "test_patch_contract_hole_1_adv3.py": {
+   "passed": 22,
+   "seconds": 8.0
   },
   "test_pbt_eval_parity_1.py": {
    "passed": 4,

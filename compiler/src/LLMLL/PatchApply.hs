@@ -9,7 +9,7 @@
 --   4. Apply RFC 6902 ops (replace/add/remove/test)
 --   5. Re-parse Value → [Statement] via parseJSONASTValue
 --   6. Re-typecheck
---   6.5 Re-verify via emitFixpoint + liquid-fixpoint (if contracts present);
+--   6.5 Re-verify via emitFixpoint + liquid-fixpoint (if it emits a constraint);
 --       no solver or no verdict → PatchVerifyUnavailable, nothing written
 --   7. On success: write updated .ast.json, clear lock entry
 --
@@ -31,7 +31,6 @@ module LLMLL.PatchApply
   , parsePatchRequest
   , parsePatchOp
   , toPatchOpInfos
-  , hasContracts     -- v0.10: exported for testing
   , patchTargetFns   -- R8: patched-function re-verify slice, exported for testing
   , notProvedMessage -- ABSTRACTION-VERDICT-1: exported for testing
   -- v0.10: SHA-256 hashing (used by Main.hs for checkout staleness)
@@ -47,7 +46,8 @@ import qualified Data.Aeson.Types as AT
 import qualified Data.ByteString.Lazy as BL
 import Data.Text (Text)
 import qualified Data.Text as T
-import Data.Maybe (fromMaybe, isJust)
+import Control.Applicative ((<|>))
+import Data.Maybe (fromMaybe, isJust, isNothing)
 import GHC.Generics (Generic)
 
 import LLMLL.JsonPointer (resolvePointer, setAtPointer, removeAtPointer, parsePointer)
@@ -58,7 +58,7 @@ import LLMLL.LoadClosure (loadImportClosure)
 import LLMLL.Diagnostic (Diagnostic(..), DiagnosticReport(..), PatchOpInfo(..), rebaseToPatch)
 import LLMLL.Syntax (Statement(..), Contract(..), GrammarMode(..), ModuleCache, GenericSites, Type, normalizeDefStmt, Expr(..), PrimSrc(..), PrimForm(..), varDivisions)
 import LLMLL.ObligationAssembly (exprToSExpr)
-import LLMLL.FixpointEmit (emitFixpointWithCache, cacheAwareAliasMap, EmitOptions(..), defaultEmitOptions, EmitResult(..), FallbackCause(..), renderFallbackCause, abstractedBuiltins, renderCallSite)
+import LLMLL.FixpointEmit (emitFixpointWithCache, augmentContractPre, augmentContractPost, cacheAwareAliasMap, EmitOptions(..), defaultEmitOptions, EmitResult(..), FallbackCause(..), renderFallbackCause, abstractedBuiltins, renderCallSite)
 import LLMLL.FixpointIR (FQFile(..))
 import LLMLL.ProgramGraph (importProvedFns)
 import LLMLL.AbstractionVerdict (AbstractionOutcome(..), aoReportCtx, aoCitedResult, nonlinearConstruct, divisionConstruct)
@@ -505,6 +505,11 @@ applyPatchWithMode scopeMode requireProof mode fp pr = do
                     Right patchedVal -> do
                       -- Build patch op info for diagnostic rebasing
                       let opInfos = toPatchOpInfos (prPatch pr)
+                          -- The functions a refine adds ('validateRefineScope':
+                          -- every op but the fill appends one named definition).
+                          addedFns = case scopeMode of
+                            ScopeNormal -> []
+                            ScopeRefine -> [ n | PatchAdd _ v <- prPatch pr, Just n <- [objName v] ]
                       -- 5. Re-parse patched JSON → statements
                       case parseJSONASTValue mode patchedVal of
                         Left diags -> pure $ PatchTypeError DiagnosticReport
@@ -531,11 +536,11 @@ applyPatchWithMode scopeMode requireProof mode fp pr = do
                                   in (ss, r, c, rts, gs)
                           if reportSuccess report
                             then do
-                              -- 6.5 Re-verify via SMT (if contracts present).
+                              -- 6.5 Re-verify via SMT (if there is a constraint).
                               -- R8: slice to the patched function's body-VC; a patch
                               -- changes only that function's body (contracts never
                               -- change), so re-verifying {F} is sound and complete.
-                              verifyResult <- reVerify fp cache retTypes sites stmts (patchTargetFns (prPatch pr) stmts)
+                              verifyResult <- reVerify fp cache retTypes sites stmts (patchTargetFns (prPatch pr) stmts) addedFns
                               case verifyResult of
                                 -- PATCH-FAILOPEN-1: no verdict is not a pass. Don't
                                 -- write, preserve the lock so the same token can retry
@@ -628,20 +633,8 @@ toPatchOpInfos ops = concatMap toInfo (zip [0..] ops)
 -- v0.10 BUG-PATCH-VERIFY: SMT Re-Verification
 -- ---------------------------------------------------------------------------
 
--- | Check if any top-level function carries contracts (pre or post).
--- Used to skip re-verification when no contracts exist (no work for the solver).
-hasContracts :: [Statement] -> Bool
-hasContracts = any stmtHasContract
-  where
-    stmtHasContract (SDefLogic _ _ _ c _)  = contractPre c /= Nothing || contractPost c /= Nothing
-    stmtHasContract (SLetrec _ _ _ c _ _)  = contractPre c /= Nothing || contractPost c /= Nothing
-    -- LT-INV (v0.11)
-    stmtHasContract (SDef      _ _ _ c _)  = contractPre c /= Nothing || contractPost c /= Nothing
-    stmtHasContract (SDefShell _ _ _ c _ _ _)  = contractPre c /= Nothing || contractPost c /= Nothing
-    stmtHasContract _ = False
-
 -- | Re-verify patched statements via emitFixpoint + liquid-fixpoint.
--- Returns @Right Nothing@ on success (SAFE, or no contracts to check).
+-- Returns @Right Nothing@ on success (SAFE, or no constraint to check).
 -- Returns @Right (Just (report, mCpu))@ on UNSAFE (contract violation detected).
 -- Returns @Left why@ when the solver produced no verdict (PATCH-FAILOPEN-1).
 --
@@ -654,7 +647,7 @@ hasContracts = any stmtHasContract
 -- PATCH-FAILOPEN-1: fail closed, as doVerify does. A missing solver
 -- ('SolverNotFound') or a solver that returns no verdict ('SolverFailed') is
 -- reported as 'PatchVerifyUnavailable'; the patch is never written on
--- typecheck success alone when the module carries contracts.
+-- typecheck success alone when the emitter gave a constraint.
 -- | R8: the single function whose body a patch fills, for the incremental
 -- re-verify slice. Every op path is scope-checked descendant-or-self of the
 -- checkout pointer, so a plain patch touches exactly one @/statements/N@ subtree.
@@ -697,59 +690,70 @@ patchTargetFns ops stmts =
 -- a generic at a type nothing has checked. The result names the patched
 -- function, or each copy of it when it is generic, and a patched generic that
 -- owes a check no copy makes ('unverifiedGenerics').
-reVerify :: FilePath -> ModuleCache -> Map.Map Text Type -> GenericSites -> [Statement] -> Maybe [Text]
+--
+-- PATCH-CONTRACT-HOLE-1 (D4): @addedFns@ are the functions a `refine` adds. If
+-- one has a contract, a solver must answer also with no constraint. 'refineGate'
+-- (Main.hs) finds no weak contract when the solver is missing or gives no
+-- verdict, and depends on the refusal here ('SolverNotFound', 'SolverFailed').
+reVerify :: FilePath -> ModuleCache -> Map.Map Text Type -> GenericSites -> [Statement] -> Maybe [Text] -> [Text]
          -> IO (Either VerifyUnavailable (Either (DiagnosticReport, Maybe CalleePreUnmet) [PatchedFn]))
-reVerify fp cache retTypes0 sites srcStmts bodyTargets
-  -- Both programs are read: a generic that nothing calls is not in @stmts@, and
-  -- the contract of an imported generic is only there.
-  | not (hasContracts srcStmts || hasContracts stmts) = pure (Right (Right unread))  -- no contracts → nothing to prove
-  | otherwise = do
-      -- Emit .fq constraints with body-faithful VCs (R8: sliced to bodyTargets)
-      -- DIV-POST-WD-EVIDENCE-1: the same proved-callee set as `verify`.
-      let emitOpts = defaultEmitOptions { emitBodyVCs = True, emitBodyVCTargets = (++ copyNames) <$> bodyTargets
-                                        , emitProvedCallees = importProvedFns cache }
-      emitR0 <- emitFixpointWithCache emitOpts fp cache retTypes stmts
-      let emitR = emitR0 { erConstraintTable = Map.map sourceOrigin (erConstraintTable emitR0) }
-      let fqText = erFQText emitR
-          table  = erConstraintTable emitR
-      -- Find liquid-fixpoint binary
-      mLF <- do
-        a <- findExecutable "liquid-fixpoint"
-        case a of
-          Just _ -> return a
-          Nothing -> findExecutable "fixpoint"
-      case mLF of
-        Nothing -> pure (Left SolverNotFound)  -- no solver: the proof cannot run
-        Just lfBin -> do
-          -- FQ-OUT-SPECIAL-1: 'solveFQText' solves a private temp file, not
-          -- the shared /tmp/llmll-patch-<base>.fq, and checks the count.
-          -- Run solver. VERIFY-RPT-1 (Commit 2): '-q --json' yields resolvable
-          -- constraint ids so the PatchVerifyError payload carries source
-          -- pointers; fall back to the text scrape if the envelope fails to
-          -- parse. Shares 'fqResultToReport', so the Defect-1b fallback
-          -- diagnostic applies here too — the payload is never empty on reject.
-          -- VERIFY-BUDGET-1: through the guard, so a solver over its memory
-          -- or time limit is stopped and the patch is not written.
-          (rawResult, _) <- solveFQText lfBin (length (fqConstraints (erFQFile emitR))) fqText []
-          -- MUL-VAR-1 ("Four callers"): the native recheck runs here too, so a
-          -- fill with an offset bug in a product contract is rejected as
-          -- refuted when z3 gives a validated model, not written as a fallback.
-          (av, _) <- recheckVerdict emitR rawResult
-          let -- VERDICT-UNSTABLE-1: same rule as 'doVerify'. A dead solver
-              -- must not reject a patch as if the contract were refuted.
-              -- ABSTRACTION-VERDICT-1: the effective verdict, as 'doVerify'
-              -- reads it. A patched function whose only failures need two
-              -- calls to one callee to disagree is written, and reported
-              -- through 'notProved' as a fallback, not rejected as refuted.
-              fqResult = aoResult av
-              fqReport = fqResultToReportWD fp table (aoReportCtx av) fqResult
-          case fqResult of
-            FQSafe          -> pure (Right (Right (patchedOutcomes reported (aoEmit av) ++ unread)))  -- SAFE → proceed with write
-            -- CALL-RESULT-MARK-1 (H4): point at a cited (unmarked) failing id.
-            FQUnsafe failed -> pure (Right (Left (fqReport, calleePreUnmet stmts table
-                                 (case aoCitedResult av of { FQUnsafe cited -> cited; _ -> failed }))))
-            FQError e       -> pure (Left (SolverFailed e))  -- no verdict: do not write
-            FQResourceLimit s -> pure (Left (SolverFailed (resourceStopText s)))  -- VERIFY-BUDGET-1: stopped, no verdict
+reVerify fp cache retTypes0 sites srcStmts bodyTargets addedFns = do
+  -- Emit .fq constraints with body-faithful VCs (R8: sliced to bodyTargets)
+  -- DIV-POST-WD-EVIDENCE-1: the same proved-callee set as `verify`.
+  let emitOpts = defaultEmitOptions { emitBodyVCs = True, emitBodyVCTargets = checkedTargets
+                                    , emitProvedCallees = importProvedFns cache }
+  emitR0 <- emitFixpointWithCache emitOpts fp cache retTypes stmts
+  let emitR = emitR0 { erConstraintTable = Map.map sourceOrigin (erConstraintTable emitR0) }
+  let fqText = erFQText emitR
+      table  = erConstraintTable emitR
+  -- PATCH-CONTRACT-HOLE-1: the emitter decides if there is work for a
+  -- solver, not the presence of a written pre or post: a refined type is a
+  -- contract too. No constraint is not a proof, so a post that was only
+  -- assumed is still reported; a function with no post is not.
+  let noConstraint = null (fqConstraints (erFQFile emitR))
+      unproved = pure (Right (Right (filter (not . isNoPost) (outcomes emitR) ++ unread)))
+  if noConstraint && not (any addsContract srcStmts)
+    then unproved
+    else do
+    -- Find liquid-fixpoint binary
+    mLF <- do
+      a <- findExecutable "liquid-fixpoint"
+      case a of
+        Just _ -> return a
+        Nothing -> findExecutable "fixpoint"
+    case mLF of
+      Nothing -> pure (Left SolverNotFound)  -- no solver: the proof cannot run
+      Just lfBin -> do
+        -- FQ-OUT-SPECIAL-1: 'solveFQText' solves a private temp file, not
+        -- the shared /tmp/llmll-patch-<base>.fq, and checks the count.
+        -- Run solver. VERIFY-RPT-1 (Commit 2): '-q --json' yields resolvable
+        -- constraint ids so the PatchVerifyError payload carries source
+        -- pointers; fall back to the text scrape if the envelope fails to
+        -- parse. Shares 'fqResultToReport', so the Defect-1b fallback
+        -- diagnostic applies here too — the payload is never empty on reject.
+        -- VERIFY-BUDGET-1: through the guard, so a solver over its memory
+        -- or time limit is stopped and the patch is not written.
+        (rawResult, _) <- solveFQText lfBin (length (fqConstraints (erFQFile emitR))) fqText []
+        -- MUL-VAR-1 ("Four callers"): the native recheck runs here too, so a
+        -- fill with an offset bug in a product contract is rejected as
+        -- refuted when z3 gives a validated model, not written as a fallback.
+        (av, _) <- recheckVerdict emitR rawResult
+        let -- VERDICT-UNSTABLE-1: same rule as 'doVerify'. A dead solver
+            -- must not reject a patch as if the contract were refuted.
+            -- ABSTRACTION-VERDICT-1: the effective verdict, as 'doVerify'
+            -- reads it. A patched function whose only failures need two
+            -- calls to one callee to disagree is written, and reported
+            -- through 'notProved' as a fallback, not rejected as refuted.
+            fqResult = aoResult av
+            fqReport = fqResultToReportWD fp table (aoReportCtx av) fqResult
+        case fqResult of
+          FQSafe | noConstraint -> unproved  -- the solver works, and had nothing to prove
+          FQSafe          -> pure (Right (Right (outcomes (aoEmit av) ++ unread)))  -- SAFE → proceed with write
+          -- CALL-RESULT-MARK-1 (H4): point at a cited (unmarked) failing id.
+          FQUnsafe failed -> pure (Right (Left (fqReport, calleePreUnmet stmts table
+                               (case aoCitedResult av of { FQUnsafe cited -> cited; _ -> failed }))))
+          FQError e       -> pure (Left (SolverFailed e))  -- no verdict: do not write
+          FQResourceLimit s -> pure (Left (SolverFailed (resourceStopText s)))  -- VERIFY-BUDGET-1: stopped, no verdict
   where
     (stmts, genStats, copyRets) = specializeWithRet retTypes0 cache sites srcStmts
     retTypes = Map.union copyRets retTypes0
@@ -763,10 +767,38 @@ reVerify fp cache retTypes0 sites srcStmts bodyTargets
       _                                         -> False
     isCopyOf n g = (g <> "@[") `T.isPrefixOf` n
 
+    -- What the solver checks; 'reported' is what the result names. A body fill of
+    -- a function with no declared return type can change the type its callers
+    -- infer, and so what they owe: the whole file is checked.
+    checkedTargets
+      | any inferredReturn srcStmts = Nothing
+      | otherwise                   = (++ copyNames) <$> bodyTargets
+    inferredReturn s = case normalizeDefStmt s of
+      Just (n, _, Nothing, _, _) -> maybe False (n `elem`) bodyTargets
+      _                          -> False
+
+    -- A function with no post has nothing to prove, also when its body has a hole
+    -- (the emitter names the hole first). The return refinement is a post.
+    outcomes = filter (not . holeWithNoPost) . patchedOutcomes reported
+    holeWithNoPost f = pfCause f == Just (renderFallbackCause FallbackHole) && pfName f `elem` noPostFns
+    isNoPost f = pfCause f == Just (renderFallbackCause FallbackNoPost)
+    noPostFns = [ n | s <- stmts, Just (n, _, mRet, c, _) <- [normalizeDefStmt s], isNothing (effectivePost n mRet c) ]
+    effectivePost n mRet c = contractPost (augmentContractPost aliases (mRet <|> Map.lookup n retTypes) c)
+    aliases   = cacheAwareAliasMap srcStmts cache
+
+    -- A function that the refine adds, with a contract: a written clause, a refined
+    -- parameter or return type, or a `decreases` (a `letrec` always has one).
+    addsContract s = case s of
+      SLetrec{ letrecName = n } -> n `elem` addedFns
+      SDefShell{ defShellName = n, defShellDecreases = (_ : _) } | n `elem` addedFns -> True
+      _ | Just (n, ps, mRet, c, _) <- normalizeDefStmt s, n `elem` addedFns ->
+            isJust (contractPre (augmentContractPre aliases ps c)) || isJust (effectivePost n mRet c)
+      _ -> False
+
     reported n = maybe True (any (\t -> n == t || n `isCopyOf` t)) bodyTargets
     unread = [ PatchedFn n False (Just genericUninstantiated) []
              | n <- unverifiedGenerics cache (collectDeclaredRequires cache srcStmts)
-                                       (cacheAwareAliasMap srcStmts cache) retTypes0 genStats srcStmts
+                                       aliases retTypes0 genStats srcStmts
              , reported n ]
 
     -- The emitter's pointers count the specialized statements. Each is moved to

@@ -99,7 +99,7 @@ import LLMLL.DivergenceCheck
   , DivergenceReport(..), DivergenceVerdict(..), VerifiedBucket(..)
   , DistinguishingWitness(..), buildDivergenceReport, divergenceReportJson, fillStatusLabel
   , verdictLabel, probeSet )
-import LLMLL.PatchApply (applyOp, applyOps, validateScope, validateRefineScope, parsePatchOp, PatchOp(..), toPatchOpInfos, PatchResult(..), PatchedFn(..), VerifyUnavailable(..), PatchRequest(..), CalleePreUnmet(..), applyPatch, applyPatchWithMode, PatchScopeMode(..), hasContracts, patchTargetFns, notProvedMessage)
+import LLMLL.PatchApply (applyOp, applyOps, validateScope, validateRefineScope, parsePatchOp, PatchOp(..), toPatchOpInfos, PatchResult(..), PatchedFn(..), VerifyUnavailable(..), PatchRequest(..), CalleePreUnmet(..), applyPatch, applyPatchWithMode, PatchScopeMode(..), patchTargetFns, notProvedMessage)
 import LLMLL.AbstractionVerdict (AbstractionOutcome(..), applyAbstractionVerdict, aoFallbackFns, aoReportCtx, aoCitedResult)
 import LLMLL.AbstractionCone (ConeRec(..), emptyConeRec, coneHits, clause1SeedUFs, clause1SeedOwner, coneFrozenHeads, exactLengthBuiltins, ConeInput(..), coneInput, atomsOf)
 import System.FilePath ((</>), takeFileName)
@@ -3754,36 +3754,6 @@ specMain = hspec $ do
         case applyOps ops root of
           Left _ -> pure ()
           Right _ -> expectationFailure "should short-circuit on test failure"
-
-  -- =========================================================================
-  -- v0.10 BUG-PATCH-VERIFY: hasContracts (pure)
-  -- =========================================================================
-
-  describe "hasContracts (patch re-verification guard)" $ do
-
-    it "returns True for SDefLogic with pre+post" $ do
-      let stmt = SDefLogic "f" [("x", TInt)] Nothing
-                   (Contract (Just (EApp ">=" [EVar "x", ELit (LitInt 0)])) Nothing
-                             (Just (EApp ">=" [EVar "result", ELit (LitInt 0)])) Nothing Nothing [] [])
-                   (EVar "x")
-      hasContracts [stmt] `shouldBe` True
-
-    it "returns True for SDefLogic with post only" $ do
-      let stmt = SDefLogic "f" [("x", TInt)] Nothing
-                   (Contract Nothing Nothing
-                             (Just (EApp "=" [EVar "result", EVar "x"])) Nothing Nothing [] [])
-                   (EVar "x")
-      hasContracts [stmt] `shouldBe` True
-
-    it "returns False for SDefLogic with no contracts" $ do
-      let stmt = SDefLogic "f" [("x", TInt)] Nothing
-                   (Contract Nothing Nothing Nothing Nothing Nothing [] [])
-                   (EVar "x")
-      hasContracts [stmt] `shouldBe` False
-
-    it "returns False for STypeDef-only program" $ do
-      let stmt = STypeDef "Foo" TInt
-      hasContracts [stmt] `shouldBe` False
 
   -- =========================================================================
   -- v0.10 BUG-PATCH-VERIFY: PatchVerifyError JSON shape (pure)
@@ -34454,33 +34424,33 @@ verdictFixes1Spec = describe "VERDICT-FIXES-1" $ do
 
 -- | PATCH-CONTRACT-HOLE-1: `patch` accepts a file that `verify` refutes.
 patchContractHole1Spec :: Spec
-patchContractHole1Spec = describe "PATCH-CONTRACT-HOLE-1" $
-  describe "step 1: patch specializes generics before the re-check (PATCH-GENERIC-CRASH-1)" $ do
-    let var n   = object ["kind" .= ("var" :: T.Text), "name" .= (n :: T.Text)]
-        plus1 n = object ["kind" .= ("op" :: T.Text), "op" .= ("+" :: T.Text)
-                         , "args" .= [var n, object ["kind" .= ("lit-int" :: T.Text), "value" .= (1 :: Int)]]]
-        k    = "(def-shell k :type-params [a] [x: a n: int] -> int (post (= result n)) ?b)"
-        idg  = "(def-shell idg :type-params [a] [x: a] -> a x)"
-        f    = "(def-shell f [y: int] -> int (post (= result y)) ?b)"
-        use  = "(def-shell u [n: int] -> int (post true) (k 1 n))"
-        -- Fill the hole at the pointer with each body in turn, on one token.
-        fills name proof ptr src bodies check = do
-          let dir = "test/_tmp_pch1_" <> name
-              fp  = dir </> "p.ast.json"
-              ss  = either (\err -> error ("parse failed: " <> show err)) id
-                      (parseStatements GrammarCoreInversion "test" (T.unlines src))
-          createDirectoryIfMissing True dir
-          BL.writeFile fp (emitJsonAST ss)
-          Just ast <- decode <$> BL.readFile fp
-          Right ct <- checkoutHole fp ast ptr
-          rs <- mapM (\b -> applyPatchWithMode ScopeNormal proof GrammarCoreInversion fp
-                              (PatchRequest (ctToken ct) [PatchReplace ptr b])) bodies
-          removeDirectoryRecursive dir
-          case rs of
-            PatchVerifyUnavailable SolverNotFound : _ -> pendingWith "fixpoint not installed"
-            _ -> check rs
-        pointers r = [ p | Just p <- map diagPointer (reportDiagnostics r) ]
+patchContractHole1Spec = describe "PATCH-CONTRACT-HOLE-1" $ do
+  let var n   = object ["kind" .= ("var" :: T.Text), "name" .= (n :: T.Text)]
+      plus1 n = object ["kind" .= ("op" :: T.Text), "op" .= ("+" :: T.Text)
+                       , "args" .= [var n, object ["kind" .= ("lit-int" :: T.Text), "value" .= (1 :: Int)]]]
+      k    = "(def-shell k :type-params [a] [x: a n: int] -> int (post (= result n)) ?b)"
+      idg  = "(def-shell idg :type-params [a] [x: a] -> a x)"
+      f    = "(def-shell f [y: int] -> int (post (= result y)) ?b)"
+      use  = "(def-shell u [n: int] -> int (post true) (k 1 n))"
+      -- Fill the hole at the pointer with each body in turn, on one token.
+      fills name proof ptr src bodies check = do
+        let dir = "test/_tmp_pch1_" <> name
+            fp  = dir </> "p.ast.json"
+            ss  = either (\err -> error ("parse failed: " <> show err)) id
+                    (parseStatements GrammarCoreInversion "test" (T.unlines src))
+        createDirectoryIfMissing True dir
+        BL.writeFile fp (emitJsonAST ss)
+        Just ast <- decode <$> BL.readFile fp
+        Right ct <- checkoutHole fp ast ptr
+        rs <- mapM (\b -> applyPatchWithMode ScopeNormal proof GrammarCoreInversion fp
+                            (PatchRequest (ctToken ct) [PatchReplace ptr b])) bodies
+        removeDirectoryRecursive dir
+        case rs of
+          PatchVerifyUnavailable SolverNotFound : _ -> pendingWith "fixpoint not installed"
+          _ -> check rs
+      pointers r = [ p | Just p <- map diagPointer (reportDiagnostics r) ]
 
+  describe "step 1: patch specializes generics before the re-check (PATCH-GENERIC-CRASH-1)" $ do
     it "S1-1 a body fill beside a generic is checked, and names the patched function only" $
       fills "1" True "/statements/1/body" [idg, f] [var "y"] $ \rs -> case rs of
         [PatchSuccess n fns] -> (n, fns) `shouldBe` (2, [PatchedFn "f" True Nothing []])
@@ -34503,6 +34473,62 @@ patchContractHole1Spec = describe "PATCH-CONTRACT-HOLE-1" $
     it "S1-4 a refuted function that stands after a generic is pointed at" $
       fills "4" False "/statements/1/body/args/0" [idg, T.replace "?b" "(+ ?b 0)" f, use, T.replace "?b" "n" k] [plus1 "y"] $ \rs -> case rs of
         [PatchVerifyError r _] -> pointers r `shouldBe` ["/statements/1/body"]
+        other -> expectationFailure (show other)
+
+  describe "step 2: the re-check is skipped only when there is no constraint" $ do
+    let int n   = object ["kind" .= ("lit-int" :: T.Text), "value" .= (n :: Int)]
+        hole n  = object ["kind" .= ("hole-named" :: T.Text), "name" .= (n :: T.Text)]
+        big     = "(where [w: int] (> w 5))"
+        refined = "(def-shell f [y: int] -> " <> big <> " ?b)"
+        free    = "(def-shell f [y: int] -> int ?b)"
+        -- The JSON of the body of a one-statement source.
+        bodyOf src = case emitted src of
+          Just (Object o) | Just (Array ss) <- KM.lookup "statements" o
+                          , [Object d] <- foldr (:) [] ss, Just b <- KM.lookup "body" d -> b
+          other -> error ("no body: " <> show other)
+        emitted src = decode . emitJsonAST =<<
+          either (const Nothing) Just (parseStatements GrammarCoreInversion "test" src)
+
+    it "S2-1 a refined return type with no written pre or post is checked" $
+      fills "5" True "/statements/0/body" [refined] [int 1, int 7] $ \rs -> case rs of
+        [PatchVerifyError r _, PatchSuccess _ fns] -> do
+          pointers r `shouldBe` ["patch-op/0"]
+          fns `shouldBe` [PatchedFn "f" True Nothing []]
+        other -> expectationFailure (show other)
+
+    it "S2-2 a refined return that is only assumed is not proved, though there is no constraint" $ do
+      let hdr = "(def-shell f [xs: list[int]] -> " <> big <> " "
+      fills "6" True "/statements/0/body" [hdr <> "?b)"]
+        [bodyOf (hdr <> "(list-fold xs 0 (fn [a: int e: int] (+ a e))))")] $ \rs -> case rs of
+          [PatchNotProved [PatchedFn n ok cause _]] ->
+            (n, ok, cause) `shouldBe` ("f", False, Just "body-outside-fragment")
+          other -> expectationFailure (show other)
+
+    it "S2-3 a contract-free file reports nothing, also beside a generic" $
+      forM_ [("7", [free], 0 :: Int), ("8", [idg, free], 1)] $ \(d, src, i) ->
+        fills d True ("/statements/" <> T.pack (show i) <> "/body") src [var "y"] $ \rs -> case rs of
+          [PatchSuccess n fns] -> (n, fns) `shouldBe` (i + 1, [])
+          other -> expectationFailure (show other)
+
+    it "S2-4 a hole left in a function with no post is not reported" $
+      fills "9" True "/statements/0/body" [free] [hole "c"] $ \rs -> case rs of
+        [PatchSuccess _ fns] -> fns `shouldBe` []
+        other -> expectationFailure (show other)
+
+    it "S2-5 a hole left in a function with a refined return is reported" $
+      fills "10" True "/statements/0/body" [refined] [hole "c"] $ \rs -> case rs of
+        [PatchNotProved fns] -> fns `shouldBe` [PatchedFn "f" False (Just "unfilled-hole") []]
+        other -> expectationFailure (show other)
+
+    it "S2-6 a measure that may be negative is refused with no written pre or post, as verify does" $ do
+      let hdr p = "(def-shell f [y: " <> p <> "] -> int (decreases y) "
+          recur = bodyOf (hdr "int" <> "(if (<= y 0) 0 (f (- y 1))))")
+          run d p = fills d False "/statements/0/body" [hdr p <> "?b)"] [recur]
+      run "11" "int" $ \rs -> case rs of
+        [PatchVerifyError _ _] -> pure ()
+        other -> expectationFailure (show other)
+      run "12" "(where [w: int] (>= w 0))" $ \rs -> case rs of
+        [PatchSuccess _ _] -> pure ()
         other -> expectationFailure (show other)
 
 -- | SOUNDNESS-2: three wrong successes that v0.52.0 gave.
