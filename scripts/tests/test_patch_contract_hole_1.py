@@ -11,13 +11,23 @@ verifier gives the solver no constraint, and a post that was only assumed is
 still reported then. A `refine` that adds a function with a contract always needs
 a solver (D4): with none, the test for a weak contract did not run.
 
+Step 3: the re-check read only the patched function, but a hole can stand in a
+contract or in a type, and a fill there changes what other functions owe. Such a
+fill now checks the whole file; the result still names the patched function only.
+`remove` at the hole itself is refused, and so is a `null` there. A body fill also
+checks the members of the call cycle that it closes, since each owes a descent.
+
 Each refused cell checks that the file has the same bytes and that the lock is
 kept. Each cell works in `tmp_path`.
 """
+import contextlib
 import json
 import os
 import shutil
+import socket
 import subprocess
+import time
+import urllib.request
 
 import pytest
 
@@ -397,3 +407,236 @@ def test_a_declared_return_type_keeps_the_narrow_check(tmp_path):
     bad = "(def-shell bad [z: int] -> int (post (= result 0)) 1)\n"
     f, token = _open(tmp_path, _inferred(" -> Big") + bad, BODY2)
     assert _accepted(f, token, BODY2, _app("h", _int(1)), PROOF) == [{"fn": "f", "body_faithful": True}]
+
+
+# ---- step 3: a fill outside a body checks the whole file ----------------------
+
+@contextlib.contextmanager
+def _server(home):
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    base = f"http://127.0.0.1:{port}"
+    p = subprocess.Popen([os.environ["LLMLL_BIN"], "serve", "--port", str(port), "--token", ""],
+                         cwd=home, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        for _ in range(200):
+            assert p.poll() is None, "the server stopped"
+            try:
+                urllib.request.urlopen(base + "/health", timeout=2).close()
+                break
+            except OSError:
+                time.sleep(0.05)
+        else:
+            pytest.fail("the server did not start")
+        yield base
+    finally:
+        p.terminate()
+        p.wait(timeout=10)
+
+
+def _cli(command, *flags):
+    def send(f, body):
+        (f.parent / "q.json").write_text(json.dumps(body), encoding="utf-8")
+        rc, out, err = _run(f.parent, "--json", command, f.name, "q.json", *flags)
+        assert out.strip(), err
+        doc = json.loads(out)
+        # 1 is a refusal; 3 is "no verdict", which no cell here expects
+        assert rc == (0 if doc["result"] == "PatchSuccess" else 1), out + err
+        return doc
+    return send
+
+
+@pytest.fixture(params=["patch", "require-proof", "serve"])
+def send(request, tmp_path):
+    """Sends one request for a file and gives the JSON result."""
+    if request.param == "serve":
+        with _server(tmp_path) as base:
+            def post(f, body):
+                req = urllib.request.Request(
+                    base + "/patch", data=json.dumps({"file": str(f), **body}).encode(),
+                    headers={"Content-Type": "application/json"})
+                with urllib.request.urlopen(req, timeout=LIMIT_S) as r:
+                    return json.loads(r.read())
+            yield post
+    else:
+        yield _cli("patch", *([PROOF] if request.param == "require-proof" else []))
+
+
+def _op(o, *args):
+    return {"kind": "op", "op": o, "args": list(args)}
+
+
+def _gt(name, n):
+    return _op(">", _var(name), _int(n))
+
+
+def _replace(ptr, value):
+    return {"op": "replace", "path": ptr, "value": value}
+
+
+def _no(send, f, token, ops, result):
+    """The request is refused: the file has the same bytes and the lock is kept."""
+    before = f.read_bytes()
+    doc = send(f, {"token": token, "patch": ops})
+    assert doc["result"] == result, doc
+    assert f.read_bytes() == before
+    rc, out, err = _run(f.parent, "--json", "checkout", f.name, "--status", token)
+    assert rc == 0, out + err
+    return doc
+
+
+def _yes(send, f, token, ops):
+    doc = send(f, {"token": token, "patch": ops})
+    assert doc["result"] == "PatchSuccess", doc
+    return doc["verification"]
+
+
+G_PROVED = [{"fn": "g", "body_faithful": True}]
+CALL_G = "(def-shell f [y: int] -> int (post (= result 1)) (g 1))\n"
+G_PRE = "(def-shell g [x: int] -> int (pre ?p) (post (= result x)) x)\n"
+G_POST = "(def-shell g [x: int] -> int (post ?q) x)\n"
+PRE0, POST0 = "/statements/0/pre", "/statements/0/post"
+ENOUGH = _op("=", _var("result"), _var("x"))
+
+# name: (source, hole, wrong fill, right fill, the callee whose pre is unmet)
+WHOLE_FILE = {
+    "W1-pre": (G_PRE + CALL_G, PRE0, _gt("x", 5), _gt("x", 0), "g"),
+    "W2-in-a-pre": (G_PRE.replace("?p", "(and (> x 0) ?p)") + CALL_G, PRE0 + "/args/1",
+                    _gt("x", 5), _gt("x", 0), "g"),
+    "W3-post": (G_POST + CALL_G, POST0, _op(">=", _var("result"), _var("x")), ENOUGH, None),
+    "W5-parameter-type": (G_PRE.replace("x: int", "x: (where [w: int] ?p)").replace("(pre ?p) ", "") + CALL_G,
+                          "/statements/0/params/0/param_type/predicate", _gt("w", 5), _gt("w", 0), "g"),
+    "return-type": ("(def-shell g [x: int] -> (where [w: int] ?p) (pre (> x 0)) x)\n"
+                    "(def-shell f [y: int] -> (where [w: int] (> w 0)) (g 1))\n",
+                    "/statements/0/return_type/predicate", _gt("w", -1), _gt("w", 0), None),
+    "one-post-of-two": (G_POST.replace("(post", "(post (>= result x)) (post") + CALL_G,
+                        "/statements/0/post_clauses/1/expr", _op(">=", _var("result"), _var("x")), ENOUGH, None),
+}
+
+
+@pytest.mark.parametrize("case", list(WHOLE_FILE))
+def test_a_contract_fill_that_breaks_a_caller_is_refused(tmp_path, send, case):
+    """`PatchSuccess` in v0.54.0, for a file in which `verify` refutes `f`."""
+    src, ptr, wrong, right, callee = WHOLE_FILE[case]
+    f, token = _open(tmp_path, src, ptr)
+    doc = _no(send, f, token, [_replace(ptr, wrong)], "PatchVerifyError")
+    assert {d["pointer"] for d in doc["diagnostics"]} == {BODY1}, doc
+    assert (doc.get("reason"), doc.get("callee")) == (callee and "callee-precondition-unmet", callee), doc
+    # the same token takes a right fill, and only the patched function is named
+    assert _yes(send, f, token, [_replace(ptr, right)]) == G_PROVED
+    assert _verify(f)[0] == 0
+
+
+def test_a_contract_fill_through_refine(tmp_path):
+    f, token = _open(tmp_path, G_PRE + CALL_G, PRE0)
+    doc = _no(_cli("refine"), f, token, [_replace(PRE0, _gt("x", 5))], "PatchVerifyError")
+    assert (doc["reason"], doc["callee"]) == ("callee-precondition-unmet", "g"), doc
+    assert _yes(_cli("refine"), f, token, [_replace(PRE0, _gt("x", 0))]) == G_PROVED
+
+
+@pytest.mark.parametrize("src,ptr,right", [(G_POST, POST0, ENOUGH), (G_PRE, PRE0, _gt("x", 0))], ids=["post", "pre"])
+def test_a_hole_cannot_be_removed(tmp_path, send, src, ptr, right):
+    """W4. It deleted the whole clause."""
+    f, token = _open(tmp_path, src + CALL_G, ptr)
+    doc = _no(send, f, token, [{"op": "remove", "path": ptr}], "PatchAuthError")
+    assert doc["message"] == f"scope violation: op 'remove' at {ptr} deletes the hole; use 'replace'", doc
+    assert _yes(send, f, token, [_replace(ptr, right)]) == G_PROVED
+
+
+def test_remove_below_the_hole_is_accepted(tmp_path, send):
+    f, token = _open(tmp_path, G_POST + CALL_G, POST0)
+    three = _op("and", ENOUGH, _gt("x", 99))
+    ops = [_replace(POST0, three), {"op": "remove", "path": POST0 + "/args/1"},
+           {"op": "add", "path": POST0 + "/args/-", "value": ENOUGH}]
+    assert _yes(send, f, token, ops) == G_PROVED
+
+
+def test_a_contract_fill_does_not_report_an_unfilled_function(tmp_path, send):
+    """The whole file is checked, but the unfilled one is not what was patched."""
+    f, token = _open(tmp_path, G_PRE + CALL_G + "(def-shell z [y: int] -> int (post (= result y)) ?z)\n", PRE0)
+    assert _yes(send, f, token, [_replace(PRE0, _gt("x", 0))]) == G_PROVED
+
+
+BAD_H = "(def-shell h [z: int] -> int (post (= result 0)) 1)\n"
+
+
+def test_a_refuted_function_elsewhere_stops_a_contract_fill(tmp_path, send):
+    """D1: the fill does not touch `h`, and the message names it."""
+    f, token = _open(tmp_path, G_PRE + CALL_G + BAD_H, PRE0)
+    doc = _no(send, f, token, [_replace(PRE0, _gt("x", 0))], "PatchVerifyError")
+    assert [d["pointer"] for d in doc["diagnostics"]] == [BODY2], doc
+    assert "'h'" in doc["diagnostics"][0]["message"], doc
+
+
+def test_a_refuted_function_elsewhere_does_not_stop_a_body_fill(tmp_path, send):
+    f, token = _open(tmp_path, G_POST.replace("?q", "(= result x)").replace(" x)\n", " ?b)\n") + BAD_H, BODY0)
+    assert _yes(send, f, token, [_replace(BODY0, _var("x"))]) == G_PROVED
+
+
+def test_the_body_of_a_type_alias_checks_the_whole_file(tmp_path):
+    """Control: an alias keeps its type under `body`, but it is not a function."""
+    src = "(type A (where [w: int] ?p))\n" + G_PRE.replace("x: int", "x: A").replace("(pre ?p) ", "") + CALL_G
+    ptr = BODY0 + "/predicate"
+    f, token = _open(tmp_path, src, ptr)
+    _refused(f, token, ptr, _gt("w", 5), "PatchVerifyError")
+    assert [d["fn"] for d in _accepted(f, token, ptr, _gt("w", 0), PROOF)] == ["g", "f"]
+
+
+def test_a_contract_fill_of_a_generic_reports_its_copies(tmp_path):
+    g = G_PRE.replace("g [x: int]", "g :type-params [a] [t: a x: int]")
+    f, token = _open(tmp_path, g + CALL_G.replace("(g 1)", "(g true 1)"), PRE0)
+    doc = _refused(f, token, PRE0, _gt("x", 5), "PatchVerifyError", PROOF)
+    assert doc["callee"] == "g@[bool]", doc
+    assert _accepted(f, token, PRE0, _gt("x", 0), PROOF) == [{"fn": "g@[bool]", "body_faithful": True}]
+
+
+def test_a_refuted_copy_of_an_imported_generic_under_a_contract_fill(tmp_path):
+    """The copy has no statement in the file: the pointer is the patched
+    function's body, also when the whole file is checked."""
+    (tmp_path / "lib.llmll").write_text(CMP.splitlines()[0] + "\n(export c)\n", encoding="utf-8")
+    f, token = _open(tmp_path, "(import lib)\n(def-shell g [x: int] -> int (pre ?p) (post true) (lib.c x 1))\n",
+                     "/statements/1/pre")
+    doc = _refused(f, token, "/statements/1/pre", _gt("x", 0), "PatchVerifyError")
+    assert {d["pointer"] for d in doc["diagnostics"]} == {BODY1}, doc
+
+
+def _measured(name, body, post="(post (= result 0)) "):
+    return f"(def-shell {name} [n: int] -> int (pre (>= n 0)) {post}(decreases n) {body})\n"
+
+
+DOWN_G = _app("g", _op("-", _var("n"), _int(1)))
+STEP_F = "(if (<= n 0) 0 (f (- n 1)))"
+
+# name: (body of `f`, hole, fill, the post of `f`)
+CLOSES = {
+    "below-the-body": ("(if (<= n 0) 0 ?b)", BODY0 + "/else_branch", DOWN_G, "(post (= result 0)) "),
+    "in-a-let": ("(let [(r (if (<= n 0) 0 ?b))] r)", BODY0 + "/bindings/0/expr/else_branch", DOWN_G, "(post (= result 0)) "),
+    "no-post": ("(if (<= n 0) 0 ?b)", BODY0 + "/else_branch", DOWN_G, ""),
+}
+
+
+@pytest.mark.parametrize("case", list(CLOSES))
+def test_a_body_fill_that_closes_a_cycle_checks_its_members(tmp_path, send, case):
+    """`g` calls `f` with the same `n`. The fill makes `f` call `g`, so `g` is now
+    recursive and owes a descent. It was `PatchSuccess`, and `verify` refutes `g`."""
+    body, ptr, fill, post = CLOSES[case]
+    post_g = post or "(post true) "  # with no post, `g` has no body check and owes no descent
+    g = _measured("g", "(f n)", post_g)
+    f, token = _open(tmp_path, _measured("f", body, post) + g, ptr)
+    doc = _no(send, f, token, [_replace(ptr, fill)], "PatchVerifyError")
+    assert {d["pointer"] for d in doc["diagnostics"]} == {"/statements/1/decreases"}, doc
+    assert "descent-condition of 'g'" in doc["diagnostics"][0]["message"], doc
+    # control: a caller that descends, and a refuted function outside the cycle
+    (tmp_path / "ok").mkdir()
+    f, token = _open(tmp_path / "ok", _measured("f", body, post) + _measured("g", STEP_F, post_g) + BAD_H, ptr)
+    assert [d["fn"] for d in _yes(send, f, token, [_replace(ptr, fill)])] == ["f"]
+
+
+@pytest.mark.parametrize("op", ["replace", "add"])
+@pytest.mark.parametrize("src,ptr", [(G_POST, POST0), (G_PRE, PRE0)], ids=["post", "pre"])
+def test_a_null_at_a_hole_is_refused(tmp_path, send, src, ptr, op):
+    """The parser reads a null clause as no clause: this is `remove` again."""
+    f, token = _open(tmp_path, src, ptr)
+    doc = _no(send, f, token, [{"op": op, "path": ptr, "value": None}], "PatchAuthError")
+    assert doc["message"] == f"scope violation: a null at {ptr} deletes the hole; give an expression", doc

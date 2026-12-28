@@ -3684,21 +3684,22 @@ specMain = hspec $ do
 
   -- =========================================================================
   -- R8: incremental patch re-verify slice — patchTargetFns resolves the patched
-  -- function so reVerify emits only its body-VC.
+  -- function: the first value is what the solver checks, the second what the
+  -- result reports (PATCH-CONTRACT-HOLE-1).
   describe "R8 patchTargetFns (incremental re-verify slice)" $ do
     let emptyC   = Contract Nothing Nothing Nothing Nothing Nothing [] []
         mk n     = SDef n [] (Just TInt) emptyC (ELit (LitInt 0))
         twoFns   = [mk "f", mk "g"]
     it "resolves the enclosing function from a body op path" $ do
-      patchTargetFns [PatchReplace "/statements/1/body" (String "z")] twoFns `shouldBe` Just ["g"]
-      patchTargetFns [PatchReplace "/statements/0/body" (String "z")] twoFns `shouldBe` Just ["f"]
+      patchTargetFns [PatchReplace "/statements/1/body" (String "z")] twoFns `shouldBe` (Just ["g"], Just ["g"])
+      patchTargetFns [PatchReplace "/statements/0/body" (String "z")] twoFns `shouldBe` (Just ["f"], Just ["f"])
     it "fails safe (Nothing → whole module) on a /statements/- refine-style add" $
-      patchTargetFns [PatchAdd "/statements/-" (String "z")] twoFns `shouldBe` Nothing
+      patchTargetFns [PatchAdd "/statements/-" (String "z")] twoFns `shouldBe` (Nothing, Nothing)
     it "fails safe when ops span more than one statement" $
       patchTargetFns [ PatchReplace "/statements/0/body" (String "a")
-                     , PatchReplace "/statements/1/body" (String "b") ] twoFns `shouldBe` Nothing
+                     , PatchReplace "/statements/1/body" (String "b") ] twoFns `shouldBe` (Nothing, Nothing)
     it "fails safe on an out-of-range statement index" $
-      patchTargetFns [PatchReplace "/statements/9/body" (String "z")] twoFns `shouldBe` Nothing
+      patchTargetFns [PatchReplace "/statements/9/body" (String "z")] twoFns `shouldBe` (Nothing, Nothing)
 
   -- v0.3: PatchApply ops tests (pure, on Value)
   -- =========================================================================
@@ -34531,6 +34532,92 @@ patchContractHole1Spec = describe "PATCH-CONTRACT-HOLE-1" $ do
         [PatchSuccess _ _] -> pure ()
         other -> expectationFailure (show other)
 
+  describe "step 3: a fill outside a body checks the whole file" $ do
+    let cmp o a b = object ["kind" .= ("op" :: T.Text), "op" .= (o :: T.Text), "args" .= [a, b]]
+        int n     = object ["kind" .= ("lit-int" :: T.Text), "value" .= (n :: Int)]
+        gt n      = cmp ">" (var "x") (int n)
+        gPre      = "(def-shell g [x: int] -> int (pre ?p) (post (= result x)) x)"
+        gPost     = "(def-shell g [x: int] -> int (post ?q) x)"
+        call1     = "(def-shell f [y: int] -> int (post (= result 1)) (g 1))"
+        only n rs = case rs of
+          PatchSuccess _ fns -> fns `shouldBe` [PatchedFn n True Nothing []]
+          other              -> expectationFailure (show other)
+
+    it "S3-1 only a path at or below the body of a function narrows the check" $ do
+      let emptyC = Contract Nothing Nothing Nothing Nothing Nothing [] []
+          ss     = [ SDef "f" [] (Just TInt) emptyC (ELit (LitInt 0)), STypeDef "A" TInt ]
+          at p   = PatchReplace ("/statements/0/" <> p) (String "z")
+          wide p = patchTargetFns [at p] ss `shouldBe` (Nothing, Just ["f"])
+      patchTargetFns [at "body/args/0"] ss `shouldBe` (Just ["f"], Just ["f"])
+      mapM_ wide [ "pre", "post", "pre/args/1", "post_clauses/1/expr", "pre_clauses/0/expr", "decreases/0"
+                 , "params/0/param_type/predicate", "return_type/predicate", "a-new-key", "body2", "post/body" ]
+      patchTargetFns [PatchReplace "/statements/0" (String "z")] ss `shouldBe` (Nothing, Just ["f"])
+      patchTargetFns [at "body", at "post"] ss `shouldBe` (Nothing, Just ["f"])
+
+    it "S3-2 the body of a type alias is not the body of a function" $
+      patchTargetFns [PatchReplace "/statements/0/body/predicate" (String "z")] [STypeDef "A" TInt]
+        `shouldBe` (Nothing, Nothing)
+
+    it "S3-3 a pre that a caller does not meet is refused and names the callee; one it meets is written" $
+      fills "13" True "/statements/0/pre" [gPre, call1] [gt 5, gt 0] $ \rs -> case rs of
+        [PatchVerifyError r (Just cpu), ok] -> do
+          cpuCallee cpu `shouldBe` "g"
+          pointers r `shouldBe` ["/statements/1/body"]
+          only "g" ok
+        other -> expectationFailure (show other)
+
+    it "S3-4 a true but weak post that a caller needs more from is refused" $
+      fills "14" True "/statements/0/post" [gPost, call1]
+        [cmp ">=" (var "result") (var "x"), cmp "=" (var "result") (var "x")] $ \rs -> case rs of
+          [PatchVerifyError r Nothing, ok] -> do
+            pointers r `shouldBe` ["/statements/1/body"]
+            only "g" ok
+          other -> expectationFailure (show other)
+
+    it "S3-5 a contract fill reports the patched function only, not an unfilled one beside it" $
+      fills "15" True "/statements/0/pre" [gPre, call1, "(def-shell z [y: int] -> int (post (= result y)) ?z)"] [gt 0] $ \rs ->
+        case rs of
+          [ok]  -> only "g" ok
+          other -> expectationFailure (show other)
+
+    it "S3-6 a refuted function elsewhere stops a contract fill, and not a body fill" $ do
+      let h = "(def-shell h [z: int] -> int (post (= result 0)) 1)"
+      fills "16" False "/statements/0/pre" [gPre, call1, h] [gt 0] $ \rs -> case rs of
+        [PatchVerifyError r Nothing] -> pointers r `shouldBe` ["/statements/2/body"]
+        other -> expectationFailure (show other)
+      fills "17" True "/statements/0/body" ["(def-shell g [x: int] -> int (post (= result x)) ?b)", h] [var "x"] $ \rs ->
+        case rs of
+          [ok]  -> only "g" ok
+          other -> expectationFailure (show other)
+
+    it "S3-7 remove is refused at the hole itself, and accepted below it" $ do
+      validateScope "/statements/0/post" [PatchRemove "/statements/0/post"]
+        `shouldBe` Left "scope violation: op 'remove' at /statements/0/post deletes the hole; use 'replace'"
+      validateScope "/statements/0/post" [PatchRemove "/statements/0/post/args/0"] `shouldBe` Right ()
+
+    it "S3-8 a null is refused at the hole itself, in a patch and in a refine" $ do
+      let hole = "/statements/0/post"
+          msg  = "a null at /statements/0/post deletes the hole; give an expression"
+      mapM_ (\op -> validateScope hole [op] `shouldBe` Left ("scope violation: " <> msg)) [PatchReplace hole Null, PatchAdd hole Null]
+      validateScope hole [PatchTest hole Null] `shouldBe` Right ()
+      validateRefineScope hole [PatchReplace hole Null] (object ["statements" .= [object ["name" .= ("g" :: T.Text)]]])
+        `shouldBe` Left ("refine: " <> msg)
+
+    it "S3-9 a body fill that closes a call cycle checks each member, and nothing outside the cycle" $ do
+      let fn n b = "(def-shell " <> n <> " [n: int] -> int (pre (>= n 0)) (post (= result 0)) (decreases n) " <> b <> ")"
+          step g = "(if (<= n 0) 0 (" <> g <> " (- n 1)))"
+          down g = object [ "kind" .= ("if" :: T.Text), "cond" .= cmp "<=" (var "n") (int 0), "then_branch" .= int 0
+                          , "else_branch" .= object [ "kind" .= ("app" :: T.Text), "fn" .= (g :: T.Text)
+                                                    , "args" .= [cmp "-" (var "n") (int 1)] ] ]
+          bad    = "(def-shell bad [z: int] -> int (post (= result 0)) 1)"
+      -- `h` closes the cycle f -> g -> h -> f with no descent; `f` and `g` descend.
+      fills "18" False "/statements/0/body" [fn "f" "?b", fn "g" (step "h"), fn "h" "(f n)"] [down "g"] $ \rs -> case rs of
+        [PatchVerifyError r Nothing] -> pointers r `shouldBe` ["/statements/2/decreases"]
+        other -> expectationFailure (show other)
+      fills "19" True "/statements/0/body" [fn "f" "?b", fn "g" (step "f"), bad] [down "g"] $ \rs -> case rs of
+        [ok]  -> only "f" ok
+        other -> expectationFailure (show other)
+
 -- | SOUNDNESS-2: three wrong successes that v0.52.0 gave.
 soundness2Spec :: Spec
 soundness2Spec = describe "SOUNDNESS-2" $ do
@@ -34551,7 +34638,10 @@ soundness2Spec = describe "SOUNDNESS-2" $ do
         (concatMap everyOp ["/statements/0/body", "/statements/1/post", "/statements/-", "/statements/10/body"])
 
     it "accepts every op at a hole under an object key, and below any hole" $ do
-      mapM_ (accepted "/statements/1/body") (everyOp "/statements/1/body")
+      -- PATCH-CONTRACT-HOLE-1 (D2): but not a remove of the hole itself.
+      let hole = "/statements/1/body"
+      mapM_ (accepted hole) [PatchReplace hole v, PatchAdd hole v, PatchTest hole v]
+      refused hole (PatchRemove hole)
       mapM_ (accepted "/statements/1/body") (concatMap everyOp ["/statements/1/body/args/0", "/statements/1/body/args/-"])
       mapM_ (accepted "/statements/1/body/args/0") (everyOp "/statements/1/body/args/0/args/1")
 
