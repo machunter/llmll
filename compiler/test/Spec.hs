@@ -152,6 +152,7 @@ import LLMLL.FixpointEmit (anfCallNames, augmentContractPre, augmentContractPreR
 import LLMLL.FixpointEmit (foldClosedFQ)                   -- DECREASES-LIT-COMPONENT-1
 import LLMLL.TypeAdmissibility (isCtorRef)                 -- UPPER-BINDER-VERIFY-1
 import LLMLL.FixpointEmit (bodyToPredFromRS)
+import LLMLL.Emit.Env (MatchCtx(..))                       -- EMITTER-STRUCTURE-1
 import LLMLL.FixpointEmit (cacheAwareAliasMap)             -- VERDICT-FIXES-1 step 5 (GENERIC-UNINST-HEADLINE-1)
 import LLMLL.FixpointEmit (lowerPatternLets)               -- VERDICT-FIXES-1 step 1 (LET-PAT-HANG-1)
 import System.Timeout (timeout)                            -- VERDICT-FIXES-1 step 1
@@ -13193,7 +13194,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
                      , (PWildcard, ELit (LitInt 1)) ]
             declTags = Map.fromList [ (c, Map.fromList [("Ap", 0), ("Mu", 1), ("Oc", 2)]) | c <- ["Ap", "Mu", "Oc"] ]
             (_, result) = bodyToPredFromRS 0 Map.empty Map.empty Map.empty Map.empty
-                            (Map.empty, Map.empty, declTags, Map.empty) Set.empty Map.empty Set.empty body
+                            MatchCtx { mcCtorSums = Map.empty, mcPairSorts = Map.empty, mcDeclTags = declTags, mcCtorData = Map.empty } Set.empty Map.empty Set.empty body
         case result of
           Nothing -> expectationFailure "expected the range-only translation, got a fallback"
           Just vc -> do
@@ -29776,7 +29777,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
           Right e  -> e
         arrS = FQArr FQInt FQInt
         runB se ps e = snd (bodyToPredFromRS 0 se Map.empty Map.empty Map.empty
-                              (Map.empty, ps, Map.empty, Map.empty) Set.empty Map.empty Set.empty e)
+                              MatchCtx { mcCtorSums = Map.empty, mcPairSorts = ps, mcDeclTags = Map.empty, mcCtorData = Map.empty } Set.empty Map.empty Set.empty e)
         isNothingVC = maybe True (const False)
     it "B-1 only a marked tail bytes parameter is a SimpleVC leaf" $ do
       markTailArrLeaves (Set.fromList ["b"]) (exprB "(if c b (bytes-set b i 1))") `shouldBe`

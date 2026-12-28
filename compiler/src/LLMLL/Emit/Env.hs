@@ -8,6 +8,10 @@
 -- program) and 'FnInput' (one per function). Many fields have the same type,
 -- so each record is built and opened by field name, never by position.
 --
+-- 'LLMLL.FixpointEmit.bodyToPredM' reads two more: 'BodyEnv', the argument it
+-- changes at a recursion, and 'BodyCtx', its read-only context, which holds a
+-- 'MatchCtx'. The same rule holds for them.
+--
 -- Every field is lazy on purpose. Some values hold assertions
 -- ('LLMLL.Resolve.assertResolved') that raise only when they are read; a
 -- strict field could raise one for a value the emitter never reads.
@@ -19,6 +23,10 @@ module LLMLL.Emit.Env
     ProgEnv(..)
   , Sink(..)
   , FnInput(..)
+    -- * The arguments of 'LLMLL.FixpointEmit.bodyToPredM'
+  , BodyEnv(..)
+  , BodyCtx(..)
+  , MatchCtx(..)
     -- * Types the records hold
   , EmitOptions(..)
   , FallbackCause(..)
@@ -27,6 +35,12 @@ module LLMLL.Emit.Env
   , DetPending(..)
   , RefEnv
   , CallBinder(..)
+  , ScrutTags
+  , CalleeSorts
+  , CtorSums
+  , DeclTags
+  , CtorData
+  , CallCtorEqCtx(..)
   ) where
 
 import Data.IORef (IORef)
@@ -37,6 +51,7 @@ import Data.Text (Text)
 import LLMLL.AbstractionCone (ConeRec, PostFlows)
 import LLMLL.Diagnostic (Diagnostic)
 import LLMLL.DiagnosticFQ (ConstraintOrigin)
+import LLMLL.Emit.BodyVC (DeclTy, SortEnv)
 import LLMLL.FixpointIR
 import LLMLL.Syntax
 import LLMLL.TypeAdmissibility (AliasMap)
@@ -296,3 +311,135 @@ data CallBinder = CallBinder
     -- ^ B5-ADV-RESIDUE-1 item 4: the callee is a function-typed parameter of
     -- the owner (FN-PARAM-UF-1), so its name says nothing about a builtin
   } deriving (Show, Eq)
+
+-- ---------------------------------------------------------------------------
+-- The arguments of the body translator
+-- ---------------------------------------------------------------------------
+
+-- | What 'LLMLL.FixpointEmit.bodyToPredM' passes at each recursion. An arm or a
+-- @let@ body gets an updated copy; the rest pass it on as it is.
+data BodyEnv = BodyEnv
+  { beRename    :: Map Name Name   -- ^ renaming env: a let or pattern binder → its solver name
+  , beSorts     :: SortEnv         -- ^ sort env
+  , beContracts :: ContractEnv     -- ^ v0.9.0: contract lookup
+  , beScc       :: Set.Set Name    -- ^ v0.9.0: recursive SCC set (for own-body exclusion).
+                                   -- The translator does not read it.
+  }
+
+-- | MATCH-SCRUT-BIND: what a match on a non-parameter scrutinee reads.
+data MatchCtx = MatchCtx
+  { mcCtorSums  :: CtorSums        -- ^ the constructor shapes
+  , mcPairSorts :: SortEnv
+    -- ^ the applied sort of each pair parameter the driver DECLARES
+    -- ('pairParams'). A declared pair can carry contract facts, so a projection
+    -- of it is bound to its term. The pair sorts are kept out of the body
+    -- SortEnv so no existing VC changes. The gated bytes parameters are here
+    -- too, at the byte-array sort (MAP-IF-1).
+  , mcDeclTags  :: DeclTags
+    -- ^ SCRUT-UNSEEDED-TAG-1: the declaration-order tags of every sum, for a
+    -- match on a scrutinee with no ScrutTags entry
+  , mcCtorData  :: CtorData
+    -- ^ SCRUT-UNLINKED-REFUTE-1: the datatype a constructor term is sorted at
+    -- when a @let@ binds it
+  }
+
+-- | The read-only context of the body translator.
+data BodyCtx = BodyCtx
+  { bcRefs        :: RefEnv
+  , bcScrutTags   :: ScrutTags
+  , bcCalleeSorts :: CalleeSorts
+  , bcMatch       :: MatchCtx
+  , bcProved      :: Set.Set Name
+    -- ^ DIV-POST-WD-EVIDENCE-1: the proved callees ('emitProvedCallees'), read
+    -- by 'assumedPostWD'. Not 'beScc', which has the same type.
+  , bcCallCtorEq  :: CallCtorEqCtx
+    -- ^ CALLEE-POST-CTOR-EQ-1 (AoC B2b, D1): the caller's 'CallCtorEqCtx', read
+    -- by 'desugarCallCtorEq' at a user-call site
+  }
+
+-- | MATCH-WIDEN STRETCH (v0.14.12): scrutinee → (constructor → declaration-order tag).
+-- Threaded so the int-tag discrimination guard uses a constructor's DECLARATION tag
+-- (agreeing with the post's `=Ctor` desugar) rather than its arm position — otherwise a
+-- match that reorders its arms false-refutes a scrutinee-constructor post.
+type ScrutTags = Map Name (Map Name Int)
+
+-- | CALLEE-DATA-SORT-1: callee name → the alias-aware sort of its return, for a
+-- callee returning an admissible user sum (FQData) or an admissible Result.
+-- 'bodyToPredM' has no AliasMap, and the alias-unaware 'typeToSort' sorts both
+-- as int, so a caller bound the call result at int and a callee post naming a
+-- constructor, `result = (Big n)`, crashed liquid-fixpoint ("The sort T is not
+-- numeric"). The driver computes the map once from the AliasMap.
+type CalleeSorts = Map Name FQSort
+
+-- | MATCH-SCRUT-BIND: constructor → its sum's shape: the declaration-order
+-- tags, the payload sort of each constructor whose payload is admissible, and
+-- each constructor's declared datatype FIELD sort (as 'typeSorts' emits it).
+-- The field map is EMPTY for a sum that reaches a recursive type by any path,
+-- carriers included ('reachesRecursion'): an unused payload there keeps the
+-- §5.3.3 firewall (ACR-3, ACR-8, ACR-9). A match whose scrutinee is not a
+-- parameter has no driver-seeded keys; the translator reads the sum's shape
+-- from its arm constructors instead. Unambiguous names only.
+type CtorSums = Map Name (Map Name Int, Map Name FQSort, Maybe (Map Name FQSort))
+
+-- | SCRUT-UNSEEDED-TAG-1: constructor → the declaration-order tag map of its
+-- sum, for EVERY sum type with at least two constructors (all-nullary enums
+-- included), as 'buildDeclTags' builds it from the AliasMap. Unlike 'CtorSums'
+-- (payload sums only, which other code relies on), it carries only the tags.
+-- A constructor declared by two distinct sums is left out.
+type DeclTags = Map Name (Map Name Int)
+
+-- | SCRUT-UNLINKED-REFUTE-1: source constructor → the name of the datatype
+-- its @data@ declaration prints, for every sum this file declares (the
+-- @declaredSums@: the local ones and the reached imported ones, all declared
+-- in this file's .fq; SCRUT-IMPORTED-TAG-1, plan D2). A @let@ binder
+-- whose RHS is a constructor term is sorted at that datatype, so the match
+-- elimination can link its tag to it with the @is$@ testers. An alias of a sum
+-- (@(type Ct Bt)@) declares no datatype; its constructors are the sum's, so
+-- they map to the sum's own name. An imported sum this file does not reach
+-- (and so does not declare) is left out.
+--
+-- ADV-1: the table is read off the declarations 'typeSorts' prints, so its
+-- datatype names ('declaredData') are exactly the @data@ declarations of the
+-- emitted .fq. The is$ testers of a datatype outside it would be swept up as
+-- measure constants and crash the solver.
+type CtorData = Map Name Text
+
+-- | CALLEE-POST-CTOR-EQ-1 (D1): what the call-site rewrite of a callee post
+-- needs from the CALLER, fixed for the whole body.
+--
+--   * 'cceParams': the caller's parameter names.
+--   * 'cceTags': the caller's FUNCTION-LEVEL 'ScrutTags' (the parameters the
+--     body matches; 'scrutTagMap'). The BodyCtx 'ScrutTags' grows with every
+--     matched binder ('local' in the n-ary match arm), so it is not used: a
+--     matched @let@ binder must stay unassumed (review B2).
+--   * 'cceNullary': each NULLARY constructor of a sum with at least two
+--     constructors and at least one payload, mapped to its sum's
+--     declaration-order tags. A constructor declared by two distinct sums is
+--     left out.
+--   * 'cceEnumArity' (SCRUT-CALL-ENUM-1, AoC B2b D9b): each callee whose
+--     return type is an all-nullary enum (through aliases), mapped to the
+--     enum's arity n. Its call-result binder gets the tag domain
+--     @0 <= v <= n-1@. The body translator has no AliasMap, so the arity is
+--     computed here, where the driver has one ('buildCallEnumArity').
+data CallCtorEqCtx = CallCtorEqCtx
+  { cceParams    :: Set.Set Name
+  , cceTags      :: ScrutTags
+  , cceNullary   :: Map Name (Map Name Int)
+  , cceEnumArity :: Map Name Int
+    -- DECREASES-IF-GUARD-1 guard half (AoC B4, operator decision (b)): the
+    -- string and list parameters at their carrier sort (Str / Lst). Read by
+    -- the guard channel only ('lengthGuardSorts'), never by the body sort env,
+    -- so a string param used only in a length guard frees no other read.
+  , cceGuardSorts :: SortEnv
+    -- AoC B5 (LIST-TAIL-MATCH-1, plan D7): each parameter declared
+    -- @list[int]@, @list[bool]@ or @list[string]@, at its element sort. The
+    -- element payload of a @list-head@ / @list-nth@ match over such a
+    -- parameter is declared at this sort; over any other list only an unused
+    -- payload is admitted.
+  , cceListElemSorts :: SortEnv
+    -- PAYLOAD-FACT-DROP-1: the declared type of each solver name in scope that
+    -- has a known one (a parameter, a call result, a match payload, an alias or
+    -- a projection of these), and the aliases to read it with.
+  , cceAliases :: AliasMap
+  , cceDecls   :: Map Name DeclTy
+  }

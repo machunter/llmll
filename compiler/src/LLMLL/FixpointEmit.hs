@@ -265,6 +265,7 @@ import Data.Graph (stronglyConnComp, SCC(..))
 import Data.Functor.Identity (Identity(..))
 
 import LLMLL.Syntax
+import LLMLL.Emit.BodyVC  -- EMITTER-STRUCTURE-1: the body-VC tree
 import LLMLL.Emit.Env  -- EMITTER-STRUCTURE-1: the argument records and the types they hold
 import LLMLL.Resolve (Resolved(..), resolveProgram, resolveExprIn, resolveApplied, assertResolved)
 -- ADMIT-SHARED: the shared alias normalization + type-admissibility predicates.
@@ -681,137 +682,6 @@ fnTagOf c = case conTag c of { (n:_) -> n; [] -> "" }
 -- Body-VC types (v0.8.0)
 -- ---------------------------------------------------------------------------
 
--- | Sort environment: maps variable names to their FQ sorts.
--- Used by bodyToPredM to reject non-int vars in the QF-LIA fragment.
-type SortEnv = Map Name FQSort
-
--- | A body verification condition tree.
-data BodyVC
-  = SimpleVC [LetBinding] FQPred
-    -- ^ A straight-line sequence of let-bindings followed by a result predicate
-  | BranchVC FQPred [(Name, FQSort, FQPred)] BodyVC BodyVC
-    -- ^ A two-way branch: guard; binders INTRODUCED at this node (the synthetic
-    --   match guard + arm payloads for a Result elimination, each later declared
-    --   at trivial refinement FQTrue by 'collectBranchBinders'; empty @[]@ for an
-    --   if-then-else or a hoisted branch); then-VC; else-VC.
-  | CallVC                               -- ^ v0.9.0: Compositional call site
-    { cvCallee         :: Name           -- ^ callee function name
-    , cvArgs           :: [FQPred]       -- ^ translated argument predicates
-    , cvArgExprs       :: [Expr]
-      -- ^ OBLIG-D4: the SURFACE argument expressions of this call, kept
-      -- alongside their translation. 'cvArgs' is already lowered (and
-      -- alpha-renamed), so it cannot be rendered back into a form the
-      -- report layer can match against the source body. The obligation id's
-      -- site discriminator is this vector, so it has to survive translation.
-      -- Empty for the builtin arms (bytes-get/set/zero, map-get): those carry
-      -- no user-visible call-pre site.
-    , cvPreObligation  :: Maybe FQPred   -- ^ callee pre after substitution (PROVE polarity)
-    , cvPostAssumption :: Maybe FQPred   -- ^ callee post after substitution (ASSUME polarity)
-    , cvPostParts      :: [(Text, FQPred)]
-      -- ^ TRUST-AXIOM (professor finding 4): 'cvPostAssumption' SPLIT into the
-      -- parts the emitting arm built it from, each tagged with what it is.
-      -- @"reflection"@ DEFINES the builtin's encoding in the theory
-      -- (@r = Map_store(b,i,v)@); @"lemma"@ is a substantive fact ABOUT the
-      -- operation that the encoding does not give you
-      -- (@bytesLen(r) = bytesLen(b)@). A reader of the merged predicate cannot
-      -- tell the definition from the theorem, and the theorem is the half that
-      -- can be wrong.
-      --
-      -- TAGGED WHERE IT IS BUILT, never recovered from the assembled predicate.
-      -- The four sealed-builtin arms of 'bodyToPredM' know which conjunct is
-      -- which because they write them separately; a later walk over an
-      -- @FQAnd@ would be guessing from shape. Empty for a user-function call:
-      -- its post is the callee's own contract, discharged by the callee's body
-      -- VC, not an axiom (LLMLL.md §5.3.4).
-      --
-      -- INVARIANT the arms keep: @conjoinAll (map snd cvPostParts) == post@
-      -- whenever the list is non-empty.
-    , cvResultVar      :: Name           -- ^ fresh result variable (_call_g_N)
-    , cvResultSort     :: FQSort         -- ^ sort of the result
-    , cvContinuation   :: BodyVC         -- ^ rest of the body after the call
-    , cvCongKey        :: Maybe CongKey
-      -- ^ CALL-CONGRUENCE-1 (docs/design/ffi-determinism-proposal.md Part 3):
-      -- the callee's alpha-renamed binder and parameter sorts when this call
-      -- takes part in congruence, or Nothing. Just only for a user or function-parameter
-      -- callee whose parameter and return types are all int, bool or string
-      -- (R2). Two calls pair only when their keys are equal (R3), so a
-      -- shadowed parameter name never pairs with the parameter.
-    , cvPostUnassumed  :: Bool
-      -- ^ CALLEE-POST-UNASSUMED-1: True when the callee's contract HAS a
-      -- post and the post was NOT assumed at this call (outside the
-      -- fragment, or dropped by a call-site sort guard). Set once, where the
-      -- user-call arm of 'bodyToPredM' builds the node, BEFORE
-      -- 'addCongruence' runs: a congruence fact can later fill
-      -- 'cvPostAssumption', so @isNothing cvPostAssumption@ is not this flag.
-      -- Every rebuild ('graftLeaves', the scrutinee rebuild,
-      -- 'addCongruence', 'prependLB', 'setCallVCContinuation') must pass it
-      -- through, never reset it. A future drop site added after the node is
-      -- built must set it too. False for the sealed builtins and for a callee
-      -- with no post (no authored hypothesis was dropped).
-    , cvPreParts       :: [PreObl]
-      -- ^ BYTES-TABULATE-1: PROVE-polarity obligations of this call beyond
-      -- 'cvPreObligation', each its own constraint (so a failure names which
-      -- one) with constants declared in that constraint's environment only.
-      -- Empty for every arm but bytes-tabulate (T2 and T3). Like
-      -- 'cvPostUnassumed', every rebuild must pass it through: a lost part is
-      -- a lost proof obligation.
-    }
-  deriving (Show, Eq)
-
--- | BYTES-TABULATE-1 (image-library-proposal Part B, "Obligations at a call
--- site"): one extra call-site obligation. Its clause tag is
--- @call-pre:<callee>:<poTag>@, so 'classifyClause' and every @call-pre:@
--- reader keep working. 'poBinders' are fresh constants, declared at @true@ in
--- this constraint's environment and nowhere else: they never enter a prior-call
--- context, a body-post environment or a later constraint, so the index occurs
--- in no hypothesis but its range and the clause (the ∀-introduction condition).
-data PreObl = PreObl
-  { poTag     :: Text               -- ^ e.g. @gen-pre:<g>@ (T2), @byte-range:<g>@ (T3)
-  , poBinders :: [(Name, FQSort)]   -- ^ fresh constants, universally read
-  , poPred    :: FQPred             -- ^ the goal (PROVE polarity)
-  } deriving (Show, Eq)
-
--- | CALL-CONGRUENCE-1: a call's congruence key, the callee's alpha-renamed
--- binder and the sort of each parameter (int, bool or string only).
-type CongKey = (Name, [FQSort])
-
--- | A single let-binding in the body VC.
---
--- SCRUT-UNLINKED-REFUTE-1: 'LetFact' is a path-local fact binder. Its
--- refinement IS 'lbRhs' (@{ v : bool | rhs }@), where a 'LetBinding' is the
--- equality @v = rhs@. It carries facts true of every run that name binders in
--- scope only on its own path (the is$ tester facts of a match), so it rides
--- the path's let list instead of a branch binder, which every constraint env
--- of the function declares. Read every binder through 'lbReft'.
-data LetBinding
-  = LetBinding
-  { lbName :: Text     -- ^ Alpha-renamed variable name
-  , lbSort :: FQSort   -- ^ Sort of the binding
-  , lbRhs  :: FQPred   -- ^ RHS predicate (what the variable equals)
-  }
-  | LetFact
-  { lbName :: Text     -- ^ fresh binder name
-  , lbSort :: FQSort   -- ^ always 'FQBool'
-  , lbRhs  :: FQPred   -- ^ the fact the binder's refinement asserts
-  }
-  -- | PAYLOAD-FACT-DROP-1: a note, never a binder. The payload binder '_lbSeed'
-  -- was declared at a type with a refinement the verifier does not assume. The
-  -- driver takes every note out ('splitSeeds') before it reads the tree.
-  | LetSeed
-  { lbName :: Text     -- ^ always 'seedMark'
-  , lbSort :: FQSort   -- ^ always 'FQBool'
-  , lbRhs  :: FQPred   -- ^ always 'FQTrue'
-  , _lbSeed :: Name    -- ^ the payload's solver name
-  , _lbDecl :: DeclTy  -- ^ its declared type and where the value comes from
-  } deriving (Show, Eq)
-
--- | PAYLOAD-FACT-DROP-1: the declared type of a value, with the parameter or the
--- callee it comes from. A pair the body builds has one entry per component.
-data DeclTy
-  = DeclTy Type Name
-  | DeclPair (Maybe DeclTy) (Maybe DeclTy)
-  deriving (Show, Eq)
-
 -- | The refinement a let binder is declared with: @v = rhs@ for a
 -- 'LetBinding', the fact itself for a 'LetFact' (bound name kept clear of the
 -- fact's own names, as 'selfEqReft' does).
@@ -823,10 +693,6 @@ lbReft (LetFact _ srt t) =
       w = head [ c | c <- "v" : [ "v" <> T.pack (show i) | i <- [0 :: Int ..] ]
                    , not (c `Set.member` named) ]
   in FQReft w srt t
-
--- | A flattened path through the body-VC tree:
--- (path guard conjunction, accumulated let-bindings, result predicate)
-type FlatPath = (FQPred, [LetBinding], FQPred)
 
 -- ---------------------------------------------------------------------------
 -- Compositional verification types (v0.9.0 COMP-1)
@@ -2881,12 +2747,22 @@ emitFnConstraints
             let (newSeed, mBodyVC0) =
                   if isJust mMapRetPair
                     then (seed, Nothing)
-                    else bodyToPredFromRSC seed sortEnv bodyRefEnv scrutTagMap calleeSorts (buildCtorSums aliases declaredSums, Map.union (pairParamSorts aliases params) (bytesParamSorts arrParams), buildDeclTags aliases, buildCtorData aliases declaredSums) provedCallees
-                           ((buildCallCtorEqCtx aliases params scrutTagMap)
-                             { cceEnumArity    = buildCallEnumArity aliases cenv
-                             , cceAliases      = aliases
-                             , cceDecls        = Map.fromList [ (p, DeclTy t p) | (p, t) <- params ] })
-                           cenv sccSet
+                    else bodyToPredFromRSC seed
+                           BodyEnv { beRename = Map.empty, beSorts = sortEnv, beContracts = cenv, beScc = sccSet }
+                           BodyCtx
+                             { bcRefs        = bodyRefEnv
+                             , bcScrutTags   = scrutTagMap
+                             , bcCalleeSorts = calleeSorts
+                             , bcMatch       = MatchCtx
+                                 { mcCtorSums  = buildCtorSums aliases declaredSums
+                                 , mcPairSorts = Map.union (pairParamSorts aliases params) (bytesParamSorts arrParams)
+                                 , mcDeclTags  = buildDeclTags aliases
+                                 , mcCtorData  = buildCtorData aliases declaredSums }
+                             , bcProved      = provedCallees
+                             , bcCallCtorEq  = (buildCallCtorEqCtx aliases params scrutTagMap)
+                                 { cceEnumArity    = buildCallEnumArity aliases cenv
+                                 , cceAliases      = aliases
+                                 , cceDecls        = Map.fromList [ (p, DeclTy t p) | (p, t) <- params ] } }
                            -- MAP-IF-1 (AoC B4, D9 (a) / D10): the split map
                            -- parameters and the bytes parameters, each marked
                            -- only at a tail leaf.
@@ -6450,56 +6326,6 @@ hashPred = T.length . T.pack . show
 -- Body-VC translation engine (v0.8.0 BODY-VC-1, extended v0.9.0 COMP-1)
 -- ---------------------------------------------------------------------------
 
--- | Pure entry point: translates a function body to a BodyVC tree.
--- Takes a seed counter value and a sort environment (built from int params).
--- Returns (updatedCounter, Maybe BodyVC). Nothing = unsupported expression.
---
--- v0.9.0: accepts ContractEnv and SCC set for compositional verification.
--- Pass Map.empty / Set.empty for leaf functions (backward compat).
--- | MATCH-WIDEN STRETCH (v0.14.12): scrutinee → (constructor → declaration-order tag).
--- Threaded so the int-tag discrimination guard uses a constructor's DECLARATION tag
--- (agreeing with the post's `=Ctor` desugar) rather than its arm position — otherwise a
--- match that reorders its arms false-refutes a scrutinee-constructor post.
-type ScrutTags = Map Name (Map Name Int)
-
--- | CALLEE-DATA-SORT-1: callee name → the alias-aware sort of its return, for a
--- callee returning an admissible user sum (FQData) or an admissible Result.
--- 'bodyToPredM' has no AliasMap, and the alias-unaware 'typeToSort' sorts both
--- as int, so a caller bound the call result at int and a callee post naming a
--- constructor, `result = (Big n)`, crashed liquid-fixpoint ("The sort T is not
--- numeric"). The driver computes the map once from the AliasMap.
-type CalleeSorts = Map Name FQSort
-
--- | MATCH-SCRUT-BIND: constructor → its sum's shape: the declaration-order
--- tags, the payload sort of each constructor whose payload is admissible, and
--- each constructor's declared datatype FIELD sort (as 'typeSorts' emits it).
--- The field map is EMPTY for a sum that reaches a recursive type by any path,
--- carriers included ('reachesRecursion'): an unused payload there keeps the
--- §5.3.3 firewall (ACR-3, ACR-8, ACR-9). A match whose scrutinee is not a
--- parameter has no driver-seeded keys; the translator reads the sum's shape
--- from its arm constructors instead. Unambiguous names only.
-type CtorSums = Map Name (Map Name Int, Map Name FQSort, Maybe (Map Name FQSort))
-
--- | MATCH-SCRUT-BIND: what a match on a non-parameter scrutinee reads. The
--- constructor shapes, and the applied sort of each pair parameter the driver
--- DECLARES ('pairParams'). A declared pair can carry contract facts, so a
--- projection of it is bound to its term. The pair sorts are kept out of the
--- body SortEnv so no existing VC changes.
---
--- SCRUT-UNSEEDED-TAG-1: the third component is 'DeclTags', the declaration-order
--- tags of every sum, for a match on a scrutinee with no ScrutTags entry.
---
--- SCRUT-UNLINKED-REFUTE-1: the fourth component is 'CtorData', the datatype a
--- constructor term is sorted at when a @let@ binds it.
-type MatchCtx = (CtorSums, SortEnv, DeclTags, CtorData)
-
--- | SCRUT-UNSEEDED-TAG-1: constructor → the declaration-order tag map of its
--- sum, for EVERY sum type with at least two constructors (all-nullary enums
--- included), as 'buildDeclTags' builds it from the AliasMap. Unlike 'CtorSums'
--- (payload sums only, which other code relies on), it carries only the tags.
--- A constructor declared by two distinct sums is left out.
-type DeclTags = Map Name (Map Name Int)
-
 -- | The declaration-order tags of a sum's constructor list: the map ScrutTags
 -- gives a sum parameter ('scrutTagMap') and 'buildDeclTags' gives every sum.
 declOrderTags :: [(Name, a)] -> Map Name Int
@@ -6511,22 +6337,6 @@ buildDeclTags am =
   let sums    = nub [ ctors | TSumType ctors <- Map.elems am, length ctors >= 2 ]
       grouped = Map.fromListWith (++) [ (c, [declOrderTags ctors]) | ctors <- sums, (c, _) <- ctors ]
   in Map.fromList [ (c, tags) | (c, [tags]) <- Map.toList grouped ]
-
--- | SCRUT-UNLINKED-REFUTE-1: source constructor → the name of the datatype
--- its @data@ declaration prints, for every sum this file declares (the
--- @declaredSums@: the local ones and the reached imported ones, all declared
--- in this file's .fq; SCRUT-IMPORTED-TAG-1, plan D2). A @let@ binder
--- whose RHS is a constructor term is sorted at that datatype, so the match
--- elimination can link its tag to it with the @is$@ testers. An alias of a sum
--- (@(type Ct Bt)@) declares no datatype; its constructors are the sum's, so
--- they map to the sum's own name. An imported sum this file does not reach
--- (and so does not declare) is left out.
---
--- ADV-1: the table is read off the declarations 'typeSorts' prints, so its
--- datatype names ('declaredData') are exactly the @data@ declarations of the
--- emitted .fq. The is$ testers of a datatype outside it would be swept up as
--- measure constants and crash the solver.
-type CtorData = Map Name Text
 
 -- | SCRUT-UNLINKED-REFUTE-1: the 'CtorData' table.
 buildCtorData :: AliasMap -> Set.Set Name -> CtorData
@@ -6670,55 +6480,6 @@ reachedImportedSums am cache stmts =
 declaredData :: CtorData -> Set.Set Text
 declaredData = Set.fromList . Map.elems
 
--- | The read-only context of the body translator.
---
--- DIV-POST-WD-EVIDENCE-1: the fifth component is the set of proved callees
--- ('emitProvedCallees'), read by 'assumedPostWD'.
---
--- CALLEE-POST-CTOR-EQ-1 (AoC B2b, D1): the sixth component is the caller's
--- 'CallCtorEqCtx', read by 'desugarCallCtorEq' at a user-call site.
-type BodyCtx = (RefEnv, ScrutTags, CalleeSorts, MatchCtx, Set.Set Name, CallCtorEqCtx)
-
--- | CALLEE-POST-CTOR-EQ-1 (D1): what the call-site rewrite of a callee post
--- needs from the CALLER, fixed for the whole body.
---
---   * 'cceParams': the caller's parameter names.
---   * 'cceTags': the caller's FUNCTION-LEVEL 'ScrutTags' (the parameters the
---     body matches; 'scrutTagMap'). The BodyCtx 'ScrutTags' grows with every
---     matched binder ('local' in the n-ary match arm), so it is not used: a
---     matched @let@ binder must stay unassumed (review B2).
---   * 'cceNullary': each NULLARY constructor of a sum with at least two
---     constructors and at least one payload, mapped to its sum's
---     declaration-order tags. A constructor declared by two distinct sums is
---     left out.
---   * 'cceEnumArity' (SCRUT-CALL-ENUM-1, AoC B2b D9b): each callee whose
---     return type is an all-nullary enum (through aliases), mapped to the
---     enum's arity n. Its call-result binder gets the tag domain
---     @0 <= v <= n-1@. The body translator has no AliasMap, so the arity is
---     computed here, where the driver has one ('buildCallEnumArity').
-data CallCtorEqCtx = CallCtorEqCtx
-  { cceParams    :: Set.Set Name
-  , cceTags      :: ScrutTags
-  , cceNullary   :: Map Name (Map Name Int)
-  , cceEnumArity :: Map Name Int
-    -- DECREASES-IF-GUARD-1 guard half (AoC B4, operator decision (b)): the
-    -- string and list parameters at their carrier sort (Str / Lst). Read by
-    -- the guard channel only ('lengthGuardSorts'), never by the body sort env,
-    -- so a string param used only in a length guard frees no other read.
-  , cceGuardSorts :: SortEnv
-    -- AoC B5 (LIST-TAIL-MATCH-1, plan D7): each parameter declared
-    -- @list[int]@, @list[bool]@ or @list[string]@, at its element sort. The
-    -- element payload of a @list-head@ / @list-nth@ match over such a
-    -- parameter is declared at this sort; over any other list only an unused
-    -- payload is admitted.
-  , cceListElemSorts :: SortEnv
-    -- PAYLOAD-FACT-DROP-1: the declared type of each solver name in scope that
-    -- has a known one (a parameter, a call result, a match payload, an alias or
-    -- a projection of these), and the aliases to read it with.
-  , cceAliases :: AliasMap
-  , cceDecls   :: Map Name DeclTy
-  }
-
 -- | No rewrite: every caller without the context ('bodyToPredFromRS').
 emptyCallCtorEqCtx :: CallCtorEqCtx
 emptyCallCtorEqCtx = CallCtorEqCtx Set.empty Map.empty Map.empty Map.empty Map.empty Map.empty Map.empty Map.empty
@@ -6789,6 +6550,12 @@ buildCallEnumArity am cenv =
   Map.fromList [ (f, n) | (f, (_, _, Just rt)) <- Map.toList cenv
                         , Just n <- [nullaryEnumArity am rt] ]
 
+-- | Pure entry point: translates a function body to a BodyVC tree.
+-- Takes a seed counter value and a sort environment (built from int params).
+-- Returns (updatedCounter, Maybe BodyVC). Nothing = unsupported expression.
+--
+-- v0.9.0: accepts ContractEnv and SCC set for compositional verification.
+-- Pass Map.empty / Set.empty for leaf functions (backward compat).
 bodyToPredFrom :: Int -> SortEnv -> ContractEnv -> Set.Set Name -> Expr -> (Int, Maybe BodyVC)
 bodyToPredFrom seed sortEnv cenv sccSet expr =
   bodyToPredFromR seed sortEnv Map.empty Map.empty cenv sccSet expr
@@ -6798,21 +6565,32 @@ bodyToPredFrom seed sortEnv cenv sccSet expr =
 -- ScrutTags from two-arm payload sums; existing callers use 'bodyToPredFrom' (both empty).
 bodyToPredFromR :: Int -> SortEnv -> RefEnv -> ScrutTags -> ContractEnv -> Set.Set Name -> Expr -> (Int, Maybe BodyVC)
 bodyToPredFromR seed sortEnv refEnv scrutTags =
-  bodyToPredFromRS seed sortEnv refEnv scrutTags Map.empty (Map.empty, Map.empty, Map.empty, Map.empty) Set.empty
+  bodyToPredFromRS seed sortEnv refEnv scrutTags Map.empty
+    MatchCtx { mcCtorSums = Map.empty, mcPairSorts = Map.empty, mcDeclTags = Map.empty, mcCtorData = Map.empty }
+    Set.empty
 
 -- | CALLEE-DATA-SORT-1: 'bodyToPredFromR' with the callee return-sort map.
 -- DIV-POST-WD-EVIDENCE-1: and the proved-callee set ('emitProvedCallees').
 bodyToPredFromRS :: Int -> SortEnv -> RefEnv -> ScrutTags -> CalleeSorts -> MatchCtx -> Set.Set Name -> ContractEnv -> Set.Set Name -> Expr -> (Int, Maybe BodyVC)
 bodyToPredFromRS seed sortEnv refEnv scrutTags calleeSorts matchCtx proved cenv sccSet expr =
   let scope      = Map.keysSet sortEnv `Set.union` Map.keysSet cenv
-      (n, mVC)   = bodyToPredFromRSC seed sortEnv (Map.map resolveRef refEnv) scrutTags calleeSorts
-                     matchCtx proved emptyCallCtorEqCtx (Map.map resolveSig cenv) sccSet
+      (n, mVC)   = bodyToPredFromRSC seed
+                     BodyEnv { beRename    = Map.empty
+                             , beSorts     = sortEnv
+                             , beContracts = Map.map resolveSig cenv
+                             , beScc       = sccSet }
+                     BodyCtx { bcRefs        = Map.map resolveRef refEnv
+                             , bcScrutTags   = scrutTags
+                             , bcCalleeSorts = calleeSorts
+                             , bcMatch       = matchCtx
+                             , bcProved      = proved
+                             , bcCallCtorEq  = emptyCallCtorEqCtx }
                      (resolveExprIn scope expr)
   in (n, legacyVC <$> mVC)
 
 -- | CALLEE-POST-CTOR-EQ-1: 'bodyToPredFromRS' with the caller's 'CallCtorEqCtx'.
-bodyToPredFromRSC :: Int -> SortEnv -> RefEnv -> ScrutTags -> CalleeSorts -> MatchCtx -> Set.Set Name -> CallCtorEqCtx -> ContractEnv -> Set.Set Name -> Expr -> (Int, Maybe BodyVC)
-bodyToPredFromRSC seed sortEnv refEnv scrutTags calleeSorts matchCtx proved callCtorEq cenv sccSet expr =
+bodyToPredFromRSC :: Int -> BodyEnv -> BodyCtx -> Expr -> (Int, Maybe BodyVC)
+bodyToPredFromRSC seed be@BodyEnv{ beContracts = cenv } bodyCtx expr =
   -- LEVER-A1: bytes-get/bytes-set join the ANF hoist set so a nested occurrence
   -- (argument/operator position) lifts into a let and threads its CallVC
   -- (pre obligation + exact-pinning post). Hoisting only fires on occurrence —
@@ -6825,7 +6603,7 @@ bodyToPredFromRSC seed sortEnv refEnv scrutTags calleeSorts matchCtx proved call
   let callNames = anfCallNames cenv
       (result, finalCounter) = runStateFrom seed $ do
         expr' <- aNormalizeBodyR callNames (expandMapLets (Map.keysSet cenv) (lowerPatternLets expr))
-        runReaderT (bodyToPredM Map.empty sortEnv cenv sccSet expr') (refEnv, scrutTags, calleeSorts, matchCtx, proved, callCtorEq)
+        runReaderT (bodyToPredM be expr') bodyCtx
   in (finalCounter, result)
   where
     -- Run a State Int computation with a given starting value.
@@ -7196,21 +6974,18 @@ strArgTerm _ _ _ = Nothing
 -- When encountering EApp to a contracted user function, uses assume-guarantee
 -- reasoning (COMP-0 §2). SCC set excludes recursive functions' own body VCs
 -- but allows callers to use assume-guarantee (Issue 4 relaxation).
-bodyToPredM :: Map Name Name  -- ^ renaming env
-            -> SortEnv        -- ^ sort env
-            -> ContractEnv    -- ^ v0.9.0: contract lookup
-            -> Set.Set Name   -- ^ v0.9.0: recursive SCC set (for own-body exclusion)
+bodyToPredM :: BodyEnv
             -> Expr
             -> ReaderT BodyCtx (State Int) (Maybe BodyVC)
 
 -- Literals
-bodyToPredM _ _ _ _ (ELit (LitInt n)) = return (Just (SimpleVC [] (FQLit n)))
-bodyToPredM _ _ _ _ (ELit (LitBool True))  = return (Just (SimpleVC [] FQTrue))
-bodyToPredM _ _ _ _ (ELit (LitBool False)) = return (Just (SimpleVC [] FQFalse))
+bodyToPredM _ (ELit (LitInt n)) = return (Just (SimpleVC [] (FQLit n)))
+bodyToPredM _ (ELit (LitBool True))  = return (Just (SimpleVC [] FQTrue))
+bodyToPredM _ (ELit (LitBool False)) = return (Just (SimpleVC [] FQFalse))
 -- STRLIT (body-channel flip): a string literal as a body/branch LEAF reflects to
 -- its interned nullary Str constant — `(if (map-has m k) (map-get m k) "none")`
 -- now discharges body-faithfully (the string-returning defensive-read shape).
-bodyToPredM _ _ _ _ (ELit (LitString s)) =
+bodyToPredM _ (ELit (LitString s)) =
   return (Just (SimpleVC [] (FQApp (strlitConst s) [])))
 
 -- UPPER-BINDER-VERIFY-1 (D8): every EVar is a variable, looked up in the
@@ -7220,8 +6995,8 @@ bodyToPredM _ _ _ _ (ELit (LitString s)) =
 -- as @EApp c []@ from 'markBodyCtorRefs' and takes the constructor arm below.
 
 -- Variables: look up renamed name, check sort env
-bodyToPredM env sortEnv _ _ (EVar v) = do
-  (_, _, _, (_, pairSorts, _, _), _, _) <- ask
+bodyToPredM BodyEnv{ beRename = env, beSorts = sortEnv } (EVar v) = do
+  BodyCtx{ bcMatch = MatchCtx{ mcPairSorts = pairSorts } } <- ask
   let renamed = fromMaybe v (Map.lookup v env)
   case Map.lookup renamed sortEnv of
        Just FQInt  -> return (Just (SimpleVC [] (FQVar renamed)))
@@ -7277,7 +7052,7 @@ bodyToPredM env sortEnv _ _ (EVar v) = do
 -- is verified by the mutual-recursion assume-guarantee rule (each member assumes
 -- its callees' posts, proves its own body) — sound at PARTIAL correctness
 -- (termination unverified; R7). See LLMLL.md §0.1 / §4.3.
-bodyToPredM env se cenv _sccSet (EApp fname args)
+bodyToPredM be@BodyEnv{ beRename = env, beSorts = se, beContracts = cenv } (EApp fname args)
   | fname `Map.member` cenv
   -- BOUND-HEAD-COLLIDE: a head 'markCtorRefsIn' renamed is a local binder,
   -- never a global callee (defence in depth; the JSON front end refuses '%').
@@ -7292,7 +7067,7 @@ bodyToPredM env se cenv _sccSet (EApp fname args)
     let translateCallArg (VarLike v) =
           return (Just (FQVar (fromMaybe v (Map.lookup v env))))
         translateCallArg a = do
-          mvc <- bodyToPredM env se cenv _sccSet a
+          mvc <- bodyToPredM be a
           return $ case mvc of Just (SimpleVC [] p) -> Just p; _ -> Nothing
         -- FN-PARAM-UF-1 (R3): an argument in a FUNCTION-TYPED parameter
         -- position is not translated. LAMBDA-USER-CALL-1: nothing in it is
@@ -7324,7 +7099,7 @@ bodyToPredM env se cenv _sccSet (EApp fname args)
     case mArgPreds of
       Nothing -> return Nothing  -- argument translation failed
       Just argPreds -> do
-        (_, _, calleeSorts, _, provedCallees, callCtorEq) <- ask
+        BodyCtx{ bcCalleeSorts = calleeSorts, bcProved = provedCallees, bcCallCtorEq = callCtorEq } <- ask
         let (params, contract, mRetType) = cenv Map.! fname
             paramNames = map fst params
             -- LEVER-A1: a callee returning bytes[n] whose contract mentions a
@@ -7574,9 +7349,9 @@ bodyToPredM env se cenv _sccSet (EApp fname args)
 -- is exactly this `if`, so the term equals the value the built program computes.
 -- The clause matches only the internal names 'markIntBuiltins' writes, so it never
 -- reads a user function, parameter or local binder named `min` as the builtin.
-bodyToPredM env se cenv sccSet (EApp op args)
+bodyToPredM be (EApp op args)
   | Just b <- T.stripPrefix intBuiltinTag op = do
-      mvcs <- mapM (bodyToPredM env se cenv sccSet) args
+      mvcs <- mapM (bodyToPredM be) args
       return $ case sequence mvcs of
         Just vcs | Just ps <- mapM simpleTerm vcs -> SimpleVC [] <$> reflectIntBuiltin b ps
         _ -> Nothing
@@ -7584,20 +7359,20 @@ bodyToPredM env se cenv sccSet (EApp op args)
         simpleTerm _               = Nothing
 
 -- Binary arithmetic operators (+, -)
-bodyToPredM env se cenv sccSet (BNamed op [l, r])
+bodyToPredM be (BNamed op [l, r])
   | Just binOp <- lookupArithOp op = do
-      lvc <- bodyToPredM env se cenv sccSet l
-      rvc <- bodyToPredM env se cenv sccSet r
+      lvc <- bodyToPredM be l
+      rvc <- bodyToPredM be r
       case (lvc, rvc) of
         (Just (SimpleVC [] lp), Just (SimpleVC [] rp)) ->
           return . Just $ SimpleVC [] (FQBinArith binOp lp rp)
         _ -> return Nothing
 
 -- Binary comparison operators (>=, >, <=, <, =, /=, plus Unicode)
-bodyToPredM env se cenv sccSet (BNamed op [l, r])
+bodyToPredM be (BNamed op [l, r])
   | Just binOp <- lookupPredOp op = do
-      lvc <- bodyToPredM env se cenv sccSet l
-      rvc <- bodyToPredM env se cenv sccSet r
+      lvc <- bodyToPredM be l
+      rvc <- bodyToPredM be r
       case (lvc, rvc) of
         (Just (SimpleVC [] lp), Just (SimpleVC [] rp)) ->
           return . Just $ SimpleVC [] (FQBinPred binOp lp rp)
@@ -7612,20 +7387,20 @@ bodyToPredM env se cenv sccSet (BNamed op [l, r])
 -- arm below. A function-typed parameter @mod@ applied as @(mod x 5)@ runs the
 -- parameter; v0.49.0 read it as the builtin @x mod 5@ (a false ✅). It now
 -- reaches the non-linear refusal below and the function falls back.
-bodyToPredM env se cenv sccSet (BCall b args)
+bodyToPredM be (BCall b args)
   | Just m <- constArithR simpleOperand b args = fmap (SimpleVC []) <$> m
   where
     simpleOperand e = do
-      vc <- bodyToPredM env se cenv sccSet e
+      vc <- bodyToPredM be e
       return $ case vc of
         Just (SimpleVC [] p) -> Just p
         _                    -> Nothing
 
 -- MUL-VAR-1: a product of two non-constant terms, each a simple term, as for
 -- `+` and `-`. 'productPass' rewrites the constraint into its normal form.
-bodyToPredM env se cenv sccSet (BCall BMul [l, r]) = do
-  lvc <- bodyToPredM env se cenv sccSet l
-  rvc <- bodyToPredM env se cenv sccSet r
+bodyToPredM be (BCall BMul [l, r]) = do
+  lvc <- bodyToPredM be l
+  rvc <- bodyToPredM be r
   case (lvc, rvc) of
     (Just (SimpleVC [] lp), Just (SimpleVC [] rp)) ->
       return . Just $ SimpleVC [] (FQBinArith FQMul lp rp)
@@ -7636,10 +7411,10 @@ bodyToPredM env se cenv sccSet (BCall BMul [l, r]) = do
 -- the fresh result is EQUATED to the term, which 'productPass' prints as one
 -- symbol. A name the function binds is not the builtin: a let-bound name is in
 -- 'env', a function-typed parameter in the contract environment.
-bodyToPredM env se cenv sccSet (BNamed op [eE, dE])
+bodyToPredM be (BNamed op [eE, dE])
   | isVarDivNode op [eE, dE] = do
-      evc <- bodyToPredM env se cenv sccSet eE
-      dvc <- bodyToPredM env se cenv sccSet dE
+      evc <- bodyToPredM be eE
+      dvc <- bodyToPredM be dE
       case (evc, dvc) of
         (Just (SimpleVC [] eP), Just (SimpleVC [] dP)) -> do
           r <- freshName (if op == builtinSpelling BDiv then "call_div" else "call_mod")
@@ -7661,35 +7436,35 @@ bodyToPredM env se cenv sccSet (BNamed op [eE, dE])
         _ -> return Nothing
 
 -- Non-linear operators: reject
-bodyToPredM _ _ _ _ (BCall b [_, _])
+bodyToPredM _ (BCall b [_, _])
   | b `elem` [BMul, BDiv, BMod] = return Nothing
 
 -- Logical operators: not, and, or
-bodyToPredM env se cenv sccSet (BCall BNot [a]) = do
-  avc <- bodyToPredM env se cenv sccSet a
+bodyToPredM be (BCall BNot [a]) = do
+  avc <- bodyToPredM be a
   case avc of
     Just (SimpleVC [] p) -> return . Just $ SimpleVC [] (FQNot p)
     _ -> return Nothing
 
-bodyToPredM env se cenv sccSet (BCall BAnd args) = do
-  avcs <- mapM (bodyToPredM env se cenv sccSet) args
+bodyToPredM be (BCall BAnd args) = do
+  avcs <- mapM (bodyToPredM be) args
   let preds = [p | Just (SimpleVC [] p) <- avcs]
   if length preds == length args
     then return . Just $ SimpleVC [] (FQAnd preds)
     else return Nothing
 
-bodyToPredM env se cenv sccSet (BCall BOr args) = do
-  avcs <- mapM (bodyToPredM env se cenv sccSet) args
+bodyToPredM be (BCall BOr args) = do
+  avcs <- mapM (bodyToPredM be) args
   let preds = [p | Just (SimpleVC [] p) <- avcs]
   if length preds == length args
     then return . Just $ SimpleVC [] (FQOr preds)
     else return Nothing
 
 -- IMPL-SUGAR: (=> p q) / (<=> p q) desugar to or/not/and (byte-identical .fq).
-bodyToPredM env se cenv sccSet (BCall BImplies [p, q]) =
-  bodyToPredM env se cenv sccSet (BCall BOr [BCall BNot [p], q])
-bodyToPredM env se cenv sccSet (BCall BIff [p, q]) =
-  bodyToPredM env se cenv sccSet
+bodyToPredM be (BCall BImplies [p, q]) =
+  bodyToPredM be (BCall BOr [BCall BNot [p], q])
+bodyToPredM be (BCall BIff [p, q]) =
+  bodyToPredM be
     (BCall BAnd [BCall BOr [BCall BNot [p], q], BCall BOr [BCall BNot [q], p]])
 
 -- NIW (v0.12): measure-class application in a body → uninterpreted-function term.
@@ -7697,16 +7472,16 @@ bodyToPredM env se cenv sccSet (BCall BIff [p, q]) =
 -- it directly to an FQVar under the renaming env rather than recursing through
 -- bodyToPredM (whose EVar case admits only int-sorted vars). Nested/non-var args
 -- fall through to the catch-all (→ body fallback), which is sound.
-bodyToPredM env _ _ _ (BCall BStringLength [EVar v]) =
+bodyToPredM BodyEnv{ beRename = env } (BCall BStringLength [EVar v]) =
   return . Just $ SimpleVC [] (FQApp "strLen"  [FQVar (fromMaybe v (Map.lookup v env))])
-bodyToPredM env _ _ _ (BCall BListLength   [EVar v]) =
+bodyToPredM BodyEnv{ beRename = env } (BCall BListLength   [EVar v]) =
   return . Just $ SimpleVC [] (FQApp "listLen" [FQVar (fromMaybe v (Map.lookup v env))])
 
 -- LEVER-A1: the reflected bytes-op family in body position (proposal §4).
 -- `bytes-length` mirrors the measure clauses above (EVar argument only —
 -- aNormalizeBody hoists bytes-set out of argument position, so the argument is
 -- always a variable post-ANF; anything else → catch-all → fallback, sound).
-bodyToPredM env _ _ _ (BCall BBytesLength [EVar v]) =
+bodyToPredM BodyEnv{ beRename = env } (BCall BBytesLength [EVar v]) =
   return . Just $ SimpleVC [] (FQApp "bytesLen" [FQVar (fromMaybe v (Map.lookup v env))])
 
 -- `bytes-get b i` → an EXACT-PINNING CallVC (§6.1): the fresh result var is
@@ -7716,9 +7491,9 @@ bodyToPredM env _ _ _ (BCall BBytesLength [EVar v]) =
 -- index-in-bounds pre rides the existing call-pre machinery (PROVE polarity,
 -- path-guarded, tag "call-pre:bytes-get"); the byte-range fact is injected per
 -- occurring select term (injectRangeFacts, family 2).
-bodyToPredM env se cenv sccSet (BCall BBytesGet [EVar b, iE]) = do
+bodyToPredM be@BodyEnv{ beRename = env } (BCall BBytesGet [EVar b, iE]) = do
   let bP = FQVar (fromMaybe b (Map.lookup b env))
-  mIvc <- bodyToPredM env se cenv sccSet iE
+  mIvc <- bodyToPredM be iE
   case mIvc of
     Just (SimpleVC [] iP) -> do
       r <- freshName "call_bytes_get"
@@ -7741,10 +7516,10 @@ bodyToPredM env se cenv sccSet (BCall BBytesGet [EVar b, iE]) = do
 -- assumed post carries the store equality AND the length-preservation fact
 -- `bytesLen(r) = bytesLen(b)` (semantically valid — store preserves length —
 -- and needed so a subsequent read of the result can discharge its bound).
-bodyToPredM env se cenv sccSet (BCall BBytesSet [EVar b, iE, vE]) = do
+bodyToPredM be@BodyEnv{ beRename = env } (BCall BBytesSet [EVar b, iE, vE]) = do
   let bP = FQVar (fromMaybe b (Map.lookup b env))
-  mIvc <- bodyToPredM env se cenv sccSet iE
-  mVvc <- bodyToPredM env se cenv sccSet vE
+  mIvc <- bodyToPredM be iE
+  mVvc <- bodyToPredM be vE
   case (mIvc, mVvc) of
     (Just (SimpleVC [] iP), Just (SimpleVC [] vP)) -> do
       r <- freshName "call_bytes_set"
@@ -7782,7 +7557,7 @@ bodyToPredM env se cenv sccSet (BCall BBytesSet [EVar b, iE, vE]) = do
 -- (`(Just retTy@(TBytes _), EApp "bytes-zero" [])`) and the polymorphic-builtin
 -- note on 'inferExpr' (grep "bytes-zero" in TypeCheck.hs; the line numbers this
 -- comment used to cite had drifted, resp-fact-proposal.md §16 item 6).
-bodyToPredM _ _ _ _ (BCall BBytesZero [ELit (LitInt n)]) = do
+bodyToPredM _ (BCall BBytesZero [ELit (LitInt n)]) = do
   r <- freshName "call_bytes_zero"
   let -- Same split as `bytes-set`: the constant-zero array is the REFLECTION,
       -- the length is the LEMMA the annotation and codegen jointly license.
@@ -7802,7 +7577,7 @@ bodyToPredM _ _ _ _ (BCall BBytesZero [ELit (LitInt n)]) = do
 -- (D2 dead-guard discipline, 'docs/UPDATE-PROTOCOL.md' — the population keeping
 -- it live is named here. Note the fact-ag proposal Rev 3 called 'bodyToPredFrom'
 -- a production caller; it is not, it is test-only.)
-bodyToPredM _ _ _ _ (BCall BBytesZero []) =
+bodyToPredM _ (BCall BBytesZero []) =
   return . Just $ SimpleVC [] (FQApp "Map_default" [FQLit 0])
 
 -- LEVER-A2: `map-has m k` in body position (bool atom — a bool body result or,
@@ -7810,9 +7585,9 @@ bodyToPredM _ _ _ _ (BCall BBytesZero []) =
 -- obligation: presence testing is total.
 -- A2.2-string (map-empty lift): direct get/has on (map-empty) → fallback (the
 -- degenerate always-absent read; its int default meets Str contexts ill-sorted).
-bodyToPredM _ _ _ _ (BCall BMapHas [mE, _]) | isMapEmptyE mE = return Nothing
-bodyToPredM _ _ _ _ (BCall BMapGet [mE, _]) | isMapEmptyE mE = return Nothing
-bodyToPredM env se _ _ (BCall BMapHas [mE, kE]) =
+bodyToPredM _ (BCall BMapHas [mE, _]) | isMapEmptyE mE = return Nothing
+bodyToPredM _ (BCall BMapGet [mE, _]) | isMapEmptyE mE = return Nothing
+bodyToPredM BodyEnv{ beRename = env, beSorts = se } (BCall BMapHas [mE, kE]) =
   return $ do
     (h, _) <- mapPairTermsB env se mE
     k <- mapKeyTerm env se kE
@@ -7824,7 +7599,7 @@ bodyToPredM env se _ _ (BCall BMapHas [mE, kE]) =
 -- EQUATED to the value-array select — never an opaque skolem. The map argument
 -- may be a composite (map-put chain / map-empty — the let-expanded pipeline
 -- shape); read-over-write then discharges the presence pre for the stored key.
-bodyToPredM env se _ _ (BCall BMapGet [mE, kE]) =
+bodyToPredM BodyEnv{ beRename = env, beSorts = se } (BCall BMapGet [mE, kE]) =
   case (mapPairTermsB env se mE, mapKeyTerm env se kE) of
     (Just (h, vl), Just k) -> do
       r <- freshName "call_map_get"
@@ -7847,9 +7622,9 @@ bodyToPredM env se _ _ (BCall BMapGet [mE, kE]) =
 -- to the arithmetic term. A name the function binds with a let is not the
 -- builtin ('env'); a function-typed parameter took the user-call arm above.
 -- Every other bit form has no arm and the caller falls back.
-bodyToPredM env se cenv sccSet (BNamed op args)
+bodyToPredM be (BNamed op args)
   | Just form <- bitExactR op args = do
-      mEvc <- bodyToPredM env se cenv sccSet (bitExactOperand form)
+      mEvc <- bodyToPredM be (bitExactOperand form)
       case mEvc of
         Just (SimpleVC [] p) -> do
           r <- freshName ("call_" <> T.replace "-" "_" op)
@@ -7865,9 +7640,9 @@ bodyToPredM env se cenv sccSet (BNamed op args)
 -- unknown, so an UNSAFE answer resting on it is not a disproof
 -- ('abstractedBuiltins'). The range has no surrogate hole: a string can hold one
 -- from argv or a directory listing (Part 3, P11).
-bodyToPredM env se cenv sccSet (BCall BStringCodeAt [sE, iE])
+bodyToPredM be@BodyEnv{ beRename = env, beSorts = se } (BCall BStringCodeAt [sE, iE])
   | Just sP <- strArgTerm env se sE = do
-      mIvc <- bodyToPredM env se cenv sccSet iE
+      mIvc <- bodyToPredM be iE
       case mIvc of
         Just (SimpleVC [] iP) -> do
           r <- freshName "call_string_code_at"
@@ -7881,8 +7656,8 @@ bodyToPredM env se cenv sccSet (BCall BStringCodeAt [sE, iE])
         _ -> return Nothing
 
 -- CHAR-CODE-1: `string-from-code c` as a fresh string of length one.
-bodyToPredM env se cenv sccSet (BCall BStringFromCode [cE]) = do
-      mCvc <- bodyToPredM env se cenv sccSet cE
+bodyToPredM be (BCall BStringFromCode [cE]) = do
+      mCvc <- bodyToPredM be cE
       case mCvc of
         Just (SimpleVC [] cP) -> do
           r <- freshName "call_string_from_code"
@@ -7912,7 +7687,7 @@ bodyToPredM env se cenv sccSet (BCall BStringFromCode [cE]) = do
 -- partial builtin there has no edge and no obligation, so a function
 -- argument that names one (LAMBDA-BODY-OBLIG-1), or that holds anything
 -- else that may stop ('fnArgMayStop', LAMBDA-MATCH-1), is 'Nothing'. Anything else is 'Nothing': the caller falls back.
-bodyToPredM env se cenv sccSet (BNamed f aEs)
+bodyToPredM be@BodyEnv{ beRename = env } (BNamed f aEs)
   | f `Set.member` listContainerCallNames
   , Just (LemmaRow _ _ (Plain build)) <- lookupContainerLemma f
   , Just kinds <- listArgKinds f
@@ -7927,11 +7702,11 @@ bodyToPredM env se cenv sccSet (BNamed f aEs)
             | otherwise                = return (Just [])
           argTerm (LAFn, _)        = return Nothing
           argTerm (LAInt, a)       = do
-            mvc <- bodyToPredM env se cenv sccSet a
+            mvc <- bodyToPredM be a
             return $ case mvc of Just (SimpleVC [] p) -> Just [p]; _ -> Nothing
           argTerm (LAElem, VarLike v) = return (Just [FQVar (fromMaybe v (Map.lookup v env))])
           argTerm (LAElem, a)      = do
-            mvc <- bodyToPredM env se cenv sccSet a
+            mvc <- bodyToPredM be a
             return $ case mvc of Just (SimpleVC [] p) -> Just [p]; _ -> Nothing
       mAs <- mapM argTerm (zip kinds aEs)
       case concat <$> sequence mAs of
@@ -7956,14 +7731,14 @@ bodyToPredM env se cenv sccSet (BNamed f aEs)
 -- variable or a literal; after ANF a nested call is a variable); an int
 -- argument any 'SimpleVC' int term. Anything else is 'Nothing': the caller
 -- falls back.
-bodyToPredM env se cenv sccSet (BNamed f aEs)
+bodyToPredM be@BodyEnv{ beRename = env, beSorts = se } (BNamed f aEs)
   | f `Set.member` stringContainerCallNames
   , Just (LemmaRow _ _ (Plain build)) <- lookupContainerLemma f
   , Just kinds <- strArgKinds f
   , length kinds == length aEs = do
       let argTerm (SAStr, a) = return (strArgTerm env se a)
           argTerm (SAInt, a) = do
-            mvc <- bodyToPredM env se cenv sccSet a
+            mvc <- bodyToPredM be a
             return $ case mvc of Just (SimpleVC [] p) -> Just p; _ -> Nothing
       mAs <- mapM argTerm (zip kinds aEs)
       case sequence mAs of
@@ -8003,9 +7778,9 @@ bodyToPredM env se cenv sccSet (BNamed f aEs)
 -- any post was proved. A fresh result per call never shares a term with another
 -- make, so the length lemma stays consistent; the content is unknown, which is
 -- why the name is in 'abstractedBuiltins'.
-bodyToPredM env se cenv sccSet (BCall BBytesMake [nE, vE]) = do
-      mN <- bodyToPredM env se cenv sccSet nE
-      mV <- bodyToPredM env se cenv sccSet vE
+bodyToPredM be (BCall BBytesMake [nE, vE]) = do
+      mN <- bodyToPredM be nE
+      mV <- bodyToPredM be vE
       case (mN, mV) of
         (Just (SimpleVC [] nP), Just (SimpleVC [] vP)) -> do
           r <- freshName "call_bytes_make"
@@ -8039,17 +7814,17 @@ bodyToPredM env se cenv sccSet (BCall BBytesMake [nE, vE]) = do
 -- TABULATE-MAP-ARG-1, an array-encodable map as its component pair), a pre or
 -- post outside the fragment, or one that applies a datatype term. Never an
 -- obligation dropped (the three-way rule of the user-call arm).
-bodyToPredM env se cenv sccSet (BCall BBytesTabulate (nE : EVar g : aEs))
+bodyToPredM be@BodyEnv{ beRename = env, beSorts = se, beContracts = cenv } (BCall BBytesTabulate (nE : EVar g : aEs))
   | Map.notMember g env
   , Just (gParams, gContract, gRet) <- Map.lookup g cenv
   , Just gPostE <- contractPost gContract
   , length gParams == length aEs + 1
   , all (tabulateParamOk . snd) gParams = do
-      mN <- bodyToPredM env se cenv sccSet nE
-      (_, _, _, _, provedCallees, _) <- ask
+      mN <- bodyToPredM be nE
+      BodyCtx{ bcProved = provedCallees } <- ask
       let translateArg (VarLike v) = return (Just (FQVar (fromMaybe v (Map.lookup v env))))
           translateArg a = do
-            mvc <- bodyToPredM env se cenv sccSet a
+            mvc <- bodyToPredM be a
             return $ case mvc of Just (SimpleVC [] p) -> Just p; _ -> Nothing
           -- AoC B5 (TABULATE-MAP-ARG-1, D14): a map argument (a split
           -- variable or a pure map term) passes as its component pair; its
@@ -8134,7 +7909,7 @@ bodyToPredM env se cenv sccSet (BCall BBytesTabulate (nE : EVar g : aEs))
 -- `bytes-widen b`: the identity on the array (exact, no lemma). The sized
 -- length is not restated, so a widened value has a length only where `b` has
 -- one (FACT-AG-LEN, P2).
-bodyToPredM env _ _ _ (BCall BBytesWiden [EVar b]) = do
+bodyToPredM BodyEnv{ beRename = env } (BCall BBytesWiden [EVar b]) = do
       let bP = FQVar (fromMaybe b (Map.lookup b env))
       r <- freshName "call_bytes_widen"
       let parts = [("reflection", FQBinPred FQEq (FQVar r) bP)]
@@ -8143,10 +7918,10 @@ bodyToPredM env _ _ _ (BCall BBytesWiden [EVar b]) = do
                              r byteArraySort (SimpleVC [] (FQVar r)) Nothing False []
 
 -- `bytes-slice b s e`: the range pre, and the length of the slice (partial).
-bodyToPredM env se cenv sccSet (BCall BBytesSlice [EVar b, sE, eE]) = do
+bodyToPredM be@BodyEnv{ beRename = env } (BCall BBytesSlice [EVar b, sE, eE]) = do
       let bP = FQVar (fromMaybe b (Map.lookup b env))
-      mS <- bodyToPredM env se cenv sccSet sE
-      mE <- bodyToPredM env se cenv sccSet eE
+      mS <- bodyToPredM be sE
+      mE <- bodyToPredM be eE
       case (mS, mE) of
         (Just (SimpleVC [] sP), Just (SimpleVC [] eP)) -> do
           r <- freshName "call_bytes_slice"
@@ -8158,7 +7933,7 @@ bodyToPredM env se cenv sccSet (BCall BBytesSlice [EVar b, sE, eE]) = do
         _ -> return Nothing
 
 -- `bytes-concat a b`: the sum of the lengths (partial).
-bodyToPredM env _ _ _ (BCall BBytesConcat [EVar a, EVar b]) = do
+bodyToPredM BodyEnv{ beRename = env } (BCall BBytesConcat [EVar a, EVar b]) = do
       let aP = FQVar (fromMaybe a (Map.lookup a env))
           bP = FQVar (fromMaybe b (Map.lookup b env))
       r <- freshName "call_bytes_concat"
@@ -8170,7 +7945,7 @@ bodyToPredM env _ _ _ (BCall BBytesConcat [EVar a, EVar b]) = do
 
 -- `bytes-concat-many xs`: a length, and nothing more (partial). The list is
 -- not read, so it needs no binder.
-bodyToPredM env _ _ _ (BCall BBytesConcatMany [EVar _]) = do
+bodyToPredM _ (BCall BBytesConcatMany [EVar _]) = do
       r <- freshName "call_bytes_concat_many"
       let parts = [("lemma", FQBinPred FQGe (FQApp "bytesLen" [FQVar r]) (FQLit 0))]
           post  = conjoinAll (map snd parts)
@@ -8178,7 +7953,7 @@ bodyToPredM env _ _ _ (BCall BBytesConcatMany [EVar _]) = do
                              r byteArraySort (SimpleVC [] (FQVar r)) Nothing False []
 
 -- `bytes-to-list b`: a list of the same length (partial).
-bodyToPredM env _ _ _ (BCall BBytesToList [EVar b]) = do
+bodyToPredM BodyEnv{ beRename = env } (BCall BBytesToList [EVar b]) = do
       let bP = FQVar (fromMaybe b (Map.lookup b env))
       r <- freshName "call_bytes_to_list"
       let parts = [("lemma", FQBinPred FQEq (FQApp "listLen" [FQVar r]) (FQApp "bytesLen" [bP]))]
@@ -8188,7 +7963,7 @@ bodyToPredM env _ _ _ (BCall BBytesToList [EVar b]) = do
 
 -- `bytes-from-string s`: one to four bytes per character (partial). `4 * strLen(s)`
 -- is a constant multiplier (SIGMA-CONST-ARITH-1).
-bodyToPredM env se _ _ (BCall BBytesFromString [sE])
+bodyToPredM BodyEnv{ beRename = env, beSorts = se } (BCall BBytesFromString [sE])
   | Just sP <- strArgTerm env se sE = do
       r <- freshName "call_bytes_from_string"
       let lenR  = FQApp "bytesLen" [FQVar r]
@@ -8200,20 +7975,20 @@ bodyToPredM env se _ _ (BCall BBytesFromString [sE])
                              r byteArraySort (SimpleVC [] (FQVar r)) Nothing False []
 
 -- EIf: branch into guard + then-VC + else-VC
-bodyToPredM env se cenv sccSet (EIf guard thenE elseE) = do
+bodyToPredM be@BodyEnv{ beRename = env, beSorts = se } (EIf guard thenE elseE) = do
   -- GENERIC-COMPARE-PAIR-1: a pair parameter's sort is in the reader's
   -- pairSorts, not in se. The guard sees both, so a reflected compare can take
   -- a pair operand. classifyGuardM's EVar rule admits only int, bool and Str,
   -- so no other guard reads the added entries.
   -- DECREASES-IF-GUARD-1 (AoC B4): a string or list param named by a length
   -- guard is seen at its carrier sort by the guard only ('lengthGuardSorts').
-  (_, _, _, (_, pairSorts, _, _), _, cceG) <- ask
+  BodyCtx{ bcMatch = MatchCtx{ mcPairSorts = pairSorts }, bcCallCtorEq = cceG } <- ask
   mGuard <- lift (guardToPredM env (Map.unions [se, pairSorts, lengthGuardSorts cceG env guard]) guard)
   case mGuard of
     Nothing -> return Nothing
     Just gp -> do
-      mthen <- bodyToPredM env se cenv sccSet thenE
-      melse <- bodyToPredM env se cenv sccSet elseE
+      mthen <- bodyToPredM be thenE
+      melse <- bodyToPredM be elseE
       case (mthen, melse) of
         (Just tvc, Just evc) -> return (Just (BranchVC gp [] tvc evc))
         _                    -> return Nothing
@@ -8222,17 +7997,17 @@ bodyToPredM env se cenv sccSet (EIf guard thenE elseE) = do
 -- parameter with a seeded tag and no value binder. `k` becomes an alias of `c`,
 -- so a match on `k` reads the parameter's own tag and payload keys. Only when
 -- the body matches on `k`; any other let keeps its LetBinding.
-bodyToPredM env se cenv sccSet (ELet [(PVar v, _mType, EVar c)] body)
+bodyToPredM be@BodyEnv{ beRename = env, beSorts = se } (ELet [(PVar v, _mType, EVar c)] body)
   | let c' = fromMaybe c (Map.lookup c env)
   , Map.member (c' <> "$tag") se
   , Map.notMember c' se
   , v `Set.member` matchedScrutVars body
-  = bodyToPredM (Map.insert v c' env) se cenv sccSet body
+  = bodyToPredM be{ beRename = Map.insert v c' env } body
 
 -- LET-PAT-HANG-1: a projection of a split value whose sort is known and is not
 -- a pair. `check` accepts a pair pattern on such a value; the term would be
 -- ill-sorted and stop the solver, so the body falls back.
-bodyToPredM env se _ _ (ELet [(PVar _, _, BCall b [EVar t])] _)
+bodyToPredM BodyEnv{ beRename = env, beSorts = se } (ELet [(PVar _, _, BCall b [EVar t])] _)
   | b `elem` [BFirst, BSecond]
   , patTmpPrefix `T.isPrefixOf` t
   , Just s <- Map.lookup (fromMaybe t (Map.lookup t env)) se
@@ -8242,7 +8017,7 @@ bodyToPredM env se _ _ (ELet [(PVar _, _, BCall b [EVar t])] _)
     notPair _                     = True
 
 -- ELet with single PVar binding: alpha-rename, emit LetBinding, recurse
-bodyToPredM env se cenv sccSet (ELet [(PVar v, _mType, rhs)] body) = do
+bodyToPredM be@BodyEnv{ beRename = env, beSorts = se, beContracts = cenv } (ELet [(PVar v, _mType, rhs)] body) = do
   -- AoC B4 R2 (PATH-CAP-TERM-1): a let-bound `if` whose condition and arms
   -- are all pure ('isPureIfArm', over the call set 'aNormalizeBody' got) and
   -- whose arms are both int or both bool is ONE binding, the term
@@ -8253,10 +8028,10 @@ bodyToPredM env se cenv sccSet (ELet [(PVar v, _mType, rhs)] body) = do
   mJoin <- case rhs of
     EIf c a b | all (isPureIfArmR (anfCallNames cenv)) [c, a, b] -> do
       seed <- lift get
-      (_, _, _, (_, pairSortsJ, _, _), _, cceJ) <- ask
+      BodyCtx{ bcMatch = MatchCtx{ mcPairSorts = pairSortsJ }, bcCallCtorEq = cceJ } <- ask
       mG <- lift (guardToPredM env (Map.unions [se, pairSortsJ, lengthGuardSorts cceJ env c]) c)
-      mA <- bodyToPredM env se cenv sccSet a
-      mB <- bodyToPredM env se cenv sccSet b
+      mA <- bodyToPredM be a
+      mB <- bodyToPredM be b
       case (mG, mA, mB) of
         (Just g, Just av, Just bv) | Just j <- joinPureIf se g av bv -> return (Just j)
         _ -> do { lift (put seed); return Nothing }
@@ -8264,7 +8039,7 @@ bodyToPredM env se cenv sccSet (ELet [(PVar v, _mType, rhs)] body) = do
   -- Translate the RHS
   mRhsVC <- case mJoin of
     Just (joined, _) -> return (Just (SimpleVC [] joined))
-    Nothing          -> bodyToPredM env se cenv sccSet rhs
+    Nothing          -> bodyToPredM be rhs
   -- MATCH-WIDEN-2 / LET-CALL-CONT-1: graft the let body at each leaf of a
   -- non-simple RHS VC. At each leaf, bind `v` to that leaf's result and
   -- translate `body` FRESH — fresh skolems per path, because
@@ -8282,7 +8057,7 @@ bodyToPredM env se cenv sccSet (ELet [(PVar v, _mType, rhs)] body) = do
   -- has its own walk: it takes the refinements of the call on its own path only.
   -- One with no reading is carried too, and marks the match (PAYLOAD-FACT-UNREAD).
   -- The declared types ('cceDecls') take the same way.
-  (refG, _, _, _, _, cceGr) <- ask
+  BodyCtx{ bcRefs = refG, bcCallCtorEq = cceGr } <- ask
   let graftLeaves = graftFrom refG (cceDecls cceGr)
       graftFrom reAcc deAcc seAcc (SimpleVC lbs result) =
         let seP = foldr (\lb m -> Map.insert (lbName lb) (lbSort lb) m) seAcc lbs
@@ -8296,8 +8071,8 @@ bodyToPredM env se cenv sccSet (ELet [(PVar v, _mType, rhs)] body) = do
                    reP   = foldl (\re l -> Map.union (callAlias l re) re) reAcc (lbs ++ [lb])
                    deP   = foldl (\de l -> declareLB (cceAliases cceGr) l de) deAcc (lbs ++ [lb])
                    declRn = Map.lookup rn deP
-               mb <- local (\(re, a, b, c, d, e) -> (Map.union re (callAlias lb reP), a, b, c, d, withDecl rn declRn e))
-                           (bodyToPredM env'' se'' cenv sccSet body)
+               mb <- local (\bc -> bc { bcRefs = Map.union (bcRefs bc) (callAlias lb reP), bcCallCtorEq = withDecl rn declRn (bcCallCtorEq bc) })
+                           (bodyToPredM be{ beRename = env'', beSorts = se'' } body)
                return (prependLBs (lbs ++ [lb]) <$> mb)
       graftFrom reAcc deAcc seAcc (BranchVC g bs t e) = do
         let seB = foldr (\(n, s, _) m -> Map.insert n s m) seAcc bs
@@ -8322,7 +8097,7 @@ bodyToPredM env se cenv sccSet (ELet [(PVar v, _mType, rhs)] body) = do
       -- component ('projTerm', the guard channel's reading), so a binder whose
       -- value is itself a pair is `Pair2 …`, not `int`. Every other RHS keeps
       -- 'predSortOf'.
-      (_, _, _, (_, pairSortsL, _, ctorData), _, _) <- ask
+      BodyCtx{ bcMatch = MatchCtx{ mcPairSorts = pairSortsL, mcCtorData = ctorData } } <- ask
       let projSort = case rhs of
             BCall b [_] | b `elem` [BFirst, BSecond]
               -> snd <$> projTerm env (Map.union se pairSortsL) (readerExpr rhs)
@@ -8365,12 +8140,12 @@ bodyToPredM env se cenv sccSet (ELet [(PVar v, _mType, rhs)] body) = do
       -- refinements. Only call-result keys live under a `_bv_` root, so a
       -- parameter alias gains no fact here (unchanged), only the mark of one
       -- with no reading.
-      (refL, _, _, _, _, cceL) <- ask
+      BodyCtx{ bcRefs = refL, bcCallCtorEq = cceL } <- ask
       let aliasRefs = callAlias lb refL
           declL     = declOf (cceAliases cceL) (cceDecls cceL) rhsPred
       -- Recurse on body with updated env
-      mBodyVC <- local (\(re, a, b, c, d, e) -> (Map.union aliasRefs re, a, b, c, d, withDecl renamed declL e))
-                       (bodyToPredM env' se' cenv sccSet body)
+      mBodyVC <- local (\bc -> bc { bcRefs = Map.union aliasRefs (bcRefs bc), bcCallCtorEq = withDecl renamed declL (bcCallCtorEq bc) })
+                       (bodyToPredM be{ beRename = env', beSorts = se' } body)
       case mBodyVC of
         Nothing -> return Nothing
         Just (SimpleVC lbs resultP) ->
@@ -8416,10 +8191,10 @@ bodyToPredM env se cenv sccSet (ELet [(PVar v, _mType, rhs)] body) = do
       -- callee passes D3 R1-R3 (the driver stored them only for such a
       -- callee). Keyed under rVar, they are read only by a match on this
       -- value, for each arm's payload binder, guarded by that arm's tag.
-      (refE, _, _, _, _, _) <- ask
+      BodyCtx{ bcRefs = refE } <- ask
       let seeded = callResultRefs (calleeRefAt (Map.keysSet env) cenv cal callArgs) refE cal rVar
-      mBodyVC <- local (\(re, a, b, c, d, e) -> (Map.union seeded re, a, b, c, d, withDecl rVar (callDecl cenv cal) e))
-                       (bodyToPredM env' se' cenv sccSet body)
+      mBodyVC <- local (\bc -> bc { bcRefs = Map.union seeded (bcRefs bc), bcCallCtorEq = withDecl rVar (callDecl cenv cal) (bcCallCtorEq bc) })
+                       (bodyToPredM be{ beRename = env', beSorts = se' } body)
       case mBodyVC of
         Nothing -> return Nothing
         Just bvc -> return $ Just $ CallVC cal callArgs callArgEs mPre mPost postParts rVar rSort bvc ck pu pp
@@ -8439,7 +8214,7 @@ bodyToPredM env se cenv sccSet (ELet [(PVar v, _mType, rhs)] body) = do
           let env' = Map.insert v renamed env
               se'  = Map.insert renamed srt se
               lb   = LetBinding renamed srt pathResult
-          mBodyVC <- bodyToPredM env' se' cenv sccSet body
+          mBodyVC <- bodyToPredM be{ beRename = env', beSorts = se' } body
           case mBodyVC of
             Nothing -> return Nothing
             Just (SimpleVC lbs resultP) ->
@@ -8461,16 +8236,16 @@ bodyToPredM env se cenv sccSet (ELet [(PVar v, _mType, rhs)] body) = do
     _ -> return Nothing
 
 -- ELet with multiple bindings: desugar to nested single-binding ELets
-bodyToPredM env se cenv sccSet (ELet (b:bs@(_:_)) body) =
-  bodyToPredM env se cenv sccSet (ELet [b] (ELet bs body))
+bodyToPredM be (ELet (b:bs@(_:_)) body) =
+  bodyToPredM be (ELet [b] (ELet bs body))
 
 -- LET-PAT-HANG-1: one binding whose pattern 'lowerPatternLets' kept (a
 -- constructor or a literal in it). Not translated: the body falls back, with
 -- the construct @let-pattern@.
-bodyToPredM _ _ _ _ (ELet [_] _) = return Nothing
+bodyToPredM _ (ELet [_] _) = return Nothing
 
 -- ELet with no bindings (degenerate): just translate the body
-bodyToPredM env se cenv sccSet (ELet [] body) = bodyToPredM env se cenv sccSet body
+bodyToPredM be (ELet [] body) = bodyToPredM be body
 
 -- v0.9.0 COMP-3: EMatch on Result (two-path encoding)
 -- Handles: (match scrutinee ((Success s) bodyS) ((Error e) bodyE))
@@ -8505,14 +8280,14 @@ bodyToPredM env se cenv sccSet (ELet [] body) = bodyToPredM env se cenv sccSet b
 -- arm tags and a skolem of its own; with every tag defaulted to 0 a wildcard
 -- arm's guard was false, and with the raw name two nested lets shared one tag,
 -- so in both cases an arm's VCs were vacuous.
-bodyToPredM env se cenv sccSet (EMatch (EVar r) arms)
+bodyToPredM be@BodyEnv{ beRename = env, beSorts = se } (EMatch (EVar r) arms)
   | not (shadowedParam env se r)
   , Just (sV, sB, eV, eB) <- classifyResultArms arms
   , Just okSort  <- Map.lookup (r <> "$ok")  se
   , Just errSort <- Map.lookup (r <> "$err") se
-  = do (refEnv, _, _, _, _, _) <- ask
+  = do BodyCtx{ bcRefs = refEnv } <- ask
        -- Result: arm1 = Success = tag 0 (Result posts are not tag-desugared, so arm order suffices).
-       buildOpaqueSumBranch env se cenv sccSet r 0
+       buildOpaqueSumBranch be r 0
          (Just (sV, okSort,  Map.lookup (r <> "$ok")  refEnv), sB)
          (Just (eV, errSort, Map.lookup (r <> "$err") refEnv), eB)
 
@@ -8536,12 +8311,12 @@ bodyToPredM env se cenv sccSet (EMatch (EVar r) arms)
 -- (ENUM-MATCH-EXHAUST-1, checked in buildOpaqueSumBranchN).
 -- SCRUT-SHADOW-TAG-1: not for a shadowed parameter (see the Result clause
 -- above); that scrutinee takes MATCH-SCRUT-BIND below.
-bodyToPredM env se cenv sccSet (EMatch (EVar r) arms)
+bodyToPredM be@BodyEnv{ beRename = env, beSorts = se } (EMatch (EVar r) arms)
   | not (shadowedParam env se r)
   , Just (ctorArms, mWild) <- classifyNArmAdtArms arms
   , not (null ctorArms)
   , all (\(c, mv, _) -> armOk c mv) ctorArms
-  = do (refEnv, stm, _, (_, _, declTags, _), _, _) <- ask
+  = do BodyCtx{ bcRefs = refEnv, bcScrutTags = stm, bcMatch = MatchCtx{ mcDeclTags = declTags } } <- ask
        -- The scrutinee's declaration-order tag map gives each arm's tag and the
        -- constructor count n (for the tag range fact `tag ∈ {0..n-1}`).
        -- SCRUT-UNSEEDED-TAG-1: a seeded parameter takes it from ScrutTags. A
@@ -8565,7 +8340,7 @@ bodyToPredM env se cenv sccSet (EMatch (EVar r) arms)
        case (Map.lookup r' stm <|> fromDecl, bindWildArm se arms (Just r) r' mWild) of
          (Just tags, Just mWild') | all (`Map.member` tags) ctors ->
            let armTuples = [ (tags Map.! c, armPayload refEnv c mv, b) | (c, mv, b) <- ctorArms ]
-           in buildOpaqueSumBranchN env se cenv sccSet r' tags armTuples mWild'
+           in buildOpaqueSumBranchN be r' tags armTuples mWild'
          _ -> return Nothing
   where
     -- SCRUT-UNSEEDED-TAG-1: a rebound name (a let value, an ANF temp, an L1
@@ -8595,11 +8370,11 @@ bodyToPredM env se cenv sccSet (EMatch (EVar r) arms)
 -- A linked match still links that arm, through a skolem at the field sort:
 -- dropping the link would lose the arm's constructor equality and could refute
 -- a correct body.
-bodyToPredM env se cenv sccSet (EMatch scr arms)
+bodyToPredM be@BodyEnv{ beRename = env, beSorts = se } (EMatch scr arms)
   | isNothing (classifyResultArms arms)
   , Just (ctorArms@((c0, _, _) : _), mWild) <- classifyNArmAdtArms arms
   , Just target <- scrutTarget scr
-  = do (_, stm, _, (csums, pairSorts, _, _), _, _) <- ask
+  = do BodyCtx{ bcScrutTags = stm, bcMatch = MatchCtx{ mcCtorSums = csums, mcPairSorts = pairSorts } } <- ask
        case Map.lookup c0 csums of
          Just (tags, pays, fields) | all (\(c, _, _) -> Map.member c tags) ctorArms ->
            case target of
@@ -8618,8 +8393,8 @@ bodyToPredM env se cenv sccSet (EMatch scr arms)
                        se' = Map.insert sHat s (Map.union se (payKeys sHat pays))
                    case bindWildArm se' arms Nothing sHat mWild of
                      Just mWild' -> fmap (prependLB lb) <$>
-                       local (\(re, a, b, c, d, e) ->
-                                (re, a, b, c, d, withDecl sHat (declOf (cceAliases e) (cceDecls e) (lbRhs lb)) e))
+                       local (\bc -> let e = bcCallCtorEq bc in
+                                bc { bcCallCtorEq = withDecl sHat (declOf (cceAliases e) (cceDecls e) (lbRhs lb)) e })
                              (sumArms sHat se' tags fields ctorArms mWild')
                      Nothing     -> return Nothing
                  _ -> return Nothing
@@ -8640,7 +8415,7 @@ bodyToPredM env se cenv sccSet (EMatch scr arms)
     -- binds as an unconstrained skolem at the datatype's own field sort. A sum
     -- that reaches recursion (fields = Nothing) takes neither path.
     sumArms r se' tags fields ctorArms mWild = do
-      (refEnv, _, _, _, _, _) <- ask
+      BodyCtx{ bcRefs = refEnv } <- ask
       let linked = isDataSort (Map.lookup r se') && Map.notMember r env
           key c  = r <> "$" <> c
           dead v b = not (payloadUsed v b)
@@ -8652,8 +8427,8 @@ bodyToPredM env se cenv sccSet (EMatch scr arms)
             | linked, dead v b, Just s <- fields >>= Map.lookup c = Just (v, s, Nothing)
           payload _ _ _ = Nothing
       if all armOk ctorArms
-        then local (\(a, m, b, d, pv, cc) -> (a, Map.insert r tags m, b, d, pv, cc)) $
-               buildOpaqueSumBranchN env se' cenv sccSet r tags
+        then local (\bc -> bc { bcScrutTags = Map.insert r tags (bcScrutTags bc) }) $
+               buildOpaqueSumBranchN be{ beSorts = se' } r tags
                  [ (Map.findWithDefault 0 c tags, payload c mv b, b) | (c, mv, b) <- ctorArms ] mWild
         else return Nothing
     -- Conservative: an await or a do block counts as a use.
@@ -8669,11 +8444,11 @@ bodyToPredM env se cenv sccSet (EMatch scr arms)
     opaque (ELambda _ b)  = opaque b
     opaque _              = False
 
-bodyToPredM env se cenv sccSet (EMatch scrutinee arms)
+bodyToPredM be@BodyEnv{ beRename = env, beSorts = se, beContracts = cenv } (EMatch scrutinee arms)
   -- Must be exactly 2 arms with Success and Error constructors
   | Just (successVar, successBody, errorVar, errorBody) <- classifyResultArms arms
   = do
-    (_, _, _, _, _, cceB5) <- ask
+    BodyCtx{ bcCallCtorEq = cceB5 } <- ask
     -- AoC B5, LIST-TAIL-MATCH-1 (plan D7): a DIRECT scrutinee that is one of
     -- the three Result builtins (list-tail, list-head, list-nth) has no
     -- scrutinee VC of its own. Its 'CallVC' is built below, after the match
@@ -8687,13 +8462,13 @@ bodyToPredM env se cenv sccSet (EMatch scrutinee arms)
       BNamed f aEs | f `Set.member` resultArmBuiltins ->
         case (f, aEs) of
           ("list-nth", [EVar v, iE]) -> do
-            mi <- bodyToPredM env se cenv sccSet iE
+            mi <- bodyToPredM be iE
             return $ case mi of
               Just (SimpleVC [] iP) -> Just (Left (f, [listArgB5 v, iP], elemOfB5 v))
               _                     -> Nothing
           (_, [EVar v]) | f /= "list-nth" -> return (Just (Left (f, [listArgB5 v], elemOfB5 v)))
           _ -> return Nothing
-      _ -> fmap Right <$> bodyToPredM env se cenv sccSet scrutinee
+      _ -> fmap Right <$> bodyToPredM be scrutinee
     case mScrut of
       Nothing -> return Nothing
       -- D7: an element payload over a list whose element sort is unknown is
@@ -8739,19 +8514,19 @@ bodyToPredM env se cenv sccSet (EMatch scrutinee arms)
               _                       -> Nothing
             okDecl  = payloadDecl (cceAliases cceB5) scrDecl "$ok"
             errDecl = payloadDecl (cceAliases cceB5) scrDecl "$err"
-            declaring n d = local (\(re, a, b, c, dd, e) -> (re, a, b, c, dd, withDecl n d e))
+            declaring n d = local (\bc -> bc { bcCallCtorEq = withDecl n d (bcCallCtorEq bc) })
 
         -- Success branch: bind payload variable, translate body
         let envS = Map.insert successVar successRenamed env
             seS  = Map.insert successRenamed okSort se
-        mSuccessVC <- declaring successRenamed okDecl (bodyToPredM envS seS cenv sccSet successBody)
+        mSuccessVC <- declaring successRenamed okDecl (bodyToPredM be{ beRename = envS, beSorts = seS } successBody)
 
         -- Error branch: bind payload variable, translate body
         let envE = Map.insert errorVar errorRenamed env
             seE  = Map.insert errorRenamed errSort se
-        mErrorVC <- declaring errorRenamed errDecl (bodyToPredM envE seE cenv sccSet errorBody)
+        mErrorVC <- declaring errorRenamed errDecl (bodyToPredM be{ beRename = envE, beSorts = seE } errorBody)
 
-        (refC, _, _, _, _, _) <- ask
+        BodyCtx{ bcRefs = refC } <- ask
         case (mSuccessVC, mErrorVC) of
           (Just svc, Just evc) -> do
             -- For CallVC scrutinee: thread as let-binding + branch
@@ -8848,20 +8623,20 @@ bodyToPredM env se cenv sccSet (EMatch scrutinee arms)
 -- admissible-sum constructors, so a ctor reaching a body-faithful VC is declared
 -- (typeSorts real arities); the field name is the selector. The ctor symbol is
 -- routed through `fqCtorSym` to agree with emitCtor's declaration symbol.
-bodyToPredM env se cenv sccSet (EApp ctor args)
+bodyToPredM be@BodyEnv{ beRename = env } (EApp ctor args)
   | isUpperCtorHead ctor = do
       let tr (VarLike v) = return (Just (FQVar (fromMaybe v (Map.lookup v env))))
-          tr a        = do mv <- bodyToPredM env se cenv sccSet a
+          tr a        = do mv <- bodyToPredM be a
                            return $ case mv of Just (SimpleVC [] p) -> Just p; _ -> Nothing
       margs <- mapM tr args
       return $ (\fas -> SimpleVC [] (FQApp (fqCtorSym ctor) fas)) <$> sequence margs
 
 -- COMP-4-RESULT: the lowercase Result builtins `ok`/`err` constructed in a body reflect
 -- to the native Result constructor term (the uppercase clause above misses them).
-bodyToPredM env se cenv sccSet (BCall b [a])
+bodyToPredM be@BodyEnv{ beRename = env } (BCall b [a])
   | b `elem` [BOk, BErr] = do
       let tr (VarLike v) = return (Just (FQVar (fromMaybe v (Map.lookup v env))))
-          tr e        = do mv <- bodyToPredM env se cenv sccSet e
+          tr e        = do mv <- bodyToPredM be e
                            return $ case mv of Just (SimpleVC [] p) -> Just p; _ -> Nothing
       ma <- tr a
       return $ (\p -> SimpleVC [] (FQApp (builtinSpelling b) [p])) <$> ma
@@ -8870,9 +8645,9 @@ bodyToPredM env se cenv sccSet (BCall b [a])
 -- function returning `(pair a b)` is body-faithful for a projection post. Mirrors the
 -- COMP-4 (a) constructor clause above (the `tr` helper handles EVar specially and
 -- recurses for compound operands).
-bodyToPredM env se cenv sccSet (EPair a b) = do
+bodyToPredM be@BodyEnv{ beRename = env } (EPair a b) = do
   let tr (VarLike v) = return (Just (FQVar (fromMaybe v (Map.lookup v env))))
-      tr e        = do mv <- bodyToPredM env se cenv sccSet e
+      tr e        = do mv <- bodyToPredM be e
                        return $ case mv of Just (SimpleVC [] p) -> Just p; _ -> Nothing
   pa <- tr a
   pb <- tr b
@@ -8883,9 +8658,9 @@ bodyToPredM env se cenv sccSet (EPair a b) = do
 -- component off the applied `Pair2 s0 s1`, so a projection of a non-pair is
 -- refused. The one-level form over a variable whose sort is not known here
 -- keeps its PAIR-RET translation unchanged.
-bodyToPredM env se _ _ e@(BCall sel [a])
+bodyToPredM BodyEnv{ beRename = env, beSorts = se } e@(BCall sel [a])
   | sel `elem` [BFirst, BSecond] = do
-      (_, _, _, (_, pairSorts, _, _), _, _) <- ask
+      BodyCtx{ bcMatch = MatchCtx{ mcPairSorts = pairSorts } } <- ask
       return $ case (projTerm env (Map.union se pairSorts) (readerExpr e), a) of
         (Just (t, _), _) -> Just (SimpleVC [] t)
         (Nothing, EVar v) ->
@@ -8893,7 +8668,7 @@ bodyToPredM env se _ _ e@(BCall sel [a])
                                    [FQVar (fromMaybe v (Map.lookup v env))]))
         _ -> Nothing
 
-bodyToPredM _ _ _ _ _ = return Nothing
+bodyToPredM _ _ = return Nothing
 
 -- | SCRUT-SHADOW-TAG-1: @r@ is a sum parameter's name that a binding inside the
 -- body has shadowed: it is in the renaming env, and the driver seeded raw keys
@@ -8916,7 +8691,7 @@ shadowedParam env se r =
 -- guard, and exhaustiveness/distinctness are discharged structurally (the
 -- type-checker's two-arm coverage + the boolean guard), staying in QF-LIA.
 buildOpaqueSumBranch
-  :: Map Name Name -> SortEnv -> ContractEnv -> Set.Set Name
+  :: BodyEnv
   -> Name                                               -- ^ MATCH-WIDEN STRETCH: scrutinee var (tag discrimination)
   -> Int                                                -- ^ arm-1 constructor's declaration-order tag
   -> (Maybe (Name, FQSort, Maybe (Name, Expr)), Expr)   -- ^ arm 1: optional (payload var, sort, refinement), body
@@ -8926,7 +8701,7 @@ buildOpaqueSumBranch
 -- sum (Nothing) binds no payload and contributes no skolem binder; a single-payload
 -- arm (Just …) is the d-elim behavior unchanged. First-match is the boolean guard
 -- (arm 1 = guard-true, arm 2 = guard-false = ¬arm1), unchanged.
-buildOpaqueSumBranch env se cenv sccSet scrutVar tag1 (mp1, b1) (mp2, b2) = do
+buildOpaqueSumBranch be@BodyEnv{ beRename = env, beSorts = se } scrutVar tag1 (mp1, b1) (mp2, b2) = do
   -- MATCH-WIDEN STRETCH (v0.14.12): discriminate arms on a free int TAG equality
   -- `(= <scrut>$tag 0)` (arm1) / `¬` (arm2, via flattenBodyVC's FQNot), instead of a
   -- fresh unconstrained boolean. CONSERVATIVE EXTENSION: on existing matches the arm
@@ -8964,17 +8739,17 @@ buildOpaqueSumBranch env se cenv sccSet scrutVar tag1 (mp1, b1) (mp2, b2) = do
                        | (r, s, p) <- bs ]
       movedLinks k ctor bs = [ linkPred k ctor r | linked, pathLocal, (r, _, _) <- bs ]
   -- PAYLOAD-FACT-DROP-1: the declared type of each arm's payload.
-  (_, _, _, _, _, cceS) <- ask
+  BodyCtx{ bcCallCtorEq = cceS } <- ask
   let armDecl k = payloadDecl (cceAliases cceS) (Map.lookup scrutVar (cceDecls cceS)) (if k == tag1 then "$ok" else "$err")
-      inArm k bs = local (\(re, a, b, c, d, e) -> (re, a, b, c, d, foldr (\(r, _, _) -> withDecl r (armDecl k)) e bs))
+      inArm k bs = local (\bc -> bc { bcCallCtorEq = foldr (\(r, _, _) -> withDecl r (armDecl k)) (bcCallCtorEq bc) bs })
       seedsOf k mp bs = [ sd | (Just (_, _, mref), (r, _, _)) <- zip [mp] bs
                              , Just sd <- [payloadSeed (cceAliases cceS) r (armDecl k) (isJust mref)] ]
   (env1, se1, binders1a) <- bindArm mp1
   let binders1 = link 0 "ok" (guardRef tag1 binders1a)
-  mvc1 <- inArm tag1 binders1a (bodyToPredM env1 se1 cenv sccSet b1)
+  mvc1 <- inArm tag1 binders1a (bodyToPredM be{ beRename = env1, beSorts = se1 } b1)
   (env2, se2, binders2a) <- bindArm mp2
   let binders2 = link 1 "err" (guardRef (1 - tag1) binders2a)
-  mvc2 <- inArm (1 - tag1) binders2a (bodyToPredM env2 se2 cenv sccSet b2)
+  mvc2 <- inArm (1 - tag1) binders2a (bodyToPredM be{ beRename = env2, beSorts = se2 } b2)
   -- The fresh name is taken after both arms are translated, as in the N builder.
   let factConj = movedLinks 0 "ok" binders1a ++ movedLinks 1 "err" binders2a
   mFactName <- if null factConj then return Nothing else Just <$> freshName "tagfact"
@@ -9056,7 +8831,7 @@ armBinderMayMention x = m
     m _             = True
 
 buildOpaqueSumBranchN
-  :: Map Name Name -> SortEnv -> ContractEnv -> Set.Set Name
+  :: BodyEnv
   -> Name                                                    -- ^ scrutinee var (tag discrimination)
   -> Map Name Int                                            -- ^ constructor → declaration tag (range fact, testers)
   -> [(Int, Maybe (Name, FQSort, Maybe (Name, Expr)), Expr)] -- ^ constructor arms: (tag, optional payload, body)
@@ -9069,10 +8844,10 @@ buildOpaqueSumBranchN
 -- with no return annotation, or a let-bound value of one), and codegen then
 -- emits a run-time @non-exhaustive match@. Such a match is not translated; the
 -- function falls back.
-buildOpaqueSumBranchN _ _ _ _ _ tags arms Nothing
+buildOpaqueSumBranchN _ _ tags arms Nothing
   | not (Set.fromList (Map.elems tags) `Set.isSubsetOf` Set.fromList [ t | (t, _, _) <- arms ])
   = return Nothing
-buildOpaqueSumBranchN env se cenv sccSet scrutVar tags arms mWild = do
+buildOpaqueSumBranchN be@BodyEnv{ beRename = env, beSorts = se } scrutVar tags arms mWild = do
   let nCtors  = Map.size tags
       tagVar  = scrutVar <> "$tag"
       rangeF  = FQOr [ FQBinPred FQEq (FQVar tagVar) (FQLit (toInteger i)) | i <- [0 .. nCtors - 1] ]
@@ -9097,7 +8872,7 @@ buildOpaqueSumBranchN env se cenv sccSet scrutVar tags arms mWild = do
   -- refuse `_bv_` in a source binder, so only emitter-made (let, call result,
   -- payload) binders carry it.
   -- Without a value binder nothing changes (byte-identical .fq).
-  (_, stm, _, (_, _, _, ctorData), _, cceN) <- ask
+  BodyCtx{ bcScrutTags = stm, bcMatch = MatchCtx{ mcCtorData = ctorData }, bcCallCtorEq = cceN } <- ask
   let linked = case Map.lookup scrutVar se of
         Just (FQData _) -> Map.notMember scrutVar env
         _               -> False
@@ -9161,7 +8936,7 @@ buildOpaqueSumBranchN env se cenv sccSet scrutVar tags arms mWild = do
     -- PAYLOAD-FACT-DROP-1: the declared type of this arm's payload.
     let armDecl = listToMaybe [ d | (c, k) <- Map.toList tags, k == tag
                                   , Just d <- [payloadDecl (cceAliases cceN) (Map.lookup scrutVar (cceDecls cceN)) ("$" <> c)] ]
-        inArm   = local (\(re, a, m, c, d, e) -> (re, a, m, c, d, foldr (\(r, _, _) -> withDecl r armDecl) e bindersA))
+        inArm   = local (\bc -> bc { bcCallCtorEq = foldr (\(r, _, _) -> withDecl r armDecl) (bcCallCtorEq bc) bindersA })
         seeds   = [ sd | (Just (_, _, mref), (r, _, _)) <- zip [mp] bindersA
                        , Just sd <- [payloadSeed (cceAliases cceN) r armDecl (isJust mref)] ]
     let guardRef p = if p == FQTrue then p else FQOr [ FQNot (tagEq tag), p ]
@@ -9179,10 +8954,10 @@ buildOpaqueSumBranchN env se cenv sccSet scrutVar tags arms mWild = do
                                  (if moveLinks then Nothing else armLink tag [FQVar r]))
                   | (r, s, p) <- binders0 ]
         movedLinks = [ l | moveLinks, (r, _, _) <- binders0, Just l <- [armLink tag [FQVar r]] ]
-    mvc <- inArm (bodyToPredM env' se' cenv sccSet b)
+    mvc <- inArm (bodyToPredM be{ beRename = env', beSorts = se' } b)
     return ((tag, binders, movedLinks ++ movedRefs, mvc), seeds)
   let armVCs = map fst armResults
-  mWildVC <- traverse (bodyToPredM env se cenv sccSet) mWild
+  mWildVC <- traverse (bodyToPredM be) mWild
   let movedNullary = if moveLinks then nullaryLinks else []
       factConj     = testerFacts ++ movedNullary ++ concat [ ls | (_, _, ls, _) <- armVCs ]
   mFactName <- if null factConj then return Nothing else Just <$> freshName "tagfact"
