@@ -57,6 +57,9 @@ verifiedPath fp = fp ++ ".verified.json"
 
 dlToJSON :: DisplayLevel -> Value
 dlToJSON DLAsserted          = object ["level" .= ("asserted" :: Text)]
+-- No run saves this level today: 'reclassifyJointCS' makes it for the trust
+-- report only. The arm keeps the writer total and the codec a round trip.
+dlToJSON (DLTestedJoint n)   = object ["level" .= ("tested-joint" :: Text), "samples" .= n]
 dlToJSON (DLTested n)        = object ["level" .= ("tested" :: Text), "samples" .= n]
 dlToJSON (DLVerified p)      = object ["level" .= ("verified" :: Text), "prover" .= p]
 dlToJSON (DLVerifiedLean p)  = object ["level" .= ("verified-lean" :: Text), "prover" .= p]
@@ -74,11 +77,8 @@ dlFromJSONWarn :: Value -> Maybe (DisplayLevel, [Text])
 dlFromJSONWarn (Object o) =
   case KM.lookup "level" o of
     Just (String "asserted") -> Just (DLAsserted, [])
-    Just (String "tested")   ->
-      let n = case KM.lookup "samples" o of
-                Just (Number s) -> round s
-                _               -> 0
-      in Just (DLTested n, [])
+    Just (String "tested")       -> Just (DLTested samples, [])
+    Just (String "tested-joint") -> Just (DLTestedJoint samples, [])
     Just (String "contract-checked") ->
       Just ( DLAsserted
            , ["sidecar carries the retired display level 'contract-checked' \
@@ -94,6 +94,10 @@ dlFromJSONWarn (Object o) =
                 _               -> ""
       in Just (DLVerifiedLean p, [])
     _ -> Nothing
+  where
+    samples = case KM.lookup "samples" o of
+      Just (Number s) -> round s
+      _               -> 0
 dlFromJSONWarn _ = Nothing
 
 -- | Warning-dropping wrapper. Kept so round-trip tests and non-reader callers

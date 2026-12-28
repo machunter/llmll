@@ -56,6 +56,16 @@ dependencies:
 
 library:
   source-dirs: src
+  # EMITTER-STRUCTURE-1: an incomplete or redundant match stops the build. Here
+  # and under the executable, not at the top level, which the tests share.
+  # GHC does not report every redundant arm: one that repeats a long string
+  # literal can pass, because the match checker reaches its model limit.
+  # scripts/tests/test_match_flags.py pins both places, and
+  # test_match_flags_opt_out.py refuses an option that switches the flags off.
+  ghc-options:
+    - -Werror=incomplete-patterns
+    - -Werror=incomplete-uni-patterns
+    - -Werror=overlapping-patterns
   exposed-modules:
     # NAME-RESOLVE-1 A0: the one builtin table (enum, spellings, property
     # sets). A leaf: it imports no LLMLL module.
@@ -178,6 +188,9 @@ executables:
     ghc-options:
       - -optP-Wno-nonportable-include-path
       - -optc-Wno-nonportable-include-path
+      - -Werror=incomplete-patterns
+      - -Werror=incomplete-uni-patterns
+      - -Werror=overlapping-patterns
     dependencies:
       - llmll
 

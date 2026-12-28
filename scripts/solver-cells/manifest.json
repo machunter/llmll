@@ -246,6 +246,10 @@
    "passed": 4,
    "seconds": 0.1
   },
+  "test_sidecar_samples_default.py": {
+   "passed": 6,
+   "seconds": 1.0
+  },
   "test_solver_guard.py": {
    "passed": 5,
    "seconds": 12.3
@@ -319,6 +323,8 @@
   "test_emit_equiv_adv_mutants.py",
   "test_emit_equiv_adv_unwritten.py",
   "test_emit_equiv_recheck.py",
+  "test_match_flags.py",
+  "test_match_flags_opt_out.py",
   "test_mul_var_1_differential.py",
   "test_refute_crux_ll.py",
   "test_rfc_coverage.py",

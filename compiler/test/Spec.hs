@@ -4765,17 +4765,34 @@ specMain = hspec $ do
           erDisplayLevel er `shouldBe` DLAsserted
           erSource       er `shouldBe` Just "hand-written"
 
-    -- The writable set is {Asserted, Tested, Verified, VerifiedLean}.
-    -- 'DLTestedJoint' is deliberately absent: 'dlToJSON' has no clause for it
-    -- (pre-existing on main, unrelated to this change), because joint
-    -- reclassification is report-only and never reaches 'saveVerified'.
+    -- The writable set is every 'DisplayLevel'. 'DLTestedJoint' is in it since
+    -- EMITTER-STRUCTURE-1, although no run saves one: joint reclassification is
+    -- report-only and never reaches 'saveVerified'.
     it "nothing WRITES the retired level any more (the codec is read-only)" $ do
-      let written = map dlToJSON [ DLAsserted, DLTested 5, DLVerified "lf"
-                                 , DLVerifiedLean "ls" ]
+      let written = map dlToJSON [ DLAsserted, DLTestedJoint 5, DLTested 5
+                                 , DLVerified "lf", DLVerifiedLean "ls" ]
       show written `shouldNotContain` "contract-checked"
 
     it "an unknown level is still rejected (the rule did not open the codec)" $
       dlFromJSON (object ["level" .= ("wishful" :: T.Text)]) `shouldBe` Nothing
+
+  -- The sidecar codec is total over 'DisplayLevel'. Before, 'dlToJSON' had no
+  -- arm for 'DLTestedJoint' and threw. The build flags that find such a gap are
+  -- pinned by scripts/tests/test_match_flags.py.
+  describe "EMITTER-STRUCTURE-1" $ do
+    it "dlToJSON writes DLTestedJoint as level tested-joint with its samples" $
+      dlToJSON (DLTestedJoint 100) `shouldBe`
+        object [ "level" .= ("tested-joint" :: T.Text), "samples" .= (100 :: Int) ]
+
+    it "every display level survives dlToJSON and dlFromJSON" $ do
+      let levels = [ DLAsserted, DLTestedJoint 100, DLTested 100
+                   , DLVerified "lf", DLVerifiedLean "ls" ]
+      map (dlFromJSON . dlToJSON) levels `shouldBe` map Just levels
+
+    it "an EvidenceRecord at DLTestedJoint survives erToJSON and erFromJSON" $ do
+      let er = EvidenceRecord (DLTestedJoint 100) False (Just "joint") []
+                 False Nothing Nothing False Nothing False []
+      erFromJSON (erToJSON er) `shouldBe` Just er
 
   describe "TRUST-CC-1: proof-artifact read path (asymmetric codec)" $ do
     -- The artifact is a persisted, REPLAYABLE format and 'FromJSON FnRecord'

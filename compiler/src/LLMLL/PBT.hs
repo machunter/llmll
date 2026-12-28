@@ -865,7 +865,6 @@ resultsToQCRun bodyDiscards fuelDiscards callees r = case r of
   Failure { numTests = n, output = out }          -> QCRun PBTFailed n (Just (T.pack out))
   GaveUp  { numTests = n }                        -> QCRun PBTSkipped n (Just (gaveUpDiag bodyDiscards fuelDiscards callees n))
   NoExpectedFailure { numTests = n }              -> QCRun PBTFailed n (Just "Property was expected to fail but passed")
-  _                                               -> QCRun PBTSkipped 0 (Just "Unknown QuickCheck result")
 
 -- | F-033 GaveUp diagnostic: classify by whether the body evaluator or the
 -- precondition path dominated the discards. If the body discarded on every
