@@ -40,6 +40,7 @@ library
       LLMLL.Hub
       LLMLL.HubQuery
       LLMLL.FixpointIR
+      LLMLL.Emit.Env
       LLMLL.FixpointEmit
       LLMLL.GuardClassifier
       LLMLL.DiagnosticFQ
@@ -174,6 +175,7 @@ test-suite llmll-test
   other-modules:
       DeterminacySpec
       DivSpec
+      EmitStructureSpec
       ModuleSpec
       ProductSpec
       RecheckSpec

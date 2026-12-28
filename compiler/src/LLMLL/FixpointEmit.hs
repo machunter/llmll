@@ -1,3 +1,4 @@
+{-# OPTIONS_GHC -Werror=missing-fields #-}
 {-# LANGUAGE FlexibleContexts #-}
 {-# LANGUAGE PatternSynonyms #-}
 {-# LANGUAGE ViewPatterns #-}
@@ -264,6 +265,7 @@ import Data.Graph (stronglyConnComp, SCC(..))
 import Data.Functor.Identity (Identity(..))
 
 import LLMLL.Syntax
+import LLMLL.Emit.Env  -- EMITTER-STRUCTURE-1: the argument records and the types they hold
 import LLMLL.Resolve (Resolved(..), resolveProgram, resolveExprIn, resolveApplied, assertResolved)
 -- ADMIT-SHARED: the shared alias normalization + type-admissibility predicates.
 -- Re-exported below (AliasMap, buildAliasMap, isIntLike, resolveAliasTy) so this
@@ -288,33 +290,6 @@ import LLMLL.RespFact (analyzeRespFacts, respFactPlanOrEmpty, RespFactPlan(..), 
 -- Configuration (v0.8.0)
 -- ---------------------------------------------------------------------------
 
--- | Options controlling what the emitter generates.
-data EmitOptions = EmitOptions
-  { emitBodyVCs :: Bool   -- ^ Emit body-faithful verification conditions
-  , emitBodyVCTargets :: Maybe [Name]
-      -- ^ R8 (incremental patch re-verify): when @Just names@, emit body-VC
-      -- constraints ONLY for these functions. All functions' contracts are still
-      -- registered (assume-guarantee context), so a targeted function's body-VC is
-      -- byte-identical to the whole-module emission — only the untargeted functions'
-      -- body-VCs are omitted. @Nothing@ (the default) = every function. Sound for a
-      -- patch because a patch fills one function's body hole: contracts never change
-      -- (contract-position holes are excluded from checkout, 'HoleAnalysis') and VCs
-      -- are assume-guarantee modular ('FixpointEmit' has no cross-function body
-      -- coupling), so only the patched function's body-VC differs.
-  , emitProvedCallees :: Set.Set Name
-      -- ^ DIV-POST-WD-EVIDENCE-1: the imported functions (qualified) whose post
-      -- is proved, from the staleness-gated sidecars
-      -- ('LLMLL.ProgramGraph.importProvedFns'). A caller assumes @d >= 1@ from
-      -- a division in the post of a function in this set, and only @d /= 0@
-      -- from any other callee ('assumedPostWD'). Empty by default, which is
-      -- conservative.
-  , emitDeterminacy :: Bool
-      -- ^ IMAGE-LIB-1 (image-library-proposal Rev 4b, Part D): also build the
-      -- determinacy VC of each body-faithful function, @pre ∧ post(r1) ∧
-      -- post(r2) ⟹ r1 = r2@, into 'erDeterminacy'. It never enters
-      -- 'erFQFile': the main .fq is the same with the flag on or off.
-  } deriving (Show, Eq)
-
 defaultEmitOptions :: EmitOptions
 defaultEmitOptions = EmitOptions { emitBodyVCs = False, emitBodyVCTargets = Nothing, emitProvedCallees = Set.empty, emitDeterminacy = False }
 
@@ -327,84 +302,6 @@ bodyVCTargeted opts nm = case emitBodyVCTargets opts of
 -- ---------------------------------------------------------------------------
 -- Result
 -- ---------------------------------------------------------------------------
-
--- | FALLBACK-REASON-CONST-1: why a function's body-VC was not emitted. One
--- constructor per decision that calls 'addBodyFallback'. The two 4096-path
--- caps share 'FallbackPathCap'; a whole-contract refusal is attributed to the
--- clause that caused it, or to 'FallbackContractSig' when a signature-level
--- guard refused it. The set is closed on purpose: a histogram over runs
--- needs buckets that do not drift. 'renderFallbackCause' is the wire form
--- ('fallback_reason' in the proof artifact, 'body_fallback_causes' in
--- 'verify --json').
-data FallbackCause
-  = FallbackContractPost   -- ^ the post clause left the fragment
-  | FallbackContractPre    -- ^ the pre clause left the fragment
-  | FallbackContractSig    -- ^ a signature-level guard refused the contract (CLASSIFY-MEASURE's three type-level guards)
-  | FallbackBody           -- ^ no body-VC and no map-return tree: the body is outside QF-LIA
-  | FallbackPathCap        -- ^ more than 4096 paths, either counter (§6.1)
-  | FallbackMixedMapTail   -- ^ a map-returning body with a tail the split encoding cannot pin (§6.1)
-  -- FALLBACK-CENSUS-1 (triage item i): an unfilled hole is not a body that left
-  -- the fragment. Both used to report 'FallbackBody', so the first census read
-  -- 245 scaffolds as fallbacks. The hole is decided first at all three sites a
-  -- hole body can reach.
-  | FallbackHole           -- ^ the body is (or contains) an unfilled hole: nothing is written to prove
-  -- FALLBACK-CENSUS-1: a function with no post has no proof goal, so the body
-  -- VC is not emitted. This used to report 'FallbackContractPost', a post that
-  -- does not exist leaving a fragment it never entered. The census excludes
-  -- these from the ratio's denominator, so the label must distinguish them.
-  | FallbackNoPost         -- ^ no post clause (after DEF-RET return-refinement folding): no goal to prove
-  -- MAP-RET-POST-1: the post reflects `result` through the split map encoding
-  -- (result$has / result$val) on a path where the result binder is emitted
-  -- SCALAR, so the components name nothing. The two decisions read different
-  -- inputs: the post reflects off this function's own declared return type,
-  -- while the binder follows the call-result marker's sort. Where they
-  -- disagree the constraint carries a free variable and liquid-fixpoint
-  -- answers `Crash` instead of a verdict. §5.3.3's exact-reflection rule says
-  -- the residue routes to the fallback channel WHOLE; this cause is that
-  -- route.
-  | FallbackUnboundMapResult -- ^ the post reads `result` as a split map, but the result binder is scalar
-  -- FQ-FREEVAR-GUARD-1: the general form of the defect above. A constraint names
-  -- a symbol its own `conEnv` does not declare, so liquid-fixpoint answers
-  -- `Crash` instead of a verdict. 'FallbackUnboundMapResult' is the one member
-  -- caught at its own emission site; this cause is the boundary check that
-  -- catches the rest, and it names no single mechanism because it is decided
-  -- over the assembled file rather than over one translator's inputs.
-  | FallbackUnboundSymbols -- ^ an emitted constraint names a symbol its environment lacks
-  -- ABSTRACTION-VERDICT-1 (byte-io-proposal Rev 2, Part 0, clause 2): the
-  -- solver answered UNSAFE, but every failing constraint of the function holds
-  -- two or more call results of one callee in its environment. The VC gives
-  -- each call a fresh result and no congruence, so the counterexample may need
-  -- two equal calls to disagree, which no pure function does. The function is
-  -- not reported refuted; it falls back and its post is assumed. Decided after
-  -- the solver ran ('LLMLL.AbstractionVerdict'), never by the emitter. The
-  -- callee rides 'erFallbackConstructs' as @abstraction:app:<callee>@, so this
-  -- bucket stays one closed string.
-  | FallbackAbstraction    -- ^ UNSAFE only through two or more unrelated calls to one callee
-  -- CALLEE-POST-UNASSUMED-1 (post-conj-split professor review P1, P8): the
-  -- solver answered UNSAFE, but every failing constraint of the function holds
-  -- the result of a call whose callee post exists and was NOT assumed at that
-  -- call (outside the fragment, or dropped by a call-site sort guard). The
-  -- verifier dropped an authored hypothesis, so the counterexample may need a
-  -- fact from that post and is not a disproof. Decided after the solver, on
-  -- the same path as 'FallbackAbstraction'. The callee rides
-  -- 'erFallbackConstructs' as @post-unassumed:app:<callee>@.
-  | FallbackCalleePostUnassumed -- ^ UNSAFE only through calls whose callee post was not assumed
-  | FallbackClauseWelldefUnproved -- ^ CLAUSE-WELLDEF-1: only a definedness obligation failed, and only over marked hypotheses
-  -- FQ-NAME-COLLIDE-1: an emitted constraint holds two names the solver reads
-  -- as one symbol ('fqNameCollisions'), so a SAFE answer may rest on two
-  -- program values being identified. Decided over the assembled file, beside
-  -- 'FallbackUnboundSymbols', and it takes the cause when both fire.
-  | FallbackNameCollision  -- ^ an emitted constraint names two values with one solver symbol
-  -- BYTES-TABULATE-1 (image-library-proposal Part B, "The generator is a
-  -- callee"): the function's VC was answered, but it tabulates over a
-  -- generator that is not body-faithful and verified (an imported one whose
-  -- gated evidence is not fully verified, or a local one that fell back, was
-  -- refuted, ill-defined or moved itself). T2 and T3 rest on the generator's
-  -- contract and the buffer's content is the generator's, so the caller is not
-  -- reported verified. Decided after the solver ('LLMLL.AbstractionVerdict',
-  -- 'applyTabulateGenVerdict'); the construct is @tabulate-gen:<g>@.
-  | FallbackTabulateGenUnverified -- ^ tabulates over a generator that is not verified
-  deriving (Show, Eq, Ord, Enum, Bounded)
 
 renderFallbackCause :: FallbackCause -> Text
 renderFallbackCause FallbackContractPost = "contract-post-outside-fragment"
@@ -544,38 +441,6 @@ data EmitResult = EmitResult
 -- ---------------------------------------------------------------------------
 -- TRUST-AXIOM: sealed-builtin axiom disclosure
 -- ---------------------------------------------------------------------------
-
--- | TRUST-AXIOM: one sealed-builtin axiom that a function's body VC ASSUMED.
---
--- A builtin 'CallVC' carries its 'cvPostAssumption' at ASSUME polarity. No
--- solver discharges it and no contract establishes it. It is valid because
--- codegen emits the operation the predicate describes, so it rides the
--- @codegen_semantics_version@ stamp (LLMLL.md §3.5) instead of a proof.
---
--- The category is the SAME class 'LLMLL.RespFact.FactCodegen' already names:
--- that constructor's comment cites @bytes-set@'s length-preservation fact by
--- name. This record extends that disclosure to the bytes and map builtins,
--- which reach the solver on no channel of the trust report today.
---
--- THIS IS DISCLOSURE, NOT A TIER CHANGE. No verdict moves and no function
--- leaves @--strict-verified-core@ admission. See
--- docs/design/trust-axiom-implementation-plan.md §(d) for why an axiom taint
--- would empty the array class instead of disclosing it.
-data BuiltinAxiom = BuiltinAxiom
-  { baDef       :: Name   -- ^ the function whose evidence rests on the axiom
-  , baBuiltin   :: Name   -- ^ the sealed builtin ("bytes-set", "bytes-zero", …)
-  , baPredicate :: Text   -- ^ the rendered assumed post
-  , baCategory  :: Text   -- ^ derived from 'factCategoryName', never a literal
-  , baStamp     :: Text   -- ^ the stamp the axiom rides
-  , baConjuncts :: [(Text, Text)]
-    -- ^ TRUST-AXIOM (professor finding 4): the assumed post SPLIT, one entry
-    -- per conjunct as @(tag, rendered predicate)@ with tag @"reflection"@ or
-    -- @"lemma"@. 'baPredicate' stays the whole merged post, so no reader of
-    -- the older field breaks; this field is what lets a reader tell the
-    -- conjunct that DEFINES the encoding from the one that asserts a theorem
-    -- about the operation. Carried from the emitting arm through
-    -- 'cvPostParts', never recovered from the rendered string.
-  } deriving (Show, Eq)
 
 -- | TRUST-AXIOM: the builtins whose 'cvPostAssumption' is an axiom rather than
 -- a discharged contract. These are the sealed builtin 'CallVC' arms of
@@ -966,11 +831,6 @@ type FlatPath = (FQPred, [LetBinding], FQPred)
 -- ---------------------------------------------------------------------------
 -- Compositional verification types (v0.9.0 COMP-1)
 -- ---------------------------------------------------------------------------
-
--- | Contract environment: maps function names to their parameter lists,
--- contracts, and optional return type annotations.
--- Return type is needed for EMatch sort derivation (COMP-0 §5.3, Issue 5).
-type ContractEnv = Map Name ([(Name, Type)], Contract, Maybe Type)
 
 -- | Build a ContractEnv from top-level statements (alias map derived from the
 -- same statements). Preserved as the single-file entry point.
@@ -1470,6 +1330,42 @@ emitFixpointWithCache opts0 srcFile cache0 retTypes0 stmts0 = do
   -- with each qualified constructor value `m.C` of an imported sum resolved to
   -- `C` ('resolveQualStmt'); a file that names none is unchanged.
   let qualCtors = qualCtorMap cache
+      -- EMITTER-STRUCTURE-1: built once. Several of these locals have a
+      -- same-typed neighbour ('opts0', 'localSums', 'cenv0', 'keMeasureMap ke',
+      -- 'keRespRefs ke') that is a different value.
+      progEnv = ProgEnv
+        { peOpts         = opts
+        , peSrcFile      = srcFile
+        , peAliases      = aliases
+        , peDeclaredSums = declaredSums
+        , peContracts    = cenv
+        , peMeasures     = measureMap
+        , peRespRefs     = respRefs
+        }
+      sink = Sink
+        { skFreshCid        = freshCid
+        , skFreshBid        = freshBid
+        , skBind            = addBind
+        , skConst           = addConst
+        , skQuals           = addQuals
+        , skSkip            = addSkip
+        , skOrigin          = addOrigin
+        , skBodyFaithful    = addBodyFaithful
+        , skBodyFallback    = addBodyFallback
+        , skDiag            = addDiag
+        , skEmittedPre      = addEmittedPre
+        , skEmittedPost     = addEmittedPost
+        , skCallPre         = addCallPre
+        , skOverflowTainted = addOverflowTainted
+        , skBuiltinAxioms   = addBuiltinAxioms
+        , skCallBinders     = addCallBinders
+        , skPayloadSeeds    = addPayloadSeeds
+        , skGroundFacts     = addGroundFacts
+        , skBytesArrs       = addBytesArrs
+        , skConeRec         = addConeRec
+        , skDet             = addDet
+        , skBodyCounter     = bodyCounterRef
+        }
   forM_ (zip [0..] (map (resolveQualStmt qualCtors) stmts)) $ \(idx, stmt) ->
     case stmt of
       STypeDef name body ->
@@ -1477,16 +1373,16 @@ emitFixpointWithCache opts0 srcFile cache0 retTypes0 stmts0 = do
         forM_ (typeSorts aliases declaredSums name body) addData
 
       SDefLogic name params mRet contract body ->
-        emitFnConstraints opts srcFile freshCid freshBid addBind addConst
-          addQuals addSkip addOrigin addBodyFaithful addBodyFallback addDiag
-          addEmittedPre addEmittedPost addCallPre addOverflowTainted addBuiltinAxioms addCallBinders addPayloadSeeds addGroundFacts addBytesArrs addConeRec addDet bodyCounterRef aliases localSums declaredSums cenv (ownScc name) measureMap respRefs
-          name params (effRet retTypes name mRet) contract (Just body) Nothing idx
+        emitFnConstraints progEnv sink FnInput
+          { fiName = name, fiParams = params, fiRet = effRet retTypes name mRet
+          , fiContract = contract, fiBody = Just body, fiMeasure = Nothing
+          , fiScc = ownScc name, fiStmtIdx = idx }
 
       SLetrec name params mRet contract dec body -> do
-        emitFnConstraints opts srcFile freshCid freshBid addBind addConst
-          addQuals addSkip addOrigin addBodyFaithful addBodyFallback addDiag
-          addEmittedPre addEmittedPost addCallPre addOverflowTainted addBuiltinAxioms addCallBinders addPayloadSeeds addGroundFacts addBytesArrs addConeRec addDet bodyCounterRef aliases localSums declaredSums cenv (ownScc name) measureMap respRefs
-          name params (effRet retTypes name mRet) contract Nothing (Just dec) idx
+        emitFnConstraints progEnv sink FnInput
+          { fiName = name, fiParams = params, fiRet = effRet retTypes name mRet
+          , fiContract = contract, fiBody = Nothing, fiMeasure = Just dec
+          , fiScc = ownScc name, fiStmtIdx = idx }
         -- STRICT-LETREC-1: a letrec gets no body VC ('mBody' is Nothing above),
         -- so it is never body-faithful. It used to reach neither
         -- 'erBodyFaithfulFns' nor 'erBodyFallback', and '--strict-verified-core'
@@ -1507,10 +1403,10 @@ emitFixpointWithCache opts0 srcFile cache0 retTypes0 stmts0 = do
 
       -- LT-INV (v0.11): SDef and SDefShell emit constraints identically to SDefLogic.
       SDef name params mRet contract body ->
-        emitFnConstraints opts srcFile freshCid freshBid addBind addConst
-          addQuals addSkip addOrigin addBodyFaithful addBodyFallback addDiag
-          addEmittedPre addEmittedPost addCallPre addOverflowTainted addBuiltinAxioms addCallBinders addPayloadSeeds addGroundFacts addBytesArrs addConeRec addDet bodyCounterRef aliases localSums declaredSums cenv (ownScc name) measureMap respRefs
-          name params (effRet retTypes name mRet) contract (Just body) Nothing idx
+        emitFnConstraints progEnv sink FnInput
+          { fiName = name, fiParams = params, fiRet = effRet retTypes name mRet
+          , fiContract = contract, fiBody = Just body, fiMeasure = Nothing
+          , fiScc = ownScc name, fiStmtIdx = idx }
 
       -- REC-DESCENT (v0.14.25): a def-shell's k=1 measure is threaded as 'mDec'
       -- for well-foundedness (e ≥ 0), reusing the letrec constraint path; the
@@ -1532,17 +1428,17 @@ emitFixpointWithCache opts0 srcFile cache0 retTypes0 stmts0 = do
         when (not (null dec) && Set.notMember name recursiveNames) $
           addDiag $ mkWarning Nothing $ "W-DECREASES-UNUSED: '" <> name
             <> "' declares a decreases measure but is not self-recursive; no descent obligation is emitted."
-        emitFnConstraints opts srcFile freshCid freshBid addBind addConst
-          addQuals addSkip addOrigin addBodyFaithful addBodyFallback addDiag
-          addEmittedPre addEmittedPost addCallPre addOverflowTainted addBuiltinAxioms addCallBinders addPayloadSeeds addGroundFacts addBytesArrs addConeRec addDet bodyCounterRef aliases localSums declaredSums cenv (ownScc name) measureMap respRefs
-          name params (effRet retTypes name mRet) contract (Just body) Nothing idx
+        emitFnConstraints progEnv sink FnInput
+          { fiName = name, fiParams = params, fiRet = effRet retTypes name mRet
+          , fiContract = contract, fiBody = Just body, fiMeasure = Nothing
+          , fiScc = ownScc name, fiStmtIdx = idx }
 
       -- v0.12.1: def-invariant emits constraints identically to SDefLogic.
       SDefInvariant name params mRet contract body ->
-        emitFnConstraints opts srcFile freshCid freshBid addBind addConst
-          addQuals addSkip addOrigin addBodyFaithful addBodyFallback addDiag
-          addEmittedPre addEmittedPost addCallPre addOverflowTainted addBuiltinAxioms addCallBinders addPayloadSeeds addGroundFacts addBytesArrs addConeRec addDet bodyCounterRef aliases localSums declaredSums cenv (ownScc name) measureMap respRefs
-          name params (effRet retTypes name mRet) contract (Just body) Nothing idx
+        emitFnConstraints progEnv sink FnInput
+          { fiName = name, fiParams = params, fiRet = effRet retTypes name mRet
+          , fiContract = contract, fiBody = Just body, fiMeasure = Nothing
+          , fiScc = ownScc name, fiStmtIdx = idx }
 
       _ -> pure ()
 
@@ -2114,16 +2010,6 @@ emitFixpointWithCache opts0 srcFile cache0 retTypes0 stmts0 = do
           else Nothing
     }
 
--- | IMAGE-LIB-1: one determinacy VC recorded at the body-post site.
-data DetPending = DetPending
-  { dpName :: Name          -- ^ the function
-  , dpEnv  :: [FQBindId]    -- ^ the parameter environment of its body-post constraints
-  , dpSort :: FQSort        -- ^ the result sort (int or bool)
-  , dpPre  :: Maybe FQPred  -- ^ the translated pre, as in the body-post lhs
-  , dpPost :: FQPred        -- ^ the translated post, as in the body-post rhs
-  , dpStmt :: Int           -- ^ statement index
-  } deriving (Show)
-
 -- | IMAGE-LIB-1: the two result binders of a determinacy VC. The @$@ keeps
 -- them out of the source name space; 'fqNameCollisions' is still run on the
 -- file, so a parameter that prints as the same symbol drops the VC.
@@ -2250,50 +2136,29 @@ tabulateGensOf cache stmts = Map.fromList
 -- Per-function constraint emission
 -- ---------------------------------------------------------------------------
 
+-- | EMITTER-STRUCTURE-1: the head gives each field the local name the body
+-- uses. 'skConst' is @addConst0@: the body defines its own @addConst@ over it.
+emitFnConstraints :: ProgEnv -> Sink -> FnInput -> IO ()
 emitFnConstraints
-  :: EmitOptions
-  -> FilePath
-  -> IO FQConstraintId    -- fresh constraint ID
-  -> IO FQBindId          -- fresh binder ID
-  -> (FQBind       -> IO ())
-  -> (FQConstraint -> IO ())
-  -> ([FQQualifier] -> IO ())
-  -> (Text -> IO ())       -- record skipped function
-  -> (FQConstraintId -> ConstraintOrigin -> IO ())
-  -> (Text -> IO ())       -- record body-faithful function
-  -> (Text -> FallbackCause -> [Text] -> IO ())  -- record body-fallback function, with its cause (FALLBACK-REASON-CONST-1) and the refusing constructs (FALLBACK-CENSUS-1)
-  -> (Diagnostic -> IO ()) -- emit diagnostics
-  -> (Text -> IO ())       -- v0.8.0: record emitted pre clause
-  -> (Text -> IO ())       -- v0.8.0: record emitted post clause
-  -> (Text -> IO ())       -- v0.9.0: record call-pre obligation
-  -> (Text -> IO ())       -- INT-1: record overflow-tainted function
-  -> (Text -> [BuiltinAxiom] -> IO ())  -- TRUST-AXIOM: record the sealed-builtin axioms this body VC assumed
-  -> (Text -> [(Name, CallBinder)] -> IO ())  -- ABSTRACTION-VERDICT-1: record the call-result binders
-  -> (Text -> (Map Name Name, PostFlows) -> IO ())    -- PAYLOAD-FACT-DROP-1: record the payload binders with an unassumed refinement
-  -> (Text -> [Text] -> IO ())          -- TRUST-AXIOM family C: record the ground-fact families
-  -> (Text -> Set.Set Text -> IO ())   -- ARR-RANGE-NAME: record the bytes-typed array names
-  -> (FQConstraintId -> ConeRec -> IO ())  -- CALL-RESULT-MARK-1: record a constraint's cone data
-  -> (DetPending -> IO ())                 -- IMAGE-LIB-1: record a determinacy VC (built at assembly)
-  -> IORef Int             -- body-VC alpha-renaming counter
-  -> AliasMap              -- v0.8.0: type alias map for isIntLike
-  -> Set.Set Name          -- the ENTRY module's sums (unread since SCRUT-IMPORTED-TAG-1)
-  -> Set.Set Name          -- CTOR-FIELD-SORT-1, XMOD-CTOR-POST-1: the sums this file's .fq declares ('fieldSort')
-  -> ContractEnv           -- v0.9.0: contract environment for compositional VC
-  -> Set.Set Name          -- DESCENT-SCC-1: the caller's own SCC (empty when acyclic)
-  -> Map Name ([Name], [Expr]) -- REC-DESCENT: name → (params, measure tuple)
-  -> Map Name RefEnv       -- RESP-FACT-1: per-def Response arm-binder refinements (§5.3)
-  -> Name
-  -> [(Name, Type)]
-  -> Maybe Type
-  -> Contract
-  -> Maybe Expr            -- Just body = function body (Nothing for letrec)
-  -> Maybe Expr            -- Just dec = letrec :decreases OR def-shell k=1 measure (well-foundedness)
-  -> Int                   -- statement index (for JSON Pointer)
-  -> IO ()
-emitFnConstraints opts srcFile freshCid freshBid addBind addConst0 addQuals
-    addSkip addOrigin addBodyFaithful addBodyFallback addDiag
-    addEmittedPre addEmittedPost addCallPre addOverflowTainted addBuiltinAxioms addCallBinders addPayloadSeeds addGroundFacts addBytesArrs addConeRec addDet bodyCounterRef aliases _localSums declaredSums cenvAll sccSet measureMap respRefs
-    name params mRet contract0 mBody mDec stmtIdx = do
+    ProgEnv
+      { peOpts = opts, peSrcFile = srcFile, peAliases = aliases
+      , peDeclaredSums = declaredSums, peContracts = cenvAll
+      , peMeasures = measureMap, peRespRefs = respRefs }
+    Sink
+      { skFreshCid = freshCid, skFreshBid = freshBid
+      , skBind = addBind, skConst = addConst0, skQuals = addQuals
+      , skSkip = addSkip, skOrigin = addOrigin
+      , skBodyFaithful = addBodyFaithful, skBodyFallback = addBodyFallback
+      , skDiag = addDiag
+      , skEmittedPre = addEmittedPre, skEmittedPost = addEmittedPost
+      , skCallPre = addCallPre, skOverflowTainted = addOverflowTainted
+      , skBuiltinAxioms = addBuiltinAxioms, skCallBinders = addCallBinders
+      , skPayloadSeeds = addPayloadSeeds, skGroundFacts = addGroundFacts
+      , skBytesArrs = addBytesArrs, skConeRec = addConeRec, skDet = addDet
+      , skBodyCounter = bodyCounterRef }
+    FnInput
+      { fiName = name, fiParams = params, fiRet = mRet, fiContract = contract0
+      , fiBody = mBody, fiMeasure = mDec, fiScc = sccSet, fiStmtIdx = stmtIdx } = do
 
   -- FN-SHADOW-1 (fn-param-uf-1-proposal R1): a parameter or local binder
   -- shadows a top-level function of the same name. Every reader of a call head
@@ -6591,13 +6456,6 @@ hashPred = T.length . T.pack . show
 --
 -- v0.9.0: accepts ContractEnv and SCC set for compositional verification.
 -- Pass Map.empty / Set.empty for leaf functions (backward compat).
--- | COMP-4 (b): the elimination-side refinement env. Keyed by the same
--- "<scrutinee>$<arm>" derived keys as the sort env; the value is the matched
--- arm payload's declared refinement as (bindingVar, pred). Read-only, seeded
--- once by the driver (bodyToPredFromR); threaded as a Reader context so the
--- bodyToPredM equations and their recursive calls are untouched.
-type RefEnv = Map Name (Name, Expr)
-
 -- | MATCH-WIDEN STRETCH (v0.14.12): scrutinee → (constructor → declaration-order tag).
 -- Threaded so the int-tag discrimination guard uses a constructor's DECLARATION tag
 -- (agreeing with the post's `=Ctor` desugar) rather than its arm position — otherwise a
@@ -10079,23 +9937,6 @@ congruenceFact sorts as bs r r' =
   in case [ argEq srt a b | (srt, a, b) <- zip3 sorts as bs, a /= b ] of
        []  -> resEq
        eqs -> FQOr [FQNot (conjoinAll eqs), resEq]
-
--- | One call-result binder of the emitted tree. ABSTRACTION-VERDICT-1 and
--- CALLEE-POST-UNASSUMED-1 read the same walk, each through its own flag.
-data CallBinder = CallBinder
-  { cbCallee       :: Name
-    -- ^ the callee as the call wrote it
-  , cbRoot         :: Name
-    -- ^ the call result this binder belongs to (itself, or @rv@ for a
-    -- map-returning call's @rv$has@ / @rv$val@ component)
-  , cbAbstractable :: Bool
-    -- ^ ABSTRACTION-VERDICT-1: not a sealed builtin and no congruence key
-  , cbUnassumed    :: Bool
-    -- ^ CALLEE-POST-UNASSUMED-1: the node's 'cvPostUnassumed'
-  , cbLocalFn      :: Bool
-    -- ^ B5-ADV-RESIDUE-1 item 4: the callee is a function-typed parameter of
-    -- the owner (FN-PARAM-UF-1), so its name says nothing about a builtin
-  } deriving (Show, Eq)
 
 -- | Every call-result binder of the emitted tree, keyed by binder. A
 -- map-returning call's split components (@rv$has@, @rv$val@) are listed with
