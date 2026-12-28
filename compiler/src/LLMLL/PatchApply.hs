@@ -53,16 +53,18 @@ import GHC.Generics (Generic)
 import LLMLL.JsonPointer (resolvePointer, setAtPointer, removeAtPointer, parsePointer)
 import LLMLL.Checkout (loadLock, saveLock, expireStale, CheckoutToken(..), CheckoutLock(..))
 import LLMLL.ParserJSON (parseJSONASTValue)
-import LLMLL.TypeCheck (typeCheckWithCacheRet, emptyEnv)
+import LLMLL.TypeCheck (typeCheckWithCacheRetSites, emptyEnv)
 import LLMLL.LoadClosure (loadImportClosure)
 import LLMLL.Diagnostic (Diagnostic(..), DiagnosticReport(..), PatchOpInfo(..), rebaseToPatch)
-import LLMLL.Syntax (Statement(..), Contract(..), GrammarMode(..), ModuleCache, Type, normalizeDefStmt, Expr(..), PrimSrc(..), PrimForm(..), varDivisions)
+import LLMLL.Syntax (Statement(..), Contract(..), GrammarMode(..), ModuleCache, GenericSites, Type, normalizeDefStmt, Expr(..), PrimSrc(..), PrimForm(..), varDivisions)
 import LLMLL.ObligationAssembly (exprToSExpr)
-import LLMLL.FixpointEmit (emitFixpointWithCache, EmitOptions(..), defaultEmitOptions, EmitResult(..), FallbackCause(..), renderFallbackCause, abstractedBuiltins, renderCallSite)
+import LLMLL.FixpointEmit (emitFixpointWithCache, cacheAwareAliasMap, EmitOptions(..), defaultEmitOptions, EmitResult(..), FallbackCause(..), renderFallbackCause, abstractedBuiltins, renderCallSite)
 import LLMLL.FixpointIR (FQFile(..))
 import LLMLL.ProgramGraph (importProvedFns)
 import LLMLL.AbstractionVerdict (AbstractionOutcome(..), aoReportCtx, aoCitedResult, nonlinearConstruct, divisionConstruct)
 import LLMLL.ProductRecheck (recheckVerdict)
+import LLMLL.Specialize (specializeWithRet, unverifiedGenerics)
+import LLMLL.TrustReport (collectDeclaredRequires)
 import LLMLL.DiagnosticFQ (solveFQText, resourceStopText, fqResultToReportWD, FQVerifyResult(..), ConstraintOrigin(..), ConstraintTable)
 import qualified Data.Map.Strict as Map
 import qualified Data.Vector as V
@@ -164,7 +166,8 @@ instance ToJSON PatchResult where
     [ "result"       .= ("PatchSuccess" :: Text)
     , "statements"   .= n
     -- PATCH-PROOF-1: the patched functions the re-verify covered. Empty when
-    -- the module has no contracts, since then nothing was verified.
+    -- the module has no contracts, since then nothing was verified; a patched
+    -- generic that owes a check no call makes is listed all the same.
     , "verification" .= fns
     ]
   toJSON (PatchNotProved fns) = object
@@ -518,21 +521,21 @@ applyPatchWithMode scopeMode requireProof mode fp pr = do
                           -- comes from the patched statements' imports, resolved
                           -- against the file's directory as `check` resolves them.
                           loaded <- loadImportClosure mode fp stmts0
-                          let (stmts, report, cache, retTypes) = case loaded of
+                          let (stmts, report, cache, retTypes, sites) = case loaded of
                                 Left diags -> (stmts0, DiagnosticReport
                                   { reportPhase       = "patch"
                                   , reportSuccess     = False
-                                  , reportDiagnostics = diags }, Map.empty, Map.empty)
+                                  , reportDiagnostics = diags }, Map.empty, Map.empty, Map.empty)
                                 Right (ss, c, _) ->
-                                  let (r, rts) = typeCheckWithCacheRet mode c emptyEnv ss
-                                  in (ss, r, c, rts)
+                                  let (r, rts, gs) = typeCheckWithCacheRetSites mode c emptyEnv ss
+                                  in (ss, r, c, rts, gs)
                           if reportSuccess report
                             then do
                               -- 6.5 Re-verify via SMT (if contracts present).
                               -- R8: slice to the patched function's body-VC; a patch
                               -- changes only that function's body (contracts never
                               -- change), so re-verifying {F} is sound and complete.
-                              verifyResult <- reVerify fp cache retTypes stmts (patchTargetFns (prPatch pr) stmts)
+                              verifyResult <- reVerify fp cache retTypes sites stmts (patchTargetFns (prPatch pr) stmts)
                               case verifyResult of
                                 -- PATCH-FAILOPEN-1: no verdict is not a pass. Don't
                                 -- write, preserve the lock so the same token can retry
@@ -686,16 +689,27 @@ patchTargetFns ops stmts =
 -- with neither, so a fill calling a contracted imported function fell back as
 -- "outside the fragment" here while `verify` proved the same file SAFE, and
 -- `patch --require-proof` refused a fill `verify` proves.
-reVerify :: FilePath -> ModuleCache -> Map.Map Text Type -> [Statement] -> Maybe [Text]
+--
+-- PATCH-GENERIC-CRASH-1: the emitter reads the SPECIALIZED program, as `verify`
+-- does: each generic is replaced by one copy per type a call gives it, and a
+-- generic source that reaches the emitter stops it. @srcStmts@ is the program
+-- as written. A sliced check also covers every copy, since a body fill can call
+-- a generic at a type nothing has checked. The result names the patched
+-- function, or each copy of it when it is generic, and a patched generic that
+-- owes a check no copy makes ('unverifiedGenerics').
+reVerify :: FilePath -> ModuleCache -> Map.Map Text Type -> GenericSites -> [Statement] -> Maybe [Text]
          -> IO (Either VerifyUnavailable (Either (DiagnosticReport, Maybe CalleePreUnmet) [PatchedFn]))
-reVerify fp cache retTypes stmts bodyTargets
-  | not (hasContracts stmts) = pure (Right (Right []))  -- no contracts → nothing to prove
+reVerify fp cache retTypes0 sites srcStmts bodyTargets
+  -- Both programs are read: a generic that nothing calls is not in @stmts@, and
+  -- the contract of an imported generic is only there.
+  | not (hasContracts srcStmts || hasContracts stmts) = pure (Right (Right unread))  -- no contracts → nothing to prove
   | otherwise = do
       -- Emit .fq constraints with body-faithful VCs (R8: sliced to bodyTargets)
       -- DIV-POST-WD-EVIDENCE-1: the same proved-callee set as `verify`.
-      let emitOpts = defaultEmitOptions { emitBodyVCs = True, emitBodyVCTargets = bodyTargets
+      let emitOpts = defaultEmitOptions { emitBodyVCs = True, emitBodyVCTargets = (++ copyNames) <$> bodyTargets
                                         , emitProvedCallees = importProvedFns cache }
-      emitR <- emitFixpointWithCache emitOpts fp cache retTypes stmts
+      emitR0 <- emitFixpointWithCache emitOpts fp cache retTypes stmts
+      let emitR = emitR0 { erConstraintTable = Map.map sourceOrigin (erConstraintTable emitR0) }
       let fqText = erFQText emitR
           table  = erConstraintTable emitR
       -- Find liquid-fixpoint binary
@@ -730,12 +744,52 @@ reVerify fp cache retTypes stmts bodyTargets
               fqResult = aoResult av
               fqReport = fqResultToReportWD fp table (aoReportCtx av) fqResult
           case fqResult of
-            FQSafe          -> pure (Right (Right (patchedOutcomes bodyTargets (aoEmit av))))  -- SAFE → proceed with write
+            FQSafe          -> pure (Right (Right (patchedOutcomes reported (aoEmit av) ++ unread)))  -- SAFE → proceed with write
             -- CALL-RESULT-MARK-1 (H4): point at a cited (unmarked) failing id.
             FQUnsafe failed -> pure (Right (Left (fqReport, calleePreUnmet stmts table
                                  (case aoCitedResult av of { FQUnsafe cited -> cited; _ -> failed }))))
             FQError e       -> pure (Left (SolverFailed e))  -- no verdict: do not write
             FQResourceLimit s -> pure (Left (SolverFailed (resourceStopText s)))  -- VERIFY-BUDGET-1: stopped, no verdict
+  where
+    (stmts, genStats, copyRets) = specializeWithRet retTypes0 cache sites srcStmts
+    retTypes = Map.union copyRets retTypes0
+
+    -- The specialized program is the non-generic statements in source order,
+    -- then the copies.
+    keptIdx   = [ i | (i, s) <- zip [0 :: Int ..] srcStmts, not (isGeneric s) ]
+    copyNames = [ defShellName s | s@SDefShell{} <- drop (length keptIdx) stmts ]
+    isGeneric s = case s of
+      SDefShell{ defShellTypeParams = (_ : _) } -> True
+      _                                         -> False
+    isCopyOf n g = (g <> "@[") `T.isPrefixOf` n
+
+    reported n = maybe True (any (\t -> n == t || n `isCopyOf` t)) bodyTargets
+    unread = [ PatchedFn n False (Just genericUninstantiated) []
+             | n <- unverifiedGenerics cache (collectDeclaredRequires cache srcStmts)
+                                       (cacheAwareAliasMap srcStmts cache) retTypes0 genStats srcStmts
+             , reported n ]
+
+    -- The emitter's pointers count the specialized statements. Each is moved to
+    -- the statement of the file: a copy's to its generic. The copy of an
+    -- imported generic has no statement here, so it points at the body of the
+    -- patched function, or at the root when the check was not sliced to one.
+    sourceOrigin o = o { coJsonPtr = fromMaybe (coJsonPtr o) (sourcePtr (coJsonPtr o)) }
+    sourcePtr ptr = do
+      (idx, rest) <- T.breakOn "/" <$> T.stripPrefix "/statements/" ptr  -- spelling-ok: a JSON Pointer separator, not the builtin
+      place <- readMaybe (T.unpack idx) >>= (`Map.lookup` places)
+      pure (maybe importedPtr (\i -> stmtPtr i <> rest) place)
+    places = Map.fromList (zip [0 :: Int ..] (map Just keptIdx ++ map genericIdx copyNames))
+    genericIdx n = fst <$> find (\(_, s) -> isGeneric s && n `isCopyOf` defShellName s) (zip [0 :: Int ..] srcStmts)
+    importedPtr = case [ i | (i, s) <- zip [0 :: Int ..] srcStmts, Just (n, _, _, _, _) <- [normalizeDefStmt s]
+                           , Just [t] <- [bodyTargets], n == t ] of
+      (i : _) -> stmtPtr i <> "/body"
+      []      -> "/"  -- spelling-ok: the root of the file as a pointer, not the builtin
+    stmtPtr i = "/statements/" <> T.pack (show i)
+
+-- | The @fallback_cause@ of a patched generic that nothing read at a concrete
+-- type: the cause name `verify --strict-verified-core` gives it.
+genericUninstantiated :: Text
+genericUninstantiated = "generic_uninstantiated"
 
 -- | PATCH-PROOF-1: a patched function whose postcondition was assumed, not
 -- proved. A function with no postcondition has nothing to prove.
@@ -793,6 +847,11 @@ notProvedMessage f
   , (c : _) <- pfConstructs f =
   "'" <> pfName f <> "' was not proved: its post's truth was proved, but a partial read in a clause was not proved defined ("
     <> c <> "). Its postcondition was assumed and is kept at run time."
+notProvedMessage f
+  | pfCause f == Just genericUninstantiated =
+  "'" <> pfName f <> "' was not proved: it is generic, and a generic is verified once per type a call gives it. "
+    <> "No call in this file gives it a type, or a use of it has no known type. "
+    <> "Call it once at a concrete type in this file to verify it."
 notProvedMessage f =
   "'" <> pfName f <> "' passed the solver but was not proved: "
     <> fromMaybe "fallback" (pfCause f)
@@ -800,16 +859,14 @@ notProvedMessage f =
         else " (outside the decidable fragment: " <> T.intercalate ", " (pfConstructs f) <> ")")
     <> ", so its postcondition was assumed. Rewrite the body without those constructs."
 
--- | PATCH-PROOF-1: the per-function outcome of a SAFE re-verify, restricted to
--- the patched functions when the verify was sliced to them.
-patchedOutcomes :: Maybe [Text] -> EmitResult -> [PatchedFn]
-patchedOutcomes targets emitR =
+-- | PATCH-PROOF-1: the per-function outcome of a SAFE re-verify, for the names
+-- that the first argument accepts.
+patchedOutcomes :: (Text -> Bool) -> EmitResult -> [PatchedFn]
+patchedOutcomes wanted emitR =
   [ PatchedFn n True Nothing [] | n <- erBodyFaithfulFns emitR, wanted n ] ++
   [ PatchedFn n False (Just (renderFallbackCause c))
       (fromMaybe [] (lookup n (erFallbackConstructs emitR)))
   | (n, c) <- erBodyFallbackCauses emitR, wanted n ]
-  where
-    wanted n = maybe True (n `elem`) targets
 
 -- | DEMO-COMP (§3.3): inspect the failed constraint origins for a 'call-pre:'
 -- tag. Returns the first such origin as a 'CalleePreUnmet' payload (callee name

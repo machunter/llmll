@@ -32615,6 +32615,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
   -- VERDICT-FIXES-1: correct code that got a wrong verdict
   verdictFixes1Spec
   soundness2Spec
+  patchContractHole1Spec
   -- NAME-RESOLVE-1 A0: the builtin table and the lists derived from it
   nameResolveSpec
 
@@ -34450,6 +34451,59 @@ verdictFixes1Spec = describe "VERDICT-FIXES-1" $ do
       let field k v = case v of { Just (Object o) -> KM.lookup k o; _ -> Nothing }
       field "type" (field "items" (field "generic_unverified" (field "properties" (decode raw))))
         `shouldBe` Just (String "string")
+
+-- | PATCH-CONTRACT-HOLE-1: `patch` accepts a file that `verify` refutes.
+patchContractHole1Spec :: Spec
+patchContractHole1Spec = describe "PATCH-CONTRACT-HOLE-1" $
+  describe "step 1: patch specializes generics before the re-check (PATCH-GENERIC-CRASH-1)" $ do
+    let var n   = object ["kind" .= ("var" :: T.Text), "name" .= (n :: T.Text)]
+        plus1 n = object ["kind" .= ("op" :: T.Text), "op" .= ("+" :: T.Text)
+                         , "args" .= [var n, object ["kind" .= ("lit-int" :: T.Text), "value" .= (1 :: Int)]]]
+        k    = "(def-shell k :type-params [a] [x: a n: int] -> int (post (= result n)) ?b)"
+        idg  = "(def-shell idg :type-params [a] [x: a] -> a x)"
+        f    = "(def-shell f [y: int] -> int (post (= result y)) ?b)"
+        use  = "(def-shell u [n: int] -> int (post true) (k 1 n))"
+        -- Fill the hole at the pointer with each body in turn, on one token.
+        fills name proof ptr src bodies check = do
+          let dir = "test/_tmp_pch1_" <> name
+              fp  = dir </> "p.ast.json"
+              ss  = either (\err -> error ("parse failed: " <> show err)) id
+                      (parseStatements GrammarCoreInversion "test" (T.unlines src))
+          createDirectoryIfMissing True dir
+          BL.writeFile fp (emitJsonAST ss)
+          Just ast <- decode <$> BL.readFile fp
+          Right ct <- checkoutHole fp ast ptr
+          rs <- mapM (\b -> applyPatchWithMode ScopeNormal proof GrammarCoreInversion fp
+                              (PatchRequest (ctToken ct) [PatchReplace ptr b])) bodies
+          removeDirectoryRecursive dir
+          case rs of
+            PatchVerifyUnavailable SolverNotFound : _ -> pendingWith "fixpoint not installed"
+            _ -> check rs
+        pointers r = [ p | Just p <- map diagPointer (reportDiagnostics r) ]
+
+    it "S1-1 a body fill beside a generic is checked, and names the patched function only" $
+      fills "1" True "/statements/1/body" [idg, f] [var "y"] $ \rs -> case rs of
+        [PatchSuccess n fns] -> (n, fns) `shouldBe` (2, [PatchedFn "f" True Nothing []])
+        other -> expectationFailure (show other)
+
+    it "S1-2 a fill of a generic is checked at its copy: the wrong one is refused, the right one names the copy" $
+      fills "2" False "/statements/0/body" [k, use] [plus1 "n", var "n"] $ \rs -> case rs of
+        [PatchVerifyError r _, PatchSuccess _ fns] -> do
+          pointers r `shouldBe` ["patch-op/0"]
+          fns `shouldBe` [PatchedFn "k@[int]" True Nothing []]
+        other -> expectationFailure (show other)
+
+    it "S1-3 a generic that nothing calls is not proved" $ do
+      let unread = PatchedFn "k" False (Just "generic_uninstantiated") []
+      fills "3" True "/statements/0/body" [k] [var "n"] $ \rs -> case rs of
+        [PatchNotProved fns] -> fns `shouldBe` [unread]
+        other -> expectationFailure (show other)
+      notProvedMessage unread `shouldSatisfy` T.isInfixOf "Call it once at a concrete type"
+
+    it "S1-4 a refuted function that stands after a generic is pointed at" $
+      fills "4" False "/statements/1/body/args/0" [idg, T.replace "?b" "(+ ?b 0)" f, use, T.replace "?b" "n" k] [plus1 "y"] $ \rs -> case rs of
+        [PatchVerifyError r _] -> pointers r `shouldBe` ["/statements/1/body"]
+        other -> expectationFailure (show other)
 
 -- | SOUNDNESS-2: three wrong successes that v0.52.0 gave.
 soundness2Spec :: Spec
