@@ -8,12 +8,16 @@ DRIFT-CT-2 runs.
 WHAT A PASS HERE MEANS. Each cell builds one program with $LLMLL_BIN and runs
 it. Every cell except two was run against the v0.26.17 compiler, before the
 patch, and failed: the program returned a value where call-by-value fails, or
-exited 1 where it does not terminate. The two exceptions (edge case 2 and the
-bare-reference call) pass on v0.26.17 as well and say so in their docstrings.
+exited 1 where it does not terminate. The two exceptions are edge case 2, which
+EVAL-ORDER-1 made stricter, and the bare-reference call, which passes on
+v0.26.17 as well and says so in its docstring. The EVAL-ORDER-1 cells were run
+against v0.54.0: the two timed ones failed there; edge case 2 and the five
+first-failure cells passed there and are regression guards.
 
 Failures are made to fail with a message rather than diverge wherever the
 proposal allows it, because a message can be graded and a divergence can only
-be timed. The two divergence cells (edge cases 1 and 2) are timed.
+be timed. The divergence cells (edge cases 1 and 2, and two of EVAL-ORDER-1)
+are timed.
 """
 
 import glob
@@ -36,7 +40,7 @@ pytestmark = pytest.mark.skipif(
 BUILD_TIMEOUT_S = 600
 
 # The built program alone. Every terminating fixture answers in well under a
-# second; the two divergence cells must still be running at this point.
+# second; the divergence cells must still be running at this point.
 RUN_TIMEOUT_S = 10
 
 
@@ -56,9 +60,10 @@ def _build(name: str, out: Path) -> str:
     return exes[0]
 
 
-def _run(exe: str) -> subprocess.CompletedProcess:
-    # One stdin line: every fixture does its work in :init, before any step.
-    return subprocess.run([exe], input="x\n", capture_output=True, text=True,
+def _run(exe: str, stdin: str = "x\n") -> subprocess.CompletedProcess:
+    # One stdin line. Every fixture does its work in :init, before any step,
+    # except eo_first_failure, whose step reads the line.
+    return subprocess.run([exe], input=stdin, capture_output=True, text=True,
                           timeout=RUN_TIMEOUT_S)
 
 
@@ -140,16 +145,77 @@ def test_es_e1_unread_binding_is_evaluated(build):
     pytest.fail(f"expected no termination; got rc={p.returncode}, stderr={p.stderr[-300:]!r}")
 
 
-def test_es_e2_either_failure_conforms(build):
-    """Edge case 2. Argument order is unspecified: a hang or the tally failure
-    both conform. Returning a value does not. NOT DISCRIMINATING: v0.26.17
-    fails its pre and passes this cell too. It pins that the spec leaves the
-    order open, so no later change may make one outcome required."""
-    exe = build("e2_order")
+def _still_running(exe: str, why: str) -> None:
     try:
         p = _run(exe)
     except subprocess.TimeoutExpired:
         return
-    assert p.returncode != 0 and "Precondition violated in tally" in p.stderr, (
-        f"got rc={p.returncode}, stdout={p.stdout!r}, stderr={p.stderr[-300:]!r}"
+    pytest.fail(f"expected no termination ({why}); got rc={p.returncode}, "
+                f"stdout={p.stdout!r}, stderr={p.stderr[-300:]!r}")
+
+
+def test_es_e2_first_failure_is_observed(build):
+    """Edge case 2. The first argument never ends, so the second one's false
+    pre is never observed.
+
+    Until EVAL-ORDER-1 this cell accepted either outcome, because the order was
+    unspecified. The user decided left to right on 2026-12-27, and that decision
+    replaces the note here that no later change may require one outcome.
+    NOT DISCRIMINATING: v0.54.0 hangs here too."""
+    _still_running(build("e2_order"), "(spin s) is evaluated before (tally (- 0 5))")
+
+
+# -------------------------------------------------------- EVAL-ORDER-1 --
+#
+# Evaluation is left to right. GHC may change the order only under
+# optimisation, so these cells must use the default `llmll build`: at -O0 the
+# code from before the change passes too.
+
+def test_eo_operand_order_is_kept(build):
+    """v0.54.0 printed `Precondition violated in needpos`."""
+    _still_running(build("eo_order_call"), "(ensure 0) is evaluated before (needpos 0)")
+
+
+def test_eo_post_is_checked_after_the_body(build):
+    """v0.54.0 reported the failed post of a body that never ends."""
+    _still_running(build("eo_post_after_body"), "the body is evaluated before its post")
+
+
+@pytest.mark.parametrize("form", ["plus", "eq", "pair", "call", "let"])
+def test_eo_first_of_two_failures_is_reported(build, form):
+    """Two operands both fail their pre: the message names the first one.
+    NOT DISCRIMINATING: v0.54.0 kept the order in these five forms too."""
+    p = _run(build("eo_first_failure"), form + "\n")
+    assert p.returncode != 0 and "Precondition violated in left" in p.stderr, (
+        f"{form}: got rc={p.returncode}, stdout={p.stdout!r}, stderr={p.stderr[-300:]!r}"
     )
+
+
+# The let-pattern guards of emitLet and esOrdered, from the adversary pass on
+# step 1. These cells read the emitted text (`build --emit-only`), so no stack
+# build runs. v0.54.0 wrote no pseq, so all three fail there.
+
+def _emitted_lib(tmp_path, name: str) -> str:
+    out = tmp_path / "out"
+    p = subprocess.run(
+        [*_llmll(), "build", str(FIXTURES / name), "-o", str(out), "--emit-only"],
+        capture_output=True, text=True, timeout=120, cwd=str(REPO_ROOT),
+    )
+    assert p.returncode == 0, p.stdout + p.stderr
+    return (out / "src" / "Lib.hs").read_text(encoding="utf-8")
+
+
+def test_eo_adv1_json_underscore_binder_is_not_read(tmp_path):
+    """A JSON-AST let binding {"name": "_"} is PVar "_", not PWildcard. Without
+    the `n /= "_"` guard in esOrdered the text reads `_`, a GHC hole error."""
+    lib = _emitted_lib(tmp_path, "eo_json_underscore.ast.json")
+    assert "_ `LConc.pseq`" not in lib.replace("llmll_p@_ ", "")
+    assert lib.count("of { !llmll_p@_ -> llmll_p `LConc.pseq` ") == 2
+
+
+@pytest.mark.parametrize("pat", ["((Bx a))", "(((Bx a), _))"])
+def test_eo_adv2_refutable_first_binding_is_sequenced(tmp_path, pat):
+    """bindMayFail of the binding itself: a refutable pattern, also nested in a
+    pair, over a right-hand side that cannot fail."""
+    lib = _emitted_lib(tmp_path, "eo_refutable_first.llmll")
+    assert "(case v of { !llmll_p@" + pat + " -> llmll_p `LConc.pseq` (g (k)) })" in lib

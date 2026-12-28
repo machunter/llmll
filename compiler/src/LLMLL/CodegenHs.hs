@@ -64,6 +64,7 @@ module LLMLL.CodegenHs
     -- generated executable's on-disk name always matches package.yaml)
   , sanitizePkgName
   , packageNameFor   -- EXAMPLE-BUILD-1
+  , mayFail           -- EVAL-ORDER-1: pinned over the Expr grammar and builtinEnv in Spec.hs
   , esResultForcers   -- EVAL-STRICT-1: the builtin result forcers, pinned against builtinEnv in Spec.hs
   , staleCabalFiles   -- BUILD-DIR-REUSE: which .cabal files a rebuild into a used -o dir must remove
   , staleExecutables  -- BUILD-DIR-REUSE: which executables under .stack-work/install/*/*/*/bin it must remove
@@ -89,7 +90,7 @@ import LLMLL.BuildScope (stripModuleQualifiers)
 import LLMLL.TypeAdmissibility (buildAliasMap, mentionsNoEq)
 import LLMLL.Ffi (ffiPackageModules, FfiEntry(..), ffiEntriesOf, ffiEntryNames, camelName, forcerFor, lowerFfiType, convIn, convOut)
 import qualified Data.Set as Set
-import LLMLL.Builtin (spellingLoweredBuiltins, spellingsOf)  -- NAME-RESOLVE-1 A0
+import LLMLL.Builtin (Builtin(..), spellingLoweredBuiltins, spellingsOf)  -- NAME-RESOLVE-1 A0
 import Data.Char (isUpper)
 
 -- ---------------------------------------------------------------------------
@@ -311,6 +312,8 @@ emitLibHs _modName hackagePkgs httpGet posixFs srcOf noEq ffiLines stmts = T.unl
   , "import qualified GHC.Arr as LArr"
   , "import qualified System.Mem.StableName as LSN"
   , "import qualified Data.IORef as LRef"
+  -- EVAL-ORDER-1: pseq, qualified on the same rule. In base.
+  , "import qualified GHC.Conc as LConc"
   -- CAP-PROC Phase 2. All four bodies are unconditional, so runtimePreamble
   -- stays a top-level CAF and the WASI-RT completeness guard in Spec.hs can
   -- keep folding over it without knowing the program's import set. The cost is
@@ -2577,8 +2580,11 @@ emitDefLogicWith tps name params mRet contract body = T.unlines $
     -- (), so a call `(k)` evaluates its body there and a bare `k` evaluates
     -- nothing. A Haskell top-level value would be one term for both.
     paramTys = if null params then ["()"] else map (hsArg ArrowArg . snd) params
+    -- EVAL-ORDER-1: each parameter has a bang. The caller has evaluated every
+    -- argument already ('esForceArgs'), so no result changes. The bang gives
+    -- GHC back part of the strictness that pseq hides from it.
     paramNames = if null params then " ()"
-                 else " " <> T.unwords (map (toHsIdent . fst) params)
+                 else " " <> T.unwords (map (("!" <>) . toHsIdent . fst) params)
     -- Wrap body in a pre-condition assertion using seq (purely functional).
     -- LT-PPR (v0.11): predicate-carrying ?proof-required in pre-position emits
     -- the predicate directly as the assertion; the error stub is elided since
@@ -2663,7 +2669,7 @@ emitExpr :: Expr -> Text
 emitExpr (ELit lit)        = emitLit lit
 emitExpr (EVar name)       = toHsIdent name
 emitExpr (EPair a b)       =
-  esForceArgs [a, b] $ \as' -> case as' of
+  esForceArgs False [a, b] $ \as' -> case as' of
     [a', b'] -> "(" <> emitExpr a' <> ", " <> emitExpr b' <> ")"
     _        -> error "emitExpr EPair: esForceArgs changed the arity"
 emitExpr (EIf c t f)       =
@@ -2677,10 +2683,10 @@ emitExpr (EApp func [])
   | esZeroArgCall func     = "(" <> toHsIdent func <> " ())"
 emitExpr (EApp func args)
   | func `elem` esLazyOps  = emitApp func args
-  | otherwise              = esForceArgs args (esForceResult func . emitApp func)
+  | otherwise              = esForceArgs (not (esIsCtor func)) args (esForceResult func . emitApp func)
 emitExpr (EPrim _ (PrimSrc FormOp op) args)
   | op `elem` esLazyOps    = emitOp op args
-  | otherwise              = esForceArgs args (emitOp op)
+  | otherwise              = esForceArgs (op `notElem` esTotalOps) args (emitOp op)
 -- NAME-RESOLVE-1 A1: an application-form or value-form builtin node is emitted
 -- as the application or variable it was written as.
 emitExpr (EPrim _ (PrimSrc FormApp f) args) = emitExpr (EApp f args)
@@ -2702,11 +2708,23 @@ emitExpr (EHole hk)        = emitHole hk
 -- binding sees only the bindings before it. A Haskell `let` is lazy and
 -- recursive: an unread binding never ran, and `(let [(x 1) (x (+ x 1))] x)`
 -- was a GHC "Conflicting definitions" error after `llmll check` accepted it.
+--
+-- EVAL-ORDER-1: a binding that may fail before a later binding or a body that
+-- may fail is followed by pseq ('esOrdered').
 emitLet :: [(Pattern, Maybe Type, Expr)] -> Expr -> Text
-emitLet bs body = foldr bind (emitExpr body) bs
+emitLet binds body = go binds
   where
-    bind (pat, _, e) k =
-      "(case " <> emitExpr e <> " of { !" <> esBangPat pat <> " -> " <> k <> " })"
+    go [] = emitExpr body
+    go (b@(pat, _, e) : rest) =
+      let ordered = bindMayFail b && (any bindMayFail rest || mayFail body)
+      in "(case " <> emitExpr e <> " of { " <> esOrdered ordered pat (go rest) <> " })"
+    -- A pattern that its value may not match fails in the binding itself.
+    bindMayFail (pat, _, e) = mayFail e || refutable pat
+    refutable pat = case pat of
+      PVar _            -> False
+      PWildcard         -> False
+      PConstructor c ps | c `elem` spellingsOf (Set.singleton BPair) -> any refutable ps
+      _                 -> True
 
 emitApp :: Name -> [Expr] -> Text
 emitApp "first"  [a] = "(fst " <> emitExpr a <> ")"
@@ -2907,7 +2925,9 @@ emitDo steps =
   -- EVAL-STRICT-1 (LLMLL.md §4, §9.6): every step is evaluated, in order,
   -- including an anonymous step and a `:discard` step, as the let chain the
   -- block compiles to. Each step's pair is forced by a nested `case`.
-  in foldr (\b k -> "(case " <> b <> " -> " <> k <> " })") 
+  -- EVAL-ORDER-1: with pseq when this step and a later one may fail.
+  in foldr (\(e, pat, ordered) k -> "(case " <> emitExpr e <> " of { "
+                                     <> esOrderedText ordered ("llmll_p@" <> pat) pat "llmll_p" k <> " })")
            ("(" <> finalState <> ", " <> finalCmd <> ")") bindings
   where
     stateVar _     _ (DoStep (Just n) _ _) = toHsIdent n
@@ -2915,7 +2935,8 @@ emitDo steps =
 
     mkBinding (i, step@(DoStep _ e _)) =
       let ishow = T.pack . show
-      in emitExpr e <> " of { !(" <> stateVar ishow i step <> ", _cmd" <> ishow i <> ")"
+      in ( e, "(" <> stateVar ishow i step <> ", _cmd" <> ishow i <> ")"
+         , mayFail e && any (\(DoStep _ e' _) -> mayFail e') (drop (i + 1) steps) )
 
 emitHole :: HoleKind -> Text
 emitHole (HNamed n)        = "( error (\"hole: \" ++ " <> T.pack (show (T.unpack n)) <> ") {- HOLE -} )"
@@ -3229,6 +3250,9 @@ emitMainHs modName stmts =
       -- this import adds no package. System.Posix.IO, and with it `unix`, left
       -- with the pipe.
       , "import System.Directory (getTemporaryDirectory, removeFile)"
+      -- EVAL-ORDER-1: the def-main expressions are emitted into this module, and
+      -- 'emitExpr' may write pseq in them.
+      , "import qualified GHC.Conc as LConc"
       , ""
       ] ++ emitEventLogPreamble ++ [""] ++ emitMainBody modName dm
 
@@ -4353,21 +4377,83 @@ esLazyOps = ["and", "or", "=>"]
 -- value already, a literal is one, and a lambda is a closure, so they stay in
 -- place; that also keeps the emitApp equations that match on a literal
 -- argument. Inner forcings reuse the names; each is scoped to its own argument.
-esForceArgs :: [Expr] -> ([Expr] -> Text) -> Text
-esForceArgs args k = go (zip [0 :: Int ..] args) []
+--
+-- EVAL-ORDER-1: the first parameter says whether the call itself may fail once
+-- its arguments are values. An argument that may fail, before a later argument
+-- or a call that may fail, is followed by pseq ('esOrderedText').
+esForceArgs :: Bool -> [Expr] -> ([Expr] -> Text) -> Text
+esForceArgs callMayFail args k = go (zip [0 :: Int ..] args) []
   where
     go [] acc = k (reverse acc)
     go ((i, a) : rest) acc
       | isAtom a  = go rest (a : acc)
       | otherwise =
           let v = "llmll_sa" <> T.pack (show i)
-          in "(case " <> emitExpr a <> " of { !" <> v <> " -> "
-             <> go rest (EVar v : acc) <> " })"
+              ordered = mayFail a && (callMayFail || any (mayFail . snd) rest)
+          in "(case " <> emitExpr a <> " of { "
+             <> esOrderedText ordered v v v (go rest (EVar v : acc)) <> " })"
     isAtom e = case e of
       EVar _     -> True
       ELit _     -> True
       ELambda {} -> True
       _          -> False
+
+-- | EVAL-ORDER-1 (LLMLL.md §4.7): may evaluating this expression fail or never
+-- end? A bang gives strictness and not order: under optimisation GHC may
+-- evaluate a later operand first, and then a program reports the later failure
+-- or fails where it should not end. @pseq@ keeps the order, and it is written
+-- only where both sides may fail, because no other order can be observed.
+--
+-- The answer is yes unless the form is listed here, so a new builtin or a new
+-- constructor of 'Expr' is safe by default. A wrong "no" loses the order; a
+-- wrong "yes" costs a few instructions. Memory exhaustion is not covered.
+mayFail :: Expr -> Bool
+mayFail expr = case expr of
+  ELit _     -> False
+  EVar _     -> False
+  ELambda {} -> False
+  EPair a b  -> mayFail a || mayFail b
+  EIf c t f  -> mayFail c || mayFail t || mayFail f
+  EPrim _ (PrimSrc FormOp op) as -> op `notElem` esTotalOps || any mayFail as
+  EPrim _ (PrimSrc FormApp f) as -> mayFail (EApp f as)
+  EPrim _ (PrimSrc FormVar _) _  -> False   -- a builtin's name used as a value
+  EApp f []  | f `elem` esEmptyValues -> False
+  EApp f [a] | f `elem` esProjections -> mayFail a
+  EApp f as  | esIsCtor f             -> any mayFail as
+  _          -> True
+
+-- | The operators that give a value for every operand value. @/@, @mod@ and @%@
+-- are not here: they fail on 0.
+esTotalOps :: Set.Set Name
+esTotalOps = spellingsOf (Set.fromList
+  [ BAdd, BSub, BMul, BEq, BNeq, BLt, BGt, BLe, BGe, BAnd, BOr, BNot, BImplies, BIff ])
+
+-- | The other builtin calls 'mayFail' says no for: two that build an empty
+-- value, and the two projections of a pair, whose parts are values already.
+esEmptyValues, esProjections :: Set.Set Name
+esEmptyValues = spellingsOf (Set.fromList [BListEmpty, BMapEmpty])
+esProjections = spellingsOf (Set.fromList [BFirst, BSecond])
+
+-- | Is this applied name a data constructor? A constructor has at most one
+-- payload, so an application is saturated. A dotted name is not accepted: the
+-- build path drops the qualifier before emission, so one here is not resolved.
+esIsCtor :: Name -> Bool
+esIsCtor n = not ("." `T.isInfixOf` n) && maybe False (isUpper . fst) (T.uncons n)
+
+-- | EVAL-ORDER-1: one forced @case@ alternative, @!pat -> k@, or with order
+-- @!opat -> v `LConc.pseq` k@, where @opat@ also binds @v@ to the whole value.
+esOrderedText :: Bool -> Text -> Text -> Text -> Text -> Text
+esOrderedText ordered opat pat v k
+  | ordered   = "!" <> opat <> " -> " <> v <> " `LConc.pseq` " <> k
+  | otherwise = "!" <> pat <> " -> " <> k
+
+-- | 'esOrderedText' for a let binding's pattern. A variable names the value
+-- itself; any other pattern gets @llmll_p@, a prefix no user name can take.
+esOrdered :: Bool -> Pattern -> Text -> Text
+esOrdered ordered pat = case pat of
+  PVar n | n /= "_" -> let v = toHsIdent n in esOrderedText ordered v v v
+  PWildcard         -> esOrderedText ordered "llmll_p" "_" "llmll_p"
+  _                 -> esOrderedText ordered ("llmll_p@" <> esBangPat pat) (esBangPat pat) "llmll_p"
 
 -- | A let binding's pattern after a bang. A compound pattern is parenthesised.
 esBangPat :: Pattern -> Text

@@ -1,0 +1,5 @@
+;; EVAL-ORDER-1: a let pattern its value may not match fails in the binding, so it is sequenced before the body even when its right-hand side is a variable.
+(type Box (| Bx int) (| Nil))
+(def-shell g [k: int] -> int (post true) (if (> k 0) k (g k)))
+(def-shell r1 [v: Box k: int] -> int (post true) (let [((Bx a) v)] (g k)))
+(def-shell r2 [v: (Box, int) k: int] -> int (post true) (let [((pair (Bx a) _) v)] (g k)))

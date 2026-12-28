@@ -1,5 +1,6 @@
 {-# LANGUAGE OverloadedStrings #-}
 {-# LANGUAGE PatternSynonyms #-}
+{-# LANGUAGE FlexibleContexts, FlexibleInstances, KindSignatures, ScopedTypeVariables, TypeOperators #-}  -- EVAL-ORDER-1: CtorNames
 module Main (main) where
 
 import Test.Hspec
@@ -138,6 +139,12 @@ import qualified LLMLL.CallGraph as FSCG
 import LLMLL.HoleAnalysis (extractCallsScoped, valueRefsScoped, buildCallGraph)
 import LLMLL.TrustReport (uncheckedCallPres, collectDeclaredRequires)  -- AoC S1: S1-RP-3, S1-RP-5
 import qualified LLMLL.TrustReport as BTTR (TrustDependency(..))  -- BYTES-TABULATE-1 step 2
+-- EVAL-ORDER-1
+import LLMLL.CodegenHs (mayFail)
+import LLMLL.Builtin (builtinBySpelling)
+import qualified Data.Kind
+import Data.Proxy (Proxy(..))
+import GHC.Generics (Rep, D1, C1, Constructor(..), (:+:))
 import LLMLL.FixpointEmit (scopedContractEnv, localBinderNames, sigmaAutoPred)
 import LLMLL.FixpointEmit (addCongruence, congruenceFact, conjoinAll)
 import LLMLL.FixpointEmit (abstractedBuiltins, exactBitBuiltins, BitExact(..), bitExact, bitExactTerm, wdSiteText, wdGoalInContext, bytesCallNames, bytesParamSorts)
@@ -5254,7 +5261,7 @@ specMain = hspec $ do
       T.isInfixOf "Precondition violated in check-me" src `shouldBe` True
       -- the check must directly gate the returned value (strict `if`), not
       -- sit in a discarded binding.
-      T.isInfixOf "check_me x =\n  (if " src `shouldBe` True
+      T.isInfixOf "check_me !x =\n  (if " src `shouldBe` True
 
     it "generated Haskell for a violated def-shell postcondition has no dead _post_check binding" $ do
       let stmt = SDefShell "double-it" [("x", TInt)] Nothing
@@ -27272,7 +27279,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
 
       it "a parameter named data is renamed, at its binder and at its use" $ do
         Map.lookup "data" (rmapOf "(def f [data: int] -> int data)") `shouldBe` Just "data_u1"
-        libOf "(def f [data: int] -> int data)" `shouldSatisfy` T.isInfixOf "f data_u1 =\n  data_u1\n"
+        libOf "(def f [data: int] -> int data)" `shouldSatisfy` T.isInfixOf "f !data_u1 =\n  data_u1\n"
 
       it "a constructor named Left and a type named Maybe are renamed" $ do
         let m = rmapOf "(type Maybe (| Left int) (| Other))"
@@ -27296,7 +27303,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
         let hs = libOf (T.unpack (T.unlines
                    [ "(def-shell g [string-concat: string] -> string string-concat)"
                    , "(def-shell h [a: string] -> string (string-concat a a))" ]))
-        hs `shouldSatisfy` T.isInfixOf "g string_concat_u1 =\n  string_concat_u1\n"
+        hs `shouldSatisfy` T.isInfixOf "g !string_concat_u1 =\n  string_concat_u1\n"
         hs `shouldSatisfy` T.isInfixOf "(string_concat (a) (a))"
 
       it "a renamed constructor's type derives Eq and gets a Show instance that prints the source name" $ do
@@ -27568,14 +27575,14 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
                    [ "(def-shell f [p: (int, int)] -> int (first p))"
                    , "(def-shell s [p: (int, int)] -> int (second p))"
                    , "(def-shell g [first: int] -> int first)" ]))
-        hs `shouldSatisfy` T.isInfixOf "f p =\n  (fst p)\n"
-        hs `shouldSatisfy` T.isInfixOf "s p =\n  (snd p)\n"
-        hs `shouldSatisfy` T.isInfixOf "g first_u1 =\n  first_u1\n"
+        hs `shouldSatisfy` T.isInfixOf "f !p =\n  (fst p)\n"
+        hs `shouldSatisfy` T.isInfixOf "s !p =\n  (snd p)\n"
+        hs `shouldSatisfy` T.isInfixOf "g !first_u1 =\n  first_u1\n"
       it "control: an interface method named first does not take the builtin's calls" $ do
         let hs = libOf (T.unpack (T.unlines
                    [ "(def-interface I [first (fn [int] -> int)])"
                    , "(def-shell f [p: (int, int)] -> int (first p))" ]))
-        hs `shouldSatisfy` T.isInfixOf "f p =\n  (fst p)\n"
+        hs `shouldSatisfy` T.isInfixOf "f !p =\n  (fst p)\n"
 
     -- aoc-sound1 step 12 (operator amendment 7): a function-typed or applied
     -- binder may not take a name the compiler reads by spelling. The sweep runs
@@ -27922,7 +27929,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
 
     it "ES-2: an argument that is not a value is forced before the call" $
       emitExpr (EApp "f" [EApp "g" [EVar "y"]])
-        `shouldBe` "(case (g (y)) of { !llmll_sa0 -> (f (llmll_sa0)) })"
+        `shouldBe` "(case (g (y)) of { !llmll_sa0 -> llmll_sa0 `LConc.pseq` (f (llmll_sa0)) })"
 
     it "ES-3: a variable, a literal and a lambda are passed in place" $
       emitExpr (EApp "f" [EVar "y", int 2, ELambda [("z", TInt)] (EVar "z")])
@@ -27953,8 +27960,9 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
       let out = emitExpr (EDo [ DoStep Nothing (EApp "a" [EVar "s"]) True
                               , DoStep (Just "s1") (EApp "b" [EVar "s"]) False
                               , DoStep Nothing (EApp "c" [EVar "s1"]) False ])
-      out `shouldSatisfy` T.isInfixOf "of { !(_s_0, _cmd0) -> "
-      out `shouldSatisfy` T.isInfixOf "of { !(s1, _cmd1) -> "
+      out `shouldSatisfy` T.isInfixOf "of { !llmll_p@(_s_0, _cmd0) -> llmll_p `LConc.pseq` "
+      out `shouldSatisfy` T.isInfixOf "of { !llmll_p@(s1, _cmd1) -> llmll_p `LConc.pseq` "
+      out `shouldSatisfy` T.isInfixOf "of { !(_s_2, _cmd2) -> (_s_2, _cmd2) }"   -- EVAL-ORDER-1: nothing after it
       out `shouldNotSatisfy` T.isInfixOf "let {"
 
     it "ES-9: a builtin that returns a structure is wrapped in its forcer" $ do
@@ -28007,6 +28015,131 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
           Just m  -> do
             m `shouldSatisfy` T.isInfixOf "let !(s', cmd) = "
             m `shouldSatisfy` T.isInfixOf "let !(state0, initCmd) = "
+
+  -- =========================================================================
+  -- EVAL-ORDER-1: evaluation is left to right under GHC optimisation.
+  --
+  -- These pin the shape. Behaviour is graded by the built programs of
+  -- scripts/tests/test_eval_strict_1.py (at the default optimisation, because
+  -- at -O0 the text from before the change keeps the order too).
+  -- =========================================================================
+  describe "EVAL-ORDER-1" $ do
+    let noC = Contract Nothing Nothing Nothing Nothing Nothing [] []
+        int n = ELit (LitInt n)
+        g x = EApp "g" [EVar x]
+        noOrder e = emitExpr e `shouldNotSatisfy` T.isInfixOf "pseq"
+
+    it "EO-1: an argument that may fail is sequenced before a later one, and before the call" $ do
+      emitExpr (EApp "f" [g "x", g "y"]) `shouldBe`
+        "(case (g (x)) of { !llmll_sa0 -> llmll_sa0 `LConc.pseq` (case (g (y)) of { !llmll_sa1 -> llmll_sa1 `LConc.pseq` (f (llmll_sa0) (llmll_sa1)) }) })"
+      -- a total call: only the first operand has something after it
+      emitExpr (TOp "+" [TOp "/" [EVar "a", EVar "b"], g "c"]) `shouldBe`
+        "(case (a `div` b) of { !llmll_sa0 -> llmll_sa0 `LConc.pseq` (case (g (c)) of { !llmll_sa1 -> (llmll_sa0 + llmll_sa1) }) })"
+      emitExpr (EPair (g "x") (g "y")) `shouldBe`
+        "(case (g (x)) of { !llmll_sa0 -> llmll_sa0 `LConc.pseq` (case (g (y)) of { !llmll_sa1 -> (llmll_sa0, llmll_sa1) }) })"
+      -- a partial operator is itself something that may fail
+      emitExpr (TOp "/" [g "x", EVar "y"]) `shouldBe`
+        "(case (g (x)) of { !llmll_sa0 -> llmll_sa0 `LConc.pseq` (llmll_sa0 `div` y) })"
+
+    it "EO-2: no pseq where no other order can be observed" $ do
+      noOrder (TOp "+" [g "x", EVar "y"])
+      noOrder (TOp "+" [TOp "*" [EVar "x", EVar "y"], g "z"])
+      noOrder (EPair (int 0) (g "x"))
+      noOrder (EApp "Box" [g "x"])
+      noOrder (EApp "f" [TOp "+" [EVar "x", int 1]])
+      noOrder (ELet [(PVar "a", Nothing, g "x")] (TOp "+" [EVar "a", int 1]))
+      noOrder (ELet [(PVar "a", Nothing, TOp "+" [EVar "x", int 1])] (g "a"))
+      noOrder (EDo [DoStep (Just "s1") (g "x") False])
+
+    it "EO-3: a let binding is sequenced before a later binding or a body that may fail" $ do
+      emitExpr (ELet [(PVar "a", Nothing, g "x"), (PVar "b", Nothing, g "y")] (TOp "+" [EVar "b", EVar "a"]))
+        `shouldBe` "(case (g (x)) of { !a -> a `LConc.pseq` (case (g (y)) of { !b -> (b + a) }) })"
+      emitExpr (ELet [(PVar "a", Nothing, g "x")] (g "a"))
+        `shouldBe` "(case (g (x)) of { !a -> a `LConc.pseq` (g (a)) })"
+      emitExpr (ELet [ (PConstructor "pair" [PVar "a", PWildcard], Nothing, g "x")
+                     , (PWildcard, Nothing, g "y") ] (g "a"))
+        `shouldBe` "(case (g (x)) of { !llmll_p@((a, _)) -> llmll_p `LConc.pseq` (case (g (y)) of { !llmll_p -> llmll_p `LConc.pseq` (g (a)) }) })"
+      -- a pattern its value may not match fails in the binding, whatever the value
+      emitExpr (ELet [(PVar "a", Nothing, g "x"), (PConstructor "Box" [PVar "b"], Nothing, EVar "y")] (EVar "b"))
+        `shouldSatisfy` T.isInfixOf "!a -> a `LConc.pseq` "
+
+    it "EO-4: an instrumented post is checked after the body has a value (F3)" $ do
+      let body = EApp "spin" [EVar "k"]
+          post = Just (TOp ">" [EVar "k", int 5])
+          st   = instrumentStatement ContractsFull (ContractStatus Nothing Nothing [])
+                   (SDefShell "badpost" [("k", TInt)] (Just TInt) noC { contractPost = post } body [] [])
+      emitStmt st `shouldSatisfy` T.isInfixOf "(case (spin (k)) of { !result -> result `LConc.pseq` (if "
+
+    it "EO-5: a do step is sequenced before a later step that may fail" $
+      emitExpr (EDo [ DoStep (Just "s1") (g "x") False
+                    , DoStep (Just "s2") (EPair (EVar "s1") (EVar "c")) False
+                    , DoStep (Just "s3") (g "s2") False ])
+        `shouldBe` T.concat
+          [ "(case (g (x)) of { !llmll_p@(s1, _cmd0) -> llmll_p `LConc.pseq` "
+          , "(case (s1, c) of { !(s2, _cmd1) -> "
+          , "(case (g (s2)) of { !(s3, _cmd2) -> (s3, _cmd2) }) }) })" ]
+
+    it "EO-6: every parameter of an emitted definition carries a bang" $ do
+      let ps   = [("a", TInt), ("b-c", TInt), ("d?", TInt)]
+          body = EVar "a"
+      mapM_ (\st -> T.lines (emitStmt st) `shouldContain` ["f !a !b_c !d' ="])
+        [ SDef "f" ps (Just TInt) noC body
+        , SDefShell "f" ps (Just TInt) noC body [] []
+        , SDefShell "f" ps Nothing noC body [] []
+        , SDefLogic "f" ps (Just TInt) noC body
+        , SDefInvariant "f" ps Nothing noC body
+        , SLetrec "f" ps (Just TInt) noC (EVar "a") body ]
+      emitStmt (SDefShell "k" [] (Just TInt) noC (int 1) [] []) `shouldSatisfy` T.isInfixOf "k () ="
+
+    it "EO-7: mayFail says no only for the listed forms, over every Expr constructor and every builtin" $ do
+      let bad = g "x"
+          ok  = EVar "x"
+          -- (constructor, forms that say no, forms that say yes)
+          table =
+            [ ("ELit",    [int 1, ELit (LitString "s"), ELit (LitBool True), ELit LitUnit], [])
+            , ("EVar",    [ok], [])
+            , ("ELambda", [ELambda [("y", TInt)] bad], [])
+            , ("EPair",   [EPair ok ok], [EPair bad ok, EPair ok bad])
+            , ("EIf",     [EIf ok ok ok], [EIf bad ok ok, EIf ok bad ok, EIf ok ok bad])
+            , ("EPrim",   [TOp "+" [ok, ok]], [TOp "+" [bad, ok], TOp "+" [ok, bad], TOp "/" [ok, ok], TOp "mod" [ok, ok]])
+            , ("EApp",    [EApp "first" [ok], EApp "second" [ok], EApp "Box" [ok], EApp "Red" [], EApp "list-empty" [], EApp "map-empty" []]
+                        , [bad, EApp "f" [], EApp "first" [bad], EApp "second" [bad], EApp "Box" [bad], EApp "m.f" [ok]
+                          , EApp "M.f" [ok], EApp "runtime-error" [ELit (LitString "s")]])
+            , ("ELet",    [], [ELet [(PVar "y", Nothing, ok)] ok])
+            , ("EMatch",  [], [EMatch ok [(PWildcard, ok)]])
+            , ("EHole",   [], [EHole (HNamed "h"), EHole (HProofRequired "r" (Just ok))])
+            , ("EAwait",  [], [EAwait ok])
+            , ("EDo",     [], [EDo [], EDo [DoStep Nothing (EPair ok ok) False]]) ]
+          ctorOf = takeWhile (/= ' ') . show
+      -- a new constructor of Expr must be added to the table
+      sort [ c | (c, _, _) <- table ] `shouldBe` sort (exprCtorNames (Proxy :: Proxy (Rep Expr)))
+      [ (c, e) | (c, no, yes) <- table, e <- no ++ yes, ctorOf e /= c ] `shouldBe` []
+      [ e | (_, no, _)  <- table, e <- no,  mayFail e ]       `shouldBe` []
+      [ e | (_, _, yes) <- table, e <- yes, not (mayFail e) ] `shouldBe` []
+      -- each builtin, on argument values, in its three forms
+      let atoms t   = case t of { TFn as _ -> [ EVar (T.pack ("a" ++ show i)) | i <- [1 .. length as] ]; _ -> [] }
+          names     = [ (n, atoms t) | (n, t) <- Map.toList builtinEnv, not (isUpper (T.head n)) ]
+          noIn form = sort [ n | (n, as) <- names, not (mayFail (form n as)) ]
+      noIn EApp `shouldBe` sort ["first", "second", "list-empty", "map-empty"]
+      sort [ n | (n, as) <- names, Just b <- [builtinBySpelling n], not (mayFail (prim b as)) ]
+        `shouldBe` sort ["first", "second", "list-empty", "map-empty"]
+      sort [ n | (n, as) <- names, Just b <- [builtinBySpelling n], not (mayFail (primOp b as)) ]
+        `shouldBe` sort ["+", "-", "*", "=", "!=", "<", ">", "<=", ">=", "and", "or", "not", "=>", "<=>"]
+
+    it "EO-8: both generated modules import pseq qualified" $
+      case parseStatements GrammarCoreInversion "<eo-8>" (T.unlines
+             [ "(import wasi.io (capability stdout :deterministic false))"
+             , "(def-shell a [n: int] -> int (pre (> n 0)) n)"
+             , "(def-main :mode console"
+             , "  :init (pair (a 1) (wasi.io.stdout (int-to-string (a 2))))"
+             , "  :step (fn [s: int line: string _r: Response] (pair s (wasi.io.stdout \"\"))))" ]) of
+        Left err    -> expectationFailure (show err)
+        Right stmts -> do
+          let r   = generateHaskell "m" stmts
+              imp = "import qualified GHC.Conc as LConc"
+          T.lines (cgHsSource r) `shouldContain` [imp]
+          maybe [] T.lines (cgMainHs r) `shouldContain` [imp]
+          maybe "" id (cgMainHs r) `shouldSatisfy` T.isInfixOf "(case (a ((1 :: Integer))) of { !llmll_sa0 -> llmll_sa0 `LConc.pseq` "
 
   -- -----------------------------------------------------------------------
   -- REGEX-CAPTURE-1 / REGEX-CASE-1 (docs/design/regex-capture-case-proposal.md
@@ -35283,3 +35416,14 @@ nrHashTexts s = case s of
       map canonicalParam ps ++ maybe [] (pure . canonicalType) r
       ++ map canonicalExpr (es ++ maybe [] pure (contractPre c) ++ maybe [] pure (contractPost c)
                             ++ map pcExpr (contractPreClauses c ++ contractPostClauses c))
+
+-- | EVAL-ORDER-1 (EO-7): the constructor names of a type, from its Generic
+-- representation, so a test can require that its table covers all of them.
+class CtorNames (f :: Data.Kind.Type -> Data.Kind.Type) where
+  exprCtorNames :: Proxy f -> [String]
+instance CtorNames f => CtorNames (D1 c f) where
+  exprCtorNames _ = exprCtorNames (Proxy :: Proxy f)
+instance (CtorNames f, CtorNames g) => CtorNames (f :+: g) where
+  exprCtorNames _ = exprCtorNames (Proxy :: Proxy f) ++ exprCtorNames (Proxy :: Proxy g)
+instance Constructor c => CtorNames (C1 c f) where
+  exprCtorNames _ = [conName (undefined :: C1 c f ())]
