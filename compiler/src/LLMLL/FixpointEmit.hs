@@ -244,6 +244,11 @@ module LLMLL.FixpointEmit
   , resolveQualCtors
     -- * INT-1 (v0.10.8): overflow taint scan
   , bodyHasOverflowArith
+    -- * EMITTER-STRUCTURE-1: the readers of a clause tag, and the sort of a term (exported for testing)
+  , divDefsOf
+  , productRefusalCause
+  , leafSort
+  , predSortOf
   ) where
 
 import Data.Text (Text)

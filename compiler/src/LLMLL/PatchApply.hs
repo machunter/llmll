@@ -20,6 +20,7 @@ module LLMLL.PatchApply
   , PatchResult(..)
   , PatchedFn(..)        -- PATCH-PROOF-1
   , CalleePreUnmet(..)   -- DEMO-COMP (§3.3)
+  , calleePreUnmet       -- EMITTER-STRUCTURE-1: exported for testing
   , VerifyUnavailable(..) -- PATCH-FAILOPEN-1: why step 6.5 reached no verdict
   , applyPatch
   , applyPatchWithMode    -- cascading: refine reuses the patch lifecycle with a relaxed scope

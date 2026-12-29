@@ -131,6 +131,9 @@ module LLMLL.AbstractionVerdict
   , applyTabulateGenVerdict
   , tabulateGenConstruct
   , tabulateGenRepair
+    -- * EMITTER-STRUCTURE-1: the partition of a clause tag (exported for testing)
+  , partitionOf
+  , Partition(..)
   ) where
 
 import Data.Text (Text)

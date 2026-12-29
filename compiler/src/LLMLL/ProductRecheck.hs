@@ -54,6 +54,7 @@ module LLMLL.ProductRecheck
   , recheckProductsWith
   , recheckCandidates
   , Partition(..)
+  , partitionOf          -- EMITTER-STRUCTURE-1: exported for testing
     -- * The callers' step
   , recheckVerdict
   , counterexampleLine
