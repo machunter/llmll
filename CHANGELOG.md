@@ -29,6 +29,51 @@ and when more than one sub-expression would fail, the first one is always the on
   longer computes it once: x2.9 measured (`REPEAT-CALL-COST-1`).
 - **Closed:** `EVAL-ORDER-1`. **Filed:** `REPEAT-CALL-COST-1`.
 
+## Unreleased: `patch` checks everything that a fill can break, not only the filled function (breaking for `patch`, `refine` and `serve`) (2026-12-29)
+
+**Not released. No stamp, schema version or `verify` verdict changes. Breaking for `patch`, `refine` and
+`POST /patch`: some fills that returned `PatchSuccess` are now refused, `remove` or `null` at the hole
+itself is refused, and a `refine` that adds a function with a contract needs a solver that answers.**
+
+### Soundness fixes: wrong successes present in earlier releases
+
+- **A fill in a contract checks the callers** (`PATCH-CONTRACT-HOLE-1`). Filling `(pre ?p)` of `g` with
+  `(> x 5)`, in a file where `f` calls `(g 1)`, gave `PatchSuccess` with `--require-proof`, and `verify` then
+  refuted `f`. It is now `PatchVerifyError` at the call. A fill in a `pre`, a `post`, a parameter or return
+  type or a `decreases` checks the whole file. `55b10fa4`.
+- **A body fill checks what the body decides for other functions.** Two cases gave a wrong `PatchSuccess`:
+  a fill that closes a call cycle, so that another function owes a `decreases` that does not descend
+  (`55b10fa4`), and a fill that changes the return type of a function that declares none, so that a caller
+  breaks (`7696871c`). The members of the cycle are now checked, and the whole file when the filled
+  function declares no return type.
+- **A refined return type or a `decreases` counts as a contract.** In a file with no written `pre` or
+  `post`, `patch` did not run the solver and accepted a body that breaks its refined return type. `7696871c`.
+- **A hole cannot be deleted.** `remove`, or a JSON `null`, at a whole `pre` or `post` deleted the clause.
+  Both are now `PatchAuthError`. To ask for no condition, fill the hole with `true`. `55b10fa4`.
+- **`refine` with no solver** wrote a new function whose contract nothing had read, when the file gave the
+  solver no work. It is now `PatchVerifyUnavailable` (exit 3), and nothing is written. `7696871c`.
+
+### Fixes
+
+- **`patch` works on a file with a contracted generic** (`PATCH-GENERIC-CRASH-1`). It stopped with
+  `internal error (GENERICS-1)`. It now checks each copy of a generic, as `verify` does, and names them by
+  copy (`k@[int]`). A filled generic that owes a check and that no call gives a type has `fallback_cause`
+  `generic_uninstantiated`, and `--require-proof` refuses it. `2b016522`.
+- **More fills are proved under `--require-proof`:** `compare` at `int` or `bool` is unfolded in `patch`, as
+  in `verify`.
+- **Not caused by the fill, and still refused:** a function that was already refuted stops a fill in a
+  contract, a body fill in the same call cycle, and a body fill of a function with no declared return type.
+  The diagnostic points at the refuted function.
+- **Known and not fixed:** `patch` does not say that a caller is `call-pre unchecked`, as `verify` does
+  (`PATCH-CALLPRE-DISCLOSE-1`); `verify` refutes a correct caller of a function whose refined return type is
+  inferred, not declared (`INFER-RET-REFUTE-1`). A function that returns a refined string stops the solver
+  (`STR-SOLVER-SORT-1`), and `patch` now meets this too (exit 3).
+- **Closed:** `PATCH-CONTRACT-HOLE-1`, `PATCH-GENERIC-CRASH-1`. **Filed:** `PATCH-CALLPRE-DISCLOSE-1`,
+  `INFER-RET-REFUTE-1`, `PATCH-FQ-COLLIDE-1`.
+- **Tests, on this branch from v0.54.0:** hspec 4126 → 4141, 0 failures; pytest 3559 → 3726 passed,
+  39 skipped. New: the six `test_patch_contract_hole_1*.py` files, listed in
+  `scripts/solver-cells/manifest.json`.
+
 ## v0.54.0: a hole token covers only its hole; a function argument that can stop, and a generic used from `def-main`, no longer hide under `✅` (breaking for the strict gate); `checker_soundness_version` 25 (2026-12-27)
 
 **`checker_soundness_version` 24 → 25: every sidecar written by v0.53.0 or earlier is

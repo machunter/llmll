@@ -22,21 +22,47 @@
 
 ## G1 (P1) — The verdict: soundness and disclosure
 
-### PATCH-CONTRACT-HOLE-1
+### PATCH-CALLPRE-DISCLOSE-1
 
-**PATCH-CONTRACT-HOLE-1** (filling a hole inside a `pre` does not check the callers again, so `patch --require-proof` succeeds on a file that `verify` refutes) `[CT]`
+**PATCH-CALLPRE-DISCLOSE-1** (`patch` reports success and does not say that a caller is `call-pre unchecked`, as `verify` does) `[CT]`
 
-**Group:** G1 (P1) — The verdict: soundness and disclosure · **Marker:** PLAN · **Filed:** 2026-12-27
+**Group:** G1 (P1) — The verdict: soundness and disclosure · **Marker:** PLAN · **Filed:** 2026-12-29
 
 #### Status
 
-**OPEN.** Filed 2026-12-27, HIGH, from the `SOUNDNESS-2` step 1 adversary pass (F1); the same on v0.53.0, reproduced on `fbff05ea`. `(def-shell g [x: int] -> int (pre ?p) (post (= result x)) x)` with `(def-shell f [y: int] -> int (post (= result 1)) (g 1))`: check out `/statements/0/pre`, replace it with `(> x 5)`, and `patch --require-proof` gives `PatchSuccess` and lists only `g`. `verify` on the written file then refutes `f` (`call-site precondition of 'g' not satisfied`). Cause: `patchTargetFns` in `PatchApply.hs` limits the new check to the patched function, and its comment says that a patch never changes a contract; `checkoutHoleWithContext` accepts any `hole-*` node. The same wrong success occurs with a hole nested in a `pre`, with `refine` when it only fills, and with `POST /patch`. A wrong fill in a `post` hole is refused.
-
-Also from this pass: `remove` at a hole that is a whole `pre` or `post` is accepted and deletes the clause.
+**OPEN.** Filed 2026-12-29, MEDIUM, from the `PATCH-CONTRACT-HOLE-1` step 2 adversary pass; the same on v0.54.0. `(def-shell g [x: int] -> int (pre ?p) (post (= result x)) x)` with `(def-shell f [y: int] -> int (g 1))`: fill the `pre` with `(> x 5)`, and `patch --require-proof` gives `PatchSuccess` and lists only `g`. `verify` on the written file gives `⚠️ … 1 call-pre unchecked: f -> g`, exit 0, and `--strict-verified-core` exits 1. `f` has no `post`, so it has no body check, and nothing refutes the call. `patch` does not contradict `verify`; it does not disclose the call. The same holds for a recursive call in a lambda, and for callers in other files, which `patch` does not read.
 
 #### Next action
 
-**PLAN:** Return `Nothing` from `patchTargetFns` unless every operation is below `/statements/N/body`, so the whole file is verified; or refuse a contract hole at `checkout`. Decide also whether `remove` may delete a whole clause. Tests: the witness through `patch`, `refine` and `serve`, with a caller that meets the new `pre` as the control.
+**PLAN:** List the unchecked calls in the `patch` result, from `allUncheckedCallPres`, which `verify` uses. Decide whether `--require-proof` refuses a patch that adds one (breaking), or only reports it. Tests: the witness through `patch`, `refine` and `serve`, with a caller that has a `post` as the control.
+
+### INFER-RET-REFUTE-1
+
+**INFER-RET-REFUTE-1** (`verify` refutes a correct caller of a function whose refined return type is inferred, not declared) `[CT]`
+
+**Group:** G1 (P1) — The verdict: soundness and disclosure · **Marker:** PLAN · **Filed:** 2026-12-29
+
+#### Status
+
+**OPEN.** Filed 2026-12-29 from the `PATCH-CONTRACT-HOLE-1` step 2 adversary pass; the same on v0.54.0. `(def-shell p [n: (where [v: int] (> v 0))] n)` with `(def-shell c [m: (where [v: int] (> v 0))] -> int (post (> result 0)) (p m))`: `❌ REFUTED: c`, exit 1, although `p` returns its argument, which is above 0. With `-> (where [v: int] (> v 0))` written on `p`, the file is `✅ SAFE`. Never a false `verified`. The inferred refinement is proved for the function and not assumed at its callers. `patch` now checks the whole file for a function with no declared return type, so it refuses such a fill too. Workaround: declare the return type.
+
+#### Next action
+
+**PLAN:** Assume the inferred refined return at the callers, as a declared one is assumed, or mark a failure that depends on it as "not proved". It edits `FixpointEmit.hs`, so it follows `EMITTER-STRUCTURE-1`.
+
+### PATCH-FQ-COLLIDE-1
+
+**PATCH-FQ-COLLIDE-1** (`patch` does not read the emitter's `fq-name-collision` error, on which `verify` stops) `[CT]`
+
+**Group:** G1 (P1) — The verdict: soundness and disclosure · **Marker:** MEASURE · **Filed:** 2026-12-29
+
+#### Status
+
+**OPEN.** Filed 2026-12-29, found by reading in `PATCH-CONTRACT-HOLE-1` step 1; no witness. `verify` stops, exit 1, when the emitter reports a name collision in a constraint that it cannot attribute to a function, because the solver could answer SAFE on it (`app/Main.hs`, `collisionErrs`). `reVerify` in `PatchApply.hs` does not read `erDiagnostics`, so `patch` would go on to the solver. A collision that is attributed to a function withdraws that function in both commands, and `--require-proof` refuses it.
+
+#### Next action
+
+**MEASURE:** Look for a program that gives the unattributed error. The fix does not need one: return `PatchVerifyError` with the diagnostic when `erDiagnostics` has an error of this kind.
 
 ### GENERIC-REACH-1
 
@@ -1395,20 +1421,6 @@ A second case of the same kind: an imported generic with a `post` and no `pre`, 
 #### Next action
 
 **PLAN:** Run the pre-scan on the patch document's raw bytes before decoding, or carry the original number text to `parseJSONASTValue`, so both paths give `float-literal-range`. Add a patch-op regression case.
-
-### PATCH-GENERIC-CRASH-1
-
-**PATCH-GENERIC-CRASH-1** (`llmll patch` stops with an internal error on any file that declares a contracted generic) `[CT]`
-
-**Group:** G3 (P2) — One verdict across `check`, `build` and diagnostics · **Marker:** PLAN · **Filed:** 2026-12-27
-
-#### Status
-
-**OPEN.** Filed 2026-12-27; pre-existing on v0.52.0. `internal error (GENERICS-1): the generic def-shell 'g' … reached the verifier unspecialized`, exit 1, also when the patched hole is in another function. The patch is not written.
-
-#### Next action
-
-**PLAN:** Run the specialization pass in `PatchApply` before the emitter. Test: a hole beside a generic, and a hole in a caller of a generic.
 
 ### PATCH-SEXP-1
 

@@ -22,11 +22,10 @@ This is the public summary. The team's internal work log, with every open item, 
 The order below was settled on 2026-12-23 after a review of the whole project ([`docs/design/assessment-2026-12.md`](docs/design/assessment-2026-12.md)). Tags in parentheses name the matching item in the internal log.
 
 1. **Correct answers on ordinary programs.** Known wrong or missing answers:
-   - Filling a hole inside a `pre` does not check the callers again, so `patch --require-proof` can report success on a file that `verify` then refutes (PATCH-CONTRACT-HOLE-1).
    - A generic function with no contract, used where its type is not known, can hide a contracted generic function that was checked only at another type (GENERIC-REACH-1).
    - A Haskell export used inside a function argument is assumed to return, with no mark in the headline (EXPORT-FN-ARG-1).
    - A value that breaks a refinement inside a pair or a list can be passed under a `✅` headline (PAIR-REFINE-ENTRY-1, LIST-REFINE-ENTRY-1).
-   - Some correct programs are refuted: a `match` on a `let`-bound `(ok 5)` (SCRUT-RESULT-LET-1), and a `match` on `(first p)` whose arm returns `(first p)` (MATCH-PROJ-REFUTE-1).
+   - Some correct programs are refuted: a `match` on a `let`-bound `(ok 5)` (SCRUT-RESULT-LET-1), a `match` on `(first p)` whose arm returns `(first p)` (MATCH-PROJ-REFUTE-1), and a caller of a function whose refined return type is inferred, not declared (INFER-RET-REFUTE-1).
    - The solver stops, with no verdict for the whole file, on a boolean map read in an `if` (BOOLMAP-GUARD-1) and a function that returns a refined string (STR-SOLVER-SORT-1).
 2. **Evidence that stays true.** Run every solver regression test in CI; today some run only on a developer's machine. Compare verdicts with execution on randomly generated programs.
 3. **A compact language reference for agents**, built from tested examples.

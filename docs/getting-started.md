@@ -808,6 +808,8 @@ $ stack exec llmll -- patch ../examples/delegate_demo/program.ast.json ../exampl
 
 `verification` gives each patched function's outcome: `body_faithful`, and when it is false, `fallback_cause` and `fallback_constructs`. It is empty here because `compute-value` has no contract. `--require-proof` refuses a fill whose postcondition was only assumed: the result is `PatchNotProved`, exit 1, nothing is written, and the lock is kept for a retry.
 
+A fill in a body checks the filled function and its call cycle. A fill in a `pre`, a `post` or a type checks the whole file, because it can break a caller; the diagnostic then points at that caller. See `LLMLL.md` §11.2.
+
 The patch request is a JSON envelope containing the checkout token and RFC 6902 operations:
 
 ```json
