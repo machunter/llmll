@@ -234,50 +234,6 @@ A second case of the same kind: an imported generic with a `post` and no `pre`, 
 
 **PLAN:** Re-check a `let`-bound lambda body against the parameter type at its application, or refuse a used untyped parameter of a `let`-bound lambda passed to a call, with "annotate the parameter".
 
-### EVAL-ORDER-1
-
-**EVAL-ORDER-1** (the verifier uses an earlier call's `post` to prove a later call's `pre`, but the built program can run the later call first) `[CT][SPEC]`
-
-**Group:** G1 (P1) — The verdict: soundness and disclosure · **Marker:** PLAN · **Filed:** 2026-12-27
-
-#### Status
-
-**OPEN.** Filed 2026-12-27 from a review of the type designs; reproduced on v0.52.0. `LLMLL.md` §4.7 leaves the order of arguments and of independent `let` bindings unspecified. The verifier assumes left to right:
-
-```lisp
-(def-shell needpos [n: int] -> int (pre (> n 0)) (post (= result (+ n 1))) (+ n 1))
-(def-shell ensure [i: int] -> int (post (and (> i 0) (= result i))) (if (> i 0) i (ensure i)))
-(def-shell g [k: int] -> int (post true) (+ (ensure k) (needpos k)))
-```
-
-`verify` proves `g`, with the label "proved only if they terminate". With the two operands exchanged, `g` is refuted. A program built with `llmll build` that calls `(g 0)` stops with `Precondition violated in needpos`: the second call ran although the first never returns.
-
-**Evidence 2026-12-27.** The generated code is a nested `case` with bang patterns, from left to right, but GHC may reorder strict evaluations. The emitted functions, compiled alone with GHC 9.6.6: with a first operand that does not end, `+` keeps the order at `-O0` and loses it at `-O1` and `-O2`; two `let` bindings lose it at `-O2`. When both operands fail with an error, the first failure was seen in all eight forms tried, at all three levels. Replacing each bang by `pseq` kept the order in all ten forms at `-O1` and `-O2`.
-
-**Evidence 2026-12-27, cost.** All 36 Advent of Code 2026 solutions on their real inputs, generated Haskell patched by script, GHC 9.6.6 `-O1`, best CPU time of five runs, on a machine with other load:
-
-| Version | Total CPU time | Geometric mean, 14 programs of 0.2 s or more | Worst of the 14 |
-|---|---|---|---|
-| Today | 77.95 s | 1.00 | |
-| `pseq` at every site | 84.82 s (+8.8%) | 1.12 | 1.35 |
-| `pseq` only where the evaluated expression makes a call | 79.76 s (+2.3%) | 1.04 | 1.24 (`day07-b`) |
-
-All versions gave the same output. Peak memory, one run each: `day10-b` rose from 456 MB to 642 MB (every site) and 788 MB (selective); the cause is not known. The selective rule was a text pattern, not a proof that a skipped expression cannot fail.
-
-**Why it matters.** Today the run-time `pre` still stops the program, and the verdict carries the termination label, so this is not a false unconditional proof. If checks are erased, as [`design/indexed-types-proposal.md`](../design/indexed-types-proposal.md) plans, nothing stops the second call.
-
-**Earlier decisions conflict.** `EVAL-STRICT-1` first promised left to right and withdrew it for this GHC reason ([`design/eval-strict-1-proposal.md`](../design/eval-strict-1-proposal.md), review log, item 1). Decision X5 of the indexed types proposal (user, 2026-12-20) chose left to right, on the statement that the generated code already has this order. That statement is wrong.
-
-#### Next action
-
-**PLAN:** The user confirmed left to right on 2026-12-27, knowing that it needs a code generation change. The cost is measured and is modest. Write the plan. (A, chosen) Left to right: `esForceArgs` and the `let` and `do` emitters sequence with `pseq` where the evaluated expression can fail or not end, and keep the bang elsewhere. The compiler must decide that from the AST, with "can fail" as the default. The plan also explains the `day10-b` memory, and measures the `EVAL-STRICT-1` path-lint run. (B, not chosen) Keep the order unspecified: the verifier may use an earlier call's `post` only when that call is proved to terminate. This loses proofs that pass today.
-
-With A, in the same change: a built-program test of the witness at the default optimisation level; `test_es_e2_either_failure_conforms` and its fixture then require the hang; the row in `docs/getting-started.md` on argument order; and this text in `LLMLL.md` §4.7. It is a draft and is **not applied**, because it is false of built programs until the code generation change ships:
-
-> - **Application.** `(f e₁ … eₙ)` evaluates each `eᵢ` to a value, from left to right, then applies `f`. `eᵢ₊₁` is not evaluated until `eᵢ` is a value. Builtins follow the same rule, except the non-strict forms below.
-> - **`let`.** The bindings are evaluated to values in the order written, then the body. A binding can see only the bindings before it.
-> - **Failure.** An evaluation fails when it reaches a failed `pre`, a hole, a runtime error, or does not terminate. Evaluation stops at the first sub-expression that fails, in this order, and that failure is the one observed.
-
 ### SHELL-CALL-PRE-1
 
 **SHELL-CALL-PRE-1** (a call from a `def-shell` body that falls back proves nothing about the callee's `pre`, and `verify` does not say so) `[CT][SPEC]`
@@ -1334,6 +1290,8 @@ With A, in the same change: a built-program test of the witness at the default o
 
 **OPEN.** Filed 2026-10-31 from the `XMOD-POST-RT-1` plan. `emitDefLogicWith` binds `_result_` and the predicate reads `result`, so GHC reports `Variable not in scope: result :: Integer`. `check` passes. Measured 2026-10-31 on 0.33.3: under `full` and `unproven` an imported `def` and `def-shell` with a carrying-form `post` build and run; under `--contracts none` the imported `def` still fails with `Variable not in scope: result :: Integer` (the `_ppost_` guard reads `result` while the binder is `_result_`).
 
+**Evidence 2026-12-29** (v0.54.0, emitted text read, program not run): in the entry module, `--contracts none` also emits the guard, and before the body. `(def-shell bad [n: int] -> int (post (?proof-required :reason "x" (> n 5))) (spin n))` becomes `(let { _result_ = (spin (n)); _ppost_ = if … } in _ppost_ `seq` _result_)`, so the failed `post` is reported although `spin` never ends. `LLMLL.md` §4.7 says that the body comes first. `EVAL-ORDER-1` does not change this path.
+
 #### Next action
 
 **PLAN:** Bind the name the predicate reads, or route the imported post through the same `wrapPost` the entry module uses after `XMOD-POST-RT-1`. Fixture: an imported `(post (?proof-required :reason "nl" (= result (* x x))))` builds and runs.
@@ -1351,6 +1309,8 @@ With A, in the same change: a built-program test of the witness at the default o
 **Evidence 2026-12-03** (Day 3 of the external Advent of Code 2026 report, reproduced on `c019d1b4`): (I2, I11) the cost of the kept `pre`: the guide's `(pre (= n (string-length s)))` makes each call O(n), and an index walk quadratic. Agents asked for a flag that drops checks `verify` proved; `--contracts unproven` exists but keeps every `pre` (this row) and an entry-module `post` (`CONTRACTS-ENTRY-STRIP-1`). Merging contracted helpers took one Part 2 from 28.9 s to 18.5 s and another from 4.1 s to 1.3 s.
 
 **Evidence 2026-12-04** (Day 4 section of an external Advent of Code 2026 report (llmll 0.44.0), reproduced on `main` `2ff427e1` with liquid-fixpoint 0.9.6.3.7; I17): a contracted pair check in a byte loop costs about 70 ns (boxed `Integer` plus the `bytes-get` bound check); unrolling 8 ways halved it. One scan took 17.5 s on 1000×1000 synthetic lines.
+
+**Evidence 2026-12-29** (v0.54.0, emitted text): still so in the entry module; `(pre (> n 0))` gives `_pre_ = if (n > (0 :: Integer)) then () else error "pre-condition failed"` under `--contracts none`.
 
 #### Next action
 
@@ -2419,6 +2379,31 @@ With A, in the same change: a built-program test of the witness at the default o
 #### Next action
 
 **MEASURE:** Profile the netpbm `copy` (GHC `-prof`) and attribute time to `String` text, deep forcing and regex; commit the 256x256 inputs as a timing fixture; then decide between a `Text` representation and removing redundant forcing.
+
+### REPEAT-CALL-COST-1
+
+**REPEAT-CALL-COST-1** (a function that repeats a costly call in its `pre`, body and `post` computes it each time, so a built program can execute about three times the instructions) `[CT]`
+
+**Group:** G8 (P4) — Instruments over the repository · **Marker:** PLAN · **Filed:** 2026-12-29
+
+#### Status
+
+**OPEN.** Filed 2026-12-29 from `EVAL-ORDER-1` (loop run `eval-order-1`, `step-2/attempt-4/report.md`). The user accepted the cost on 2026-12-29, because the faster code could report the wrong failure. `day02-b` of the Advent of Code 2026 solutions has a function `count-col` that writes `(string-length s)` in its `pre`, its body and its `post`, and calls itself once for each letter. v0.54.0 computed it once for each call, through GHC's common subexpression elimination (CSE). The `pseq` that keeps the order of evaluation stops that, and all three are computed.
+
+**Evidence 2026-12-29.** Instructions in units of 10⁹, `ghc -O1`, `day02-b` with its input repeated:
+
+| Input | v0.54.0 | v0.54.0, CSE off | With `EVAL-ORDER-1` | Ratio |
+|---|---|---|---|---|
+| x1 (1,015 bytes) | 0.191 | 0.415 | 0.392 | 2.05 |
+| x2 | 0.496 | 1.297 | 1.296 | 2.61 |
+| x4 | 1.729 | 4.936 | 4.923 | 2.85 |
+| x8 | 6.592 | 19.328 | 19.319 | 2.93 |
+
+The column with CSE off costs the same as the new code, which is the evidence for the cause. The ratio goes towards 3, the number of times that the call is written; that limit is by reading. A `string-length` inside a `list-fold` lambda is not affected, up to 8,000 elements. The other 35 solutions: +3.3% in total over the 14 longer ones, worst x1.10. Which GHC pass is stopped is not known.
+
+#### Next action
+
+**PLAN:** In code generation, bind a call that a function repeats with the same arguments once, and use the name in the `pre`, the body and the `post`. Only a builtin that cannot fail (`string-length`, `list-length`, `bytes-length`) is safe with no further argument: any other call may not move before something that can fail. Measure with `day02-b` at x8 and with the 36 solutions.
 
 ### SIDECAR-REGEN-2
 

@@ -4,6 +4,31 @@
 
 <a id="Latest"></a>
 
+## Unreleased: built programs evaluate from left to right, and a `match` always evaluates its scrutinee (2026-12-29)
+
+**Not released. No verdict, sidecar, schema or version stamp changes. A built program can behave
+differently in two ways: a `match` whose first arm is a name or `_` no longer skips a scrutinee that fails,
+and when more than one sub-expression would fail, the first one is always the one reported.**
+
+### Built programs
+
+- **Arguments, `let` bindings and `do` steps are evaluated from left to right, each one completed before
+  the next starts** (`EVAL-ORDER-1`). The verifier uses an earlier call's `post` to prove a later call's
+  `pre`, but GHC could run the later call first: `(+ (ensure k) (needpos k))`, where `ensure` never returns,
+  stopped with `Precondition violated in needpos`. The condition of an `if`, the scrutinee of a `match` and
+  the left operand of `and`, `or` and `=>` are completed before anything that follows them in the same way.
+  A failed `post` is no longer reported before a body that never ends. `LLMLL.md` §4.7 states the order; it
+  said "unspecified" before. `ab629a13`, `aecfbe57`.
+- **A `match` with a name or `_` as its first arm evaluates its scrutinee** (`EVAL-ORDER-1`).
+  `(match (bad 0) (_ 3))` returned 3 although `bad` has a false `pre`. It now stops with
+  `Precondition violated in bad`, as §4.7 says. A program that relied on the skipped scrutinee stops there.
+  `aecfbe57`.
+- **Cost.** On the 36 Advent of Code 2026 solutions all answers are equal. The 14 longer ones execute 3.3%
+  more instructions in total, and 10.1% more in the worst one. **Known and not fixed:** a function that
+  repeats a costly call in its `pre`, body and `post` can be slower by the number of repeats, because GHC no
+  longer computes it once: x2.9 measured (`REPEAT-CALL-COST-1`).
+- **Closed:** `EVAL-ORDER-1`. **Filed:** `REPEAT-CALL-COST-1`.
+
 ## v0.54.0: a hole token covers only its hole; a function argument that can stop, and a generic used from `def-main`, no longer hide under `✅` (breaking for the strict gate); `checker_soundness_version` 25 (2026-12-27)
 
 **`checker_soundness_version` 24 → 25: every sidecar written by v0.53.0 or earlier is

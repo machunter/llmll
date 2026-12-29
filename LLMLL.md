@@ -931,16 +931,20 @@ LLMLL is call-by-value.
   `Result`, list or map whose components are values; or an opaque value: a function closure, a
   `Command` or a `Promise`. Constructors and the builtin containers are strict: they are built only
   from values.
-- **Application.** `(f e₁ … eₙ)` evaluates each `eᵢ` to a value, then applies `f`. The order in which
-  the arguments are evaluated is unspecified. Builtins follow the same rule.
-- **`let`.** Each binding is evaluated to a value before the body. A binding can see only the
-  bindings before it. The order in which independent bindings are evaluated is unspecified.
+- **Application.** `(f e₁ … eₙ)` evaluates each `eᵢ` to a value, from left to right, then applies `f`.
+  `eᵢ₊₁` is not evaluated until `eᵢ` is a value. Builtins follow the same rule, except the non-strict
+  forms below.
+- **`let`.** The bindings are evaluated to values in the order written, then the body. A binding can see
+  only the bindings before it.
 - **Failure.** An evaluation fails when it reaches a failed `pre`, a hole, a runtime error, or does not
-  terminate. When more than one sub-expression would fail, which failure is observed is unspecified.
+  terminate. Evaluation stops at the first sub-expression that fails, in this order, and that failure is
+  the one observed. One case is unspecified: when a builtin applies its function argument more than once
+  and more than one application would fail, any of those failures may be the one observed. `bytes-tabulate`
+  is the exception: it goes from index 0.
 - **Non-strict forms, and only these.** `if` evaluates its condition, then exactly one branch. `match`
-  evaluates its scrutinee, then exactly one arm. `and`, `or` and `=>` evaluate their right operand only
-  when the left operand does not decide the result (§13.3); `<=>` evaluates both operands. A `fn` body
-  is evaluated only when the function is applied.
+  evaluates its scrutinee, then exactly one arm, also when the first arm is a name or `_`. `and`, `or`
+  and `=>` evaluate their right operand only when the left operand does not decide the result (§13.3);
+  `<=>` evaluates both operands. A `fn` body is evaluated only when the function is applied.
 - **`do` blocks.** A `do` block (§9.6) evaluates as the `let` chain it compiles to. Every step is
   evaluated to a value before the block's result, including an anonymous step, whose state is
   discarded, and a `:discard` step, whose command is discarded.
