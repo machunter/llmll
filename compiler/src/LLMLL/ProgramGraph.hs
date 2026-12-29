@@ -6,8 +6,8 @@
 -- The graph itself ('qualifiedCallGraph', 'undischargedCycleMembers',
 -- 'callerClosure') lives in 'LLMLL.CallGraph' and is re-exported here, so the
 -- trust report can import it without an import cycle (PARTIAL-FNS-GRAPH-1).
--- This module keeps the two functions that read sidecar evidence through
--- 'LLMLL.TrustReport'.
+-- This module keeps the functions that read sidecar evidence through
+-- 'LLMLL.TrustReport', and the two lists of unchecked calls.
 module LLMLL.ProgramGraph
   ( qualifiedCallGraph
   , undischargedCycleMembers
@@ -17,6 +17,8 @@ module LLMLL.ProgramGraph
   , importProvedFns
   , importBodyVCFns
   , importUncheckedCallPres
+  , allUncheckedCallPres
+  , uncheckedCallPresFrom
   , callerClosure
   ) where
 
@@ -31,7 +33,7 @@ import qualified Data.Text as T
 import LLMLL.Syntax
 import LLMLL.CallGraph (qualifiedCallGraph, undischargedCycleMembers, callerClosure,
                         unprovedEdgesIn, defMainRefs, defsOf)
-import LLMLL.TrustReport (downgradeStaleVerifiedSidecarIn, positiveTier, collectDeclaredRequires)
+import LLMLL.TrustReport (downgradeStaleVerifiedSidecarIn, positiveTier, collectDeclaredRequires, uncheckedCallPres)
 import LLMLL.EvidenceKey (moduleKeyEnv)
 
 prefixOf :: ModulePath -> Text
@@ -123,6 +125,13 @@ importBodyVCFns cache = Set.unions
 -- order, then graph order.
 importUncheckedCallPres :: ModuleCache -> [Statement] -> [(Name, Name)]
 importUncheckedCallPres cache entryStmts =
+  importUncheckedCallPresFrom ([ f | (f, _, _) <- defsOf entryStmts ] ++ defMainRefs cache entryStmts)
+                              cache entryStmts
+
+-- | PATCH-CALLPRE-DISCLOSE-1: 'importUncheckedCallPres' with the start of the
+-- walk given: an edge is kept when its caller is reachable from @roots@.
+importUncheckedCallPresFrom :: [Name] -> ModuleCache -> [Statement] -> [(Name, Name)]
+importUncheckedCallPresFrom roots cache entryStmts =
   [ (qf, c)
   | (p, m) <- Map.toList cache
   , let pre      = prefixOf p
@@ -138,12 +147,48 @@ importUncheckedCallPres cache entryStmts =
     graph  = qualifiedCallGraph cache entryStmts
     reqs   = collectDeclaredRequires cache entryStmts
     bodyVC = importBodyVCFns cache
-    roots  = [ f | (f, _, _) <- defsOf entryStmts ] ++ defMainRefs cache entryStmts
-    reached = go Set.empty roots
+    reached = reachableFrom graph roots
+
+-- | The given functions and every function they reach.
+reachableFrom :: Map Name [Name] -> [Name] -> Set Name
+reachableFrom graph = go Set.empty
+  where
     go seen [] = seen
     go seen (n : ns)
       | Set.member n seen = go seen ns
       | otherwise = go (Set.insert n seen) (Map.findWithDefault [] n graph ++ ns)
+
+-- | AOC-B1: the one list of calls whose callee pre nothing checked: the
+-- entry's edges, self-edges and @def-main@ edges ('uncheckedCallPres'), then
+-- the edges inside reached imported functions ('importUncheckedCallPres').
+-- The text @call-pre unchecked:@ line, the strict gate's no-post suffix and
+-- the SAFE headline all read it.
+allUncheckedCallPres :: ModuleCache -> [Statement] -> [Name] -> [(Name, Name)]
+allUncheckedCallPres cache stmts faithful =
+  uncheckedCallPres cache stmts faithful ++ importUncheckedCallPres cache stmts
+
+-- | PATCH-CALLPRE-DISCLOSE-1: 'allUncheckedCallPres' for a run that built body
+-- VCs only for some entry functions: the edges of those @callers@, then the
+-- edges inside the imported functions they reach. A function outside the slice
+-- is not body-faithful there although its calls are correct, so
+-- 'allUncheckedCallPres' would name each of them. No @def-main@ edge is kept:
+-- @def-main@ is not a function.
+--
+-- A copy of an imported generic (@lib.gw\@[int]@) is an entry function after
+-- 'LLMLL.Specialize', so its edges are among the entry's and the walk into the
+-- imports does not see them. It is kept by the rule for an imported function:
+-- when @callers@ reach it. The run must have checked every copy.
+uncheckedCallPresFrom :: [Name] -> ModuleCache -> [Statement] -> [Name] -> [(Name, Name)]
+uncheckedCallPresFrom callers cache stmts faithful =
+  [ e | e@(f, _) <- uncheckedCallPres cache stmts faithful
+      , f `elem` callers || (isImportedCopy f && Set.member f reached) ]
+  ++ importUncheckedCallPresFrom callers cache stmts
+  where
+    reached = reachableFrom (qualifiedCallGraph cache stmts) callers
+    isImportedCopy f = case T.breakOn "@[" f of
+      (source, args) -> not (T.null args) && Set.member source imported
+    imported = Set.fromList
+      [ prefixOf p <> f | (p, m) <- Map.toList cache, (f, _, _) <- defsOf (meStatements m) ]
 
 -- HASH-PRE-ASYM: checked against the module's own 'KeyEnv' (its transitive
 -- imports, its recorded return types), the view its records were written with.

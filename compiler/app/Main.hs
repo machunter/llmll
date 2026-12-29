@@ -91,8 +91,8 @@ import LLMLL.Replay (parseEventLog, EventLogEntry(..), runReplay, ReplayResult(.
 import LLMLL.LeanTranslate (translateObligation, TranslateResult(..))
 import LLMLL.MCPClient (MCPResult(..), callLeanstral, proveWithLeanstral, sanitizeProof, defaultMCPConfig, MCPConfig(..))
 import LLMLL.ProofCache (loadProofCache, saveProofCache, lookupProof, insertProof, ProofEntry(..), computeObligationHash, upgradeLeanstralPosts, liveObligationHashes)
-import LLMLL.ProgramGraph (qualifiedCallGraph, undischargedCycleMembers, cachedDischargedFns, withImportDischarge, importUnprovedFns, importProvedFns, importUncheckedCallPres, callerClosure)
-import LLMLL.TrustReport (markExactPosts, downgradeStaleVerifiedSidecarIn, carryForwardTested, markBodyFallback, markBuiltinAxioms, markInheritedAxioms, markGroundFacts, buildTrustReport, buildTrustReportWithCDP, formatTrustReport, formatTrustReportJson, formatTrustReportWith, formatTrustReportJsonWith, TrustReport(..), TrustEntry(..), CallerObligation(..), markRefuted, markMeasureNotDecreasing, markIllDefined, markDescentDischarged, markTerminationAssumed, sidecarDischargedSet, uncheckedCallPres, refutedClosure, downgradeContradictedTiers, callerObligationJson, injectOpenedAliases, entryHeadlineLevel, collectDeclaredRequires)
+import LLMLL.ProgramGraph (qualifiedCallGraph, undischargedCycleMembers, cachedDischargedFns, withImportDischarge, importUnprovedFns, importProvedFns, allUncheckedCallPres, callerClosure)
+import LLMLL.TrustReport (markExactPosts, downgradeStaleVerifiedSidecarIn, carryForwardTested, markBodyFallback, markBuiltinAxioms, markInheritedAxioms, markGroundFacts, buildTrustReport, buildTrustReportWithCDP, formatTrustReport, formatTrustReportJson, formatTrustReportWith, formatTrustReportJsonWith, TrustReport(..), TrustEntry(..), CallerObligation(..), markRefuted, markMeasureNotDecreasing, markIllDefined, markDescentDischarged, markTerminationAssumed, sidecarDischargedSet, refutedClosure, downgradeContradictedTiers, callerObligationJson, injectOpenedAliases, entryHeadlineLevel, collectDeclaredRequires)
 import LLMLL.ProofArtifact
 import qualified Crypto.Hash.SHA256 as PASHA
 import qualified Data.ByteString as PABS
@@ -3263,11 +3263,11 @@ doPatchWith scopeMode requireProof json gm fp patchFp = do
                         ScopeNormal -> pure []
               result <- applyPatchWithMode scopeMode requireProof gm fp pr
               let out = case result of
-                          PatchSuccess _ _ -> injectReuse sugg (toJSON result)
+                          PatchSuccess{} -> injectReuse sugg (toJSON result)
                           _              -> toJSON result
               BLC.putStrLn (encode out)
               case result of
-                PatchSuccess _ _ -> exitSuccess
+                PatchSuccess{} -> exitSuccess
                 PatchVerifyUnavailable why -> do
                   -- PATCH-FAILOPEN-1: the proof did not run, so the patch was
                   -- not applied. Exit 3 as 'llmll verify' does for a missing
@@ -3501,15 +3501,6 @@ headlineCounts aliases retTypes stmts faithful termCl importCl genericUnverified
     dedupe seen (n : ns)
       | Set.member n seen = dedupe seen ns
       | otherwise         = n : dedupe (Set.insert n seen) ns
-
--- | AOC-B1: the one list of calls whose callee pre nothing checked: the
--- entry's edges, self-edges and @def-main@ edges ('uncheckedCallPres'), then
--- the edges inside reached imported functions ('importUncheckedCallPres').
--- The text @call-pre unchecked:@ line, the strict gate's no-post suffix and
--- the SAFE headline all read it.
-allUncheckedCallPres :: ModuleCache -> [Statement] -> [Name] -> [(Name, Name)]
-allUncheckedCallPres cache stmts faithful =
-  uncheckedCallPres cache stmts faithful ++ importUncheckedCallPres cache stmts
 
 -- | True only when there is something proved, nothing assumed, and no
 -- generic that owes a check left without an instance. A program

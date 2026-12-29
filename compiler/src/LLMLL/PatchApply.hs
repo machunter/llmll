@@ -60,7 +60,7 @@ import LLMLL.Syntax (Statement(..), Contract(..), GrammarMode(..), ModuleCache, 
 import LLMLL.ObligationAssembly (exprToSExpr)
 import LLMLL.FixpointEmit (emitFixpointWithCache, augmentContractPre, augmentContractPost, cacheAwareAliasMap, EmitOptions(..), defaultEmitOptions, EmitResult(..), FallbackCause(..), renderFallbackCause, abstractedBuiltins, renderCallSite)
 import LLMLL.FixpointIR (FQFile(..))
-import LLMLL.ProgramGraph (importProvedFns)
+import LLMLL.ProgramGraph (importProvedFns, allUncheckedCallPres, uncheckedCallPresFrom)
 import LLMLL.AbstractionVerdict (AbstractionOutcome(..), aoReportCtx, aoCitedResult, nonlinearConstruct, divisionConstruct)
 import LLMLL.ProductRecheck (recheckVerdict)
 import LLMLL.Specialize (specializeWithRet, unverifiedGenerics)
@@ -137,7 +137,10 @@ instance ToJSON PatchedFn where
     [ "fallback_constructs" .= pfConstructs f | not (null (pfConstructs f)) ]
 
 data PatchResult
-  = PatchSuccess Int [PatchedFn]   -- number of statements in result; PATCH-PROOF-1 per-function outcome
+  = PatchSuccess Int [PatchedFn] [(Text, Text)]
+    -- ^ number of statements in result; PATCH-PROOF-1 per-function outcome;
+    -- PATCH-CALLPRE-DISCLOSE-1: the (caller, callee) pairs where nothing
+    -- checked the precondition of the callee.
   | PatchTypeError DiagnosticReport -- type errors from re-typecheck
   | PatchVerifyError DiagnosticReport (Maybe CalleePreUnmet)
     -- ^ SMT verification failed (contracts violated). DEMO-COMP: the optional
@@ -162,13 +165,18 @@ data VerifyUnavailable
   deriving (Show, Eq)
 
 instance ToJSON PatchResult where
-  toJSON (PatchSuccess n fns) = object
+  toJSON (PatchSuccess n fns unchecked) = object
     [ "result"       .= ("PatchSuccess" :: Text)
     , "statements"   .= n
     -- PATCH-PROOF-1: the patched functions the re-verify covered. Empty when
     -- the module has no contracts, since then nothing was verified; a patched
     -- generic that owes a check no call makes is listed all the same.
     , "verification" .= fns
+    -- PATCH-CALLPRE-DISCLOSE-1: the key and shape of `verify --json`, always
+    -- present. After a body fill it holds the calls of the checked functions
+    -- and of the imported functions they reach; after any other fill, the
+    -- list of `verify`.
+    , "call_pre_unchecked" .= [ object ["caller" .= f, "callee" .= c] | (f, c) <- unchecked ]
     ]
   toJSON (PatchNotProved fns) = object
     [ "result"       .= ("PatchNotProved" :: Text)
@@ -568,7 +576,7 @@ applyPatchWithMode scopeMode requireProof mode fp pr = do
                                   -- callee precondition unmet (a 'call-pre:' origin among the
                                   -- failed constraints), Nothing for a plain body-post failure.
                                   pure $ PatchVerifyError rebased mCpu
-                                Right (Right verified)
+                                Right (Right (verified, unchecked))
                                   -- PATCH-PROOF-1: under --require-proof an assumed
                                   -- post is a refusal. Don't write, keep the lock.
                                   | requireProof && any notProved verified ->
@@ -579,7 +587,7 @@ applyPatchWithMode scopeMode requireProof mode fp pr = do
                                   let remaining = filter (\t -> ctToken t /= prToken pr) (lockTokens cleanLock)
                                       newLock = cleanLock { lockTokens = remaining }
                                   saveLock fp newLock
-                                  pure $ PatchSuccess (length stmts) verified
+                                  pure $ PatchSuccess (length stmts) verified unchecked
                             else do
                               -- Type errors: rebase pointers, don't write, preserve lock for retry
                               let rebased = report { reportDiagnostics = map (rebaseToPatch opInfos) (reportDiagnostics report) }
@@ -720,8 +728,13 @@ patchTargetFns ops stmts =
 -- one has a contract, a solver must answer also with no constraint. 'refineGate'
 -- (Main.hs) finds no weak contract when the solver is missing or gives no
 -- verdict, and depends on the refusal here ('SolverNotFound', 'SolverFailed').
+--
+-- PATCH-CALLPRE-DISCLOSE-1: a pass also gives the calls whose callee pre nothing
+-- checked, as `verify` names them. A sliced check gives only those of the
+-- patched function, its copies and its call cycle, so an older unchecked call
+-- elsewhere is not blamed on the fill.
 reVerify :: FilePath -> ModuleCache -> Map.Map Text Type -> GenericSites -> [Statement] -> (Maybe [Text], Maybe [Text]) -> [Text]
-         -> IO (Either VerifyUnavailable (Either (DiagnosticReport, Maybe CalleePreUnmet) [PatchedFn]))
+         -> IO (Either VerifyUnavailable (Either (DiagnosticReport, Maybe CalleePreUnmet) ([PatchedFn], [(Text, Text)])))
 reVerify fp cache retTypes0 sites srcStmts (checkedFns, reportedFns) addedFns = do
   -- Emit .fq constraints with body-faithful VCs (R8: sliced to checkedTargets)
   -- DIV-POST-WD-EVIDENCE-1: the same proved-callee set as `verify`.
@@ -736,7 +749,7 @@ reVerify fp cache retTypes0 sites srcStmts (checkedFns, reportedFns) addedFns = 
   -- contract too. No constraint is not a proof, so a post that was only
   -- assumed is still reported; a function with no post is not.
   let noConstraint = null (fqConstraints (erFQFile emitR))
-      unproved = pure (Right (Right (filter (not . isNoPost) (outcomes emitR) ++ unread)))
+      unproved = pure (Right (Right (filter (not . isNoPost) (outcomes emitR) ++ unread, uncheckedIn emitR)))
   if noConstraint && not (any addsContract srcStmts)
     then unproved
     else do
@@ -773,7 +786,7 @@ reVerify fp cache retTypes0 sites srcStmts (checkedFns, reportedFns) addedFns = 
             fqReport = fqResultToReportWD fp table (aoReportCtx av) fqResult
         case fqResult of
           FQSafe | noConstraint -> unproved  -- the solver works, and had nothing to prove
-          FQSafe          -> pure (Right (Right (outcomes (aoEmit av) ++ unread)))  -- SAFE → proceed with write
+          FQSafe          -> pure (Right (Right (outcomes (aoEmit av) ++ unread, uncheckedIn (aoEmit av))))  -- SAFE → proceed with write
           -- CALL-RESULT-MARK-1 (H4): point at a cited (unmarked) failing id.
           FQUnsafe failed -> pure (Right (Left (fqReport, calleePreUnmet stmts table
                                (case aoCitedResult av of { FQUnsafe cited -> cited; _ -> failed }))))
@@ -805,6 +818,17 @@ reVerify fp cache retTypes0 sites srcStmts (checkedFns, reportedFns) addedFns = 
     inferredReturn s = case normalizeDefStmt s of
       Just (n, _, Nothing, _, _) -> maybe False (n `elem`) reportedFns
       _                          -> False
+
+    -- PATCH-CALLPRE-DISCLOSE-1: every copy is in the slice, but a copy of a
+    -- generic of this file is listed only when it is the patched function's.
+    -- 'cycleOf' gives the function or its copies, also when they are in no cycle
+    -- ('sccOf'). The emit result is the one that 'outcomes' reads, after the
+    -- solver, so a function that the abstraction rule moved to the fallbacks
+    -- counts as unchecked.
+    uncheckedIn er = listed cache stmts (erBodyFaithfulFns er)
+    listed = case (checkedTargets, checkedFns) of
+      (Just _, Just fs) -> uncheckedCallPresFrom (concatMap cycleOf fs)
+      _                 -> allUncheckedCallPres
 
     -- A function with no post has nothing to prove, also when its body has a hole
     -- (the emitter names the hole first). The return refinement is a post.

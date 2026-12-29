@@ -3834,7 +3834,7 @@ specMain = hspec $ do
         _ -> expectationFailure "expected JSON object"
 
     it "PatchSuccess JSON is unchanged (regression)" $ do
-      let result = PatchSuccess 5 []
+      let result = PatchSuccess 5 [] []
           json = encode result
       case decode json of
         Nothing -> expectationFailure "failed to decode PatchSuccess JSON"
@@ -4257,14 +4257,14 @@ specMain = hspec $ do
                                  "args" .= [var "amount", var "balance"]]
              , "then_branch" .= var "amount", "else_branch" .= var "balance" ])
       case r of
-        PatchSuccess _ fns -> fns `shouldBe` [PatchedFn "clamp-withdrawal" True Nothing []]
+        PatchSuccess _ fns _ -> fns `shouldBe` [PatchedFn "clamp-withdrawal" True Nothing []]
         PatchVerifyUnavailable SolverNotFound -> pendingWith "fixpoint not installed"
         other -> expectationFailure ("expected PatchSuccess, got: " ++ show other)
 
     it "PP-2 a correct body outside the fragment is merged but reported as a fallback" $ do
       r <- ledgerPatch "2" outsideBody
       case r of
-        PatchSuccess _ fns -> fns `shouldBe`
+        PatchSuccess _ fns _ -> fns `shouldBe`
           -- FALLBACK-ATTRIB-1: the refused term is named. IF-ARG-1 (AoC B4
           -- R1): the `if` inside `ok` is lifted to a let, so it is not named.
           [PatchedFn "clamp-withdrawal" False (Just "body-outside-fragment") ["app:unwrap-or"]]
@@ -4295,13 +4295,13 @@ specMain = hspec $ do
                                       "args" .= [var "amount", var "balance"]]
                   , "then_branch" .= var "amount", "else_branch" .= var "balance" ])
           case r2 of
-            PatchSuccess _ fns2 -> map pfBodyFaithful fns2 `shouldBe` [True]
+            PatchSuccess _ fns2 _ -> map pfBodyFaithful fns2 `shouldBe` [True]
             other -> expectationFailure ("retry with the same token: " ++ show other)
         other -> expectationFailure ("expected PatchNotProved, got: " ++ show other)
       removeDirectoryRecursive tmpDir
 
     it "PP-3 the JSON carries the outcome under 'verification'" $ do
-      let v = toJSON (PatchSuccess 4 [PatchedFn "f" False (Just "body-outside-fragment") ["app:min"]])
+      let v = toJSON (PatchSuccess 4 [PatchedFn "f" False (Just "body-outside-fragment") ["app:min"]] [])
       case v of
         Object o -> KM.lookup "verification" o `shouldBe` Just (toJSON
           [object [ "fn" .= ("f" :: T.Text), "body_faithful" .= False
@@ -4334,7 +4334,7 @@ specMain = hspec $ do
                 ]
           pResult <- applyPatch GrammarCoreInversion fp patchReq
           case pResult of
-            PatchSuccess _ _ -> pure ()
+            PatchSuccess _ _ _ -> pure ()
             PatchVerifyUnavailable SolverNotFound -> pendingWith "fixpoint not installed"
             other -> expectationFailure $ "expected PatchSuccess, got: " ++ show other
       removeDirectoryRecursive tmpDir
@@ -4406,7 +4406,7 @@ specMain = hspec $ do
                 ]
           pResult <- applyPatch GrammarCoreInversion fp patchReq
           case pResult of
-            PatchSuccess _ _ -> pure ()
+            PatchSuccess _ _ _ -> pure ()
             other -> expectationFailure $ "expected PatchSuccess (no contracts), got: " ++ show other
       removeDirectoryRecursive tmpDir
 
@@ -32855,6 +32855,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
   verdictFixes1Spec
   soundness2Spec
   patchContractHole1Spec
+  patchDisclose1Spec
   -- NAME-RESOLVE-1 A0: the builtin table and the lists derived from it
   nameResolveSpec
 
@@ -34713,6 +34714,64 @@ verdictFixes1Spec = describe "VERDICT-FIXES-1" $ do
       field "type" (field "items" (field "generic_unverified" (field "properties" (decode raw))))
         `shouldBe` Just (String "string")
 
+-- | PATCH-CALLPRE-DISCLOSE-1: the patch result names the calls whose
+-- precondition nothing checked.
+patchDisclose1Spec :: Spec
+patchDisclose1Spec = describe "PATCH-DISCLOSE-1" $ do
+  let parsed src = either (\err -> error ("parse failed: " <> show err)) id
+                     (parseStatements GrammarCoreInversion "test" (T.unlines src))
+      need  = "(def-shell need [x: int] -> int (pre (> x 5)) (post (= result x)) x)"
+      field k v = case v of { Just (Object o) -> KM.lookup k o; _ -> Nothing }
+
+  describe "step 1: the patch result names the unchecked calls" $ do
+    it "D1-1 PatchSuccess always prints call_pre_unchecked, and PatchNotProved never does" $ do
+      let printed r = field "call_pre_unchecked" (Just (toJSON r))
+      printed (PatchSuccess 1 [] []) `shouldBe` Just (toJSON ([] :: [Value]))
+      printed (PatchSuccess 1 [] [("f", "need")]) `shouldBe`
+        Just (toJSON [object ["caller" .= ("f" :: T.Text), "callee" .= ("need" :: T.Text)]])
+      printed (PatchNotProved []) `shouldBe` Nothing
+
+    it "D1-2 the schema describes the three additions to PatchResult" $ do
+      raw <- BLC.readFile "../docs/llmll-ast.schema.json"
+      let props = field "properties" (field "PatchResult" (field "$defs" (decode raw)))
+          item  = field "items" (field "call_pre_unchecked" props)
+      field "required" item `shouldBe` Just (toJSON (["caller", "callee"] :: [T.Text]))
+      field "type" (field "verification" props) `shouldBe` Just (String "array")
+      case field "enum" (field "result" props) of
+        Just (Array tags) -> tags `shouldSatisfy` elem (String "PatchNotProved")
+        other             -> expectationFailure (show other)
+
+    it "D1-3 the restricted list keeps the edges of the given callers only, and no def-main edge" $ do
+      let ss = parsed
+            [ need, "(def-shell old [y: int] -> int (need 1))"
+            , "(def-shell ok1 [y: int] -> int (post (= result 7)) (need 7))"
+            , "(def-shell f [y: int] -> int (need y))"
+            , "(def-main :mode console :step need)" ]
+      -- `ok1` is outside the slice, so it is not in the body-faithful list
+      PG.allUncheckedCallPres Map.empty ss ["need"] `shouldBe`
+        [("old", "need"), ("ok1", "need"), ("f", "need"), ("def-main", "need")]
+      PG.uncheckedCallPresFrom ["f"] Map.empty ss ["need"] `shouldBe` [("f", "need")]
+
+    it "D1-4 the walk into the imports starts from the given callers, also through a local function" $ do
+      let lib    = parsed [need, "(def-shell wrapi [x: int] -> int (need 1))"]
+          cache  = Map.singleton ["lib"] (buildModuleEnv ["lib"] lib Map.empty emptyEnv)
+          ss     = parsed
+            [ "(import lib)", "(def-shell h [y: int] -> int (lib.wrapi y))"
+            , "(def-shell f [y: int] -> int y)", "(def-shell g [y: int] -> int (h y))" ]
+          from n = PG.uncheckedCallPresFrom [n] cache ss []
+      map from ["h", "f", "g"] `shouldBe` [[("lib.wrapi", "lib.need")], [], [("lib.wrapi", "lib.need")]]
+
+    it "D1-5 a reached copy of an imported generic is listed; an unreached one and a local copy are not" $ do
+      let lib    = parsed [need, "(def-shell gw :type-params [a] [x: a n: int] -> int (need 1))"]
+          cache  = Map.singleton ["lib"] (buildModuleEnv ["lib"] lib Map.empty emptyEnv)
+          fn n g = SDefShell n [("y", TInt)] (Just TInt) (Contract Nothing Nothing Nothing Nothing Nothing [] [])
+                             (EApp g [ELit (LitInt 1)]) [] []
+          -- what 'Specialize' leaves in the entry: `f` and `h` reach a copy, `k` does not
+          ss     = [ fn "f" "lib.gw@[int]", fn "h" "loc@[int]", fn "k" "+"
+                   , fn "lib.gw@[int]" "lib.need", fn "loc@[int]" "lib.need" ]
+          from n = PG.uncheckedCallPresFrom [n] cache ss []
+      map from ["f", "h", "k"] `shouldBe` [[("lib.gw@[int]", "lib.need")], [], []]
+
 -- | PATCH-CONTRACT-HOLE-1: `patch` accepts a file that `verify` refutes.
 patchContractHole1Spec :: Spec
 patchContractHole1Spec = describe "PATCH-CONTRACT-HOLE-1" $ do
@@ -34744,12 +34803,12 @@ patchContractHole1Spec = describe "PATCH-CONTRACT-HOLE-1" $ do
   describe "step 1: patch specializes generics before the re-check (PATCH-GENERIC-CRASH-1)" $ do
     it "S1-1 a body fill beside a generic is checked, and names the patched function only" $
       fills "1" True "/statements/1/body" [idg, f] [var "y"] $ \rs -> case rs of
-        [PatchSuccess n fns] -> (n, fns) `shouldBe` (2, [PatchedFn "f" True Nothing []])
+        [PatchSuccess n fns _] -> (n, fns) `shouldBe` (2, [PatchedFn "f" True Nothing []])
         other -> expectationFailure (show other)
 
     it "S1-2 a fill of a generic is checked at its copy: the wrong one is refused, the right one names the copy" $
       fills "2" False "/statements/0/body" [k, use] [plus1 "n", var "n"] $ \rs -> case rs of
-        [PatchVerifyError r _, PatchSuccess _ fns] -> do
+        [PatchVerifyError r _, PatchSuccess _ fns _] -> do
           pointers r `shouldBe` ["patch-op/0"]
           fns `shouldBe` [PatchedFn "k@[int]" True Nothing []]
         other -> expectationFailure (show other)
@@ -34782,7 +34841,7 @@ patchContractHole1Spec = describe "PATCH-CONTRACT-HOLE-1" $ do
 
     it "S2-1 a refined return type with no written pre or post is checked" $
       fills "5" True "/statements/0/body" [refined] [int 1, int 7] $ \rs -> case rs of
-        [PatchVerifyError r _, PatchSuccess _ fns] -> do
+        [PatchVerifyError r _, PatchSuccess _ fns _] -> do
           pointers r `shouldBe` ["patch-op/0"]
           fns `shouldBe` [PatchedFn "f" True Nothing []]
         other -> expectationFailure (show other)
@@ -34798,12 +34857,12 @@ patchContractHole1Spec = describe "PATCH-CONTRACT-HOLE-1" $ do
     it "S2-3 a contract-free file reports nothing, also beside a generic" $
       forM_ [("7", [free], 0 :: Int), ("8", [idg, free], 1)] $ \(d, src, i) ->
         fills d True ("/statements/" <> T.pack (show i) <> "/body") src [var "y"] $ \rs -> case rs of
-          [PatchSuccess n fns] -> (n, fns) `shouldBe` (i + 1, [])
+          [PatchSuccess n fns _] -> (n, fns) `shouldBe` (i + 1, [])
           other -> expectationFailure (show other)
 
     it "S2-4 a hole left in a function with no post is not reported" $
       fills "9" True "/statements/0/body" [free] [hole "c"] $ \rs -> case rs of
-        [PatchSuccess _ fns] -> fns `shouldBe` []
+        [PatchSuccess _ fns _] -> fns `shouldBe` []
         other -> expectationFailure (show other)
 
     it "S2-5 a hole left in a function with a refined return is reported" $
@@ -34819,7 +34878,7 @@ patchContractHole1Spec = describe "PATCH-CONTRACT-HOLE-1" $ do
         [PatchVerifyError _ _] -> pure ()
         other -> expectationFailure (show other)
       run "12" "(where [w: int] (>= w 0))" $ \rs -> case rs of
-        [PatchSuccess _ _] -> pure ()
+        [PatchSuccess _ _ _] -> pure ()
         other -> expectationFailure (show other)
 
   describe "step 3: a fill outside a body checks the whole file" $ do
@@ -34830,7 +34889,7 @@ patchContractHole1Spec = describe "PATCH-CONTRACT-HOLE-1" $ do
         gPost     = "(def-shell g [x: int] -> int (post ?q) x)"
         call1     = "(def-shell f [y: int] -> int (post (= result 1)) (g 1))"
         only n rs = case rs of
-          PatchSuccess _ fns -> fns `shouldBe` [PatchedFn n True Nothing []]
+          PatchSuccess _ fns _ -> fns `shouldBe` [PatchedFn n True Nothing []]
           other              -> expectationFailure (show other)
 
     it "S3-1 only a path at or below the body of a function narrows the check" $ do
