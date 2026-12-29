@@ -5260,8 +5260,10 @@ specMain = hspec $ do
       T.isInfixOf "_pre_check" src `shouldBe` False
       T.isInfixOf "Precondition violated in check-me" src `shouldBe` True
       -- the check must directly gate the returned value (strict `if`), not
-      -- sit in a discarded binding.
-      T.isInfixOf "check_me !x =\n  (if " src `shouldBe` True
+      -- sit in a discarded binding. EVAL-ORDER-1: this check is a call that may
+      -- fail, so it is bound with a bang and the `if` reads that binding.
+      src `shouldSatisfy` T.isInfixOf
+        "check_me !x =\n  (case (case (x > (0 :: Integer)) of { !llmll_sa0 -> (not llmll_sa0) }) of { !llmll_p -> llmll_p `LConc.pseq` (if llmll_p then (error \"Precondition violated in check-me\") else x) })\n"
 
     it "generated Haskell for a violated def-shell postcondition has no dead _post_check binding" $ do
       let stmt = SDefShell "double-it" [("x", TInt)] Nothing
@@ -28140,6 +28142,78 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
           T.lines (cgHsSource r) `shouldContain` [imp]
           maybe [] T.lines (cgMainHs r) `shouldContain` [imp]
           maybe "" id (cgMainHs r) `shouldSatisfy` T.isInfixOf "(case (a ((1 :: Integer))) of { !llmll_sa0 -> llmll_sa0 `LConc.pseq` "
+
+    it "EO-9: a match with a name or _ as its first arm forces its scrutinee, with pseq by the rule (F2)" $ do
+      -- the bang does not depend on what comes after
+      emitExpr (EMatch (g "x") [(PWildcard, int 3)]) `shouldBe` "(case (g (x)) of { !_ -> (3 :: Integer) })"
+      emitExpr (EMatch (g "x") [(PVar "y", EVar "y")]) `shouldBe` "(case (g (x)) of { !y -> y })"
+      emitExpr (EMatch (EVar "x") [(PVar "y", g "y")]) `shouldBe` "(case x of { !y -> (g (y)) })"
+      emitExpr (EMatch (g "x") [(PVar "y", g "y")]) `shouldBe`
+        "(case (g (x)) of { !y -> y `LConc.pseq` (g (y)) })"
+      emitExpr (EMatch (g "x") [(PWildcard, g "z")]) `shouldBe`
+        "(case (g (x)) of { !llmll_p -> llmll_p `LConc.pseq` (g (z)) })"
+      -- the JSON-AST wildcard {"name": "_"} is a PVar
+      emitExpr (EMatch (g "x") [(PVar "_", g "z")]) `shouldBe`
+        "(case (g (x)) of { !llmll_p@_ -> llmll_p `LConc.pseq` (g (z)) })"
+      -- a first arm that catches everything, whatever follows it
+      emitExpr (EMatch (g "x") [(PWildcard, int 3), (PConstructor "Aa" [PVar "a"], EVar "a"), (PConstructor "Bb" [PVar "b"], EVar "b")])
+        `shouldBe` "(case (g (x)) of { !_ -> (3 :: Integer); (Aa a) -> a; (Bb b) -> b })"
+
+    it "EO-10: a match with one constructor arm is sequenced before all its arms, not inside one" $ do
+      emitExpr (EMatch (g "x") [(PConstructor "pair" [PVar "a", PVar "b"], g "z")]) `shouldBe`
+        "(case (g (x)) of { !llmll_p -> llmll_p `LConc.pseq` (case llmll_p of { (a, b) -> (g (z)); _ -> error \"non-exhaustive match\" }) })"
+      emitExpr (EMatch (g "x") [(PConstructor "Aa" [PVar "a"], g "a"), (PWildcard, g "z")]) `shouldBe`
+        "(case (g (x)) of { !llmll_p -> llmll_p `LConc.pseq` (case llmll_p of { (Aa a) -> (g (a)); _ -> (g (z)) }) })"
+      -- one arm that may fail is enough, whichever it is
+      emitExpr (EMatch (g "x") [(PConstructor "Aa" [PVar "a"], EVar "a"), (PWildcard, g "z")]) `shouldBe`
+        "(case (g (x)) of { !llmll_p -> llmll_p `LConc.pseq` (case llmll_p of { (Aa a) -> a; _ -> (g (z)) }) })"
+      -- the emitted catch-all is an arm that may fail
+      emitExpr (EMatch (g "x") [(PConstructor "Aa" [PVar "a"], EVar "a")]) `shouldBe`
+        "(case (g (x)) of { !llmll_p -> llmll_p `LConc.pseq` (case llmll_p of { (Aa a) -> a; _ -> error \"non-exhaustive match\" }) })"
+
+    it "EO-11: a match with two or more constructor arms is sequenced before its arms" $ do
+      emitExpr (EMatch (g "x") [(PConstructor "Aa" [PVar "a"], g "a"), (PConstructor "Bb" [PVar "b"], g "z")]) `shouldBe`
+        "(case (g (x)) of { !llmll_p -> llmll_p `LConc.pseq` (case llmll_p of { (Aa a) -> (g (a)); (Bb b) -> (g (z)); _ -> error \"non-exhaustive match\" }) })"
+      emitExpr (EMatch (g "x") [ (PConstructor "Success" [PVar "a"], EVar "a"), (PConstructor "Error" [PWildcard], g "z") ]) `shouldBe`
+        "(case (g (x)) of { !llmll_p -> llmll_p `LConc.pseq` (case llmll_p of { (Right a) -> a; (Left _) -> (g (z)) }) })"
+
+    it "EO-12: a literal match is sequenced before its arms" $
+      emitExpr (EMatch (g "x") [(PLiteral (LitInt 1), g "y"), (PWildcard, int 2)]) `shouldBe`
+        "(case (g (x)) of { !llmll_p -> llmll_p `LConc.pseq` (case llmll_p of { (1 :: Integer) -> (g (y)); _ -> (2 :: Integer) }) })"
+
+    it "EO-13: an if is sequenced before its arms when its condition and either arm may fail" $ do
+      let pre' = "(case (g (x)) of { !llmll_p -> llmll_p `LConc.pseq` "
+      emitExpr (EIf (g "x") (g "y") (g "z")) `shouldBe` pre' <> "(if llmll_p then (g (y)) else (g (z))) })"
+      emitExpr (EIf (g "x") (g "y") (int 2)) `shouldBe` pre' <> "(if llmll_p then (g (y)) else (2 :: Integer)) })"
+      emitExpr (EIf (g "x") (int 1) (g "z")) `shouldBe` pre' <> "(if llmll_p then (1 :: Integer) else (g (z))) })"
+
+    it "EO-14: an if or a match keeps the text from before the change when no other order can be observed" $ do
+      -- the arms cannot fail
+      emitExpr (EIf (g "x") (int 1) (EVar "y")) `shouldBe` "(if (g (x)) then (1 :: Integer) else y)"
+      emitExpr (EMatch (g "x") [ (PConstructor "Success" [PVar "a"], EVar "a"), (PConstructor "Error" [PWildcard], int 0) ]) `shouldBe`
+        "(case (g (x)) of { (Right a) -> a; (Left _) -> (0 :: Integer) })"
+      emitExpr (EMatch (g "x") [(PLiteral (LitInt 1), int 5), (PVar "c", EVar "c")]) `shouldBe`
+        "(case (g (x)) of { (1 :: Integer) -> (5 :: Integer); c -> c })"
+      -- the scrutinee cannot fail
+      emitExpr (EIf (TOp ">" [EVar "x", int 0]) (g "y") (g "z")) `shouldBe` "(if (x > (0 :: Integer)) then (g (y)) else (g (z)))"
+      emitExpr (EMatch (EVar "x") [(PConstructor "Aa" [PVar "a"], g "a"), (PConstructor "Bb" [PVar "b"], g "b")]) `shouldBe`
+        "(case x of { (Aa a) -> (g (a)); (Bb b) -> (g (b)); _ -> error \"non-exhaustive match\" })"
+
+    it "EO-15: and, or and => are sequenced after their left operand when both operands may fail" $ do
+      let pre' = "(case (g (x)) of { !llmll_p -> llmll_p `LConc.pseq` "
+          both op' = [TOp op' [g "x", g "y"], EApp op' [g "x", g "y"]]   -- the two spellings
+      mapM_ (\e -> emitExpr e `shouldBe` pre' <> "(llmll_p && (g (y))) })") (both "and")
+      mapM_ (\e -> emitExpr e `shouldBe` pre' <> "(llmll_p || (g (y))) })") (both "or")
+      mapM_ (\e -> emitExpr e `shouldBe` pre' <> "(not llmll_p || (g (y))) })") (both "=>")
+
+    it "EO-16: and, or and => keep the text from before the change when either operand cannot fail" $ do
+      let keeps op' l r out = mapM_ (\e -> emitExpr e `shouldBe` out) [TOp op' [l, r], EApp op' [l, r]]
+      keeps "and" (g "x") (EVar "b") "((g (x)) && b)"
+      keeps "and" (EVar "b") (g "x") "(b && (g (x)))"
+      keeps "or"  (g "x") (EVar "b") "((g (x)) || b)"
+      keeps "or"  (EVar "b") (g "x") "(b || (g (x)))"
+      keeps "=>"  (g "x") (EVar "b") "(not (g (x)) || b)"
+      keeps "=>"  (EVar "b") (g "x") "(not b || (g (x)))"
 
   -- -----------------------------------------------------------------------
   -- REGEX-CAPTURE-1 / REGEX-CASE-1 (docs/design/regex-capture-case-proposal.md

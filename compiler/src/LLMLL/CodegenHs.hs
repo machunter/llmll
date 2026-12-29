@@ -2673,7 +2673,8 @@ emitExpr (EPair a b)       =
     [a', b'] -> "(" <> emitExpr a' <> ", " <> emitExpr b' <> ")"
     _        -> error "emitExpr EPair: esForceArgs changed the arity"
 emitExpr (EIf c t f)       =
-  "(if " <> emitExpr c <> " then " <> emitExpr t <> " else " <> emitExpr f <> ")"
+  esBeforeArms (mayFail c && (mayFail t || mayFail f)) (emitExpr c) $ \c' ->
+    "(if " <> c' <> " then " <> emitExpr t <> " else " <> emitExpr f <> ")"
 emitExpr (ELet bs body)    = emitLet bs body
 emitExpr (EApp f [msg])                   -- v0.6.3: contract assertion (BUG-2)
   | f == "runtime-error" || f == clauseGuardTag <> "runtime-error"
@@ -2682,10 +2683,10 @@ emitExpr (EApp f [msg])                   -- v0.6.3: contract assertion (BUG-2)
 emitExpr (EApp func [])
   | esZeroArgCall func     = "(" <> toHsIdent func <> " ())"
 emitExpr (EApp func args)
-  | func `elem` esLazyOps  = emitApp func args
+  | func `elem` esLazyOps  = esLazyArgs args (emitApp func)
   | otherwise              = esForceArgs (not (esIsCtor func)) args (esForceResult func . emitApp func)
 emitExpr (EPrim _ (PrimSrc FormOp op) args)
-  | op `elem` esLazyOps    = emitOp op args
+  | op `elem` esLazyOps    = esLazyArgs args (emitOp op)
   | otherwise              = esForceArgs (op `notElem` esTotalOps) args (emitOp op)
 -- NAME-RESOLVE-1 A1: an application-form or value-form builtin node is emitted
 -- as the application or variable it was written as.
@@ -2846,13 +2847,26 @@ emitOp "mod" [a,b] = "(" <> emitExpr a <> " `mod` " <> emitExpr b <> ")"
 emitOp op    args  =
   "(" <> T.intercalate (" " <> op <> " ") (map emitExpr args) <> ")"
 
+-- | EVAL-ORDER-1 (LLMLL.md §4.7): the scrutinee is evaluated before an arm.
+-- A Haskell @case@ with a name or @_@ as its first alternative evaluates
+-- nothing, so that arm gets a bang, and pseq when the scrutinee and the arm's
+-- body may both fail. In every other match the pseq stands before all the arms
+-- ('esBeforeArms') when the scrutinee and any arm may fail. The catch-all below
+-- counts as such an arm: GHC can see that a scrutinee reaches only it. For the
+-- same reason a pseq inside one arm is not enough: GHC drops an arm that the
+-- scrutinee cannot reach, and the pseq with it.
 emitMatch :: Expr -> [(Pattern, Expr)] -> Text
-emitMatch scrut cs =
-  "(case " <> emitExpr scrut <> " of { "
-  <> T.intercalate "; " (map emitArm cs)
+emitMatch scrut cs = esBeforeArms orderedArms (emitExpr scrut) $ \scrut' ->
+  "(case " <> scrut' <> " of { "
+  <> T.intercalate "; " arms
   <> catchAll
   <> "})"
   where
+    (orderedArms, arms) = case cs of
+      ((pat, body) : rest) | catchesAll pat ->
+        (False, esOrdered (mayFail scrut && mayFail body) pat (emitExpr body) : map emitArm rest)
+      _ -> (mayFail scrut && (not exhaustive || any (mayFail . snd) cs), map emitArm cs)
+    catchesAll pat = case pat of { PVar _ -> True; PWildcard -> True; _ -> False }
     emitArm (pat, body) = emitPat pat <> " -> " <> emitExpr body
     -- Only add a catch-all if the last pattern is not already exhaustive
     lastIsWild = case cs of
@@ -2862,7 +2876,7 @@ emitMatch scrut cs =
               PVar _    -> True   -- variable patterns are exhaustive
               _         -> False
     -- Any arm with a variable/wildcard pattern is exhaustive (it catches everything)
-    anyArmIsExhaustive = any (\(p,_) -> case p of { PVar _ -> True; PWildcard -> True; _ -> False }) cs
+    anyArmIsExhaustive = any (catchesAll . fst) cs
     -- Suppress if Left+Right both appear (exhaustive Either match)
     ctorNames = [c | (PConstructor c _, _) <- cs]
     isEitherExhaustive = "Left" `elem` ctorNames && "Right" `elem` ctorNames
@@ -2899,8 +2913,9 @@ emitMatch scrut cs =
     -- '-threaded' alone, with no '-Wall' and no '-Werror', so GHC reports no
     -- redundant-pattern warning. Restore a coverage test here if a generated
     -- project ever turns warnings on.
-    catchAll = if lastIsWild || anyArmIsExhaustive || isEitherExhaustive
-                             || isBoolExhaustive || isResultExhaustive
+    exhaustive = lastIsWild || anyArmIsExhaustive || isEitherExhaustive
+                            || isBoolExhaustive || isResultExhaustive
+    catchAll = if exhaustive
                then " "
                else "; _ -> error \"non-exhaustive match\" "
 
@@ -4368,9 +4383,21 @@ callsName n = go
 -- ---------------------------------------------------------------------------
 
 -- | The operators whose right operand is evaluated only when the left does not
--- decide the result (LLMLL.md §13.3). Their operands are not forced.
+-- decide the result (LLMLL.md §13.3). The right operand is never forced; the
+-- left one is forced only by 'esLazyArgs'.
 esLazyOps :: [Name]
 esLazyOps = ["and", "or", "=>"]
+
+-- | EVAL-ORDER-1: the operands of one of 'esLazyOps', then the call. When both
+-- operands may fail, the left one is evaluated first and pseq stands before the
+-- operator, for the reason given at 'esBeforeArms': the operator chooses what
+-- to evaluate next, as an @if@ does. The operator itself still decides whether
+-- the right operand is evaluated.
+esLazyArgs :: [Expr] -> ([Expr] -> Text) -> Text
+esLazyArgs args k = case args of
+  [a, b] | mayFail a && mayFail b ->
+    esBeforeArms True (emitExpr a) $ \_ -> k [EVar "llmll_p", b]
+  _ -> k args
 
 -- | Force each argument that is not already a value to WHNF, in a nested
 -- `case`, then emit the call over the bound names. A variable is bound to a
@@ -4447,8 +4474,19 @@ esOrderedText ordered opat pat v k
   | ordered   = "!" <> opat <> " -> " <> v <> " `LConc.pseq` " <> k
   | otherwise = "!" <> pat <> " -> " <> k
 
--- | 'esOrderedText' for a let binding's pattern. A variable names the value
--- itself; any other pattern gets @llmll_p@, a prefix no user name can take.
+-- | EVAL-ORDER-1: an @if@, a @case@ or a lazy operator, given the text of its
+-- scrutinee (the left operand). When ordered,
+-- the scrutinee is bound first and pseq stands between it and every arm. A pseq
+-- inside the scrutinee is not enough: when GHC sees that every arm fails, it may
+-- evaluate a later operand of the scrutinee before an earlier one.
+esBeforeArms :: Bool -> Text -> (Text -> Text) -> Text
+esBeforeArms ordered scrut k
+  | ordered   = "(case " <> scrut <> " of { " <> esOrderedText True "llmll_p" "llmll_p" "llmll_p" (k "llmll_p") <> " })"
+  | otherwise = k scrut
+
+-- | 'esOrderedText' for the pattern of a let binding, or of a match's first arm.
+-- A variable names the value itself; any other pattern gets @llmll_p@, a prefix
+-- no user name can take.
 esOrdered :: Bool -> Pattern -> Text -> Text
 esOrdered ordered pat = case pat of
   PVar n | n /= "_" -> let v = toHsIdent n in esOrderedText ordered v v v

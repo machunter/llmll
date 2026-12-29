@@ -1,0 +1,23 @@
+;; EVAL-ORDER-1: six constructor matches and ifs whose scrutinee never ends and whose arms fail a pre. The input line selects the form. GHC kept the order here before the change too.
+(import wasi.io (capability stdout :deterministic false))
+(type T (| Aa int) (| Bb int))
+(def-shell worse [n: int] -> int (pre (> n 0)) (post true) (+ n 1))
+(def-shell spin [n: int] -> int (post true) (if (> n 0) n (spin n)))
+(def-shell spinpair [n: int] -> (int, int) (if (> n 0) (pair n n) (spinpair n)))
+(def-shell spint [n: int] -> T (if (> n 0) (Aa n) (spint n)))
+(def-shell mpair [k: int] -> int (match (spinpair k) ((pair a b) (worse k))))
+(def-shell mpairuse [k: int] -> int (match (spinpair k) ((pair a b) (+ (+ a b) (worse k)))))
+(def-shell msum [k: int] -> int (match (spint k) ((Aa x) (+ x (worse k))) ((Bb y) (worse k))))
+(def-shell msumsame [k: int] -> int (match (spint k) ((Aa x) (worse k)) ((Bb y) (worse k))))
+(def-shell ifsame [k: int] -> int (if (= (spin k) 1) (worse k) (worse k)))
+(def-shell ifdiff [k: int] -> int (if (= (spin k) 1) (worse k) (+ 1 (worse k))))
+(def-shell pick [k: int form: string] -> int
+  (if (= form "pair") (mpair k)
+  (if (= form "pair-use") (mpairuse k)
+  (if (= form "sum") (msum k)
+  (if (= form "sum-same") (msumsame k)
+  (if (= form "if-same") (ifsame k)
+  (if (= form "if-diff") (ifdiff k) 9)))))))
+(def-main :mode console
+  :init (pair 0 (wasi.io.stdout ""))
+  :step (fn [s: int line: string _r: Response] (pair s (wasi.io.stdout (int-to-string (pick s line))))))

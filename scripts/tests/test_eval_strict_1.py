@@ -11,13 +11,15 @@ patch, and failed: the program returned a value where call-by-value fails, or
 exited 1 where it does not terminate. The two exceptions are edge case 2, which
 EVAL-ORDER-1 made stricter, and the bare-reference call, which passes on
 v0.26.17 as well and says so in its docstring. The EVAL-ORDER-1 cells were run
-against v0.54.0: the two timed ones failed there; edge case 2 and the five
-first-failure cells passed there and are regression guards.
+against v0.54.0. Edge case 2, the five first-failure cells, the six
+constructor-match cells, nine of the cells whose arms fail (seven in
+eo_failing_arms, two in eo_unreachable_arm) and the ten eo_lazy_ops cells
+passed there and are regression guards; the others failed there.
 
 Failures are made to fail with a message rather than diverge wherever the
 proposal allows it, because a message can be graded and a divergence can only
-be timed. The divergence cells (edge cases 1 and 2, and two of EVAL-ORDER-1)
-are timed.
+be timed. The divergence cells (edge cases 1 and 2, and those of EVAL-ORDER-1
+that call _still_running) are timed.
 """
 
 import glob
@@ -62,7 +64,7 @@ def _build(name: str, out: Path) -> str:
 
 def _run(exe: str, stdin: str = "x\n") -> subprocess.CompletedProcess:
     # One stdin line. Every fixture does its work in :init, before any step,
-    # except eo_first_failure, whose step reads the line.
+    # except the eo_* fixtures with a form argument, whose step reads the line.
     return subprocess.run([exe], input=stdin, capture_output=True, text=True,
                           timeout=RUN_TIMEOUT_S)
 
@@ -145,9 +147,9 @@ def test_es_e1_unread_binding_is_evaluated(build):
     pytest.fail(f"expected no termination; got rc={p.returncode}, stderr={p.stderr[-300:]!r}")
 
 
-def _still_running(exe: str, why: str) -> None:
+def _still_running(exe: str, why: str, stdin: str = "x\n") -> None:
     try:
-        p = _run(exe)
+        p = _run(exe, stdin)
     except subprocess.TimeoutExpired:
         return
     pytest.fail(f"expected no termination ({why}); got rc={p.returncode}, "
@@ -187,6 +189,76 @@ def test_eo_first_of_two_failures_is_reported(build, form):
     NOT DISCRIMINATING: v0.54.0 kept the order in these five forms too."""
     p = _run(build("eo_first_failure"), form + "\n")
     assert p.returncode != 0 and "Precondition violated in left" in p.stderr, (
+        f"{form}: got rc={p.returncode}, stdout={p.stdout!r}, stderr={p.stderr[-300:]!r}"
+    )
+
+
+@pytest.mark.parametrize("form", ["wild", "var"])
+def test_eo_match_evaluates_its_scrutinee(build, form):
+    """A match with _ or a name as its first arm. v0.54.0 printed 3."""
+    p = _run(build("eo_match_first_arm"), form + "\n")
+    assert p.returncode != 0 and "Precondition violated in bad" in p.stderr, (
+        f"{form}: got rc={p.returncode}, stdout={p.stdout!r}, stderr={p.stderr[-300:]!r}"
+    )
+
+
+def test_eo_match_scrutinee_is_evaluated_before_the_arm(build):
+    """v0.54.0 printed `Precondition violated in worse`."""
+    _still_running(build("eo_match_first_arm"), "(spin k) is evaluated before (worse k)", "order\n")
+
+
+@pytest.mark.parametrize("form", ["pair", "pair-use", "sum", "sum-same", "if-same", "if-diff"])
+def test_eo_constructor_match_keeps_the_order(build, form):
+    """NOT DISCRIMINATING: v0.54.0 hangs here too. One failing call in the
+    scrutinee is not enough to lose the order; the next three tests have two."""
+    _still_running(build("eo_match_ctor"), "the scrutinee is evaluated before an arm", form + "\n")
+
+
+@pytest.mark.parametrize("form", ["if-eq", "if-plus", "if-let", "if-hole", "if-loop", "if-and",
+                                  "match-bool", "match-sum", "match-lit", "match-pair"])
+def test_eo_adv3_order_is_kept_before_arms_that_all_fail(build, form):
+    """Every arm is certain to fail, so GHC knows that the whole if or match
+    fails and may evaluate the second operand of the scrutinee first, pseq or
+    not, unless a pseq also stands between the scrutinee and the arms."""
+    _still_running(build("eo_failing_arms"), "(spin k) is evaluated before (need k)", form + "\n")
+
+
+def test_eo_adv4_first_failure_is_reported_before_arms_that_all_fail(build):
+    """Two operands of the condition fail and both arms are holes. v0.54.0
+    names `left`, the first one; the change made it name `low`."""
+    p = _run(build("eo_failing_arms"), "two-failures\n")
+    assert p.returncode != 0 and "Precondition violated in left" in p.stderr, (
+        f"got rc={p.returncode}, stdout={p.stdout!r}, stderr={p.stderr[-300:]!r}"
+    )
+
+
+@pytest.mark.parametrize("form", ["other-arm", "catch-all", "dead-ctor", "dead-pair"])
+def test_eo_order_is_kept_when_ghc_drops_an_arm(build, form):
+    """GHC sees that an arm is unreachable, and every arm that is left fails.
+    So a pseq inside one arm is not enough, and the emitted catch-all counts as
+    an arm that may fail. v0.54.0 hangs in catch-all and dead-ctor, and prints
+    `Precondition violated in need` in the other two."""
+    _still_running(build("eo_unreachable_arm"), "(spin k) is evaluated before (need k)", form + "\n")
+
+
+@pytest.mark.parametrize("form", ["or-and", "and-or", "imp-imp", "if-or"])
+def test_eo_lazy_operator_keeps_the_order_of_its_left_operand(build, form):
+    """and, or and => choose what to evaluate next, as an if does, so the left
+    operand needs a pseq after it. Without that pseq, all four print
+    `Precondition violated in need`. NOT DISCRIMINATING: v0.54.0 hangs here too."""
+    _still_running(build("eo_lazy_ops"), "(spin k) is evaluated before (need k)", form + "\n")
+
+
+@pytest.mark.parametrize("form,printed", [
+    ("skip-and", "2"), ("skip-or", "1"), ("skip-imp", "1"),
+    ("skip-and-call", "2"), ("skip-or-call", "1"), ("skip-imp-call", "1"),
+])
+def test_eo_lazy_operator_still_skips_its_right_operand(build, form, printed):
+    """The left operand decides the result, so the failing right one is not
+    evaluated. In the -call forms the left operand may fail, so it gets the
+    pseq. NOT DISCRIMINATING: v0.54.0 prints the same."""
+    p = _run(build("eo_lazy_ops"), form + "\n")
+    assert p.returncode == 0 and p.stdout.strip() == printed, (
         f"{form}: got rc={p.returncode}, stdout={p.stdout!r}, stderr={p.stderr[-300:]!r}"
     )
 

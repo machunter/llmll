@@ -1,0 +1,15 @@
+;; EVAL-ORDER-1: a match with a name or _ as its first arm evaluates its scrutinee before the arm. The input line selects the form; k is 0, so bad and worse fail their pre and spin never ends.
+(import wasi.io (capability stdout :deterministic false))
+(def-shell bad [n: int] -> int (pre (> n 0)) (post true) n)
+(def-shell worse [n: int] -> int (pre (> n 0)) (post true) (+ n 1))
+(def-shell spin [n: int] -> int (post true) (if (> n 0) n (spin n)))
+(def-shell mwild [k: int] -> int (post true) (match (bad k) (_ 3)))
+(def-shell mvar [k: int] -> int (post true) (match (bad k) (x 3)))
+(def-shell mvarorder [k: int] -> int (post true) (match (spin k) (x (+ x (worse k)))))
+(def-shell pick [k: int form: string] -> int (post true)
+  (if (= form "wild") (mwild k)
+  (if (= form "var") (mvar k)
+  (if (= form "order") (mvarorder k) 9))))
+(def-main :mode console
+  :init (pair 0 (wasi.io.stdout ""))
+  :step (fn [s: int line: string _r: Response] (pair s (wasi.io.stdout (int-to-string (pick s line))))))
