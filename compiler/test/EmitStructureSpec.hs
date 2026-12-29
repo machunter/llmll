@@ -6,6 +6,7 @@ module EmitStructureSpec (emitStructureSpec) where
 
 import Test.Hspec
 
+import Control.Monad (forM_)
 import Data.List (nub)
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
@@ -19,7 +20,8 @@ import LLMLL.Emit.Env (MatchCtx(..))
 import LLMLL.FixpointIR
 import LLMLL.FixpointEmit
   ( EmitResult(..), EmitOptions(..), defaultEmitOptions, emitFixpoint, emitFixpointWith
-  , BodyVC(..), SortEnv, ContractEnv, buildContractEnv, bodyToPredFrom, bodyToPredFromRS )
+  , BodyVC(..), CallSite(..), PreObl(..), SortEnv, ContractEnv, buildContractEnv, bodyToPredFrom, bodyToPredFromRS
+  , CongKey, addCongruence, setCallVCContinuation )
 
 parseSrc :: Text -> [Statement]
 parseSrc src = case parseTopLevel GrammarCoreInversion "w1.llmll" src of
@@ -72,7 +74,7 @@ assumedAt :: Set.Set Name -> Set.Set Name -> [FQPred]
 assumedAt proved scc =
   case snd (bodyToPredFromRS 0 intAB Map.empty Map.empty Map.empty noMatchCtx proved divCallee scc
               (EApp "m.h" [EVar "a", EVar "b"])) of
-    Just CallVC { cvPostAssumption = Just p } -> conjuncts p
+    Just (CallVC CallSite{ cvPostAssumption = Just p } _) -> conjuncts p
     other -> error ("no assumed post: " <> show other)
   where
     noMatchCtx = MatchCtx { mcCtorSums = Map.empty, mcPairSorts = Map.empty, mcDeclTags = Map.empty, mcCtorData = Map.empty }
@@ -87,6 +89,63 @@ payloadMarks src = do
   er <- emitFixpointWith defaultEmitOptions { emitBodyVCs = True } "w2.llmll" (parseSrc src)
   pure (nub [ (coClause o, from) | (cid, from) <- Map.toList (erPayloadUnassumed er)
                                  , Just o <- [Map.lookup cid (erConstraintTable er)], coFunction o == "c" ])
+
+-- ---------------------------------------------------------------------------
+-- The marks of a call node
+-- ---------------------------------------------------------------------------
+
+-- | A call node as the mark tests read it: the callee, the argument
+-- expressions, whether an authored post was not assumed, the congruence key,
+-- the tags of the extra obligations and the number of post parts.
+type Marks = (Name, [Expr], Bool, Maybe CongKey, [Text], Int)
+
+-- | A call node's marks and its continuation.
+marksOf :: BodyVC -> Maybe (Marks, BodyVC)
+marksOf vc = case vc of
+  CallVC site k -> Just ( ( cvCallee site, cvArgExprs site, cvPostUnassumed site, cvCongKey site
+                          , map poTag (cvPreParts site), length (cvPostParts site) )
+                        , k )
+  _             -> Nothing
+
+-- | A call node with a value of its own in every field, over a continuation.
+handNode :: BodyVC -> BodyVC
+handNode k = CallVC
+  { cvSite = CallSite
+      { cvCallee         = "g"
+      , cvArgs           = [FQVar "y"]
+      , cvArgExprs       = [EVar "y"]
+      , cvPreObligation  = Just (FQBinPred FQGe (FQVar "y") (FQLit 1))
+      , cvPostAssumption = Just (FQBinPred FQEq (FQVar "r") (FQLit 2))
+      , cvPostParts      = [("lemma", FQBinPred FQEq (FQVar "r") (FQLit 2))]
+      , cvResultVar      = "r"
+      , cvResultSort     = FQStr
+      , cvCongKey        = Just ("g", [FQInt])
+      , cvPostUnassumed  = True
+      , cvPreParts       = [PreObl "part" [("i", FQInt)] (FQBinPred FQGe (FQVar "i") (FQLit 3))]
+      }
+  , cvContinuation = k
+  }
+
+-- | The marks of every call node, in tree order.
+nodesOf :: BodyVC -> [Marks]
+nodesOf vc = case vc of
+  SimpleVC {}      -> []
+  BranchVC _ _ t e -> nodesOf t ++ nodesOf e
+  _                -> maybe [] (\(m, k) -> m : nodesOf k) (marksOf vc)
+
+-- | The body tree of a program over @y@, @n@ (int) and @b@ (bool). The posts of
+-- @g@ and @rg@ divide by zero, so no call assumes them.
+marksTree :: Text -> BodyVC
+marksTree src =
+  case snd (bodyToPredFrom 0 (Map.fromList [("y", FQInt), ("n", FQInt), ("b", FQBool)]) callees Set.empty (exprOf src)) of
+    Just vc -> vc
+    Nothing -> error ("the body translator fell back on " <> T.unpack src)
+  where
+    callees = buildContractEnv $ parseSrc $ T.unlines
+      [ "(def-shell g [x: int] -> int (post (>= (/ result 0) 0)) x)"
+      , "(def-shell rg [x: int] -> Result[int, int] (post (>= (/ result 0) 0)) (ok x))"
+      , "(def-shell gen [i: int] -> int (post (>= result 0)) 0)"
+      ]
 
 emitStructureSpec :: Spec
 emitStructureSpec = describe "EMITTER-STRUCTURE-1: the emitter's named arguments" $ do
@@ -129,7 +188,7 @@ emitStructureSpec = describe "EMITTER-STRUCTURE-1: the emitter's named arguments
     it "EMITTER-STRUCTURE-1 environment routing: the Error arm of a Result builtin reads its own payload" $
       case snd (bodyToPredFrom 0 Map.empty Map.empty Set.empty
                   (exprOf "(match (list-head xs) ((Success s) \"a\") ((Error e) e))")) of
-        Just CallVC { cvCallee = callee, cvContinuation = BranchVC _ _ _ errArm } -> do
+        Just (CallVC CallSite{ cvCallee = callee } (BranchVC _ _ _ errArm)) -> do
           callee `shouldBe` "list-head"
           errArm `shouldBe` SimpleVC [] (FQVar "_bv_e_1")
         other -> expectationFailure ("expected the list-head call over a branch, got: " <> show other)
@@ -160,3 +219,58 @@ emitStructureSpec = describe "EMITTER-STRUCTURE-1: the emitter's named arguments
       payloadMarks (s4 <> c "[p: (Result[string, (Result[S4, string], int)], int)]"
                      ("(match (first p) ((Success e) 0) ((Error w) " <> inner <> "))"))
         >>= (`shouldBe` [("body-post-else", "p")])
+
+  -- Every rebuild of a call node carries each mark through. A lost 'cvPreParts'
+  -- is a lost proof obligation; a lost 'cvPostUnassumed' turns a fallback into a
+  -- refutation; a lost 'cvArgExprs' moves an obligation id.
+  describe "a rebuilt call node keeps its marks" $ do
+    let g = ("g", [EVar "y"], True, Just ("g", [FQInt]), [], 0)
+        r = ("rg", [EVar "y"], True, Nothing, [], 0)
+        t = ("bytes-tabulate", [], False, Nothing, ["byte-range:gen"], 1)
+        inOperand = "(let [(x (bytes-tabulate n gen))] (bytes-length x))"
+        keeps what src want =
+          it ("EMITTER-STRUCTURE-1 call marks: " <> what) $ nodesOf (marksTree src) `shouldBe` want
+    keeps "a let-bound call" "(let [(x (g y))] (+ x 1))" [g]
+    keeps "a call under an operator, grafted into a let" "(let [(x (+ 1 (g y)))] x)" [g]
+    keeps "a call in each arm of an if, grafted into a let" "(let [(x (if b (g y) (+ 1 (g y))))] x)" [g, g]
+    keeps "a call after a let of a plain value" "(let [(x (+ y 1))] (g y))" [g]
+    keeps "a call as the scrutinee of a match" "(match (rg y) ((Success s) s) ((Error e) 0))" [r]
+    keeps "a let-bound bytes-tabulate" inOperand [t]
+    keeps "a bytes-tabulate under an operator, grafted into a let" "(let [(x (bytes-length (bytes-tabulate n gen)))] x)" [t]
+    keeps "a bytes-tabulate after a let of a plain value" "(let [(x (+ y 1))] (bytes-tabulate n gen))" [t]
+    it "EMITTER-STRUCTURE-1 call marks: a bytes-tabulate after the congruence pass" $
+      nodesOf (addCongruence (marksTree inOperand)) `shouldBe` [t]
+    it "EMITTER-STRUCTURE-1 call marks: a replaced continuation changes nothing else, and only the identity is replaced" $ do
+      let identity = SimpleVC [] (FQVar "r")
+          newCont  = SimpleVC [] (FQLit 7)
+      setCallVCContinuation (handNode identity) newCont `shouldBe` handNode newCont
+      setCallVCContinuation (handNode newCont) identity `shouldBe` handNode newCont
+    -- ADV-ES3-1: 'Marks' reads 6 of the 11 fields of a call node. This test reads
+    -- 'cvArgs', 'cvPreObligation' and 'cvPostAssumption', which a rebuild could drop.
+    it "EMITTER-STRUCTURE-1 call marks: ADV-ES3-1 each rebuild keeps the arguments, the pre and the post" $ do
+      let callee = buildContractEnv (parseSrc "(def-shell h [x: int] -> int (pre (>= x 0)) (post (>= result x)) x)")
+          y      = FQVar "y"
+          site src = case snd (bodyToPredFrom 0 (Map.fromList [("y", FQInt)]) callee Set.empty (exprOf src)) of
+            Just vc@(CallVC c _) -> (c, addCongruence vc)
+            other -> error ("no call node: " <> show other)
+          want src = do
+            let (c, congr) = site src
+            cvArgs c `shouldBe` [y]
+            cvPreObligation c `shouldBe` Just (FQBinPred FQGe y (FQLit 0))
+            cvPostAssumption c `shouldBe` Just (FQBinPred FQGe (FQVar (cvResultVar c)) y)
+            case congr of
+              CallVC c' _ -> c' `shouldBe` c      -- one call only: the pass adds no fact
+              other       -> expectationFailure (show other)
+      want "(h y)"                          -- the arm itself
+      want "(let [(x (h y))] (+ x 1))"      -- the let identity rebuild
+      want "(let [(x (+ 1 (h y)))] x)"      -- graftFrom
+      want "(let [(x (+ y 1))] (h y))"      -- prependLB
+    -- ADV-ES3-4: the builtin arms with no precondition keep their arguments too. Test
+    -- P1 reads 'cvArgs' only where the arm has a precondition.
+    forM_ [ ("(bit-and y 1)", [FQVar "y"]), ("(bytes-widen buf)", [FQVar "buf"])
+          , ("(bytes-concat buf b2)", [FQVar "buf", FQVar "b2"]), ("(bytes-to-list buf)", [FQVar "buf"])
+          , ("(bytes-from-string str)", [FQVar "str"]) ] $ \(src, want) ->
+      it ("EMITTER-STRUCTURE-1 call marks: ADV-ES3-4 the arguments of " <> T.unpack src) $
+        case snd (bodyToPredFrom 0 (Map.fromList [("y", FQInt)]) Map.empty Set.empty (exprOf src)) of
+          Just (CallVC c _) -> cvArgs c `shouldBe` want
+          other             -> expectationFailure ("no call node: " <> show other)

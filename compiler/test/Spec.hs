@@ -151,7 +151,7 @@ import LLMLL.FixpointEmit (markBodyCtorRefs)               -- aoc-sound1 step 8 
 import LLMLL.FixpointEmit (anfCallNames, augmentContractPre, augmentContractPreR)  -- NAME-RESOLVE-1 A2 (ADV12-IMPLICIT-CAPTURE)
 import LLMLL.FixpointEmit (foldClosedFQ)                   -- DECREASES-LIT-COMPONENT-1
 import LLMLL.TypeAdmissibility (isCtorRef)                 -- UPPER-BINDER-VERIFY-1
-import LLMLL.FixpointEmit (bodyToPredFromRS)
+import LLMLL.FixpointEmit (bodyToPredFromRS, CallSite(..))
 import LLMLL.Emit.Env (MatchCtx(..))                       -- EMITTER-STRUCTURE-1
 import LLMLL.FixpointEmit (cacheAwareAliasMap)             -- VERDICT-FIXES-1 step 5 (GENERIC-UNINST-HEADLINE-1)
 import LLMLL.FixpointEmit (lowerPatternLets)               -- VERDICT-FIXES-1 step 1 (LET-PAT-HANG-1)
@@ -12299,7 +12299,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
         forM_ (Map.elems resultArmOnly) $ \call -> isNothing (exprToPred call) `shouldBe` True
         forM_ (Map.toList canon) $ \(nm, call) ->
           case snd (bodyToPredFrom 0 se genEnv Set.empty call) of
-            Just cv@CallVC{} -> do
+            Just (CallVC cv _) -> do
               cvCallee cv `shouldBe` nm
               forM_ [ lem | ("lemma", lem) <- cvPostParts cv ] $ \lem ->
                 case exprToPred call of
@@ -12317,7 +12317,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
         let se = Map.fromList [("b", FQArr FQInt FQInt), ("i", FQInt), ("v", FQInt)]
         case snd (bodyToPredFrom 0 se Map.empty Set.empty
                     (EApp "bytes-set" [EVar "b", EVar "i", EVar "v"])) of
-          Just cv@CallVC{} -> do
+          Just (CallVC cv _) -> do
             let r = FQVar (cvResultVar cv)
                 i = FQVar "i"
                 v = FQVar "v"
@@ -12630,7 +12630,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
             body = EApp "g" [ELit (LitInt 42)]
             (_, result) = bodyToPredFrom 0 Map.empty cenv Set.empty body
         case result of
-          Just (CallVC callee args _argEs mPre _mPost _pParts _rVar rSort _cont _ _ _) -> do
+          Just (CallVC CallSite{ cvCallee = callee, cvArgs = args, cvPreObligation = mPre, cvResultSort = rSort } _) -> do
             callee `shouldBe` "g"
             args `shouldBe` [FQLit 42]
             mPre `shouldBe` Just (FQBinPred FQGe (FQLit 42) (FQLit 0))
@@ -12659,19 +12659,21 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
             body = EApp "g" [ELit (LitInt 42)]
             (_, result) = bodyToPredFrom 0 Map.empty cenv Set.empty body
         case result of
-          Just (CallVC _ _ _ mPre mPost _ _ _ _ _ _ _) -> do
+          Just (CallVC CallSite{ cvPreObligation = mPre, cvPostAssumption = mPost } _) -> do
             mPre `shouldBe` Nothing
             mPost `shouldSatisfy` isJust
           other -> expectationFailure $ "Expected CallVC, got: " ++ show other
 
     describe "collectCallPreObligations" $ do
       it "extracts obligation from CallVC with pre" $ do
-        let bvc = CallVC "g" [FQLit 42] []
-                    (Just (FQBinPred FQGe (FQLit 42) (FQLit 0)))
-                    (Just (FQBinPred FQEq (FQVar "_r") (FQLit 42)))
-                    []
-                    "_r" FQInt
-                    (SimpleVC [] (FQVar "_r")) Nothing False []
+        let bvc = CallVC
+              { cvSite = CallSite
+                  { cvCallee = "g", cvArgs = [FQLit 42], cvArgExprs = []
+                  , cvPreObligation = Just (FQBinPred FQGe (FQLit 42) (FQLit 0))
+                  , cvPostAssumption = Just (FQBinPred FQEq (FQVar "_r") (FQLit 42)), cvPostParts = []
+                  , cvResultVar = "_r", cvResultSort = FQInt
+                  , cvCongKey = Nothing, cvPostUnassumed = False, cvPreParts = [] }
+              , cvContinuation = SimpleVC [] (FQVar "_r") }
             obligs = collectCallPreObligations bvc
         length obligs `shouldBe` 1
         let (callee, prePred, guard, ctxCalls, _pathLbs, _argEs, binders) = head obligs
@@ -12682,11 +12684,14 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
         binders `shouldBe` []    -- BYTES-TABULATE-1: only a cvPreParts obligation declares constants
 
       it "no obligation from CallVC without pre" $ do
-        let bvc = CallVC "g" [FQLit 42] [] Nothing
-                    (Just (FQBinPred FQEq (FQVar "_r") (FQLit 42)))
-                    []
-                    "_r" FQInt
-                    (SimpleVC [] (FQVar "_r")) Nothing False []
+        let bvc = CallVC
+              { cvSite = CallSite
+                  { cvCallee = "g", cvArgs = [FQLit 42], cvArgExprs = []
+                  , cvPreObligation = Nothing
+                  , cvPostAssumption = Just (FQBinPred FQEq (FQVar "_r") (FQLit 42)), cvPostParts = []
+                  , cvResultVar = "_r", cvResultSort = FQInt
+                  , cvCongKey = Nothing, cvPostUnassumed = False, cvPreParts = [] }
+              , cvContinuation = SimpleVC [] (FQVar "_r") }
         collectCallPreObligations bvc `shouldBe` []
 
       -- F-NIW-4: a later call's obligation carries the prior call's (rVar, sort,
@@ -12694,13 +12699,22 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
       -- (not a free var). This is the withdraw-twice / banking_ledger fix.
       it "F4-1: a 2-call chain threads the prior call's result + post as context" $ do
         let post1 = FQBinPred FQGe (FQVar "_r1") (FQLit 0)
-            inner = CallVC "g" [FQVar "_r1"] []
-                      (Just (FQBinPred FQGe (FQVar "_r1") (FQLit 5)))  -- 2nd pre references _r1
-                      (Just (FQBinPred FQGe (FQVar "_r2") (FQLit 0)))
-                      [] "_r2" FQInt (SimpleVC [] (FQVar "_r2")) Nothing False []
-            outer = CallVC "f" [FQLit 9] []
-                      (Just (FQBinPred FQGe (FQLit 9) (FQLit 0)))
-                      (Just post1) [] "_r1" FQInt inner Nothing False []
+            inner = CallVC
+              { cvSite = CallSite
+                  { cvCallee = "g", cvArgs = [FQVar "_r1"], cvArgExprs = []
+                  , cvPreObligation = Just (FQBinPred FQGe (FQVar "_r1") (FQLit 5))  -- 2nd pre references _r1
+                  , cvPostAssumption = Just (FQBinPred FQGe (FQVar "_r2") (FQLit 0)), cvPostParts = []
+                  , cvResultVar = "_r2", cvResultSort = FQInt
+                  , cvCongKey = Nothing, cvPostUnassumed = False, cvPreParts = [] }
+              , cvContinuation = SimpleVC [] (FQVar "_r2") }
+            outer = CallVC
+              { cvSite = CallSite
+                  { cvCallee = "f", cvArgs = [FQLit 9], cvArgExprs = []
+                  , cvPreObligation = Just (FQBinPred FQGe (FQLit 9) (FQLit 0))
+                  , cvPostAssumption = Just post1, cvPostParts = []
+                  , cvResultVar = "_r1", cvResultSort = FQInt
+                  , cvCongKey = Nothing, cvPostUnassumed = False, cvPreParts = [] }
+              , cvContinuation = inner }
             obligs = collectCallPreObligations outer
         length obligs `shouldBe` 2
         let (_, _, _, ctx0, _, _, _) = obligs !! 0
@@ -12842,7 +12856,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
             se = Map.fromList [("x", FQInt)] :: SortEnv
             (_, result) = bodyToPredFrom 0 se cenv Set.empty body
         case result of
-          Just (CallVC callee _ _ _ _ _ _ _ cont _ _ _) -> do
+          Just (CallVC CallSite{ cvCallee = callee } cont) -> do
             callee `shouldBe` "g"
             -- Continuation should be a BranchVC (the match)
             case cont of
@@ -24164,7 +24178,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
       snd (bodyToPredFrom 0 intSe Map.empty Set.empty (op "*" (v "x") (v "y")))
         `shouldBe` Just (SimpleVC [] (FQBinArith FQMul (FQVar "x") (FQVar "y")))
       case snd (bodyToPredFrom 0 intSe Map.empty Set.empty (op "/" (v "x") (v "y"))) of
-        Just vc@CallVC{} -> do
+        Just (CallVC vc _) -> do
           cvCallee vc `shouldBe` "/"
           cvPreObligation vc `shouldBe` Just (FQBinPred FQGe (FQVar "y") (FQLit 1))
         other -> expectationFailure (show other)
@@ -26473,7 +26487,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
       -- the post translates, so the drop is the uncovered-component site
       fmap (T.isInfixOf "result$has" . T.pack . show) (exprToPred post) `shouldBe` Just True
       case result of
-        Just CallVC { cvPostAssumption = mp, cvPostUnassumed = pu } -> do
+        Just (CallVC CallSite{ cvPostAssumption = mp, cvPostUnassumed = pu } _) -> do
           mp `shouldBe` Nothing
           pu `shouldBe` True
         other -> expectationFailure ("Expected CallVC, got: " ++ show other)
@@ -26598,12 +26612,19 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
         w5   = "(def-shell t [le: (fn [int int] -> bool) a: int b: int] -> int (post (= result 0)) (if (le a b) (if (le a b) 0 1) 0))"
         kInt = Just ("g", [FQInt])
         leaf r = SimpleVC [] (FQVar r)
-        call k a r p cont = CallVC "g" [a] [] Nothing (Just p) [] r FQInt cont k False []
+        call k a r p cont = CallVC
+          { cvSite = CallSite
+              { cvCallee = "g", cvArgs = [a], cvArgExprs = []
+              , cvPreObligation = Nothing
+              , cvPostAssumption = Just p, cvPostParts = []
+              , cvResultVar = r, cvResultSort = FQInt
+              , cvCongKey = k, cvPostUnassumed = False, cvPreParts = [] }
+          , cvContinuation = cont }
         p1 = FQBinPred FQGe (FQVar "_r1") (FQLit 0)
         p2 = FQBinPred FQGe (FQVar "_r2") (FQLit 0)
-        postOf (CallVC { cvPostAssumption = m }) = m
+        postOf (CallVC site _) = cvPostAssumption site
         postOf _ = Nothing
-        contOf (CallVC { cvContinuation = c }) = c
+        contOf (CallVC _ c) = c
         contOf c = c
         solved src k = do
           er <- emitSrc src
@@ -30086,7 +30107,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
       forM_ (Map.elems resultArmOnly) $ \call -> isNothing (exprToPred call) `shouldBe` True
       forM_ (Map.toList canon) $ \(nm, call) ->
         case snd (bodyToPredFrom 0 se genEnv Set.empty call) of
-          Just cv@CallVC{} -> case cvPreObligation cv of
+          Just (CallVC cv _) -> case cvPreObligation cv of
             Nothing  -> pure ()
             Just pre -> fmap partialPre (table nm (cvArgs cv)) `shouldBe` Just pre
           other -> expectationFailure (T.unpack nm <> ": no body CallVC: " <> show other)
@@ -30771,7 +30792,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
         evB (Map.singleton "c" c) (partialPre (PStringFromCode (FQVar "c"))) `shouldBe` ok
     it "BC-31 the exact body arm has the bytes-get shape, with the call-pre over its operand" $ do
       case bodyOf [("x", FQInt)] (EApp "bit-shr" [x_, lint 8]) of
-        Just cv@CallVC{} -> do
+        Just (CallVC cv _) -> do
           cvCallee cv `shouldBe` "bit-shr"
           cvPreObligation cv `shouldBe` Just (partialPre (PBitNonNeg (FQVar "x")))
           map fst (cvPostParts cv) `shouldBe` ["reflection"]
@@ -30788,17 +30809,17 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
     it "BC-33 an exact guard use is hoisted and carries its call-pre (D2)" $ do
       let guardE = EIf (TOp "=" [EApp "bit-and" [x_, lint 1], lint 0]) (lint 0) (lint 1)
       case bodyOf [("x", FQInt)] guardE of
-        Just cv@CallVC{} -> cvCallee cv `shouldBe` "bit-and"
+        Just (CallVC cv _) -> cvCallee cv `shouldBe` "bit-and"
         other -> expectationFailure (show other)
     it "BC-34 string-code-at reflects as strCode with a range lemma; string-from-code as a length-one string" $ do
       case bodyOf [] (EApp "string-code-at" [EVar "s", lint 0]) of
-        Just cv@CallVC{} -> do
+        Just (CallVC cv _) -> do
           map fst (cvPostParts cv) `shouldBe` ["reflection", "lemma", "lemma"]
           snd (head (cvPostParts cv)) `shouldBe`
             FQBinPred FQEq (FQVar (cvResultVar cv)) (FQApp "strCode" [FQVar "s", FQLit 0])
         other -> expectationFailure (show other)
       case bodyOf [] (EApp "string-from-code" [lint 97]) of
-        Just cv@CallVC{} -> do
+        Just (CallVC cv _) -> do
           cvResultSort cv `shouldBe` FQStr
           map snd (cvPostParts cv) `shouldBe`
             [FQBinPred FQEq (FQApp "strLen" [FQVar (cvResultVar cv)]) (FQLit 1)]
@@ -31858,7 +31879,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
         armOf call = snd (bodyToPredFrom 0 (Map.fromList [("n", FQInt), ("m$has", FQArr FQInt FQInt), ("m$val", FQArr FQInt FQInt)]) cenvOf Set.empty call)
     it "BT-E-1 the arm: T1 is the table pre, L is the one lemma part, no reflection, no congruence, post assumed" $ do
       case armOf (EApp "bytes-tabulate" [EVar "n", EVar "id-at"]) of
-        Just cv@CallVC{} -> do
+        Just (CallVC cv _) -> do
           cvCallee cv `shouldBe` "bytes-tabulate"
           cvPreObligation cv `shouldBe` Just (partialPre (PBytesTabulate (FQVar "n")))
           partialPre (PBytesTabulate (FQVar "n")) `shouldBe` FQBinPred FQGe (FQVar "n") (FQLit 0)
@@ -31901,7 +31922,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
       emitPred (reftPred (conLhs (conOf er t2))) `shouldNotSatisfy` T.isInfixOf "tab_idx"
     it "BT-E-3 a generator without a pre gets no T2; T1 and T3 remain" $ do
       case armOf (EApp "bytes-tabulate" [EVar "n", EVar "np-at"]) of
-        Just cv@CallVC{} -> map poTag (cvPreParts cv) `shouldBe` ["byte-range:np-at"]
+        Just (CallVC cv _) -> map poTag (cvPreParts cv) `shouldBe` ["byte-range:np-at"]
         other -> expectationFailure ("no CallVC: " <> show other)
     -- AoC B5 (TABULATE-MAP-ARG-1): a map parameter is admitted now, so the refused one is a list.
     it "BT-E-4 a generator parameter of a list sort refuses the arm, so the caller falls back" $
@@ -32227,7 +32248,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
           , "  (decreases (- (bytes-length buf) i))"
           , "  (if " ++ guard ++ " c (crc-loop buf (+ i 1) (crc-byte c (bytes-get buf i)))))" ]
         partsOf e = case bodyOf [] e of
-          Just cv@CallVC{} -> Just (cvCallee cv, cvResultSort cv, cvPreObligation cv, cvPostParts cv, cvResultVar cv)
+          Just (CallVC cv _) -> Just (cvCallee cv, cvResultSort cv, cvPreObligation cv, cvPostParts cv, cvResultVar cv)
           _                -> Nothing
     it "T-V1 typeToSort: both byte types are the byte array, directly and through typeToSortA" $ do
       typeToSort (TBytes 4) `shouldBe` arr
@@ -32266,7 +32287,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
         Nothing -> expectationFailure "no CallVC for bytes-widen"
     it "T-V6 bytes-slice: the range pre and the length lemma e - s" $ do
       case bodyOf [("s", FQInt), ("e", FQInt)] (EApp "bytes-slice" [EVar "b", EVar "s", EVar "e"]) of
-        Just cv@CallVC{} -> do
+        Just (CallVC cv _) -> do
           cvPreObligation cv `shouldBe` Just (FQAnd [ FQBinPred FQGe (FQVar "s") (FQLit 0)
                                                      , FQBinPred FQLe (FQVar "s") (FQVar "e")
                                                      , FQBinPred FQLe (FQVar "e") (FQApp "bytesLen" [FQVar "b"]) ])
@@ -32808,7 +32829,22 @@ callResultMarkSpec = describe "CALL-RESULT-MARK-1 cone (Rev 2b)" $ do
   it "CR-E7 flattenBodyVC is the projection of flattenBodyVCTagged, and the tags split each path guard" $ do
     let p = FQVar
         post n = Just (FQAnd [FQBinPred FQGe (p n) (FQLit 0), FQBinPred FQLe (p n) (FQLit 9)])
-        call n cont = CallVC "g" [] [] Nothing (post n) [] n FQInt cont Nothing False []
+        call n cont = CallVC
+          { cvSite = CallSite
+              { cvCallee = "g", cvArgs = [], cvArgExprs = []
+              , cvPreObligation = Nothing
+              , cvPostAssumption = post n, cvPostParts = []
+              , cvResultVar = n, cvResultSort = FQInt
+              , cvCongKey = Nothing, cvPostUnassumed = False, cvPreParts = [] }
+          , cvContinuation = cont }
+        noPost = CallVC
+          { cvSite = CallSite
+              { cvCallee = "h", cvArgs = [], cvArgExprs = []
+              , cvPreObligation = Nothing
+              , cvPostAssumption = Nothing, cvPostParts = []
+              , cvResultVar = "c3", cvResultSort = FQInt
+              , cvCongKey = Nothing, cvPostUnassumed = False, cvPreParts = [] }
+          , cvContinuation = leaf }
         leaf = SimpleVC [] (p "r")
         br g t e = BranchVC g [] t e
         g1 = FQBinPred FQGt (p "x") (FQLit 0)
@@ -32816,8 +32852,8 @@ callResultMarkSpec = describe "CALL-RESULT-MARK-1 cone (Rev 2b)" $ do
         trees = [ leaf, call "c1" leaf, br g1 leaf leaf, br g1 (call "c1" leaf) leaf
                 , call "c1" (br g2 leaf (call "c2" leaf)), br g1 (br g2 leaf leaf) (call "c1" leaf)
                 , call "c1" (call "c2" (br g1 leaf leaf)), br g2 (call "c1" (br g1 (call "c2" leaf) leaf)) leaf
-                , CallVC "h" [] [] Nothing Nothing [] "c3" FQInt leaf Nothing False []
-                , br g1 (CallVC "h" [] [] Nothing Nothing [] "c3" FQInt leaf Nothing False []) (call "c1" leaf)
+                , noPost
+                , br g1 noPost (call "c1" leaf)
                 , call "c1" (call "c2" (call "c4" leaf)), br (FQNot g1) (br g1 leaf leaf) (br g2 leaf leaf) ]
         atoms q = case q of { FQAnd qs -> concatMap atoms qs; FQTrue -> []; _ -> [q] }
     length trees `shouldBe` 12
@@ -33015,7 +33051,14 @@ lenExactSpec = describe "ABSTRACTION-LEN-EXACT-1" $ do
     hits (withDefs [dr] [st]) ["x"] (con [snd dr, st] (goalAt "r")) `shouldBe` True
   it "LX-U9 bytes-concat-many and bytes-from-string lemmas are not length definitions" $ do
     let r = FQVar "r"
-        call c parts = CallVC c [] [] Nothing (Just (FQAnd (map snd parts))) parts "r" FQInt (SimpleVC [] r) Nothing False []
+        call c parts = CallVC
+          { cvSite = CallSite
+              { cvCallee = c, cvArgs = [], cvArgExprs = []
+              , cvPreObligation = Nothing
+              , cvPostAssumption = Just (FQAnd (map snd parts)), cvPostParts = parts
+              , cvResultVar = "r", cvResultSort = FQInt
+              , cvCongKey = Nothing, cvPostUnassumed = False, cvPreParts = [] }
+          , cvContinuation = SimpleVC [] r }
     collectLenDefs (call "bytes-concat-many" [("lemma", FQBinPred FQGe (len "r") (FQLit 0))]) `shouldBe` Map.empty
     collectLenDefs (call "bytes-from-string" [("lemma", FQBinPred FQLe (FQApp "strLen" [v "s"]) (len "r"))]) `shouldBe` Map.empty
     collectLenDefs (call "bytes-slice" [("lemma", eq (len "r") (sub (v "e") (v "s")))]) `shouldBe` Map.fromList [("r", eq (len "r") (sub (v "e") (v "s")))]
@@ -33431,7 +33474,7 @@ b5ListSpec = describe "B5-LIST" $ do
   forM_ exactCases $ \(nm, call) ->
     it ("B5-LIST " <> T.unpack nm <> " emits a CallVC whose parts are the table builder's (one exact lemma)") $
       case callOf call of
-        Just cv@CallVC{} -> do
+        Just (CallVC cv _) -> do
           cvCallee cv `shouldBe` nm
           cvResultSort cv `shouldBe` FQList
           cvPreObligation cv `shouldBe` Nothing
@@ -33441,18 +33484,18 @@ b5ListSpec = describe "B5-LIST" $ do
         other -> expectationFailure (T.unpack nm <> ": no CallVC: " <> show other)
   it "B5-LIST list-filter emits two \"bound\" parts and no \"lemma\" part" $
     case callOf (EApp "list-filter" [EVar "ys", EVar "is-pos"]) of
-      Just cv@CallVC{} -> do
+      Just vc@(CallVC cv _) -> do
         cvCallee cv `shouldBe` "list-filter"
         map fst (cvPostParts cv) `shouldBe` ["bound", "bound"]
         cvPostParts cv `shouldBe` builderParts "list-filter" (cvResultVar cv) (cvArgs cv)
-        Map.member (cvResultVar cv) (collectLenDefs cv) `shouldBe` False
+        Map.member (cvResultVar cv) (collectLenDefs vc) `shouldBe` False
       other -> expectationFailure ("list-filter: no CallVC: " <> show other)
   it "B5-LIST a function argument is not translated and owes nothing (a variable or a lambda)" $ do
     let lam = ELambda [("x", TInt)] (EApp "+" [EVar "x", ELit (LitInt 1)])
     forM_ [ EApp "list-map" [EVar "ys", EVar "id-at"], EApp "list-map" [EVar "ys", lam]
           , EApp "list-filter" [EVar "ys", lam], EApp "list-sort-by" [EVar "ys", lam] ] $ \call ->
       case callOf call of
-        Just cv@CallVC{} -> do
+        Just (CallVC cv _) -> do
           cvArgs cv `shouldBe` [FQVar "ys"]
           cvPreObligation cv `shouldBe` Nothing
           cvPreParts cv `shouldBe` []
@@ -33463,7 +33506,7 @@ b5ListSpec = describe "B5-LIST" $ do
         e1 `shouldBe` e2
         let strip cv = (cvCallee cv, cvPostParts cv, cvResultSort cv)
         case (callOf e1, callOf e2) of
-          (Just c1@CallVC{}, Just c2@CallVC{}) -> strip c1 `shouldBe` strip c2
+          (Just (CallVC c1 _), Just (CallVC c2 _)) -> strip c1 `shouldBe` strip c2
           other -> expectationFailure ("no CallVC: " <> show other)
       other -> expectationFailure ("parse failed: " <> show other)
 
@@ -33491,7 +33534,7 @@ b5StrSpec = describe "B5-STR" $ do
   forM_ cases $ \(nm, call, tags) ->
     it ("B5-STR " <> T.unpack nm <> " emits a CallVC whose parts are the table builder's") $
       case callOf call of
-        Just cv@CallVC{} -> do
+        Just (CallVC cv _) -> do
           cvCallee cv `shouldBe` nm
           cvResultSort cv `shouldBe` FQStr
           cvPreObligation cv `shouldBe` Nothing
@@ -33502,7 +33545,7 @@ b5StrSpec = describe "B5-STR" $ do
         other -> expectationFailure (T.unpack nm <> ": no CallVC: " <> show other)
   it "B5-STR string-slice states the clamped length max(0, clamp(e) - clamp(a))" $
     case callOf (EApp "string-slice" [EVar "s", EVar "a", EVar "b"]) of
-      Just cv@CallVC{} -> do
+      Just (CallVC cv _) -> do
         let r = FQVar (cvResultVar cv)
             sl = FQApp "strLen" [FQVar "s"]
             mx x y = FQIte (FQBinPred FQGe x y) x y
@@ -33515,9 +33558,9 @@ b5StrSpec = describe "B5-STR" $ do
   it "B5-STR string-trim and int-to-string are bounds: tagged \"bound\", never a length definition" $ do
     forM_ [ EApp "string-trim" [EVar "s"], EApp "int-to-string" [EVar "a"] ] $ \call ->
       case callOf call of
-        Just cv@CallVC{} -> do
+        Just vc@(CallVC cv _) -> do
           all ((== "bound") . fst) (cvPostParts cv) `shouldBe` True
-          Map.member (cvResultVar cv) (collectLenDefs cv) `shouldBe` False
+          Map.member (cvResultVar cv) (collectLenDefs vc) `shouldBe` False
           Set.member (cvCallee cv) exactLengthBuiltins `shouldBe` False
           Set.member (cvCallee cv) abstractedBuiltins `shouldBe` True
           Set.member (cvCallee cv) exactSealedBuiltins `shouldBe` False
@@ -33548,7 +33591,7 @@ b5ResultSpec = describe "B5-RESULT" $ do
         , ("list-head", "(match (list-head ys) ((Success h) 1) ((Error e) 0))")
         , ("list-nth",  "(match (list-nth ys 2) ((Success h) 1) ((Error e) 0))") ]
       -- the match guard and the Success payload of a Result builtin's CallVC
-      guardAndPayload cv = case cvContinuation cv of
+      guardAndPayload vc = case cvContinuation vc of
         BranchVC (FQVar g) [_, (s', _, _), _] _ _ -> Just (g, s')
         _                                        -> Nothing
       builderParts nm g s' as = case lookupContainerLemma nm of
@@ -33573,7 +33616,7 @@ b5ResultSpec = describe "B5-RESULT" $ do
   forM_ cases $ \(nm, src) ->
     it ("B5-RESULT " <> T.unpack nm <> " as a match scrutinee emits both guarded arm lemmas") $
       case callOf (ex src) of
-        Just cv@CallVC{} -> do
+        Just (CallVC cv _) -> do
           cvCallee cv `shouldBe` nm
           cvPreObligation cv `shouldBe` Nothing
           map fst (cvPostParts cv) `shouldBe` ["lemma", "lemma"]
@@ -33582,7 +33625,7 @@ b5ResultSpec = describe "B5-RESULT" $ do
 
   it "B5-RESULT the polarity: the Success part is FQOr [not g, _], the Error part FQOr [g, _]" $
     forM_ cases $ \(nm, src) -> case callOf (ex src) of
-      Just cv@CallVC{} | Just (g, _) <- guardAndPayload cv ->
+      Just vc@(CallVC cv _) | Just (g, _) <- guardAndPayload vc ->
         case cvPostParts cv of
           [(_, FQOr [FQNot (FQVar g1), _]), (_, FQOr [FQVar g2, _])] -> (g1, g2) `shouldBe` (g, g)
           other -> expectationFailure (T.unpack nm <> ": parts " <> show other)
@@ -33608,7 +33651,7 @@ b5ResultSpec = describe "B5-RESULT" $ do
 
   it "B5-RESULT the emitted parts are the table builder's, and the scrutinee CallVC is at int" $
     forM_ cases $ \(nm, src) -> case callOf (ex src) of
-      Just cv@CallVC{} | Just (g, s') <- guardAndPayload cv -> do
+      Just vc@(CallVC cv _) | Just (g, s') <- guardAndPayload vc -> do
         cvPostParts cv `shouldBe` builderParts nm g s' (cvArgs cv)
         cvResultSort cv `shouldBe` FQInt
         cvArgExprs cv `shouldBe` []
@@ -33816,7 +33859,7 @@ b5CatSpec = describe "B5-CAT" $ do
 
   it "B5-CAT 3 the body arm's parts are [reflection, lemma]" $
     case snd (bodyToPredFrom 0 Map.empty Map.empty Set.empty (EApp "string-concat" [EVar "s", EVar "u"])) of
-      Just cv@CallVC{} -> do
+      Just (CallVC cv _) -> do
         let r = FQVar (cvResultVar cv)
         cvPostParts cv `shouldBe`
           [ ("reflection", FQBinPred FQEq r (cat vs vu))

@@ -141,6 +141,7 @@ module LLMLL.FixpointEmit
   , isIntLike
     -- * Body-VC types (exported for testing)
   , BodyVC(..)
+  , CallSite(..)                 -- EMITTER-STRUCTURE-1: a call node's fields, all but its continuation
   , PreObl(..)   -- BYTES-TABULATE-1: the extra call-site obligations of a CallVC
   , LetBinding(..)
   , FlatPath
@@ -178,6 +179,7 @@ module LLMLL.FixpointEmit
   , collectCallBinders           -- ABSTRACTION-VERDICT-1: call-result binders and their callees
   , CallBinder(..)               -- CALLEE-POST-UNASSUMED-1: one call-result binder with both marks' inputs
   , addCongruence                -- CALL-CONGRUENCE-1: Ackermann facts over same-key call pairs
+  , setCallVCContinuation        -- EMITTER-STRUCTURE-1: no known input shows a mark it drops (unit test)
   , conjoinAll
   , congruenceFact
   , CongKey
@@ -7320,26 +7322,28 @@ bodyToPredM be@BodyEnv{ beRename = env, beSorts = se, beContracts = cenv } (EApp
             -- Issue 3 resolution: return CallVC directly (Option A)
             -- The enclosing ELet case fills the real continuation.
             return $ Just $ CallVC
-              { cvCallee         = fname
-              , cvArgs           = argPreds
-              , cvArgExprs       = args
-              , cvPreObligation  = mPrePred
-              , cvPostAssumption = mPostWithDomain
-              -- A user call's post is the callee's CONTRACT, discharged by the
-              -- callee's own body VC. It is not an axiom, so it has no tagged
-              -- parts and never reaches 'collectBuiltinAxioms'.
-              , cvPostParts      = []
-              , cvResultVar      = resultVar
-              , cvResultSort     = retSort
-              , cvContinuation   = SimpleVC [] (FQVar resultVar)
-              , cvCongKey        = congKey
-              -- CALLEE-POST-UNASSUMED-1: every drop site above (the PAIR-RET-2
-              -- guard, the LEVER-A1 bytes guard, the CALLEE-DATA-SORT-1 guard,
-              -- an untranslatable post, an uncovered map component) leaves
-              -- 'mPostSubst' Nothing. Read here, before 'addCongruence' can
-              -- fill 'cvPostAssumption' with a congruence fact.
-              , cvPostUnassumed  = isJust (contractPost contract) && isNothing mPostSubst
-              , cvPreParts       = []   -- BYTES-TABULATE-1: the bytes-tabulate arm only
+              { cvSite = CallSite
+                  { cvCallee         = fname
+                  , cvArgs           = argPreds
+                  , cvArgExprs       = args
+                  , cvPreObligation  = mPrePred
+                  , cvPostAssumption = mPostWithDomain
+                  -- A user call's post is the callee's CONTRACT, discharged by the
+                  -- callee's own body VC. It is not an axiom, so it has no tagged
+                  -- parts and never reaches 'collectBuiltinAxioms'.
+                  , cvPostParts      = []
+                  , cvResultVar      = resultVar
+                  , cvResultSort     = retSort
+                  , cvCongKey        = congKey
+                  -- CALLEE-POST-UNASSUMED-1: every drop site above (the PAIR-RET-2
+                  -- guard, the LEVER-A1 bytes guard, the CALLEE-DATA-SORT-1 guard,
+                  -- an untranslatable post, an uncovered map component) leaves
+                  -- 'mPostSubst' Nothing. Read here, before 'addCongruence' can
+                  -- fill 'cvPostAssumption' with a congruence fact.
+                  , cvPostUnassumed  = isJust (contractPost contract) && isNothing mPostSubst
+                  , cvPreParts       = []   -- BYTES-TABULATE-1: the bytes-tabulate arm only
+                  }
+              , cvContinuation = SimpleVC [] (FQVar resultVar)
               }
 
 -- MINMAX-FRAG-1: `min`, `max` and `abs` reflect as their `if` definitions, as an
@@ -7420,18 +7424,20 @@ bodyToPredM be (BNamed op [eE, dE])
           r <- freshName (if op == builtinSpelling BDiv then "call_div" else "call_mod")
           let parts = [("reflection", FQBinPred FQEq (FQVar r) (varDivTerm op eP dP))]
           return . Just $ CallVC
-            { cvCallee         = op
-            , cvArgs           = [eP, dP]
-            , cvArgExprs       = []
-            , cvPreObligation  = Just (partialPre (PDivVar dP))
-            , cvPostAssumption = Just (conjoinAll (map snd parts))
-            , cvPostParts      = parts
-            , cvResultVar      = r
-            , cvResultSort     = FQInt
-            , cvContinuation   = SimpleVC [] (FQVar r)
-            , cvCongKey        = Nothing
-            , cvPostUnassumed  = False
-            , cvPreParts       = []
+            { cvSite = CallSite
+                { cvCallee         = op
+                , cvArgs           = [eP, dP]
+                , cvArgExprs       = []
+                , cvPreObligation  = Just (partialPre (PDivVar dP))
+                , cvPostAssumption = Just (conjoinAll (map snd parts))
+                , cvPostParts      = parts
+                , cvResultVar      = r
+                , cvResultSort     = FQInt
+                , cvCongKey        = Nothing
+                , cvPostUnassumed  = False
+                , cvPreParts       = []
+                }
+            , cvContinuation = SimpleVC [] (FQVar r)
             }
         _ -> return Nothing
 
@@ -7508,8 +7514,13 @@ bodyToPredM be@BodyEnv{ beRename = env } (BCall BBytesGet [EVar b, iE]) = do
           -- two-element list is the same 'FQAnd' the arms wrote by hand, so
           -- routing the post through the parts changes no emitted constraint.
           post = conjoinAll (map snd parts)
-      return . Just $ CallVC "bytes-get" [bP, iP] [] (Just pre) (Just post) parts
-                             r FQInt (SimpleVC [] (FQVar r)) Nothing False []
+      return . Just $ CallVC
+        { cvSite = CallSite
+            { cvCallee = "bytes-get", cvArgs = [bP, iP], cvArgExprs = []
+            , cvPreObligation = Just pre, cvPostAssumption = Just post, cvPostParts = parts
+            , cvResultVar = r, cvResultSort = FQInt
+            , cvCongKey = Nothing, cvPostUnassumed = False, cvPreParts = [] }
+        , cvContinuation = SimpleVC [] (FQVar r) }
     _ -> return Nothing
 
 -- `bytes-set b i v` → the same exact-pinning shape at the array sort. The
@@ -7527,8 +7538,13 @@ bodyToPredM be@BodyEnv{ beRename = env } (BCall BBytesSet [EVar b, iE, vE]) = do
       -- the one source the clause-side `bytes-set-length` fact also reads.
       let (pre, parts) = bytesSetSpec bP iP vP (FQVar r)
           post = conjoinAll (map snd parts)
-      return . Just $ CallVC "bytes-set" [bP, iP, vP] [] (Just pre) (Just post) parts
-                             r byteArraySort (SimpleVC [] (FQVar r)) Nothing False []
+      return . Just $ CallVC
+        { cvSite = CallSite
+            { cvCallee = "bytes-set", cvArgs = [bP, iP, vP], cvArgExprs = []
+            , cvPreObligation = Just pre, cvPostAssumption = Just post, cvPostParts = parts
+            , cvResultVar = r, cvResultSort = byteArraySort
+            , cvCongKey = Nothing, cvPostUnassumed = False, cvPreParts = [] }
+        , cvContinuation = SimpleVC [] (FQVar r) }
     _ -> return Nothing
 
 -- FACT-AG-LEN Stage 2 — `(bytes-zero)` at a declared `-> bytes[n]` return: the
@@ -7564,8 +7580,13 @@ bodyToPredM _ (BCall BBytesZero [ELit (LitInt n)]) = do
       parts = [ ("reflection", FQBinPred FQEq (FQVar r) (FQApp "Map_default" [FQLit 0]))
               , ("lemma",      FQBinPred FQEq (FQApp "bytesLen" [FQVar r]) (FQLit n)) ]
       post = conjoinAll (map snd parts)
-  return . Just $ CallVC "bytes-zero" [] [] Nothing (Just post) parts
-                         r byteArraySort (SimpleVC [] (FQVar r)) Nothing False []
+  return . Just $ CallVC
+    { cvSite = CallSite
+        { cvCallee = "bytes-zero", cvArgs = [], cvArgExprs = []
+        , cvPreObligation = Nothing, cvPostAssumption = Just post, cvPostParts = parts
+        , cvResultVar = r, cvResultSort = byteArraySort
+        , cvCongKey = Nothing, cvPostUnassumed = False, cvPreParts = [] }
+    , cvContinuation = SimpleVC [] (FQVar r) }
 
 -- Un-reified `(bytes-zero)` → the bare const array (probe p4). Dead on the
 -- PRODUCTION path: 'bodyToPredFromR' has exactly one production caller (the
@@ -7613,8 +7634,13 @@ bodyToPredM BodyEnv{ beRename = env, beSorts = se } (BCall BMapGet [mE, kE]) =
           -- The presence side is a PROVE-polarity pre, not an assumption.
           parts = [("reflection", FQBinPred FQEq (FQVar r) (FQApp "Map_select" [vl, k]))]
           post = conjoinAll (map snd parts)
-      return . Just $ CallVC "map-get" [h, vl, k] [] (Just pre) (Just post) parts
-                             r (mapSelValSort se vl) (SimpleVC [] (FQVar r)) Nothing False []
+      return . Just $ CallVC
+        { cvSite = CallSite
+            { cvCallee = "map-get", cvArgs = [h, vl, k], cvArgExprs = []
+            , cvPreObligation = Just pre, cvPostAssumption = Just post, cvPostParts = parts
+            , cvResultVar = r, cvResultSort = mapSelValSort se vl
+            , cvCongKey = Nothing, cvPostUnassumed = False, cvPreParts = [] }
+        , cvContinuation = SimpleVC [] (FQVar r) }
     _ -> return Nothing
 
 -- BITWISE-1: an exact form ('bitExact') in the `bytes-get` shape. The operand's
@@ -7631,8 +7657,13 @@ bodyToPredM be (BNamed op args)
           let pre   = partialPre (PBitNonNeg p)
               parts = [("reflection", FQBinPred FQEq (FQVar r) (bitExactTerm form p))]
               post  = conjoinAll (map snd parts)
-          return . Just $ CallVC op [p] [] (Just pre) (Just post) parts
-                                 r FQInt (SimpleVC [] (FQVar r)) Nothing False []
+          return . Just $ CallVC
+            { cvSite = CallSite
+                { cvCallee = op, cvArgs = [p], cvArgExprs = []
+                , cvPreObligation = Just pre, cvPostAssumption = Just post, cvPostParts = parts
+                , cvResultVar = r, cvResultSort = FQInt
+                , cvCongKey = Nothing, cvPostUnassumed = False, cvPreParts = [] }
+            , cvContinuation = SimpleVC [] (FQVar r) }
         _ -> return Nothing
 
 -- CHAR-CODE-1: `string-code-at s i` as the `strCode` UF with its range fact. A UF,
@@ -7651,8 +7682,13 @@ bodyToPredM be@BodyEnv{ beRename = env, beSorts = se } (BCall BStringCodeAt [sE,
                       , ("lemma",      FQBinPred FQGe (FQVar r) (FQLit 0))
                       , ("lemma",      FQBinPred FQLe (FQVar r) (FQLit 1114111)) ]
               post  = conjoinAll (map snd parts)
-          return . Just $ CallVC "string-code-at" [sP, iP] [] (Just pre) (Just post) parts
-                                 r FQInt (SimpleVC [] (FQVar r)) Nothing False []
+          return . Just $ CallVC
+            { cvSite = CallSite
+                { cvCallee = "string-code-at", cvArgs = [sP, iP], cvArgExprs = []
+                , cvPreObligation = Just pre, cvPostAssumption = Just post, cvPostParts = parts
+                , cvResultVar = r, cvResultSort = FQInt
+                , cvCongKey = Nothing, cvPostUnassumed = False, cvPreParts = [] }
+            , cvContinuation = SimpleVC [] (FQVar r) }
         _ -> return Nothing
 
 -- CHAR-CODE-1: `string-from-code c` as a fresh string of length one.
@@ -7664,8 +7700,13 @@ bodyToPredM be (BCall BStringFromCode [cE]) = do
           let pre   = partialPre (PStringFromCode cP)
               parts = [("lemma", FQBinPred FQEq (FQApp "strLen" [FQVar r]) (FQLit 1))]
               post  = conjoinAll (map snd parts)
-          return . Just $ CallVC "string-from-code" [cP] [] (Just pre) (Just post) parts
-                                 r FQStr (SimpleVC [] (FQVar r)) Nothing False []
+          return . Just $ CallVC
+            { cvSite = CallSite
+                { cvCallee = "string-from-code", cvArgs = [cP], cvArgExprs = []
+                , cvPreObligation = Just pre, cvPostAssumption = Just post, cvPostParts = parts
+                , cvResultVar = r, cvResultSort = FQStr
+                , cvCongKey = Nothing, cvPostUnassumed = False, cvPreParts = [] }
+            , cvContinuation = SimpleVC [] (FQVar r) }
         _ -> return Nothing
 
 -- AoC B5, LIST-LEN-AXIOM-1 (container-length-proposal Rev 1; plan D4, D6): the
@@ -7716,8 +7757,13 @@ bodyToPredM be@BodyEnv{ beRename = env } (BNamed f aEs)
               post  = conjoinAll (map snd parts)
           if null parts
             then return Nothing
-            else return . Just $ CallVC f aPs [] Nothing (Just post) parts
-                                        r FQList (SimpleVC [] (FQVar r)) Nothing False []
+            else return . Just $ CallVC
+              { cvSite = CallSite
+                  { cvCallee = f, cvArgs = aPs, cvArgExprs = []
+                  , cvPreObligation = Nothing, cvPostAssumption = Just post, cvPostParts = parts
+                  , cvResultVar = r, cvResultSort = FQList
+                  , cvCongKey = Nothing, cvPostUnassumed = False, cvPreParts = [] }
+              , cvContinuation = SimpleVC [] (FQVar r) }
         Nothing -> return Nothing
 
 -- AoC B5, STRING-RESULT-FRAG-1 (container-length-proposal Rev 1; plan D4,
@@ -7756,8 +7802,13 @@ bodyToPredM be@BodyEnv{ beRename = env, beSorts = se } (BNamed f aEs)
               post  = conjoinAll (map snd parts)
           if null parts
             then return Nothing
-            else return . Just $ CallVC f aPs [] Nothing (Just post) parts
-                                        r FQStr (SimpleVC [] (FQVar r)) Nothing False []
+            else return . Just $ CallVC
+              { cvSite = CallSite
+                  { cvCallee = f, cvArgs = aPs, cvArgExprs = []
+                  , cvPreObligation = Nothing, cvPostAssumption = Just post, cvPostParts = parts
+                  , cvResultVar = r, cvResultSort = FQStr
+                  , cvCongKey = Nothing, cvPostUnassumed = False, cvPreParts = [] }
+              , cvContinuation = SimpleVC [] (FQVar r) }
         Nothing -> return Nothing
 
 -- BYTES-UNSIZED-1 (byte-io-proposal Part 4; step-3 plan, contract plan). The
@@ -7787,8 +7838,13 @@ bodyToPredM be (BCall BBytesMake [nE, vE]) = do
           let pre   = partialPre (PBytesMake nP vP)
               parts = [ ("lemma", FQBinPred FQEq (FQApp "bytesLen" [FQVar r]) nP) ]
               post  = conjoinAll (map snd parts)
-          return . Just $ CallVC "bytes-make" [nP, vP] [] (Just pre) (Just post) parts
-                                 r byteArraySort (SimpleVC [] (FQVar r)) Nothing False []
+          return . Just $ CallVC
+            { cvSite = CallSite
+                { cvCallee = "bytes-make", cvArgs = [nP, vP], cvArgExprs = []
+                , cvPreObligation = Just pre, cvPostAssumption = Just post, cvPostParts = parts
+                , cvResultVar = r, cvResultSort = byteArraySort
+                , cvCongKey = Nothing, cvPostUnassumed = False, cvPreParts = [] }
+            , cvContinuation = SimpleVC [] (FQVar r) }
         _ -> return Nothing
 
 -- BYTES-TABULATE-1 (image-library-proposal Part B, "Obligations at a call site"
@@ -7892,8 +7948,13 @@ bodyToPredM be@BodyEnv{ beRename = env, beSorts = se, beContracts = cenv } (BCal
                                      (FQAnd [ FQBinPred FQLe (FQLit 0) vV, FQBinPred FQLe vV (FQLit 255) ]))
                   parts = [ ("lemma", FQBinPred FQEq (FQApp "bytesLen" [FQVar r]) nP) ]
                   post  = conjoinAll (map snd parts)
-              return . Just $ CallVC "bytes-tabulate" [nP] [] (Just t1) (Just post) parts
-                                     r byteArraySort (SimpleVC [] (FQVar r)) Nothing False (t2 ++ [t3])
+              return . Just $ CallVC
+                { cvSite = CallSite
+                    { cvCallee = "bytes-tabulate", cvArgs = [nP], cvArgExprs = []
+                    , cvPreObligation = Just t1, cvPostAssumption = Just post, cvPostParts = parts
+                    , cvResultVar = r, cvResultSort = byteArraySort
+                    , cvCongKey = Nothing, cvPostUnassumed = False, cvPreParts = t2 ++ [t3] }
+                , cvContinuation = SimpleVC [] (FQVar r) }
             _ -> return Nothing
         _ -> return Nothing
   where
@@ -7914,8 +7975,13 @@ bodyToPredM BodyEnv{ beRename = env } (BCall BBytesWiden [EVar b]) = do
       r <- freshName "call_bytes_widen"
       let parts = [("reflection", FQBinPred FQEq (FQVar r) bP)]
           post  = conjoinAll (map snd parts)
-      return . Just $ CallVC "bytes-widen" [bP] [] Nothing (Just post) parts
-                             r byteArraySort (SimpleVC [] (FQVar r)) Nothing False []
+      return . Just $ CallVC
+        { cvSite = CallSite
+            { cvCallee = "bytes-widen", cvArgs = [bP], cvArgExprs = []
+            , cvPreObligation = Nothing, cvPostAssumption = Just post, cvPostParts = parts
+            , cvResultVar = r, cvResultSort = byteArraySort
+            , cvCongKey = Nothing, cvPostUnassumed = False, cvPreParts = [] }
+        , cvContinuation = SimpleVC [] (FQVar r) }
 
 -- `bytes-slice b s e`: the range pre, and the length of the slice (partial).
 bodyToPredM be@BodyEnv{ beRename = env } (BCall BBytesSlice [EVar b, sE, eE]) = do
@@ -7928,8 +7994,13 @@ bodyToPredM be@BodyEnv{ beRename = env } (BCall BBytesSlice [EVar b, sE, eE]) = 
           let pre   = partialPre (PBytesSlice bP sP eP)
               parts = [("lemma", FQBinPred FQEq (FQApp "bytesLen" [FQVar r]) (FQBinArith FQSub eP sP))]
               post  = conjoinAll (map snd parts)
-          return . Just $ CallVC "bytes-slice" [bP, sP, eP] [] (Just pre) (Just post) parts
-                                 r byteArraySort (SimpleVC [] (FQVar r)) Nothing False []
+          return . Just $ CallVC
+            { cvSite = CallSite
+                { cvCallee = "bytes-slice", cvArgs = [bP, sP, eP], cvArgExprs = []
+                , cvPreObligation = Just pre, cvPostAssumption = Just post, cvPostParts = parts
+                , cvResultVar = r, cvResultSort = byteArraySort
+                , cvCongKey = Nothing, cvPostUnassumed = False, cvPreParts = [] }
+            , cvContinuation = SimpleVC [] (FQVar r) }
         _ -> return Nothing
 
 -- `bytes-concat a b`: the sum of the lengths (partial).
@@ -7940,8 +8011,13 @@ bodyToPredM BodyEnv{ beRename = env } (BCall BBytesConcat [EVar a, EVar b]) = do
       let parts = [("lemma", FQBinPred FQEq (FQApp "bytesLen" [FQVar r])
                                          (FQBinArith FQAdd (FQApp "bytesLen" [aP]) (FQApp "bytesLen" [bP])))]
           post  = conjoinAll (map snd parts)
-      return . Just $ CallVC "bytes-concat" [aP, bP] [] Nothing (Just post) parts
-                             r byteArraySort (SimpleVC [] (FQVar r)) Nothing False []
+      return . Just $ CallVC
+        { cvSite = CallSite
+            { cvCallee = "bytes-concat", cvArgs = [aP, bP], cvArgExprs = []
+            , cvPreObligation = Nothing, cvPostAssumption = Just post, cvPostParts = parts
+            , cvResultVar = r, cvResultSort = byteArraySort
+            , cvCongKey = Nothing, cvPostUnassumed = False, cvPreParts = [] }
+        , cvContinuation = SimpleVC [] (FQVar r) }
 
 -- `bytes-concat-many xs`: a length, and nothing more (partial). The list is
 -- not read, so it needs no binder.
@@ -7949,8 +8025,13 @@ bodyToPredM _ (BCall BBytesConcatMany [EVar _]) = do
       r <- freshName "call_bytes_concat_many"
       let parts = [("lemma", FQBinPred FQGe (FQApp "bytesLen" [FQVar r]) (FQLit 0))]
           post  = conjoinAll (map snd parts)
-      return . Just $ CallVC "bytes-concat-many" [] [] Nothing (Just post) parts
-                             r byteArraySort (SimpleVC [] (FQVar r)) Nothing False []
+      return . Just $ CallVC
+        { cvSite = CallSite
+            { cvCallee = "bytes-concat-many", cvArgs = [], cvArgExprs = []
+            , cvPreObligation = Nothing, cvPostAssumption = Just post, cvPostParts = parts
+            , cvResultVar = r, cvResultSort = byteArraySort
+            , cvCongKey = Nothing, cvPostUnassumed = False, cvPreParts = [] }
+        , cvContinuation = SimpleVC [] (FQVar r) }
 
 -- `bytes-to-list b`: a list of the same length (partial).
 bodyToPredM BodyEnv{ beRename = env } (BCall BBytesToList [EVar b]) = do
@@ -7958,8 +8039,13 @@ bodyToPredM BodyEnv{ beRename = env } (BCall BBytesToList [EVar b]) = do
       r <- freshName "call_bytes_to_list"
       let parts = [("lemma", FQBinPred FQEq (FQApp "listLen" [FQVar r]) (FQApp "bytesLen" [bP]))]
           post  = conjoinAll (map snd parts)
-      return . Just $ CallVC "bytes-to-list" [bP] [] Nothing (Just post) parts
-                             r FQList (SimpleVC [] (FQVar r)) Nothing False []
+      return . Just $ CallVC
+        { cvSite = CallSite
+            { cvCallee = "bytes-to-list", cvArgs = [bP], cvArgExprs = []
+            , cvPreObligation = Nothing, cvPostAssumption = Just post, cvPostParts = parts
+            , cvResultVar = r, cvResultSort = FQList
+            , cvCongKey = Nothing, cvPostUnassumed = False, cvPreParts = [] }
+        , cvContinuation = SimpleVC [] (FQVar r) }
 
 -- `bytes-from-string s`: one to four bytes per character (partial). `4 * strLen(s)`
 -- is a constant multiplier (SIGMA-CONST-ARITH-1).
@@ -7971,8 +8057,13 @@ bodyToPredM BodyEnv{ beRename = env, beSorts = se } (BCall BBytesFromString [sE]
           parts = [ ("lemma", FQBinPred FQLe lenS lenR)
                   , ("lemma", FQBinPred FQLe lenR (FQBinArith FQMul (FQLit 4) lenS)) ]
           post  = conjoinAll (map snd parts)
-      return . Just $ CallVC "bytes-from-string" [sP] [] Nothing (Just post) parts
-                             r byteArraySort (SimpleVC [] (FQVar r)) Nothing False []
+      return . Just $ CallVC
+        { cvSite = CallSite
+            { cvCallee = "bytes-from-string", cvArgs = [sP], cvArgExprs = []
+            , cvPreObligation = Nothing, cvPostAssumption = Just post, cvPostParts = parts
+            , cvResultVar = r, cvResultSort = byteArraySort
+            , cvCongKey = Nothing, cvPostUnassumed = False, cvPreParts = [] }
+        , cvContinuation = SimpleVC [] (FQVar r) }
 
 -- EIf: branch into guard + then-VC + else-VC
 bodyToPredM be@BodyEnv{ beRename = env, beSorts = se } (EIf guard thenE elseE) = do
@@ -8079,12 +8170,12 @@ bodyToPredM be@BodyEnv{ beRename = env, beSorts = se, beContracts = cenv } (ELet
         mt <- graftFrom reAcc deAcc seB t
         me <- graftFrom reAcc deAcc seB e
         return (BranchVC g bs <$> mt <*> me)
-      graftFrom reAcc deAcc seAcc (CallVC cal cargs cargEs mPre mPost pParts rVar rSort cont ck pu pp) = do
+      graftFrom reAcc deAcc seAcc vc@(CallVC CallSite{ cvCallee = cal, cvArgs = cargs, cvResultVar = rVar, cvResultSort = rSort } cont) = do
         let seC = Map.insert rVar rSort seAcc
             reC = Map.union (callResultRefs (calleeRefAt (Map.keysSet env) cenv cal cargs) refG cal rVar) reAcc
             deC = maybe deAcc (\d -> Map.insert rVar d deAcc) (callDecl cenv cal)
         mc <- graftFrom reC deC seC cont
-        return ((\k -> CallVC cal cargs cargEs mPre mPost pParts rVar rSort k ck pu pp) <$> mc)
+        return ((\k -> vc { cvContinuation = k }) <$> mc)
   case mRhsVC of
     Nothing -> return Nothing
     -- MAP-IF-1 (AoC B4, D9 (d)): the second leak guard. A split map
@@ -8169,7 +8260,7 @@ bodyToPredM be@BodyEnv{ beRename = env, beSorts = se, beContracts = cenv } (ELet
     -- user-written nested let — has a non-identity continuation; aliasing `v` to
     -- rVar there dropped the continuation and bound `v` to the bare call result
     -- (a false SAFE). Those RHS shapes take the leaf-graft path below.
-    Just (CallVC cal callArgs callArgEs mPre mPost postParts rVar rSort cont ck pu pp)
+    Just rhsVC@(CallVC CallSite{ cvCallee = cal, cvArgs = callArgs, cvResultVar = rVar, cvResultSort = rSort } cont)
       | isIdentityCont rVar cont -> do
       -- LEVER-A2.1: a map-returning callee (rSort == mapArraySort, the
       -- cross-call marker) binds its result as a SPLIT component pair — seed
@@ -8197,7 +8288,7 @@ bodyToPredM be@BodyEnv{ beRename = env, beSorts = se, beContracts = cenv } (ELet
                        (bodyToPredM be{ beRename = env', beSorts = se' } body)
       case mBodyVC of
         Nothing -> return Nothing
-        Just bvc -> return $ Just $ CallVC cal callArgs callArgEs mPre mPost postParts rVar rSort bvc ck pu pp
+        Just bvc -> return $ Just rhsVC { cvContinuation = bvc }
     -- LET-CALL-CONT-1: a call RHS with a non-identity continuation — the call
     -- node stays in place and the let body is grafted at each leaf of its
     -- continuation, each leaf binding `v` to what the RHS actually evaluates to.
@@ -8509,7 +8600,7 @@ bodyToPredM be@BodyEnv{ beRename = env, beSorts = se, beContracts = cenv } (EMat
 
         -- PAYLOAD-FACT-DROP-1: the scrutinee's declared type gives each payload's.
         let scrDecl = case scrutVC of
-              CallVC { cvCallee = c } -> callDecl cenv c
+              CallVC site _           -> callDecl cenv (cvCallee site)
               SimpleVC _ t            -> declOf (cceAliases cceB5) (cceDecls cceB5) t
               _                       -> Nothing
             okDecl  = payloadDecl (cceAliases cceB5) scrDecl "$ok"
@@ -8541,7 +8632,7 @@ bodyToPredM be@BodyEnv{ beRename = env, beSorts = se, beContracts = cenv } (EMat
                     , FQOr [ FQVar guardVar
                            , FQBinPred FQEq (FQVar rv) (FQApp "err" [FQVar errorRenamed]) ] )
                 linkVar = case scrutVC of
-                  CallVC { cvResultVar = rv, cvResultSort = FQDataApp "Result" _ } -> Just rv
+                  CallVC CallSite{ cvResultVar = rv, cvResultSort = FQDataApp "Result" _ } _ -> Just rv
                   SimpleVC [] (FQVar rv) | Just (FQDataApp "Result" _) <- scrutResultSort -> Just rv
                   _ -> Nothing
                 armLinks = maybe (FQTrue, FQTrue) linkTo linkVar
@@ -8565,7 +8656,7 @@ bodyToPredM be@BodyEnv{ beRename = env, beSorts = se, beContracts = cenv } (EMat
                 -- arms would make every env false, the call's own pre
                 -- obligation included.
                 callRef k = case scrutVC of
-                  CallVC { cvCallee = c, cvArgs = as, cvResultVar = rv } ->
+                  CallVC CallSite{ cvCallee = c, cvArgs = as, cvResultVar = rv } _ ->
                     Map.lookup (rv <> k) (callResultRefs (calleeRefAt (Map.keysSet env) cenv c as) refC c rv)
                   SimpleVC [] (FQVar rv) | "_bv_" `T.isPrefixOf` rv ->
                     Map.lookup (rv <> k) refC
@@ -8599,13 +8690,17 @@ bodyToPredM be@BodyEnv{ beRename = env, beSorts = se, beContracts = cenv } (EMat
                     _ -> []
               if length parts /= 2
                 then return Nothing
-                else return . Just $
-                  CallVC f aPs [] Nothing (Just (conjoinAll (map snd parts))) parts
-                         rv FQInt branch Nothing False []
+                else return . Just $ CallVC
+                  { cvSite = CallSite
+                      { cvCallee = f, cvArgs = aPs, cvArgExprs = []
+                      , cvPreObligation = Nothing, cvPostAssumption = Just (conjoinAll (map snd parts)), cvPostParts = parts
+                      , cvResultVar = rv, cvResultSort = FQInt
+                      , cvCongKey = Nothing, cvPostUnassumed = False, cvPreParts = [] }
+                  , cvContinuation = branch }
              Right _ -> case scrutVC of
               SimpleVC [] _scrutPred ->
                 return (Just branch)
-              CallVC { cvResultVar = rv, cvContinuation = k } | isIdentityCont rv k ->
+              CallVC site k | isIdentityCont (cvResultVar site) k ->
                 -- The scrutinee is a function call — wrap the branch as CallVC continuation
                 -- The CallVC result is the match scrutinee; branch discriminates its constructor
                 -- LET-CALL-CONT-1: only a BARE call (identity continuation);
@@ -9039,7 +9134,7 @@ flattenBodyVCTagged (BranchVC guard _ thenVC elseVC) =
 -- result variable as let-binding into the continuation paths.
 -- The precondition obligation is emitted separately during constraint
 -- emission — it is NOT folded into the body-post constraint.
-flattenBodyVCTagged (CallVC _callee _args _argEs _mPre mPost _pParts resultVar resultSort cont _ _ _) =
+flattenBodyVCTagged (CallVC CallSite{ cvPostAssumption = mPost, cvResultVar = resultVar, cvResultSort = resultSort } cont) =
   let contPaths = flattenBodyVCTagged cont
       -- Add result variable as a let-binding and postcondition as guard
       resultLB = LetBinding resultVar resultSort (FQVar resultVar)
@@ -9106,7 +9201,7 @@ pathBranchSides (SimpleVC _ _)             = [Nothing]
 pathBranchSides (BranchVC _ _ thenVC elseVC) =
   [Just True  | _ <- flattenBodyVC thenVC] ++
   [Just False | _ <- flattenBodyVC elseVC]
-pathBranchSides (CallVC _ _ _ _ _ _ _ _ cont _ _ _)  = pathBranchSides cont
+pathBranchSides (CallVC _ cont)  = pathBranchSides cont
 
 -- | Count paths in a BodyVC tree with an upper bound.
 -- Stops counting once the limit is exceeded (avoids state explosion).
@@ -9119,7 +9214,7 @@ countPathsBounded limit = go
       in if tc >= limit then tc
          else let ec = go evc
               in min limit (tc + ec)
-    go (CallVC _ _ _ _ _ _ _ _ cont _ _ _) = go cont  -- v0.9.0: paths determined by continuation
+    go (CallVC _ cont) = go cont  -- v0.9.0: paths determined by continuation
 
 -- | v0.9.0: Collect all call-pre obligations from a BodyVC tree.
 -- Returns (calleeName, preconditionPred, pathGuard) for each CallVC
@@ -9139,7 +9234,7 @@ countPathsBounded limit = go
 collectCallSites :: BodyVC -> [(Name, [FQPred])]
 collectCallSites (SimpleVC _ _)               = []
 collectCallSites (BranchVC _ _ t e)           = collectCallSites t ++ collectCallSites e
-collectCallSites (CallVC c args _ _ _ _ _ _ cont _ _ _) = (c, args) : collectCallSites cont
+collectCallSites (CallVC CallSite{ cvCallee = c, cvArgs = args } cont) = (c, args) : collectCallSites cont
 
 -- ---------------------------------------------------------------------------
 -- PAYLOAD-RETURN-CHECK-1 (AoC B2c, plan Rev 4 D3/D5): a sum or Result return
@@ -9312,7 +9407,7 @@ splitSeeds vc = case vc of
     let (st, t') = splitSeeds t
         (se, e') = splitSeeds e
     in (Map.union st se, BranchVC g bs t' e')
-  CallVC { cvContinuation = k } ->
+  CallVC _ k ->
     let (sk, k') = splitSeeds k in (sk, vc { cvContinuation = k' })
   where
     isSeed LetSeed {} = True
@@ -9335,7 +9430,7 @@ callPostFlows vc0 = own ++ [ (a, congruent a) | a <- nub (concatMap (atoms . snd
     calls vc = case vc of
       SimpleVC {}        -> []
       BranchVC _ _ t e   -> calls t ++ calls e
-      CallVC { cvArgs = args, cvResultVar = rv, cvPostAssumption = p, cvContinuation = k }
+      CallVC CallSite{ cvArgs = args, cvResultVar = rv, cvPostAssumption = p } k
                          -> ((args, rv), p) : calls k
 
 -- | The marker's binder name. Never emitted: the driver withdraws the body VC
@@ -9353,7 +9448,7 @@ markUnread unread vc
 readsUnreadPayload :: BodyVC -> Bool
 readsUnreadPayload (SimpleVC lbs _)     = any ((== unreadMark) . lbName) lbs
 readsUnreadPayload (BranchVC _ _ t e)   = readsUnreadPayload t || readsUnreadPayload e
-readsUnreadPayload vc@(CallVC {})       = readsUnreadPayload (cvContinuation vc)
+readsUnreadPayload (CallVC _ k)         = readsUnreadPayload k
 
 -- ---------------------------------------------------------------------------
 -- PAYLOAD-REFL-DEPENDENT (NAME-RESOLVE-1 step 6, Amendment 8 F2)
@@ -9466,7 +9561,7 @@ substVars sub = go
 callResultCallees :: BodyVC -> Map Name (Name, [FQPred])
 callResultCallees (SimpleVC _ _)     = Map.empty
 callResultCallees (BranchVC _ _ t e) = Map.union (callResultCallees t) (callResultCallees e)
-callResultCallees (CallVC c as _ _ _ _ rv _ cont _ _ _) = Map.insert rv (c, as) (callResultCallees cont)
+callResultCallees (CallVC CallSite{ cvCallee = c, cvArgs = as, cvResultVar = rv } cont) = Map.insert rv (c, as) (callResultCallees cont)
 
 -- | Every let binder of the tree ('LetBinding' only, never a 'LetFact'),
 -- mapped to its right-hand side.
@@ -9601,7 +9696,7 @@ collectBuiltinAxioms defName = nubBy ((==) `on` baBuiltin) . go
   where
     go (SimpleVC _ _)     = []
     go (BranchVC _ _ t e) = go t ++ go e
-    go (CallVC c _ _ _ mPost pParts rVar _ cont _ _ _)
+    go (CallVC CallSite{ cvCallee = c, cvPostAssumption = mPost, cvPostParts = pParts, cvResultVar = rVar } cont)
       | Set.member c sealedAxiomBuiltins
       , Just post <- mPost = row c (subst c rVar cont (post : map snd pParts)) post pParts : go cont
       | otherwise          = go cont
@@ -9688,7 +9783,7 @@ addCongruence = go []
   where
     go _ vc@(SimpleVC _ _) = vc
     go prior (BranchVC g bs t e) = BranchVC g bs (go prior t) (go prior e)
-    go prior (CallVC c args argEs mPre mPost pParts rv rs cont ck pu pp) =
+    go prior vc@(CallVC site@CallSite{ cvArgs = args, cvPostAssumption = mPost, cvResultVar = rv, cvCongKey = ck } cont) =
       let facts = case ck of
             Nothing -> []
             Just k  -> [ congruenceFact (snd k) args pArgs rv pRv
@@ -9697,7 +9792,7 @@ addCongruence = go []
           mPost' | null facts = mPost
                  | otherwise  = Just (conjoinAll (maybe [] pure mPost ++ facts))
           prior' = maybe prior (\k -> prior ++ [(k, args, rv)]) ck
-      in CallVC c args argEs mPre mPost' pParts rv rs (go prior' cont) ck pu pp
+      in vc { cvSite = site { cvPostAssumption = mPost' }, cvContinuation = go prior' cont }
 
 -- | CALL-CONGRUENCE-1: @not (a1 = b1 && ...) || r = r'@. A bool argument is
 -- compared by its iff encoding, because an argument term may be a predicate.
@@ -9747,7 +9842,8 @@ collectCallBindersIn :: Set.Set Name -> BodyVC -> [(Name, CallBinder)]
 collectCallBindersIn _ (SimpleVC _ _)     = []
 collectCallBindersIn locals (BranchVC _ _ t e) =
   collectCallBindersIn locals t ++ collectCallBindersIn locals e
-collectCallBindersIn locals (CallVC c _ _ _ _ parts rv rs cont ck pu _) =
+collectCallBindersIn locals (CallVC CallSite{ cvCallee = c, cvPostParts = parts, cvResultVar = rv, cvResultSort = rs
+                                            , cvCongKey = ck, cvPostUnassumed = pu } cont) =
   [ (b, cb) | b <- rv : [ rv <> sfx | isMapArrRetSort rs, sfx <- ["$has", "$val"] ] ]
     ++ payloadSeeds
     ++ collectCallBindersIn locals cont
@@ -9787,7 +9883,7 @@ builtinBinder b = not (cbLocalFn b) && Set.member (cbCallee b) abstractedBuiltin
 collectLenDefs :: BodyVC -> Map Name FQPred
 collectLenDefs (SimpleVC _ _)     = Map.empty
 collectLenDefs (BranchVC _ _ t e) = Map.union (collectLenDefs t) (collectLenDefs e)
-collectLenDefs (CallVC c _ _ _ _ parts rv _ cont _ _ _) =
+collectLenDefs (CallVC CallSite{ cvCallee = c, cvPostParts = parts, cvResultVar = rv } cont) =
   Map.union here (collectLenDefs cont)
   where
     here = Map.fromList $
@@ -9818,7 +9914,8 @@ collectCallPreObligations = go FQTrue []
     go _guard _calls (SimpleVC _ _) = []
     go guard calls (BranchVC g _ thenVC elseVC) =
       go (conjoin guard g) calls thenVC ++ go (conjoin guard (FQNot g)) calls elseVC
-    go guard calls (CallVC callee _args argEs mPre mPost _pParts rVar rSort cont _ _ preParts) =
+    go guard calls (CallVC CallSite{ cvCallee = callee, cvArgExprs = argEs, cvPreObligation = mPre, cvPostAssumption = mPost
+                                   , cvResultVar = rVar, cvResultSort = rSort, cvPreParts = preParts } cont) =
       let preObligs = (case mPre of
             -- F-NIW-4b: attach the path's let-bindings (which prependLB has pushed
             -- into the leaf of `cont`) so a precondition referencing a let-bound
@@ -9844,7 +9941,8 @@ collectDescentSites = go FQTrue []
     go _guard _calls (SimpleVC _ _) = []
     go guard calls (BranchVC g _ thenVC elseVC) =
       go (conjoin guard g) calls thenVC ++ go (conjoin guard (FQNot g)) calls elseVC
-    go guard calls (CallVC callee args _argEs _mPre mPost _pParts rVar rSort cont _ _ _) =
+    go guard calls (CallVC CallSite{ cvCallee = callee, cvArgs = args, cvPostAssumption = mPost
+                                   , cvResultVar = rVar, cvResultSort = rSort } cont) =
       let here    = [(callee, args, guard, calls, subtreeLbs cont)]
           calls'  = calls ++ [(rVar, rSort, fromMaybe FQTrue mPost)]
       in here ++ go guard calls' cont
@@ -9900,7 +9998,7 @@ renderCallSite params args =
 subtreeLbs :: BodyVC -> [LetBinding]
 subtreeLbs (SimpleVC lbs _)          = lbs
 subtreeLbs (BranchVC _ _ t e)        = subtreeLbs t ++ subtreeLbs e
-subtreeLbs (CallVC _ _ _ _ _ _ _ _ cont _ _ _) = subtreeLbs cont
+subtreeLbs (CallVC _ cont) = subtreeLbs cont
 
 -- | COMP-3b-general: every match-introduced binder (synthetic guard + arm
 -- payloads) carried in a 'BranchVC' binder field across the whole VC tree, so the
@@ -9914,7 +10012,7 @@ subtreeLbs (CallVC _ _ _ _ _ _ _ _ cont _ _ _) = subtreeLbs cont
 collectBranchBinders :: BodyVC -> [(Name, FQSort, FQPred)]
 collectBranchBinders (SimpleVC _ _)            = []
 collectBranchBinders (BranchVC _ bs t e)       = bs ++ collectBranchBinders t ++ collectBranchBinders e
-collectBranchBinders (CallVC _ _ _ _ _ _ _ _ cont _ _ _) = collectBranchBinders cont
+collectBranchBinders (CallVC _ cont) = collectBranchBinders cont
 
 -- | F-NIW-4b: the subset of candidate let-bindings whose RHS free variables are
 -- all already in scope (params ∪ prior-call results ∪ already-included lbs),
@@ -10412,9 +10510,9 @@ bytesArrsOfVC aliases cenv = go
   where
     go s (SimpleVC lbs _) = foldl letStep s lbs
     go s (BranchVC _ _ t e) = go s t `Set.union` go s e
-    go s cv@CallVC{} =
-      let s' = if bytesCall (cvCallee cv) then Set.insert (cvResultVar cv) s else s
-      in go s' (cvContinuation cv)
+    go s (CallVC site k) =
+      let s' = if bytesCall (cvCallee site) then Set.insert (cvResultVar site) s else s
+      in go s' k
     letStep s lb = if rootedIn s (lbRhs lb) then Set.insert (lbName lb) s else s
     -- BYTES-UNSIZED-1: every builtin whose result is a byte array, and a
     -- callee whose declared return is either byte type.
@@ -10933,8 +11031,7 @@ congStrArgVars cenv e0 =
 prependLB :: LetBinding -> BodyVC -> BodyVC
 prependLB lb (SimpleVC lbs r) = SimpleVC (lb : lbs) r
 prependLB lb (BranchVC g bs t e) = BranchVC g bs (prependLB lb t) (prependLB lb e)
-prependLB lb (CallVC cal args argEs mPre mPost pParts rVar rSort cont ck pu pp) =
-  CallVC cal args argEs mPre mPost pParts rVar rSort (prependLB lb cont) ck pu pp  -- v0.9.0
+prependLB lb vc@(CallVC _ cont) = vc { cvContinuation = prependLB lb cont }  -- v0.9.0
 
 prependLBs :: [LetBinding] -> BodyVC -> BodyVC
 prependLBs lbs bvc = foldr prependLB bvc lbs
@@ -10952,9 +11049,8 @@ prependLBs lbs bvc = foldr prependLB bvc lbs
 -- mismatch the input is returned unchanged; the caller checks
 -- 'isIdentityCont' first and falls back.
 setCallVCContinuation :: BodyVC -> BodyVC -> BodyVC
-setCallVCContinuation (CallVC cal args argEs mPre mPost pParts rVar rSort cont ck pu pp) newCont
-  | isIdentityCont rVar cont =
-  CallVC cal args argEs mPre mPost pParts rVar rSort newCont ck pu pp
+setCallVCContinuation vc@(CallVC site cont) newCont
+  | isIdentityCont (cvResultVar site) cont = vc { cvContinuation = newCont }
 setCallVCContinuation bvc _newCont = bvc  -- no-op for non-CallVC (shouldn't happen)
 
 -- | LET-CALL-CONT-1: is this CallVC continuation the identity — no let
@@ -11205,8 +11301,8 @@ legacyVC :: BodyVC -> BodyVC
 legacyVC vc = case vc of
   SimpleVC{}       -> vc
   BranchVC g b t e -> BranchVC g b (legacyVC t) (legacyVC e)
-  CallVC{}         -> vc { cvArgExprs = map legacyExpr (cvArgExprs vc)
-                         , cvContinuation = legacyVC (cvContinuation vc) }
+  CallVC site k    -> vc { cvSite = site { cvArgExprs = map legacyExpr (cvArgExprs site) }
+                         , cvContinuation = legacyVC k }
 
 exprToPred :: Expr -> Maybe FQPred
 exprToPred = exprToPredR . resolveApplied

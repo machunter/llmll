@@ -26,7 +26,7 @@ import LLMLL.Feasibility (fqPredToSMT)
 import qualified LLMLL.Feasibility as Feas
 import LLMLL.FixpointIR
 import LLMLL.FixpointEmit
-  ( EmitResult(..), EmitOptions(..), FallbackCause(..), BodyVC(..), CallBinder(..)
+  ( EmitResult(..), EmitOptions(..), FallbackCause(..), BodyVC(..), CallSite(..), CallBinder(..)
   , emitFixpointWith, exprToPred, exprToPredWD, WDObl(..), PartialOp(..), partialPre, wdSiteText
   , refusedConstructs, bodyToPredFrom, aNormalizeBody, collectCallBinders, exactDivBuiltins
   , sealedAxiomBuiltins, sigmaAutoPred, measureToPred, extractQualifiers, exprHasVarDiv, assumedPostWD
@@ -194,8 +194,7 @@ divSpec = describe "DIV-VAR-1 step 1b: the emitter, the gates and the recheck" $
     it "DV-E-5 a body division is a CallVC with pre d >= 1 and one reflection part" $ do
       forM_ [("/", FQDiv, "call_div"), ("mod", FQMod, "call_mod")] $ \(o, fo, base) ->
         case callVC (op o [v "x", v "d"]) of
-          Nothing -> expectationFailure "no CallVC"
-          Just vc -> do
+          Just (CallVC vc _) -> do
             let r = cvResultVar vc
                 term = FQBinPred FQEq (FQVar r) (FQBinArith fo (FQVar "x") (FQVar "d"))
             cvCallee vc `shouldBe` o
@@ -206,6 +205,7 @@ divSpec = describe "DIV-VAR-1 step 1b: the emitter, the gates and the recheck" $
             cvResultSort vc `shouldBe` FQInt
             (cvCongKey vc, cvPostUnassumed vc, cvPreParts vc) `shouldBe` (Nothing, False, [])
             r `shouldSatisfy` T.isInfixOf base
+          _ -> expectationFailure "no CallVC"
     it "DV-E-5b a ground divisor <= 0 and a shadowed name have no body arm; a positive one keeps its inline term" $ do
       callVC (op "/" [v "x", i 0]) `shouldBe` Nothing
       snd (bodyToPredFrom 0 intSe Map.empty Set.empty (op "/" [v "x", i 0])) `shouldBe` Nothing
