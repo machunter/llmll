@@ -278,6 +278,18 @@
    "passed": 1,
    "seconds": 0.5
   },
+  "test_patch_disclose_1.py": {
+   "passed": 20,
+   "seconds": 11.0
+  },
+  "test_patch_disclose_1_adv.py": {
+   "passed": 10,
+   "seconds": 4.0
+  },
+  "test_patch_disclose_1_adv2.py": {
+   "passed": 3,
+   "seconds": 3.0
+  },
   "test_pbt_eval_parity_1.py": {
    "passed": 4,
    "seconds": 0.1

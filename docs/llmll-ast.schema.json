@@ -1492,9 +1492,35 @@
       "required": ["result"],
       "additionalProperties": true,
       "properties": {
-        "result":            { "type": "string", "enum": ["PatchSuccess", "PatchTypeError", "PatchVerifyError", "PatchApplyError", "PatchAuthError", "PatchVerifyUnavailable"] },
+        "result":            { "type": "string", "enum": ["PatchSuccess", "PatchTypeError", "PatchVerifyError", "PatchApplyError", "PatchAuthError", "PatchNotProved", "PatchVerifyUnavailable"] },
         "statements":        { "type": "integer", "description": "PatchSuccess: number of statements in the result." },
-        "diagnostics":       { "type": "array", "description": "PatchTypeError / PatchVerifyError: rebased diagnostics." },
+        "verification": {
+          "description": "PatchSuccess / PatchNotProved (PATCH-PROOF-1): how the re-verify treated each patched function. Always present on both. A generic is listed once per copy, by the name of the copy.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["fn", "body_faithful"],
+            "properties": {
+              "fn":                  { "type": "string" },
+              "body_faithful":       { "type": "boolean", "description": "true when the body was checked against the contract and proved." },
+              "fallback_cause":      { "type": "string", "description": "Why the body was not proved. Absent when body_faithful is true." },
+              "fallback_constructs": { "type": "array", "items": { "type": "string" }, "description": "The constructs that the cause names, when there are any." }
+            }
+          }
+        },
+        "call_pre_unchecked": {
+          "description": "PatchSuccess only, always present there (PATCH-CALLPRE-DISCLOSE-1): the calls where nothing checked the precondition of the callee, with the key and shape of 'verify --json'. Empty when there is none. After a fill of a body, the calls of the patched function, of its copies when it is generic and of its call cycle, and those inside the imported functions they reach. After any other fill, the list that 'verify' gives for the file.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["caller", "callee"],
+            "properties": {
+              "caller": { "type": "string" },
+              "callee": { "type": "string" }
+            }
+          }
+        },
+        "diagnostics":       { "type": "array", "description": "PatchTypeError / PatchVerifyError: rebased diagnostics. PatchNotProved: one object with a 'message' for each function that was not proved." },
         "message":           { "type": "string", "description": "PatchApplyError / PatchAuthError / PatchVerifyUnavailable: human-readable error." },
         "verified":          { "type": "boolean", "description": "PATCH-FAILOPEN-1 (v0.26.0): false on PatchVerifyUnavailable; the patch was not applied." },
         "solver_available":  { "type": "boolean", "description": "PATCH-FAILOPEN-1: PatchVerifyUnavailable only. false when liquid-fixpoint / z3 is not on PATH; true when the solver ran and returned no verdict." },
@@ -1505,6 +1531,7 @@
         "call_site_pointer": { "type": "string", "description": "DEMO-COMP: JSON pointer to the failing call site." }
       },
       "examples": [
+        { "result": "PatchSuccess", "statements": 2, "verification": [{ "fn": "f", "body_faithful": true }], "call_pre_unchecked": [{ "caller": "f", "callee": "need" }] },
         { "result": "PatchVerifyError", "reason": "callee-precondition-unmet", "callee": "withdraw", "required_pre": "(>= balance amount)", "call_site_pointer": "/statements/4/body" },
         { "result": "PatchVerifyUnavailable", "verified": false, "solver_available": false, "message": "liquid-fixpoint / z3 not found on PATH -- the proof did NOT run; the patch was NOT applied" }
       ]
