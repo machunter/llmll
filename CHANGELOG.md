@@ -4,11 +4,32 @@
 
 <a id="Latest"></a>
 
-## Unreleased: built programs evaluate from left to right, and a `match` always evaluates its scrutinee (2026-12-29)
+## v0.55.0: `patch` checks everything that a fill can break (breaking for `patch`, `refine` and `serve`); built programs evaluate from left to right (2026-12-29)
 
-**Not released. No verdict, sidecar, schema or version stamp changes. A built program can behave
-differently in two ways: a `match` whose first arm is a name or `_` no longer skips a scrutinee that fails,
-and when more than one sub-expression would fail, the first one is always the one reported.**
+**No `verify` verdict, sidecar, schema or version stamp changes. Breaking for `patch`, `refine` and
+`POST /patch`: some fills that returned `PatchSuccess` are now refused, `remove` or `null` at the hole
+itself is refused, and a `refine` that adds a function with a contract needs a solver that answers. A built
+program can behave differently in two ways: a `match` whose first arm is a name or `_` no longer skips a
+scrutinee that fails, and when more than one sub-expression would fail, the first one is always the one
+reported.**
+
+### Soundness fixes: wrong successes present in earlier releases
+
+- **A fill in a contract checks the callers** (`PATCH-CONTRACT-HOLE-1`). Filling `(pre ?p)` of `g` with
+  `(> x 5)`, in a file where `f` calls `(g 1)`, gave `PatchSuccess` with `--require-proof`, and `verify` then
+  refuted `f`. It is now `PatchVerifyError` at the call. A fill in a `pre`, a `post`, a parameter or return
+  type or a `decreases` checks the whole file. `55b10fa4`.
+- **A body fill checks what the body decides for other functions.** Two cases gave a wrong `PatchSuccess`:
+  a fill that closes a call cycle, so that another function owes a `decreases` that does not descend
+  (`55b10fa4`), and a fill that changes the return type of a function that declares none, so that a caller
+  breaks (`7696871c`). The members of the cycle are now checked, and the whole file when the filled
+  function declares no return type.
+- **A refined return type or a `decreases` counts as a contract.** In a file with no written `pre` or
+  `post`, `patch` did not run the solver and accepted a body that breaks its refined return type. `7696871c`.
+- **A hole cannot be deleted.** `remove`, or a JSON `null`, at a whole `pre` or `post` deleted the clause.
+  Both are now `PatchAuthError`. To ask for no condition, fill the hole with `true`. `55b10fa4`.
+- **`refine` with no solver** wrote a new function whose contract nothing had read, when the file gave the
+  solver no work. It is now `PatchVerifyUnavailable` (exit 3), and nothing is written. `7696871c`.
 
 ### Built programs
 
@@ -29,31 +50,7 @@ and when more than one sub-expression would fail, the first one is always the on
   longer computes it once: x2.9 measured (`REPEAT-CALL-COST-1`).
 - **Closed:** `EVAL-ORDER-1`. **Filed:** `REPEAT-CALL-COST-1`.
 
-## Unreleased: `patch` checks everything that a fill can break, not only the filled function (breaking for `patch`, `refine` and `serve`) (2026-12-29)
-
-**Not released. No stamp, schema version or `verify` verdict changes. Breaking for `patch`, `refine` and
-`POST /patch`: some fills that returned `PatchSuccess` are now refused, `remove` or `null` at the hole
-itself is refused, and a `refine` that adds a function with a contract needs a solver that answers.**
-
-### Soundness fixes: wrong successes present in earlier releases
-
-- **A fill in a contract checks the callers** (`PATCH-CONTRACT-HOLE-1`). Filling `(pre ?p)` of `g` with
-  `(> x 5)`, in a file where `f` calls `(g 1)`, gave `PatchSuccess` with `--require-proof`, and `verify` then
-  refuted `f`. It is now `PatchVerifyError` at the call. A fill in a `pre`, a `post`, a parameter or return
-  type or a `decreases` checks the whole file. `55b10fa4`.
-- **A body fill checks what the body decides for other functions.** Two cases gave a wrong `PatchSuccess`:
-  a fill that closes a call cycle, so that another function owes a `decreases` that does not descend
-  (`55b10fa4`), and a fill that changes the return type of a function that declares none, so that a caller
-  breaks (`7696871c`). The members of the cycle are now checked, and the whole file when the filled
-  function declares no return type.
-- **A refined return type or a `decreases` counts as a contract.** In a file with no written `pre` or
-  `post`, `patch` did not run the solver and accepted a body that breaks its refined return type. `7696871c`.
-- **A hole cannot be deleted.** `remove`, or a JSON `null`, at a whole `pre` or `post` deleted the clause.
-  Both are now `PatchAuthError`. To ask for no condition, fill the hole with `true`. `55b10fa4`.
-- **`refine` with no solver** wrote a new function whose contract nothing had read, when the file gave the
-  solver no work. It is now `PatchVerifyUnavailable` (exit 3), and nothing is written. `7696871c`.
-
-### Fixes
+### Fixes in `patch`
 
 - **`patch` works on a file with a contracted generic** (`PATCH-GENERIC-CRASH-1`). It stopped with
   `internal error (GENERICS-1)`. It now checks each copy of a generic, as `verify` does, and names them by
@@ -70,9 +67,18 @@ itself is refused, and a `refine` that adds a function with a contract needs a s
   (`STR-SOLVER-SORT-1`), and `patch` now meets this too (exit 3).
 - **Closed:** `PATCH-CONTRACT-HOLE-1`, `PATCH-GENERIC-CRASH-1`. **Filed:** `PATCH-CALLPRE-DISCLOSE-1`,
   `INFER-RET-REFUTE-1`, `PATCH-FQ-COLLIDE-1`.
-- **Tests, on this branch from v0.54.0:** hspec 4126 → 4141, 0 failures; pytest 3559 → 3726 passed,
-  39 skipped. New: the six `test_patch_contract_hole_1*.py` files, listed in
-  `scripts/solver-cells/manifest.json`.
+
+### Internal
+
+- **The verification emitter is being divided into modules, with no change of behaviour**
+  (`EMITTER-STRUCTURE-1`, steps 1 to 3 of 9). Function arguments and call records are now named instead of
+  positional (`LLMLL.Emit.Env`, `LLMLL.Emit.BodyVC`), and an incomplete or overlapping pattern match in the
+  library or the executable stops the build. The new `scripts/emit_equiv.py` compares two compiler builds; on
+  step 3 it found no difference in `.fq` files, exit codes, text or `--json` output over 1,992 example files.
+  `11bc1637`, `d1998625`, `d03e56fb`, `bae4170d`, `0627989e`.
+- **The builtin-spelling lint reads subfolders** (`SPELLING-LINT-SCOPE-1`, closed). `11bc1637`.
+- **Tests:** hspec 4126 → 4185, 0 failures; pytest 3559 → 3870 passed, 39 skipped. New test files are listed
+  in `scripts/solver-cells/manifest.json`.
 
 ## v0.54.0: a hole token covers only its hole; a function argument that can stop, and a generic used from `def-main`, no longer hide under `✅` (breaking for the strict gate); `checker_soundness_version` 25 (2026-12-27)
 

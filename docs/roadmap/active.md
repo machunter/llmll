@@ -2575,20 +2575,6 @@ The column with CSE off costs the same as the new code, which is the evidence fo
 
 ## Trigger-gated Parking Lot
 
-### SPELLING-LINT-SCOPE-1
-
-**SPELLING-LINT-SCOPE-1** (the builtin-spelling lint does not scan modules in subdirectories) `[CT]`
-
-**Group:** G8 (P4) — Instruments over the repository · **Marker:** PLAN · **Filed:** 2026-12-23
-
-#### Status
-
-**OPEN, low.** Filed 2026-12-23 from NAME-RESOLVE-1 release 1, step 1 adversary (LOW-1, LOW-2; loop run `name-resolve-1`). `scripts/spelling_lint.py` scans `compiler/src/LLMLL/*.hs` and `compiler/app/*.hs` only, so `compiler/src/LLMLL/Sub/X.hs` holding `x = "list-length"` passes; the `Builtin.hs` exclusion and the `BY_SPELLING_OK` list match on basename. No such module exists today. Two documented evasions also pass: rebuilding `builtinBySpelling` from `builtinSpelling`, and a `-- spelling-ok:` mark, which exempts every literal on its line.
-
-#### Next action
-
-**PLAN:** Use a recursive glob and match exclusions on the relative path; adopt `test_low1_subdir_module_literal_counted` from the step 1 adversary folder. Record the two evasions in the lint header.
-
 ### TIMING-TEST-FLAKE-1
 
 **TIMING-TEST-FLAKE-1** (the hspec timing example "the decomposition idiom is linear" fails under load) `[CT]`
