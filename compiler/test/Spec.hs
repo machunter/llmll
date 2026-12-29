@@ -34772,6 +34772,69 @@ patchDisclose1Spec = describe "PATCH-DISCLOSE-1" $ do
           from n = PG.uncheckedCallPresFrom [n] cache ss []
       map from ["f", "h", "k"] `shouldBe` [[("lib.gw@[int]", "lib.need")], [], []]
 
+  -- PATCH-FQ-COLLIDE-1: `verify` stops the file on a name collision in a
+  -- constraint with no owning function, and `patch` does not read that error.
+  -- No program can cause it while every constraint has an owner, so that rule
+  -- is pinned here. There is no guard in 'reVerify'.
+  describe "step 2: every constraint has an owner" $ do
+    let emit on = emitFixpointWith (defaultEmitOptions { emitBodyVCs = on }) "owner.llmll"
+        programs = do
+          premise <- TIO.readFile "test/fixtures/resp-fact/premise-param.llmll"
+          pure [ parsed rows, parsed payloads
+               , either (\err -> error ("parse failed: " <> show err)) id
+                   (parseTopLevel GrammarCoreInversion "owner.llmll" premise) ]
+        rows =
+          [ need
+          , "(def-shell down [x: int] -> int (pre (>= x 0)) (post (>= result 0)) (decreases x) (if (= x 0) 0 (down (- x 1))))"
+          , "(def-shell arms [n: int] -> int (post (>= result 0)) (if (> n 5) (need n) 1))"
+          , "(def-shell rd [m: map[int,int] n: int] -> int (pre (> (map-get m n) 0)) (post (>= (map-get m 3) 0)) n)"
+          , "(def-shell mk [n: int] -> map[int,int] (post (>= (map-get result n) 0)) (map-put (map-empty) n 1))"
+          , "(def-shell clamp [m: map[int,int] a: int] -> map[int,int] (pre (map-has m a)) (post (map-has result a))"
+          , "  (if (> (map-get m a) 9) (map-put m a 9) m))" ]
+        payloads =
+          [ "(type Pos (where [x: int] (>= x 1)))"
+          , "(type Box (| B Pos) (| E))"
+          , "(def-shell box [n: int] -> Box (pre (> n 0)) (post true) (B n))"
+          , "(def-shell nopost [n: int] -> Box (B n))"
+          , "(def-shell unbox [b: Box] -> int (post (>= result 0)) (match b ((B p) p) ((E) 0)))"
+          , "(def-shell blind [n: int] -> int (post (>= result 0)) (unbox (nopost n)))" ]
+        -- The constraints of the file that no function owns, by their tag.
+        unowned er = [ conTag c | c <- fqConstraints (erFQFile er)
+                                , Map.notMember (conId c) (erConstraintTable er) ]
+        -- What the file holds, read from the constraints and not from the owners.
+        inFile er = map conTag (fqConstraints (erFQFile er))
+
+    it "D2-1 with body checks on: every constraint id is a key of the owner table, for every kind" $ do
+      ers <- mapM (emit True) =<< programs
+      concatMap unowned ers `shouldBe` []
+      let held = concatMap inFile ers
+      [ k | k <- [ ["down", "decreases"], ["down", "descent"], ["down", "call-pre:down"]
+                 , ["need", "body-post"], ["arms", "body-post-then"], ["arms", "body-post-else"]
+                 , ["arms", "call-pre:need"], ["rd", "wd-pre"], ["rd", "wd-post"]
+                 , ["mk", "body-post"], ["mk", "wd-post"], ["clamp", "call-pre:map-get"]
+                 , ["clamp", "body-post-then"], ["clamp", "body-post-else"]
+                 , ["box", "return-payload:B"], ["ran-issue", "call-pre:wasi.http.response"] ]
+          , k `notElem` held ] `shouldBe` []
+      -- The two call-pre sites are different code: only the general one, not
+      -- the one of a map-return path, writes a cone record.
+      let recorded = [ (conTag c, Map.member (conId c) (erConeRecs er))
+                     | er <- ers, c <- fqConstraints (erFQFile er) ]
+      lookup ["arms", "call-pre:need"] recorded `shouldBe` Just True
+      lookup ["clamp", "call-pre:map-get"] recorded `shouldBe` Just False
+      -- A payload-sub constraint is emitted, and its owner then withdraws the
+      -- function, so it is in the table and not in the file. With no owner it
+      -- would stay in the file, and the first check would name it.
+      [ coFunction o | er <- ers, o <- Map.elems (erConstraintTable er)
+                     , coClause o == "payload-sub-blind:unbox" ] `shouldBe` ["blind"]
+
+    it "D2-2 with body checks off: the same rule, for the separate pre and post constraints" $ do
+      ers <- mapM (emit False) =<< programs
+      concatMap unowned ers `shouldBe` []
+      let held = concatMap inFile ers
+      [ k | k <- [ ["down", "pre"], ["down", "post"], ["down", "decreases"]
+                 , ["ran-issue", "call-pre:wasi.http.response"] ]
+          , k `notElem` held ] `shouldBe` []
+
 -- | PATCH-CONTRACT-HOLE-1: `patch` accepts a file that `verify` refutes.
 patchContractHole1Spec :: Spec
 patchContractHole1Spec = describe "PATCH-CONTRACT-HOLE-1" $ do
