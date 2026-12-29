@@ -263,6 +263,22 @@ def test_eo_lazy_operator_still_skips_its_right_operand(build, form, printed):
     )
 
 
+@pytest.mark.parametrize("form,first", [
+    ("string", "left-s"), ("list", "left-l"), ("bytes", "left-b"),
+    ("pre-fail", "long-fail"), ("pre-spin", "long-spin"),
+])
+def test_eo_length_keeps_the_order(build, form, first):
+    """REPEAT-CALL-COST-1: a length gets no pseq when its argument cannot fail.
+    In the first three forms the argument fails, and so does the next operand.
+    In the pre- forms a false pre holds only a length, and the body fails or
+    never ends. NOT DISCRIMINATING: the compiler from before that change (and
+    v0.54.0) passes all five."""
+    p = _run(build("eo_length"), form + "\n")
+    assert p.returncode != 0 and f"Precondition violated in {first}" in p.stderr, (
+        f"{form}: got rc={p.returncode}, stdout={p.stdout!r}, stderr={p.stderr[-300:]!r}"
+    )
+
+
 # The let-pattern guards of emitLet and esOrdered, from the adversary pass on
 # step 1. These cells read the emitted text (`build --emit-only`), so no stack
 # build runs. v0.54.0 wrote no pseq, so all three fail there.
