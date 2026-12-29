@@ -114,6 +114,9 @@ library:
     - LLMLL.HubQuery
     # D4: liquid-fixpoint decoupled verification backend
     - LLMLL.FixpointIR
+    # EMITTER-STRUCTURE-1: the emitter's argument records and their types
+    - LLMLL.Emit.BodyVC
+    - LLMLL.Emit.Env
     - LLMLL.FixpointEmit
     - LLMLL.GuardClassifier
     - LLMLL.DiagnosticFQ
