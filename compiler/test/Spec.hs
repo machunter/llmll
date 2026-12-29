@@ -28135,8 +28135,9 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
             , ("EPair",   [EPair ok ok], [EPair bad ok, EPair ok bad])
             , ("EIf",     [EIf ok ok ok], [EIf bad ok ok, EIf ok bad ok, EIf ok ok bad])
             , ("EPrim",   [TOp "+" [ok, ok]], [TOp "+" [bad, ok], TOp "+" [ok, bad], TOp "/" [ok, ok], TOp "mod" [ok, ok]])
-            , ("EApp",    [EApp "first" [ok], EApp "second" [ok], EApp "Box" [ok], EApp "Red" [], EApp "list-empty" [], EApp "map-empty" []]
-                        , [bad, EApp "f" [], EApp "first" [bad], EApp "second" [bad], EApp "Box" [bad], EApp "m.f" [ok]
+            , ("EApp",    [EApp "first" [ok], EApp "second" [ok], EApp "Box" [ok], EApp "Red" [], EApp "list-empty" [], EApp "map-empty" []
+                          , EApp "string-length" [ok], EApp "list-length" [ok], EApp "bytes-length" [ok]]
+                        , [bad, EApp "string-length" [bad], EApp "list-length" [bad], EApp "bytes-length" [bad], EApp "f" [], EApp "first" [bad], EApp "second" [bad], EApp "Box" [bad], EApp "m.f" [ok]
                           , EApp "M.f" [ok], EApp "runtime-error" [ELit (LitString "s")]])
             , ("ELet",    [], [ELet [(PVar "y", Nothing, ok)] ok])
             , ("EMatch",  [], [EMatch ok [(PWildcard, ok)]])
@@ -28153,9 +28154,9 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
       let atoms t   = case t of { TFn as _ -> [ EVar (T.pack ("a" ++ show i)) | i <- [1 .. length as] ]; _ -> [] }
           names     = [ (n, atoms t) | (n, t) <- Map.toList builtinEnv, not (isUpper (T.head n)) ]
           noIn form = sort [ n | (n, as) <- names, not (mayFail (form n as)) ]
-      noIn EApp `shouldBe` sort ["first", "second", "list-empty", "map-empty"]
+      noIn EApp `shouldBe` sort ["first", "second", "list-empty", "map-empty", "string-length", "list-length", "bytes-length"]
       sort [ n | (n, as) <- names, Just b <- [builtinBySpelling n], not (mayFail (prim b as)) ]
-        `shouldBe` sort ["first", "second", "list-empty", "map-empty"]
+        `shouldBe` sort ["first", "second", "list-empty", "map-empty", "string-length", "list-length", "bytes-length"]
       sort [ n | (n, as) <- names, Just b <- [builtinBySpelling n], not (mayFail (primOp b as)) ]
         `shouldBe` sort ["+", "-", "*", "=", "!=", "<", ">", "<=", ">=", "and", "or", "not", "=>", "<=>"]
 
@@ -28245,6 +28246,46 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
       keeps "or"  (EVar "b") (g "x") "(b || (g (x)))"
       keeps "=>"  (g "x") (EVar "b") "(not (g (x)) || b)"
       keeps "=>"  (EVar "b") (g "x") "(not b || (g (x)))"
+
+    -- REPEAT-CALL-COST-1. A length of a value cannot fail, and a pseq after one
+    -- stops GHC from sharing the repeated call.
+    it "RC-1: a length of a parameter gets no pseq in a pre, a post or a let" $
+      -- count-col of the Advent of Code program day02-b, which this made 2.9 times slower
+      case parseStatements GrammarCoreInversion "<rc-1>" (T.unlines
+             [ "(def-shell count-col [s: string i: int t: int acc: int] -> int"
+             , "  (pre (and (>= i 0) (and (<= i (string-length s)) (and (>= t 0) (<= t 5)))))"
+             , "  (post (and (>= result acc) (<= result (+ acc (- (string-length s) i)))))"
+             , "  (decreases (- (string-length s) i))"
+             , "  (let [(n (string-length s))]"
+             , "    (if (>= i n)"
+             , "        acc"
+             , "        (let [(c (string-code-at s i))]"
+             , "          (count-col s (+ i 1) t (count-add c t acc))))))" ]) of
+        Left err   -> expectationFailure (show err)
+        Right [st] -> do
+          let out = emitStmt (instrumentStatement ContractsFull (ContractStatus Nothing Nothing []) st)
+          -- the three lengths are there: the pre, the body and the post
+          T.count "string_length (s)" out `shouldBe` 3
+          out `shouldSatisfy` T.isInfixOf "(case (fromIntegral (string_length (s)) :: Integer) of { !n -> (if (i >= n) then acc else "
+          -- llmll_p is the name that 'esBeforeArms' binds before the arms of an if
+          out `shouldNotSatisfy` T.isInfixOf "llmll_p"
+          out `shouldSatisfy` T.isInfixOf "then (error \"Precondition violated in count-col\") else "
+          out `shouldSatisfy` T.isInfixOf "then (error \"Postcondition violated in count-col\") else result)"
+          -- what stays: after each of the two calls that may fail, and after the body
+          out `shouldSatisfy` T.isInfixOf "(case (string_code_at (s) (i)) of { !c -> c `LConc.pseq` "
+          out `shouldSatisfy` T.isInfixOf "(case (count_add (c) (t) (acc)) of { !llmll_sa3 -> llmll_sa3 `LConc.pseq` "
+          out `shouldSatisfy` T.isInfixOf "of { !result -> result `LConc.pseq` "
+          T.count "`LConc.pseq`" out `shouldBe` 3
+        Right sts  -> expectationFailure ("expected one statement, got " ++ show (length sts))
+
+    it "RC-2: a length whose argument may fail is still sequenced before a call that may fail" $
+      mapM_ (\(n, hs) -> do
+          let len = "(case (case (g (x)) of { !llmll_sa0 -> llmll_sa0 `LConc.pseq` (fromIntegral (" <> hs <> " (llmll_sa0)) :: Integer) }) of { "
+          emitExpr (TOp "+" [EApp n [g "x"], g "y"]) `shouldBe`
+            len <> "!llmll_sa0 -> llmll_sa0 `LConc.pseq` (case (g (y)) of { !llmll_sa1 -> (llmll_sa0 + llmll_sa1) }) })"
+          emitExpr (ELet [(PVar "a", Nothing, EApp n [g "x"])] (g "a")) `shouldBe`
+            len <> "!a -> a `LConc.pseq` (g (a)) })")
+        [("string-length", "string_length"), ("list-length", "list_length"), ("bytes-length", "bytes_length")]
 
   -- -----------------------------------------------------------------------
   -- REGEX-CAPTURE-1 / REGEX-CASE-1 (docs/design/regex-capture-case-proposal.md

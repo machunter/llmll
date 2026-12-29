@@ -4446,6 +4446,7 @@ mayFail expr = case expr of
   EPrim _ (PrimSrc FormVar _) _  -> False   -- a builtin's name used as a value
   EApp f []  | f `elem` esEmptyValues -> False
   EApp f [a] | f `elem` esProjections -> mayFail a
+  EApp f [a] | f `elem` esLengths     -> mayFail a
   EApp f as  | esIsCtor f             -> any mayFail as
   _          -> True
 
@@ -4456,10 +4457,18 @@ esTotalOps = spellingsOf (Set.fromList
   [ BAdd, BSub, BMul, BEq, BNeq, BLt, BGt, BLe, BGe, BAnd, BOr, BNot, BImplies, BIff ])
 
 -- | The other builtin calls 'mayFail' says no for: two that build an empty
--- value, and the two projections of a pair, whose parts are values already.
-esEmptyValues, esProjections :: Set.Set Name
+-- value, the two projections of a pair, whose parts are values already, and the
+-- three lengths.
+--
+-- REPEAT-CALL-COST-1: a length has no pre, and it ends because its argument is
+-- a full value (EVAL-STRICT-1), so a complete and finite string, list or bytes.
+-- A pseq after a length also stops GHC from sharing the repeated call, which
+-- then walks the string again. A builtin that returned a lazy or an endless
+-- list would make this "no" wrong: give it a forcer in 'esResultForcers'.
+esEmptyValues, esProjections, esLengths :: Set.Set Name
 esEmptyValues = spellingsOf (Set.fromList [BListEmpty, BMapEmpty])
 esProjections = spellingsOf (Set.fromList [BFirst, BSecond])
+esLengths     = spellingsOf (Set.fromList [BStringLength, BListLength, BBytesLength])
 
 -- | Is this applied name a data constructor? A constructor has at most one
 -- payload, so an application is saturated. A dotted name is not accepted: the
