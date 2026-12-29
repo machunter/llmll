@@ -718,7 +718,7 @@ moduleSpec = describe "Module System" $ do
         map diagMessage (xsErrs r) `shouldBe` []
         let hs = cgHsSource (generateHaskellMulti "r3main" (Map.elems c) ss)
         map (`T.isInfixOf` hs) ["lib_f", "lib_Ran", "lib_Ctl"] `shouldBe` [False, False, False]
-        T.isInfixOf "f n" hs `shouldBe` True
+        T.isInfixOf "f !n =" hs `shouldBe` True
       it "codegen (xmod-ag/use_double_qual): Lib.hs calls double, not lib_double" $ do
         let root = "test/fixtures/xmod-ag"
         src <- TIO.readFile (root ++ "/use_double_qual.llmll")
@@ -729,7 +729,7 @@ moduleSpec = describe "Module System" $ do
           Right (c, _, _) -> do
             let hs = cgHsSource (generateHaskellMulti "use_double_qual" (Map.elems c) ss)
             T.isInfixOf "lib_double" hs `shouldBe` False
-            T.isInfixOf "double x" hs `shouldBe` True
+            T.isInfixOf "double !x" hs `shouldBe` True
     describe "R4: an imported name that is not in scope" $ do
       it "E11 (t7): Ran without open is an error in plain check and in strict, with the add (open lib) text" $ do
         rp <- xsCheck False "t7"
@@ -1258,7 +1258,7 @@ moduleSpec = describe "Module System" $ do
       let hs = xprGen ContractsFull "main" envs ss
       T.isInfixOf "Postcondition violated in bad-inc" hs `shouldBe` True
       T.isInfixOf "Precondition violated in bad-inc" hs `shouldBe` True
-      T.isInfixOf "bad_inc x =" (defOf "bad_inc" hs) `shouldBe` True
+      T.isInfixOf "bad_inc !x =" (defOf "bad_inc" hs) `shouldBe` True
       T.isInfixOf "pre-condition failed" (defOf "bad_inc" hs) `shouldBe` False
 
     it "full: an imported def gets its post guard" $ do

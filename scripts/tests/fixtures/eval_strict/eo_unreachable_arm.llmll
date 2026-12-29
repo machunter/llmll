@@ -1,0 +1,19 @@
+;; EVAL-ORDER-1: the scrutinee holds (spin k), which never ends, before (need k), which fails its pre, and GHC can see that some arm is never reached. In catch-all the only failing arm is the emitted catch-all. The input line selects the form; k is 0.
+(import wasi.io (capability stdout :deterministic false))
+(type T (| Aa int) (| Bb int))
+(def-shell need [n: int] -> int (pre (> n 0)) (post true) (+ n 1))
+(def-shell spin [n: int] -> int (post true) (if (> n 0) n (spin n)))
+(def-shell stop [n: int] -> int (pre false) (post true) n)
+(def-shell mkt [n: int] -> T (if (> n 0) (Aa n) (Bb n)))
+(def-shell other-arm [k: int] -> int (match (mkt (+ (spin k) (need k))) ((Aa x) x) (_ (stop 2))))
+(def-shell catch-all [k: int] -> int (match (if (= (spin k) (need k)) 1 2) (3 5)))
+(def-shell dead-ctor [k: int] -> int (match (if (= (spin k) (need k)) (Bb 1) (Bb 2)) ((Aa x) (stop x)) (_ (stop 2))))
+(def-shell dead-pair [k: int] -> int (match (pair 1 (+ (spin k) (need k))) ((pair 2 y) (stop y))))
+(def-shell pick [k: int form: string] -> int
+  (if (= form "other-arm") (other-arm k)
+  (if (= form "catch-all") (catch-all k)
+  (if (= form "dead-ctor") (dead-ctor k)
+  (if (= form "dead-pair") (dead-pair k) 9)))))
+(def-main :mode console
+  :init (pair 0 (wasi.io.stdout ""))
+  :step (fn [s: int line: string _r: Response] (pair s (wasi.io.stdout (int-to-string (pick s line))))))

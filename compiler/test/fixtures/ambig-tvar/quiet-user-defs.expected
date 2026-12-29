@@ -4,13 +4,13 @@ w8 () =
 
 
 g :: [Integer] -> [Integer]
-g xs =
+g !xs =
   xs
 
 
 w12 :: () -> [Integer]
 w12 () =
-  (case (case (list_empty ) of { !llmll_sa0 -> (llmll_full (llmll_uL llmll_uW) (list_sort (llmll_sa0))) }) of { !llmll_sa0 -> (g (llmll_sa0)) })
+  (case (case (list_empty ) of { !llmll_sa0 -> (llmll_full (llmll_uL llmll_uW) (list_sort (llmll_sa0))) }) of { !llmll_sa0 -> llmll_sa0 `LConc.pseq` (g (llmll_sa0)) })
 
 
 w14 :: () -> [Integer]

@@ -1,0 +1,8 @@
+;; EVAL-ORDER-1: (ensure k) never returns, so (needpos k) is never called. Optimised code without pseq evaluated needpos first and failed its pre.
+(import wasi.io (capability stdout :deterministic false))
+(def-shell needpos [n: int] -> int (pre (> n 0)) (post (= result (+ n 1))) (+ n 1))
+(def-shell ensure [i: int] -> int (post (and (> i 0) (= result i))) (if (> i 0) i (ensure i)))
+(def-shell g [k: int] -> int (post true) (+ (ensure k) (needpos k)))
+(def-main :mode console
+  :init (pair 0 (wasi.io.stdout (int-to-string (g 0))))
+  :step (fn [s: int line: string _r: Response] (pair s (wasi.io.stdout ""))))

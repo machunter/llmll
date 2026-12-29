@@ -1,0 +1,7 @@
+;; EVAL-ORDER-1: the body (spin k) never returns, so the false post (> k 5) is never checked. Optimised code without pseq reported the post.
+(import wasi.io (capability stdout :deterministic false))
+(def-shell spin [n: int] -> int (post true) (if (> n 0) n (spin n)))
+(def-shell badpost [k: int] -> int (post (> k 5)) (spin k))
+(def-main :mode console
+  :init (pair 0 (wasi.io.stdout (int-to-string (badpost 0))))
+  :step (fn [s: int line: string _r: Response] (pair s (wasi.io.stdout ""))))
