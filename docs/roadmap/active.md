@@ -1160,7 +1160,7 @@ A second case of the same kind: an imported generic with a `post` and no `pre`, 
 
 ## G2 (P1) — Crash-freedom of built programs
 
-**Three open rows since 2026-12-14**, when `RESULT-LIT-ARM-EXHAUST-1` was filed from AoC batch B5 (step 9). Before that, two open rows since 2026-11-16, when `DELEGATE-RUN-1` was filed from the PL-claims documentation audit. Before that, one open row since 2026-11-03, when `PRE-FAIL-EXIT-1` was filed from the FFI buffer record. Before that, no open rows since 2026-10-31, when `XMOD-POST-RT-1` closed (see [Closed `[CT]` rows](../compiler-team-roadmap.md#closed-ct-rows-moved-out-of-active-items-2026-08-09)). Earlier that day there was one, when `XMOD-POST-RT-1` was filed from the Netpbm codec builds. Before that there were none from 2026-10-24, when `INT-INDEX-WRAP-1` and `EXIT-STATUS-DOC-1` closed (see [Closed `[CT]` rows](../compiler-team-roadmap.md#closed-ct-rows-moved-out-of-active-items-2026-08-09)), and none from 2026-10-13, when `RESULT-CTOR-RRW` closed by design, until `INT-INDEX-WRAP-1` was filed on 2026-10-22. A new row enters when `check` passes and a built program crashes, hangs, or runs with a state it did not declare.
+**Four open rows since 2026-12-29**, when `FFI-CALLBACK-LAZY-1` was filed from the `REPEAT-CALL-COST-1` adversary pass. Before that, three open rows since 2026-12-14, when `RESULT-LIT-ARM-EXHAUST-1` was filed from AoC batch B5 (step 9). Before that, two open rows since 2026-11-16, when `DELEGATE-RUN-1` was filed from the PL-claims documentation audit. Before that, one open row since 2026-11-03, when `PRE-FAIL-EXIT-1` was filed from the FFI buffer record. Before that, no open rows since 2026-10-31, when `XMOD-POST-RT-1` closed (see [Closed `[CT]` rows](../compiler-team-roadmap.md#closed-ct-rows-moved-out-of-active-items-2026-08-09)). Earlier that day there was one, when `XMOD-POST-RT-1` was filed from the Netpbm codec builds. Before that there were none from 2026-10-24, when `INT-INDEX-WRAP-1` and `EXIT-STATUS-DOC-1` closed (see [Closed `[CT]` rows](../compiler-team-roadmap.md#closed-ct-rows-moved-out-of-active-items-2026-08-09)), and none from 2026-10-13, when `RESULT-CTOR-RRW` closed by design, until `INT-INDEX-WRAP-1` was filed on 2026-10-22. A new row enters when `check` passes and a built program crashes, hangs, or runs with a state it did not declare.
 
 ### PRE-FAIL-EXIT-1
 
@@ -1203,6 +1203,20 @@ A second case of the same kind: an imported generic with a `post` and no `pre`, 
 #### Next action
 
 **MEASURE:** Reproduce on v0.49.0 (does `check` accept the shape, and does the built program stop), then make `isResultExhaustive` require irrefutable payloads or emit the catch-all.
+
+### FFI-CALLBACK-LAZY-1
+
+**FFI-CALLBACK-LAZY-1** (a `haskell.*` library can call an LLMLL function with an argument that is not evaluated yet, so a failure in that argument is lost) `[CT]`
+
+**Group:** G2 (P1) — Crash-freedom of built programs · **Marker:** PLAN · **Filed:** 2026-12-29
+
+#### Status
+
+**OPEN.** Filed 2026-12-29, MEDIUM, from the `REPEAT-CALL-COST-1` adversary pass (P1); the same on `b972c682`, before that change. `foldr` is imported from `haskell.containers`, and `use` calls `(foldr (fn [v: string acc: string] (if (= v "b") (need k) "wrong")) "z" m)`, where `m` holds "a" and "b". With a `k` that breaks the `pre` of `need`, the built program prints `wrong` and exits 0. `LLMLL.md` §4.7 says that an argument is evaluated before the call, so it must stop with `Precondition violated in need`. Cause, by reading: `emitFfiBindings` in `CodegenHs.hs` forces the result of an export, and not the arguments that the library gives to a function that it receives. `verify` does not claim a proof here: `use` falls back, and the headline says `partial` and lists `use -> need` as an unchecked call. Only `foldr` was run; every interface entry with a function-typed parameter has the same binding. The comment on `esLengths` in `CodegenHs.hs` relies on arguments being full values; 280 generated callbacks showed no regression from it.
+
+#### Next action
+
+**PLAN:** In `emitFfiBindings`, wrap each function-typed argument so that it forces its own arguments, with the forcer for each type, before it calls the LLMLL function. Adopt `test_ffi_lazy_callback_arg.py` and its fixture from the adversary folder of loop run `repeat-call-cost-1`. Measure the cost on the programs that use `haskell.*`.
 
 ## G3 (P2) — One verdict across `check`, `build` and diagnostics
 
@@ -2391,31 +2405,6 @@ A second case of the same kind: an imported generic with a `post` and no `pre`, 
 #### Next action
 
 **MEASURE:** Profile the netpbm `copy` (GHC `-prof`) and attribute time to `String` text, deep forcing and regex; commit the 256x256 inputs as a timing fixture; then decide between a `Text` representation and removing redundant forcing.
-
-### REPEAT-CALL-COST-1
-
-**REPEAT-CALL-COST-1** (a function that repeats a costly call in its `pre`, body and `post` computes it each time, so a built program can execute about three times the instructions) `[CT]`
-
-**Group:** G8 (P4) — Instruments over the repository · **Marker:** PLAN · **Filed:** 2026-12-29
-
-#### Status
-
-**OPEN.** Filed 2026-12-29 from `EVAL-ORDER-1` (loop run `eval-order-1`, `step-2/attempt-4/report.md`). The user accepted the cost on 2026-12-29, because the faster code could report the wrong failure. `day02-b` of the Advent of Code 2026 solutions has a function `count-col` that writes `(string-length s)` in its `pre`, its body and its `post`, and calls itself once for each letter. v0.54.0 computed it once for each call, through GHC's common subexpression elimination (CSE). The `pseq` that keeps the order of evaluation stops that, and all three are computed.
-
-**Evidence 2026-12-29.** Instructions in units of 10⁹, `ghc -O1`, `day02-b` with its input repeated:
-
-| Input | v0.54.0 | v0.54.0, CSE off | With `EVAL-ORDER-1` | Ratio |
-|---|---|---|---|---|
-| x1 (1,015 bytes) | 0.191 | 0.415 | 0.392 | 2.05 |
-| x2 | 0.496 | 1.297 | 1.296 | 2.61 |
-| x4 | 1.729 | 4.936 | 4.923 | 2.85 |
-| x8 | 6.592 | 19.328 | 19.319 | 2.93 |
-
-The column with CSE off costs the same as the new code, which is the evidence for the cause. The ratio goes towards 3, the number of times that the call is written; that limit is by reading. A `string-length` inside a `list-fold` lambda is not affected, up to 8,000 elements. The other 35 solutions: +3.3% in total over the 14 longer ones, worst x1.10. Which GHC pass is stopped is not known.
-
-#### Next action
-
-**PLAN:** In code generation, bind a call that a function repeats with the same arguments once, and use the name in the `pre`, the body and the `post`. Only a builtin that cannot fail (`string-length`, `list-length`, `bytes-length`) is safe with no further argument: any other call may not move before something that can fail. Measure with `day02-b` at x8 and with the 36 solutions.
 
 ### SIDECAR-REGEN-2
 

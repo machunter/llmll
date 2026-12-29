@@ -4,6 +4,23 @@
 
 <a id="Latest"></a>
 
+## Unreleased: repeated `string-length` calls are shared again (2026-12-29)
+
+**Not released. No verdict, sidecar, schema or version stamp changes, and no program behaves differently.**
+
+### Built programs
+
+- **A length is not kept in order any more, because it cannot fail** (`REPEAT-CALL-COST-1`). v0.55.0 kept
+  `string-length`, `list-length` and `bytes-length` in order as if they could, and GHC then computed a
+  repeated call each time. A function that repeats `(string-length s)` in its `pre`, body and `post`, and
+  calls itself once for each letter, goes from 2.92 times the instructions of v0.54.0 to 1.004. `6dea5d7e`.
+- **Cost.** On the 36 Advent of Code 2026 solutions all answers are equal. Against v0.55.0's code they
+  execute 0.8% more instructions in total and 11.6% more in the worst one (`day03-c`), and one program holds
+  27% more live memory (`day10-b`). **Not covered:** a `pre` that also holds another call that may fail,
+  such as `string-code-at`, still computes a repeated length each time.
+- **Closed:** `REPEAT-CALL-COST-1`. **Filed:** `FFI-CALLBACK-LAZY-1`, an older defect: a `haskell.*` library
+  can call an LLMLL function with an argument that is not evaluated yet, so a failure in it is lost.
+
 ## v0.55.0: `patch` checks everything that a fill can break (breaking for `patch`, `refine` and `serve`); built programs evaluate from left to right (2026-12-29)
 
 **No `verify` verdict, sidecar, schema or version stamp changes. Breaking for `patch`, `refine` and
