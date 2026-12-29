@@ -355,7 +355,7 @@ agent as `prior_diagnostics` and retries (up to `--max-retries`, default 3).
 ```
 
 ```
-{"result":"PatchSuccess","reuse_suggestions":[],"statements":8,"verification":[{"body_faithful":true,"fn":"decide"}]}
+{"call_pre_unchecked":[],"result":"PatchSuccess","reuse_suggestions":[],"statements":8,"verification":[{"body_faithful":true,"fn":"decide"}]}
 ```
 
 `body_faithful: true` means the solver checked the body itself against the

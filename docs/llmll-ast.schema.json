@@ -1509,7 +1509,7 @@
           }
         },
         "call_pre_unchecked": {
-          "description": "PatchSuccess only, always present there (PATCH-CALLPRE-DISCLOSE-1): the calls where nothing checked the precondition of the callee, with the key and shape of 'verify --json'. Empty when there is none. After a fill of a body, the calls of the patched function, of its copies when it is generic and of its call cycle, and those inside the imported functions they reach. After any other fill, the list that 'verify' gives for the file.",
+          "description": "PatchSuccess only, always present there (PATCH-CALLPRE-DISCLOSE-1): the calls where nothing checked the precondition of the callee, with the key and shape of 'verify --json'. Empty when there is none. After a fill of the body of a function that declares its return type, the calls of the patched function, of its copies when it is generic and of its call cycle, and those inside the imported functions they reach. After any other fill, the list that 'verify' gives for the file.",
           "type": "array",
           "items": {
             "type": "object",

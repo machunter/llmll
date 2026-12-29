@@ -4,9 +4,26 @@
 
 <a id="Latest"></a>
 
-## Unreleased: repeated `string-length` calls are shared again (2026-12-29)
+## Unreleased: `patch` names the calls that nothing checked; repeated `string-length` calls are shared again (2026-12-29)
 
-**Not released. No verdict, sidecar, schema or version stamp changes, and no program behaves differently.**
+**Not released. No verdict, exit code, sidecar or version stamp changes, and no program behaves differently.
+`PatchSuccess` has one new key.**
+
+### `patch`, `refine` and `POST /patch`
+
+- **`PatchSuccess` always has `call_pre_unchecked`** (`PATCH-CALLPRE-DISCLOSE-1`), the calls where nothing
+  checked the precondition of the callee, as `verify --json` writes them. Before, `patch --require-proof`
+  could succeed on a file for which `verify` names such a call, and say nothing. After a fill of the body
+  of a function that declares its return type, the list covers that function, its call cycle and the
+  imported functions they reach; after any other fill it is the list of `verify`. `ff7295ef`.
+- **It only reports.** An unchecked call does not refuse the patch, also under `--require-proof`;
+  `verify --strict-verified-core` is the gate. **Not covered:** after a fill of a body, a call inside another
+  function of the file, or inside a copy of another generic of the file, is not listed, also when the fill
+  creates that copy.
+- **The schema of `PatchResult`** gains `call_pre_unchecked`, and `verification` and `PatchNotProved`, which
+  it lacked. The schema version does not change.
+- **Closed:** `PATCH-CALLPRE-DISCLOSE-1`; `PATCH-FQ-COLLIDE-1`, not reproducible: every constraint records
+  its function, and a test now pins that (`e2b26798`).
 
 ### Built programs
 

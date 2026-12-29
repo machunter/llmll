@@ -328,7 +328,7 @@ In the brief, prove `postcondition_goal`. You may assume `contract_pre` and `ass
      "else_branch": {"kind": "app", "fn": "min", "args": [{"kind": "var", "name": "x"}, {"kind": "var", "name": "hi"}]}}}]}
 ```
 
-`PatchSuccess` means that the file was changed. After any other result the file is unchanged and the lock is kept: correct the value and send it again. A fill can be refused because of another function: read the `pointer` of the diagnostic. To leave a `pre` or `post` hole with no condition, fill it with `true`; `remove` and `null` are refused. Without `--require-proof`, a `post` that is only assumed is accepted.
+`PatchSuccess` means that the file was changed. After any other result the file is unchanged and the lock is kept: correct the value and send it again. A fill can be refused because of another function: read the `pointer` of the diagnostic. To leave a `pre` or `post` hole with no condition, fill it with `true`; `remove` and `null` are refused. Without `--require-proof`, a `post` that is only assumed is accepted. `call_pre_unchecked` in a `PatchSuccess` lists calls (`caller`, `callee`) where nothing proved the `pre` of the callee: check each one yourself. After a body fill it covers your function, not the whole file; `llmll verify` gives the full list.
 
 | Expression | JSON node (each also has `"kind"`) |
 |---|---|

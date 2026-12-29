@@ -22,20 +22,6 @@
 
 ## G1 (P1) — The verdict: soundness and disclosure
 
-### PATCH-CALLPRE-DISCLOSE-1
-
-**PATCH-CALLPRE-DISCLOSE-1** (`patch` reports success and does not say that a caller is `call-pre unchecked`, as `verify` does) `[CT]`
-
-**Group:** G1 (P1) — The verdict: soundness and disclosure · **Marker:** PLAN · **Filed:** 2026-12-29
-
-#### Status
-
-**OPEN.** Filed 2026-12-29, MEDIUM, from the `PATCH-CONTRACT-HOLE-1` step 2 adversary pass; the same on v0.54.0. `(def-shell g [x: int] -> int (pre ?p) (post (= result x)) x)` with `(def-shell f [y: int] -> int (g 1))`: fill the `pre` with `(> x 5)`, and `patch --require-proof` gives `PatchSuccess` and lists only `g`. `verify` on the written file gives `⚠️ … 1 call-pre unchecked: f -> g`, exit 0, and `--strict-verified-core` exits 1. `f` has no `post`, so it has no body check, and nothing refutes the call. `patch` does not contradict `verify`; it does not disclose the call. The same holds for a recursive call in a lambda, and for callers in other files, which `patch` does not read.
-
-#### Next action
-
-**PLAN:** List the unchecked calls in the `patch` result, from `allUncheckedCallPres`, which `verify` uses. Decide whether `--require-proof` refuses a patch that adds one (breaking), or only reports it. Tests: the witness through `patch`, `refine` and `serve`, with a caller that has a `post` as the control.
-
 ### INFER-RET-REFUTE-1
 
 **INFER-RET-REFUTE-1** (`verify` refutes a correct caller of a function whose refined return type is inferred, not declared) `[CT]`
@@ -49,20 +35,6 @@
 #### Next action
 
 **PLAN:** Assume the inferred refined return at the callers, as a declared one is assumed, or mark a failure that depends on it as "not proved". It edits `FixpointEmit.hs`, so it follows `EMITTER-STRUCTURE-1`.
-
-### PATCH-FQ-COLLIDE-1
-
-**PATCH-FQ-COLLIDE-1** (`patch` does not read the emitter's `fq-name-collision` error, on which `verify` stops) `[CT]`
-
-**Group:** G1 (P1) — The verdict: soundness and disclosure · **Marker:** MEASURE · **Filed:** 2026-12-29
-
-#### Status
-
-**OPEN.** Filed 2026-12-29, found by reading in `PATCH-CONTRACT-HOLE-1` step 1; no witness. `verify` stops, exit 1, when the emitter reports a name collision in a constraint that it cannot attribute to a function, because the solver could answer SAFE on it (`app/Main.hs`, `collisionErrs`). `reVerify` in `PatchApply.hs` does not read `erDiagnostics`, so `patch` would go on to the solver. A collision that is attributed to a function withdraws that function in both commands, and `--require-proof` refuses it.
-
-#### Next action
-
-**MEASURE:** Look for a program that gives the unattributed error. The fix does not need one: return `PatchVerifyError` with the diagnostic when `erDiagnostics` has an error of this kind.
 
 ### GENERIC-REACH-1
 

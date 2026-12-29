@@ -803,10 +803,12 @@ $ stack exec llmll -- checkout ../examples/withdraw-demo/demo.ast.json /statemen
 
 ```console
 $ stack exec llmll -- patch ../examples/delegate_demo/program.ast.json ../examples/delegate_demo/patch-request.json
-{"result":"PatchSuccess","reuse_suggestions":[],"statements":2,"verification":[]}
+{"call_pre_unchecked":[],"result":"PatchSuccess","reuse_suggestions":[],"statements":2,"verification":[]}
 ```
 
 `verification` gives each patched function's outcome: `body_faithful`, and when it is false, `fallback_cause` and `fallback_constructs`. It is empty here because `compute-value` has no contract. `--require-proof` refuses a fill whose postcondition was only assumed: the result is `PatchNotProved`, exit 1, nothing is written, and the lock is kept for a retry.
+
+`call_pre_unchecked` lists calls where nothing checked the precondition of the callee, as `{caller, callee}`. It does not refuse the patch. After a body fill it covers the filled function, not the whole file; `llmll verify` gives the full list.
 
 A fill in a body checks the filled function and its call cycle. A fill in a `pre`, a `post` or a type checks the whole file, because it can break a caller; the diagnostic then points at that caller. See `LLMLL.md` §11.2.
 
