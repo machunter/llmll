@@ -32897,6 +32897,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
   soundness2Spec
   patchContractHole1Spec
   patchDisclose1Spec
+  patchDisclose2Spec
   -- NAME-RESOLVE-1 A0: the builtin table and the lists derived from it
   nameResolveSpec
 
@@ -34875,6 +34876,53 @@ patchDisclose1Spec = describe "PATCH-DISCLOSE-1" $ do
       [ k | k <- [ ["down", "pre"], ["down", "post"], ["down", "decreases"]
                  , ["ran-issue", "call-pre:wasi.http.response"] ]
           , k `notElem` held ] `shouldBe` []
+
+-- | PATCH-CALLPRE-COPY-1: the patch result names the unchecked calls inside the
+-- copies that the fill creates, and not those inside older copies.
+patchDisclose2Spec :: Spec
+patchDisclose2Spec = describe "PATCH-DISCLOSE-2" $ do
+  let var n    = object ["kind" .= ("var" :: T.Text), "name" .= (n :: T.Text)]
+      int n    = object ["kind" .= ("lit-int" :: T.Text), "value" .= (n :: Int)]
+      app g as = object ["kind" .= ("app" :: T.Text), "fn" .= (g :: T.Text), "args" .= (as :: [Value])]
+      true     = object ["kind" .= ("lit-bool" :: T.Text), "value" .= True]
+      need = "(def-shell need [x: int] -> int (pre (> x 5)) (post (= result x)) x)"
+      k    = "(def-shell k :type-params [a] [x: a n: int] -> int (need 1))"
+      k2   = "(def-shell k2 :type-params [a] [x: a n: int] -> int (k x n))"
+      f    = "(def-shell f [y: int] -> int ?h)"
+      -- The list after a fill of the body of `f`, the last statement, or of a
+      -- place in it.
+      listed = listedAt ""
+      listedAt place name src body check = do
+        let dir = "test/_tmp_pd2_" <> name
+            fp  = dir </> "p.ast.json"
+            ptr = "/statements/" <> T.pack (show (length src - 1)) <> "/body" <> place
+            ss  = either (\err -> error ("parse failed: " <> show err)) id
+                    (parseStatements GrammarCoreInversion "test" (T.unlines src))
+        createDirectoryIfMissing True dir
+        BL.writeFile fp (emitJsonAST ss)
+        Just ast <- decode <$> BL.readFile fp
+        Right ct <- checkoutHole fp ast ptr
+        r <- applyPatchWithMode ScopeNormal True GrammarCoreInversion fp
+               (PatchRequest (ctToken ct) [PatchReplace ptr body])
+        removeDirectoryRecursive dir
+        case r of
+          PatchVerifyUnavailable SolverNotFound -> pendingWith "fixpoint not installed"
+          PatchSuccess _ _ unchecked            -> unchecked `shouldBe` check
+          other                                 -> expectationFailure (show other)
+
+  describe "step 1: the calls inside copies that the fill creates" $ do
+    it "C1-1 the first use of a generic at a type is listed by the name of its copy, also behind a copy" $ do
+      listed "1" [need, k, f] (app "k" [int 1, var "y"]) [("k@[int]", "need")]
+      listed "2" [need, k, "(def-shell u [n: int] -> int (k 1 n))", f] (app "k" [true, int 1]) [("k@[bool]", "need")]
+      listed "3" [need, k, k2, f] (app "k2" [int 1, var "y"]) [("k@[int]", "need")]
+
+    it "C1-2 a copy that the file already had is not listed, also when only another copy uses it" $ do
+      listed "4" [need, k, "(def-shell u [n: int] -> int (k 1 n))", f] (app "k" [int 2, var "y"]) []
+      listed "5" [need, k, k2, "(def-shell u [n: int] -> int (k2 1 n))", f] (app "k" [int 1, var "y"]) []
+
+    it "C1-3 a file with a type error before the fill has no old copy: the type of the hole was unknown" $
+      listedAt "/bindings/0/expr" "6" [need, k, "(def-shell f [y: int] -> int (let [(q ?h)] (k q y)))"]
+        (int 1) [("k@[int]", "need")]
 
 -- | PATCH-CONTRACT-HOLE-1: `patch` accepts a file that `verify` refutes.
 patchContractHole1Spec :: Spec

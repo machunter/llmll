@@ -290,6 +290,14 @@
    "passed": 3,
    "seconds": 3.0
   },
+  "test_patch_disclose_2.py": {
+   "passed": 21,
+   "seconds": 16.0
+  },
+  "test_patch_disclose_2_adv.py": {
+   "passed": 9,
+   "seconds": 4.0
+  },
   "test_pbt_eval_parity_1.py": {
    "passed": 4,
    "seconds": 0.1
