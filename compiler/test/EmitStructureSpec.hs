@@ -6,6 +6,8 @@
 module EmitStructureSpec (emitStructureSpec) where
 
 import Test.Hspec
+import Test.QuickCheck (Gen, arbitrary, conjoin, elements, forAll, listOf, oneof, (.&&.), (===))
+import qualified Test.QuickCheck as QC
 
 import Control.Monad (forM_)
 import Data.List (nub, sortOn)
@@ -30,6 +32,7 @@ import LLMLL.ObligationMining (ObligationSuggestion(..), SuggestionStrength(..),
 import LLMLL.PatchApply (CalleePreUnmet(..), calleePreUnmet)
 import LLMLL.TrustReport (buildTrustReport)
 import LLMLL.Emit.Env (FallbackCause(..), MatchCtx(..))
+import qualified LLMLL.Emit.Tag as Tag
 import LLMLL.FixpointIR
 import LLMLL.FixpointEmit
   ( EmitResult(..), EmitOptions(..), defaultEmitOptions, emitFixpoint, emitFixpointWith
@@ -490,6 +493,74 @@ tagRows =
     -- a failing definedness id of @f@ changes nothing in this report
     alike m marked = [m, m, m, marked]
 
+-- | The tags of 'tagRows', in the same order.
+clauseTags :: [Tag.ClauseTag]
+clauseTags =
+  [ Tag.ClausePre
+  , Tag.ClausePost
+  , Tag.ClauseDecreases
+  , Tag.ClauseDescent
+  , Tag.ClauseBodyPost Tag.BodyWhole
+  , Tag.ClauseBodyPost Tag.BodyThen
+  , Tag.ClauseBodyPost Tag.BodyElse
+  , Tag.ClauseWd Tag.WdPre
+  , Tag.ClauseWd Tag.WdPost
+  , Tag.ClauseCallPre "g"
+  , Tag.ClauseCallPre "/"
+  , Tag.ClauseCallPre "mod"
+  , Tag.ClauseCallPre "map-get"
+  , Tag.ClauseCallPre "bytes-tabulate"
+  , Tag.ClauseCallPre "bytes-tabulatex"
+  , Tag.ClauseCallPre "a:b"
+  , Tag.ClauseCallPre "bytes-tabulate:gen-pre:h"
+  , Tag.ClauseCallPre "bytes-tabulate:byte-range:h"
+  , Tag.ClauseCallPre "bytes-tabulate:foo"
+  , Tag.ClauseReturnPayload "B"
+  , Tag.ClausePayloadSub "g"
+  , Tag.ClausePayloadSubBlind "g"
+  ]
+
+-- | The slots of the @call-pre:@ rows of 'tagRows', and the edges of the nested
+-- forms.
+slotRows :: [Text]
+slotRows =
+  [ s | (t, _) <- tagRows, Just s <- [T.stripPrefix "call-pre:" t] ]
+  ++ [ "", "bytes-tabulate:", "bytes-tabulate:gen-pre:", "bytes-tabulate:gen-pre", "bytes-tabulate:byte-range:"
+     , "bytes-tabulate:gen-pre:a:b", "bytes-tabulate:gen-pre:byte-range:h", "gen-pre:h", "x:bytes-tabulate:gen-pre:h"
+     , "bytes-tabulate:mod", "/x", "mod:x" ]
+
+-- | Random slots. Plain random text almost never starts with a builtin's name,
+-- so most slots are joined from the parts of the nested forms.
+genSlot :: Gen Text
+genSlot = oneof
+  [ T.pack <$> arbitrary
+  , T.concat <$> listOf (oneof [elements ["bytes-tabulate", "gen-pre", "byte-range", ":", "/", "mod", "h"], T.pack <$> arbitrary])
+  , ("bytes-tabulate:" <>) . T.pack <$> arbitrary
+  , (<>) <$> elements ["bytes-tabulate:gen-pre:", "bytes-tabulate:byte-range:"] <*> (T.pack <$> arbitrary)
+  ]
+
+-- | A law of slots, over 'slotRows' and random slots.
+everySlot :: (Text -> QC.Property) -> QC.Property
+everySlot law = conjoin (map law slotRows) .&&. forAll genSlot law
+
+-- | The text tests on a slot that the readers use today: the kind from
+-- 'LLMLL.DiagnosticFQ' (@tabulateObligationText@, @divisionObligationText@),
+-- the contract's name from 'calleePreUnmet'.
+oldKind :: Text -> Tag.CallPreKind
+oldKind s
+  | s `elem` ["/", "mod"] = Tag.DivisorAtLeast1 s
+  | otherwise = case T.stripPrefix "bytes-tabulate" s of
+      Just "" -> Tag.TabulateLength
+      Just rest
+        | Just g <- T.stripPrefix ":gen-pre:" rest    -> Tag.TabulateGenPre g
+        | Just g <- T.stripPrefix ":byte-range:" rest -> Tag.TabulateByteRange g
+      _ -> Tag.CalleePre s
+
+oldContractName :: Text -> Text
+oldContractName s
+  | "bytes-tabulate:" `T.isPrefixOf` s = "bytes-tabulate"
+  | otherwise                          = s
+
 -- ---------------------------------------------------------------------------
 -- Every type's sort
 -- ---------------------------------------------------------------------------
@@ -825,3 +896,21 @@ emitStructureSpec = describe "EMITTER-STRUCTURE-1: the emitter's named arguments
                    , erAbstracted = Map.fromList [(5, "K")] }
           ds = erDiagnostics (aoEmit (applyAbstractionVerdict Set.empty er (FQUnsafe [5])))
       [ T.isInfixOf want (diagMessage d) | d <- ds, diagCode d == Just "W-CLAUSE-WELLDEF-UNPROVED" ] `shouldBe` [True]
+
+  -- 'LLMLL.Emit.Tag' against the text tests that it replaces.
+  it "EMITTER-STRUCTURE-1 tag type: renderClauseTag gives the texts of the tag table, all different" $ do
+    map Tag.renderClauseTag clauseTags `shouldBe` map fst tagRows
+    length (nub (map Tag.renderClauseTag clauseTags)) `shouldBe` 22
+  it "EMITTER-STRUCTURE-1 tag type: a slot's kind gives the slot back" $
+    everySlot $ \s -> Tag.callPreSlot (Tag.callPreKind s) === s
+  -- Only the colon tells "payload-sub:" from "payload-sub-blind:".
+  it "EMITTER-STRUCTURE-1 tag type: each shared question gives the answer of the old text test" $
+    forM_ clauseTags $ \tag -> do
+      let t = Tag.renderClauseTag tag
+      (t, Tag.callPreSlotOf tag) `shouldBe` (t, if "call-pre:" `T.isPrefixOf` t then Just (T.drop 9 t) else Nothing)
+      (t, Tag.isWdClause tag) `shouldBe` (t, "wd-" `T.isPrefixOf` t)
+      (t, Tag.isBodyPost tag) `shouldBe` (t, t `elem` ["body-post", "body-post-then", "body-post-else"])
+      (t, Tag.isMeasureClause tag) `shouldBe` (t, t `elem` ["decreases", "descent"])
+      (t, Tag.isBlindPayload tag) `shouldBe` (t, "payload-sub-blind:" `T.isPrefixOf` t)
+  it "EMITTER-STRUCTURE-1 tag type: a slot's kind and contract name are those of the old text tests" $
+    everySlot $ \s -> (Tag.callPreKind s, Tag.callPreContractName s) === (oldKind s, oldContractName s)

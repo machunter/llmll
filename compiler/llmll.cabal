@@ -42,6 +42,7 @@ library
       LLMLL.FixpointIR
       LLMLL.Emit.BodyVC
       LLMLL.Emit.Env
+      LLMLL.Emit.Tag
       LLMLL.FixpointEmit
       LLMLL.GuardClassifier
       LLMLL.DiagnosticFQ

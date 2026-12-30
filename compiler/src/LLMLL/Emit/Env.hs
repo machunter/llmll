@@ -144,11 +144,22 @@ data EmitOptions = EmitOptions
       -- constraints ONLY for these functions. All functions' contracts are still
       -- registered (assume-guarantee context), so a targeted function's body-VC is
       -- byte-identical to the whole-module emission — only the untargeted functions'
-      -- body-VCs are omitted. @Nothing@ (the default) = every function. Sound for a
-      -- patch because a patch fills one function's body hole: contracts never change
-      -- (contract-position holes are excluded from checkout, 'HoleAnalysis') and VCs
-      -- are assume-guarantee modular ('FixpointEmit' has no cross-function body
-      -- coupling), so only the patched function's body-VC differs.
+      -- body-VCs are omitted. @Nothing@ (the default) = every function.
+      --
+      -- The emitter does not decide whether a slice is enough; the caller does.
+      -- 'LLMLL.PatchApply' ('LLMLL.PatchApply.patchTargetFns', and
+      -- @checkedTargets@ in @reVerify@) passes names only for a fill of a
+      -- function's body: the patched function, the copies of the generics, and
+      -- the members of a call cycle that the patched function is in, which owe a
+      -- descent. Other functions use its contract, which the fill does not
+      -- change. It passes @Nothing@ in two cases:
+      --
+      -- * a fill outside a body, or a patch that is not in one function's body
+      --   only. A contract, a type or a measure can hold a hole
+      --   ('LLMLL.HoleAnalysis' collects them), and a fill there changes what
+      --   other functions owe or may assume;
+      -- * a body fill of a function that declares no return type. The fill can
+      --   change the type that its callers infer, and so what they owe.
   , emitProvedCallees :: Set.Set Name
       -- ^ DIV-POST-WD-EVIDENCE-1: the imported functions (qualified) whose post
       -- is proved, from the staleness-gated sidecars
