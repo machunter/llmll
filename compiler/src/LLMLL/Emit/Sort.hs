@@ -25,7 +25,10 @@ module LLMLL.Emit.Sort
   , mapArraySort
   , strMapArraySort
   , isMapArrRetSort
+  , markerValSort
+  , markerHasSort
     -- * The sort of a term
+  , SortEnv
   , leafSort
   , predSortOf
   , strValArrTerm
@@ -33,11 +36,11 @@ module LLMLL.Emit.Sort
   ) where
 
 import Control.Applicative ((<|>))
+import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
 import qualified Data.Text as T
 
-import LLMLL.Emit.BodyVC (SortEnv)
 import LLMLL.FixpointIR
 import LLMLL.Syntax
 import LLMLL.TypeAdmissibility (AliasMap, opaqueSealedNames, resolveAliasTy)
@@ -272,9 +275,24 @@ isMapArrRetSort s =
   || s == FQArr FQStr FQInt       -- string keys, int/bool values
   || s == FQArr FQStr FQStr       -- string keys, string values
 
+-- | A2.2-string (residue lift): the $val component sort a map-return marker
+-- implies (marker = $val sort, the established convention).
+markerValSort :: FQSort -> FQSort
+markerValSort s = if isMapArrRetSort s then s else mapArraySort
+
+-- | A2.2-string (keys): the $has component sort a map-return marker implies —
+-- int-0/1 presence over the marker's KEY sort.
+markerHasSort :: FQSort -> FQSort
+markerHasSort (FQArr FQStr _) = FQArr FQStr FQInt
+markerHasSort _               = mapArraySort
+
 -- ---------------------------------------------------------------------------
 -- The sort of a term
 -- ---------------------------------------------------------------------------
+
+-- | Sort environment: maps variable names to their FQ sorts.
+-- Used by bodyToPredM to reject non-int vars in the QF-LIA fragment.
+type SortEnv = Map Name FQSort
 
 -- 'leafSort' and 'predSortOf' disagree on purpose, and each has its callers.
 -- 'predSortOf' reads no environment and says 'FQInt' for every variable and

@@ -229,7 +229,7 @@
 -- Not rows: @bytes-concat-many@ (@bytesLen(r) >= 0@), @bytes-from-string@
 -- (a range), @string-code-at@ (no length), @bytes-widen@ (no lemma), and
 -- list-filter (two @"bound"@ parts, @0 <= listLen(r) <= listLen(xs)@, which
--- 'LLMLL.FixpointEmit.collectLenDefs' never reads).
+-- 'LLMLL.Emit.BodyVC.collectLenDefs' never reads).
 -- (AoC B5, STRING-RESULT-FRAG-1) the five exact string rows: @string-concat a
 -- b@ (@strLen(r) = strLen(a) + strLen(b)@), @string-slice s a e@
 -- (@max(0, clamp(e) - clamp(a))@ with @clamp(v) = min(max(v, 0), strLen(s))@),

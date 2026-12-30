@@ -43,6 +43,10 @@
     "retired": 0,
     "table": 3
   },
+  "compiler/src/LLMLL/Emit/BodyVC.hs": {
+    "retired": 0,
+    "table": 1
+  },
   "compiler/src/LLMLL/Feasibility.hs": {
     "retired": 1,
     "table": 13
@@ -53,7 +57,7 @@
   },
   "compiler/src/LLMLL/FixpointEmit.hs": {
     "retired": 43,
-    "table": 208
+    "table": 207
   },
   "compiler/src/LLMLL/FixpointIR.hs": {
     "retired": 1,

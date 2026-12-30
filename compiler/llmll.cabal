@@ -40,6 +40,7 @@ library
       LLMLL.Hub
       LLMLL.HubQuery
       LLMLL.FixpointIR
+      LLMLL.Emit.Pred
       LLMLL.Emit.BodyVC
       LLMLL.Emit.Env
       LLMLL.Emit.Tag
