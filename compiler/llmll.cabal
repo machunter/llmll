@@ -185,6 +185,7 @@ test-suite llmll-test
       SortMovedSpec
       TagText
       TestPrim
+      VerdictFixes2Spec
       Paths_llmll
   hs-source-dirs:
       test

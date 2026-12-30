@@ -358,6 +358,10 @@
    "passed": 4,
    "seconds": 0.7
   },
+  "test_verdict_fixes_2_a1.py": {
+   "passed": 13,
+   "seconds": 5.5
+  },
   "test_xmod_post_rt_1.py": {
    "passed": 5,
    "seconds": 64.2
