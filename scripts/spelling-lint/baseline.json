@@ -41,7 +41,7 @@
   },
   "compiler/src/LLMLL/DiagnosticFQ.hs": {
     "retired": 0,
-    "table": 5
+    "table": 3
   },
   "compiler/src/LLMLL/Feasibility.hs": {
     "retired": 1,
@@ -113,7 +113,7 @@
   },
   "compiler/src/LLMLL/PatchApply.hs": {
     "retired": 8,
-    "table": 3
+    "table": 0
   },
   "compiler/src/LLMLL/ProductNF.hs": {
     "retired": 0,

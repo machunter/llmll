@@ -286,6 +286,9 @@ import qualified LLMLL.ProductNF as PNF
 import qualified LLMLL.ProductFacts as PF
 import LLMLL.ProductFacts (hasProduct, hasVarDiv)
 import LLMLL.DiagnosticFQ (ConstraintOrigin(..), ConstraintTable, isWdClause, FQVerifyResult(..))
+import LLMLL.Emit.Tag
+  ( ClauseTag(..), BodyArm(..), WdClause(..), CallPreKind(..), renderClauseTag
+  , callPreKind, callPreSlotOf, isBlindPayload, genPrePart, byteRangePart )
 import LLMLL.AbstractionCone (ConeRec(..), emptyConeRec, coneHits, payloadConeHits, PostFlows, valueSymbols, atomsOf, exactLengthBuiltins, lengthHeads, clause1SeedUFs, clause1SeedOwner)
 import LLMLL.Diagnostic (Diagnostic(..), mkWarning, mkError, mkBodyFallbackWarning, mkDecreasesUndischarged, mkBodyFallbackProduct, ProductWhy(..))
 import LLMLL.HoleAnalysis (buildCallGraph, tabulateGensScoped)
@@ -1343,10 +1346,10 @@ emitFixpointWithCache opts0 srcFile cache0 retTypes0 stmts0 = do
           Just factPred -> do
             paramBinds <- mapM (emitParamBind aliases freshBid addBind) scalarPs
             cid <- freshCid
-            let cpTag = "call-pre:" <> psBuiltin ps
+            let cpTag = ClauseCallPre (psBuiltin ps)
                 lhs   = FQReft "v" FQInt (fromMaybe FQTrue mPre)
                 rhs   = FQReft "v" FQInt factPred
-            addConst (FQConstraint cid (map bindId paramBinds) lhs rhs [d, cpTag])
+            addConst (FQConstraint cid (map bindId paramBinds) lhs rhs [d, renderClauseTag cpTag])
             addCallPre d
             addOrigin cid (ConstraintOrigin d cpTag ("/statements/" <> T.pack (show di) <> "/body") srcFile Nothing)
   -- RESP-FACT-1: the checker prints these on `check`; verify prints only
@@ -1381,7 +1384,7 @@ emitFixpointWithCache opts0 srcFile cache0 retTypes0 stmts0 = do
   -- came, so a product-free file prints byte-identical .fq.
   -- DIV-WD-REFUTE-LOST-1: the call-pre constraints, which may keep a
   -- refute-only copy when a limit refuses them.
-  let callPreIds = Map.keysSet (Map.filter (("call-pre:" `T.isPrefixOf`) . coClause) table)
+  let callPreIds = Map.keysSet (Map.filter (isJust . callPreSlotOf . coClause) table)
       pp      = productPass callPreIds (Map.keysSet table) (Map.fromList [ (bindId b, b) | b <- binds0 ]) nextBid consts0
       binds   = binds0 ++ ppBinds pp
       consts  = ppConstraints pp
@@ -1532,7 +1535,7 @@ emitFixpointWithCache opts0 srcFile cache0 retTypes0 stmts0 = do
       -- construct payload-sub) rather than refuted.
       blindRouted = Set.fromList
         [ coFunction o | c <- consts, Just o <- [Map.lookup (conId c) table]
-                       , "payload-sub-blind:" `T.isPrefixOf` coClause o ]
+                       , isBlindPayload (coClause o) ]
         Set.\\ (collRouted `Set.union` collapseRouted)
       routed     = Map.keysSet freeByFn `Set.union` collRouted `Set.union` prodRouted
                      `Set.union` collapseRouted `Set.union` blindRouted
@@ -1862,7 +1865,7 @@ emitFixpointWithCache opts0 srcFile cache0 retTypes0 stmts0 = do
     , erMeasuredRecursive  =
         [ (n, i) | (n, i) <- Map.toList measuredIdx, n `Set.member` recursiveNames ]
     , erTabulateGens       = tabulateGensOf cache stmts
-    , erDivDefs            = divDefsOf consts0
+    , erDivDefs            = divDefsOf table consts0
     , erRefuteOnlyIds      = refuteOnly
       -- IMAGE-LIB-1: a function the guards above routed is not body-faithful,
       -- so its determinacy VC is dropped with it.
@@ -1965,15 +1968,38 @@ exactPostsOf candidates owners mResult =
 -- | DIV-VAR-1 ('erDivDefs'): the divisor of each definedness constraint of a
 -- division. Only 'partialPre' @PDivVar@ gives a goal of the form @d >= 1@ under
 -- one of these tags.
-divDefsOf :: [FQConstraint] -> Map FQConstraintId PNF.Poly
-divDefsOf cs = Map.fromList
+divDefsOf :: ConstraintTable -> [FQConstraint] -> Map FQConstraintId PNF.Poly
+divDefsOf table cs = Map.fromList
   [ (conId c, p)
   | c <- cs
-  , any isDivTag (conTag c)
+  , Just o <- [Map.lookup (conId c) table]
+  , isDivTag (coClause o) || legacyDivName (coFunction o)
   , FQBinPred FQGe d (FQLit 1) <- [reftPred (conRhs c)]
   , Right p <- [PNF.toPoly d] ]
   where
-    isDivTag t = isWdClause t || t `elem` [ "call-pre:" <> op | op <- Set.toList exactDivBuiltins ]
+    isDivTag tag = case tag of
+      ClauseWd _              -> True
+      ClauseCallPre slot      -> isDivisor (callPreKind slot)
+      ClausePre               -> False
+      ClausePost              -> False
+      ClauseDecreases         -> False
+      ClauseDescent           -> False
+      ClauseBodyPost _        -> False
+      ClauseReturnPayload _   -> False
+      ClausePayloadSub _      -> False
+      ClausePayloadSubBlind _ -> False
+    isDivisor kind = case kind of
+      DivisorAtLeast1 _   -> True
+      TabulateLength      -> False
+      TabulateGenPre _    -> False
+      TabulateByteRange _ -> False
+      CalleePre _         -> False
+    -- A function whose NAME reads like one of these tags makes every one of its
+    -- constraints count, which can lose a refutation. This is wrong and is kept
+    -- on purpose: EMITTER-STRUCTURE-1 changes no verdict. See the bugs that its
+    -- run 1c reports for verdict-fixes-2.
+    legacyDivName n = "wd-" `T.isPrefixOf` n
+      || n `elem` [ renderClauseTag (ClauseCallPre op) | op <- Set.toList exactDivBuiltins ]
 
 -- | BYTES-TABULATE-1 ('erTabulateGens'): each entry function's generators.
 -- A generator defined in the entry module is marked 'Nothing'; its verdict is
@@ -2370,11 +2396,12 @@ emitFnConstraints
             cid  <- freshCid
             let lhs = FQReft "v" FQInt FQTrue   -- no lhs restriction
                 rhs = FQReft "v" FQInt pred
-                c   = FQConstraint cid envIds lhs rhs [name, "pre"]
+                tag = ClausePre
+                c   = FQConstraint cid envIds lhs rhs [name, renderClauseTag tag]
             addConst c
             addEmittedPre name  -- v0.8.0: track that this pre actually emitted
             let ptr = "/statements/" <> T.pack (show stmtIdx) <> "/pre"
-            addOrigin cid (ConstraintOrigin name "pre" ptr srcFile Nothing)
+            addOrigin cid (ConstraintOrigin name tag ptr srcFile Nothing)
 
     -- Emit standalone post-condition constraint (legacy, non-body-VC mode only)
     -- PAIR-RET-2: a non-sortable pair component would mis-sort the result binder
@@ -2393,11 +2420,12 @@ emitFnConstraints
             addBind resultBind
             let lhs = FQReft "result" retSort FQTrue
                 rhs = FQReft "result" retSort pred
-                c   = FQConstraint cid (envIds ++ [rbid]) lhs rhs [name, "post"]
+                tag = ClausePost
+                c   = FQConstraint cid (envIds ++ [rbid]) lhs rhs [name, renderClauseTag tag]
             addConst c
             addEmittedPost name  -- v0.8.0: track that this post actually emitted
             let ptr = "/statements/" <> T.pack (show stmtIdx) <> "/post"
-            addOrigin cid (ConstraintOrigin name "post" ptr srcFile Nothing)
+            addOrigin cid (ConstraintOrigin name tag ptr srcFile Nothing)
 
     -- Emit well-foundedness constraints: pre ⟹ eᵢ ≥ 0, ONE PER measure component.
     -- REC-DESCENT lexicographic: a def-shell's FULL tuple comes from 'measureMap'
@@ -2426,10 +2454,11 @@ emitFnConstraints
           let wfGoal = FQBinPred FQGe decPred (FQLit 0)
               lhs = FQReft "v" FQInt (fromMaybe FQTrue mWfPre)
               rhs = FQReft "v" FQInt (if evalClosedFQ wfGoal == Just False then FQFalse else wfGoal)
-              c   = FQConstraint cid envIds lhs rhs [name, "decreases"]
+              tag = ClauseDecreases
+              c   = FQConstraint cid envIds lhs rhs [name, renderClauseTag tag]
           addConst c
           let ptr = "/statements/" <> T.pack (show stmtIdx) <> "/decreases"
-          addOrigin cid (ConstraintOrigin name "decreases" ptr srcFile Nothing)
+          addOrigin cid (ConstraintOrigin name tag ptr srcFile Nothing)
 
     -- v0.8.0: Emit body-faithful verification conditions
     -- Body VCs prove: P ∧ (result = ⟦body⟧) ⟹ Q
@@ -2530,7 +2559,7 @@ emitFnConstraints
             -- follows the RESP-FACT-1 rule: true is not emitted (liquid-
             -- fixpoint rejects a `true` RHS), false is emitted as `false`.
             let wdPtr k = "/statements/" <> T.pack (show stmtIdx) <> "/" <> k
-                emitWd tag envs hyps o = case evalClosedFQ (woGoal o) of
+                emitWd wd envs hyps o = case evalClosedFQ (woGoal o) of
                   Just True -> pure ()
                   -- EXAMPLES-VERIFY-REGRESS-1: a goal that is already a
                   -- conjunct of its hypotheses or context (the guarded
@@ -2540,13 +2569,14 @@ emitFnConstraints
                   _ | wdGoalInContext (hyps ++ woCtx o) (woGoal o) -> pure ()
                   closed -> do
                     wcid <- freshCid
-                    let goal = if closed == Just False then FQFalse else woGoal o
+                    let tag  = ClauseWd wd
+                        goal = if closed == Just False then FQFalse else woGoal o
                         wc   = FQConstraint wcid envs
                                  (FQReft "v" FQInt (conjoinAll (hyps ++ woCtx o)))
-                                 (FQReft "v" FQInt goal) [name, tag]
+                                 (FQReft "v" FQInt goal) [name, renderClauseTag tag]
                     addConst wc
                     addOrigin wcid (ConstraintOrigin name tag
-                                     (wdPtr (if tag == "wd-pre" then "pre" else "post"))
+                                     (wdPtr (case wd of { WdPre -> "pre"; WdPost -> "post" }))
                                      srcFile (Just (wdSiteTextR o)))
                 -- The walk reads the same clause forms 'mPre' and 'postPred'
                 -- were translated from, so its terms are theirs.
@@ -2563,7 +2593,7 @@ emitFnConstraints
                                                         `Set.union` Map.keysSet cenv)
                                     . dsAll)
             unless (hasHole body) $
-              forM_ (wdObls (contractPre contract)) (emitWd "wd-pre" envIds wdPreHyps)
+              forM_ (wdObls (contractPre contract)) (emitWd WdPre envIds wdPreHyps)
             -- Build SortEnv from int-typed parameters
             -- COMP-3b-general: desugar enum match + ctor values. UPPER-BINDER-VERIFY-1
             -- (D8): then mark constructor references ('markBodyCtorRefs').
@@ -2857,9 +2887,9 @@ emitFnConstraints
                         allPosts  = last stepPosts
                         getObls = [ o | (st, prior) <- zip steps stepPosts
                                       , o <- case st of
-                                          MRGet _ pres _ _ -> [(pres, "call-pre:map-get", prior, Nothing)]
+                                          MRGet _ pres _ _ -> [(pres, ClauseCallPre (builtinSpelling BMapGet), prior, Nothing)]
                                           MRCall _ f (Just q) _ _ as ->
-                                            [ (q, "call-pre:" <> f, prior
+                                            [ (q, ClauseCallPre f, prior
                                               , if null as then Nothing else Just (renderCallSite params as)) ]
                                           _ -> [] ]
                     forM_ getObls $ \(pres, otag, prior, oSite) -> do
@@ -2867,7 +2897,7 @@ emitFnConstraints
                       let olhs = FQReft "v" FQInt (conjoinAll (maybe [] (:[]) mPre ++ guards ++ prior))
                           orhs = FQReft "v" FQInt pres
                           oc = FQConstraint ocid (envIds ++ stepBindIds) olhs orhs
-                                 [name, otag]
+                                 [name, renderClauseTag otag]
                       addConst oc
                       let optr = "/statements/" <> T.pack (show stmtIdx) <> "/body"
                       addOrigin ocid (ConstraintOrigin name otag optr srcFile oSite)
@@ -2883,11 +2913,11 @@ emitFnConstraints
                         lhsPred = conjoinAll (maybe [] (:[]) mPre ++ guards ++ allPosts ++ pins)
                         lhs = FQReft "result" FQInt lhsPred
                         rhs = FQReft "result" FQInt postPred
-                        tag = case prov of
-                                Nothing    -> "body-post"
-                                Just True  -> "body-post-then"
-                                Just False -> "body-post-else"
-                        c = FQConstraint cid (envIds ++ stepBindIds ++ [rhbid, rvbid]) lhs rhs [name, tag]
+                        tag = ClauseBodyPost $ case prov of
+                                Nothing    -> BodyWhole
+                                Just True  -> BodyThen
+                                Just False -> BodyElse
+                        c = FQConstraint cid (envIds ++ stepBindIds ++ [rhbid, rvbid]) lhs rhs [name, renderClauseTag tag]
                     -- POST-TRUE-1: see the generic path below.
                     unless (evalClosedFQ postPred == Just True) $ do
                       addConst c
@@ -2896,7 +2926,7 @@ emitFnConstraints
                     -- CLAUSE-WELLDEF-1: the post's definedness on this leaf,
                     -- with the truth constraint's environment and hypotheses.
                     forM_ wdPostObls $
-                      emitWd "wd-post" (envIds ++ stepBindIds ++ [rhbid, rvbid]) [lhsPred]
+                      emitWd WdPost (envIds ++ stepBindIds ++ [rhbid, rvbid]) [lhsPred]
                   addBodyFaithful name
               -- FALLBACK-CENSUS-1: a hole body reaches here when its post
               -- translates. It is a scaffold, not a body outside the fragment.
@@ -3129,13 +3159,13 @@ emitFnConstraints
                       -- outermost branch side this path descends from), not a
                       -- path-index midpoint — the midpoint mislabeled the refuted
                       -- arm under unbalanced nesting (unequal then/else path counts).
-                      let tag = case prov of
-                                  Nothing    -> "body-post"
-                                  Just True  -> "body-post-then"
-                                  Just False -> "body-post-else"
+                      let tag = ClauseBodyPost $ case prov of
+                                  Nothing    -> BodyWhole
+                                  Just True  -> BodyThen
+                                  Just False -> BodyElse
                       cid <- freshCid
                       let allEnvIds = envIds ++ extraBindIds ++ lbBindIds ++ resultBindIds
-                          c = FQConstraint cid allEnvIds lhs rhs [name, tag]
+                          c = FQConstraint cid allEnvIds lhs rhs [name, renderClauseTag tag]
                       -- CALL-RESULT-MARK-1 (C1): this constraint's facts are the
                       -- call posts on its path and its own let binders; the
                       -- branch guards and the pre are path atoms. AoC B5
@@ -3171,14 +3201,14 @@ emitFnConstraints
                       -- body-post constraint of this path.
                       forM_ (fromMaybe [] rpPlan) $ \(rpCtor, psort, rpE, pFQ) -> do
                         rcid <- freshCid
-                        let rpTag = "return-payload:" <> rpCtor
+                        let rpTag = ClauseReturnPayload rpCtor
                             rpLhs = conjoinAll $ [guard | guard /= FQTrue]
                                                ++ maybe [] (:[]) mPre
                                                ++ [FQBinPred FQEq (FQVar "_bv_payload") rpE]
                             rc = FQConstraint rcid allEnvIds
                                    (FQReft "_bv_payload" psort rpLhs)
                                    (FQReft "_bv_payload" psort pFQ)
-                                   [name, rpTag]
+                                   [name, renderClauseTag rpTag]
                         addConeRec rcid emptyConeRec
                           { crFacts    = postAtoms
                           , crGuards   = guardAtoms ++ maybe [] atomsOf mPre
@@ -3190,7 +3220,7 @@ emitFnConstraints
                         addOrigin rcid (ConstraintOrigin name rpTag rptr srcFile Nothing)
                       -- CLAUSE-WELLDEF-1: the post's definedness on this path,
                       -- with the truth constraint's environment and hypotheses.
-                      forM_ wdPostObls $ emitWd "wd-post" allEnvIds [lhsPred]
+                      forM_ wdPostObls $ emitWd WdPost allEnvIds [lhsPred]
                     -- Mark as body-faithful, unless MAP-RET-POST-1's reflection
                     -- scope check refused the post above.
                     if unboundMapResult
@@ -3285,7 +3315,7 @@ emitFnConstraints
                           addBind (FQBind bid dv (FQReft "v" ds FQTrue))
                           return bid) cpBinders
                         cid <- freshCid
-                        let cpTag = "call-pre:" <> callee
+                        let cpTag = ClauseCallPre callee
                             ctxPosts = [ post | (_, _, post) <- ctxCalls, post /= FQTrue ]
                             -- LHS: path guard ∧ caller pre ∧ prior-call assumed posts
                             lhsPred = conjoinAll $ [pathGuard | pathGuard /= FQTrue]
@@ -3294,7 +3324,7 @@ emitFnConstraints
                             lhs = FQReft "v" FQInt lhsPred
                             -- RHS: callee's precondition (PROVE polarity — caller must prove this)
                             rhs = FQReft "v" FQInt prePred
-                            c = FQConstraint cid (envIds ++ extraBindIds ++ ctxBindIds ++ lbCtxBindIds ++ poBindIds) lhs rhs [name, cpTag]
+                            c = FQConstraint cid (envIds ++ extraBindIds ++ ctxBindIds ++ lbCtxBindIds ++ poBindIds) lhs rhs [name, renderClauseTag cpTag]
                         -- CALL-RESULT-MARK-1 (C1): the walk already keeps the
                         -- path guard apart from the prior calls' posts.
                         addConeRec cid emptyConeRec
@@ -3397,7 +3427,8 @@ emitFnConstraints
                                         -- DECREASES-LIT-COMPONENT-1: closed comparisons
                                         -- folded; a closed-false descent is rhs false.
                                         rhs = FQReft "v" FQInt (foldClosedFQ (lexLess gMeasSubsts fMeasPreds))
-                                        dc  = FQConstraint dcid (envIds ++ extraBindIds ++ ctxBindIds ++ lbCtxBindIds) lhs rhs [name, "descent"]
+                                        dTag = ClauseDescent
+                                        dc  = FQConstraint dcid (envIds ++ extraBindIds ++ ctxBindIds ++ lbCtxBindIds) lhs rhs [name, renderClauseTag dTag]
                                     -- CALL-RESULT-MARK-1 (C1): as at the call-pre site.
                                     addConeRec dcid emptyConeRec
                                       { crFacts    = concatMap atomsOf ctxPosts
@@ -3407,7 +3438,7 @@ emitFnConstraints
                                       , crLenDefs  = coneLenDefs }
                                     addConst dc
                                     let dptr = "/statements/" <> T.pack (show stmtIdx) <> "/decreases"
-                                    addOrigin dcid (ConstraintOrigin name "descent" dptr srcFile Nothing)
+                                    addOrigin dcid (ConstraintOrigin name dTag dptr srcFile Nothing)
 
                     -- COMP-4 (b) intro-side: payload-subtyping obligations. For
                     -- each call passing an arg to a refined-payload Result/ADT
@@ -3506,9 +3537,9 @@ emitFnConstraints
                                         pArgFQ   = case mArgRef of
                                           Just (xbA, pA) -> fromMaybe FQTrue (exprToPredR (renameVar xbA "v" pA))
                                           Nothing        -> FQTrue
-                                        subTag   = (if blind then "payload-sub-blind:" else "payload-sub:") <> callee
+                                        subTag   = (if blind then ClausePayloadSubBlind else ClausePayloadSub) callee
                                     scid <- freshCid
-                                    let sc = FQConstraint scid envIds (FQReft "v" psort pArgFQ) (FQReft "v" psort pParamFQ) [name, subTag]
+                                    let sc = FQConstraint scid envIds (FQReft "v" psort pArgFQ) (FQReft "v" psort pParamFQ) [name, renderClauseTag subTag]
                                     addConst sc
                                     let sptr = "/statements/" <> T.pack (show stmtIdx) <> "/body"
                                     addOrigin scid (ConstraintOrigin name subTag sptr srcFile Nothing)
@@ -7947,8 +7978,8 @@ bodyToPredM be@BodyEnv{ beRename = env, beSorts = se, beContracts = cenv } (BCal
                   -- 'FQImplies' is built only for a product fact and the
                   -- range-fact collector does not enter it.
                   implies a b = FQOr [FQNot a, b]
-                  t2    = [ PreObl ("gen-pre:" <> g) [(idx, FQInt)] (implies range p) | Just p <- [preG] ]
-                  t3    = PreObl ("byte-range:" <> g) [(idx, FQInt), (val, FQInt)]
+                  t2    = [ PreObl (genPrePart <> g) [(idx, FQInt)] (implies range p) | Just p <- [preG] ]
+                  t3    = PreObl (byteRangePart <> g) [(idx, FQInt), (val, FQInt)]
                             (implies (conjoinAll (range : maybe [] (: []) preG ++ [postG]))
                                      (FQAnd [ FQBinPred FQLe (FQLit 0) vV, FQBinPred FQLe vV (FQLit 255) ]))
                   parts = [ ("lemma", FQBinPred FQEq (FQApp "bytesLen" [FQVar r]) nP) ]
@@ -11874,14 +11905,27 @@ productPass callPres withOrigin bmap next0 cs0 = go next0 Map.empty cs0 (Product
 -- refused constraint of a function whose pre holds a product and whose body
 -- holds none is a pre outside the fragment (the pre rides in its @lhs@), and
 -- any other is a body outside the fragment.
-productRefusalCause :: Bool -> [(Text, PNF.Refusal, FQConstraint)] -> FallbackCause
+productRefusalCause :: Bool -> [(ClauseTag, PNF.Refusal, FQConstraint)] -> FallbackCause
 productRefusalCause preOnly rs
-  | any (\(cl, _, _) -> cl `elem` ["pre", "wd-pre"]) rs = FallbackContractPre
+  | any (\(cl, _, _) -> aboutPre cl) rs = FallbackContractPre
   | any (\(_, _, c) -> nonLin (reftPred (conRhs c))) rs = FallbackContractPost
   -- finding 4: the product rides in the lhs from the pre, not the body
   | preOnly = FallbackContractPre
   | otherwise = FallbackBody
-  where nonLin p = hasProduct p || hasVarDiv p
+  where
+    nonLin p = hasProduct p || hasVarDiv p
+    aboutPre tag = case tag of
+      ClausePre               -> True
+      ClauseWd WdPre          -> True
+      ClauseWd WdPost         -> False
+      ClausePost              -> False
+      ClauseDecreases         -> False
+      ClauseDescent           -> False
+      ClauseBodyPost _        -> False
+      ClauseCallPre _         -> False
+      ClauseReturnPayload _   -> False
+      ClausePayloadSub _      -> False
+      ClausePayloadSubBlind _ -> False
 
 -- | DIV-WD-REFUTE-LOST-1 ("Prefix rule"): the constraint with its goal cut to
 -- the conjuncts before the first one that holds a product or a refused

@@ -33,6 +33,7 @@ import LLMLL.PatchApply (CalleePreUnmet(..), calleePreUnmet)
 import LLMLL.TrustReport (buildTrustReport)
 import LLMLL.Emit.Env (FallbackCause(..), MatchCtx(..))
 import qualified LLMLL.Emit.Tag as Tag
+import TagText (clauseText)
 import LLMLL.FixpointIR
 import LLMLL.FixpointEmit
   ( EmitResult(..), EmitOptions(..), defaultEmitOptions, emitFixpoint, emitFixpointWith
@@ -104,7 +105,7 @@ assumedAt proved scc =
 payloadMarks :: Text -> IO [(Text, Text)]
 payloadMarks src = do
   er <- emitFixpointWith defaultEmitOptions { emitBodyVCs = True } "w2.llmll" (parseSrc src)
-  pure (nub [ (coClause o, from) | (cid, from) <- Map.toList (erPayloadUnassumed er)
+  pure (nub [ (clauseText o, from) | (cid, from) <- Map.toList (erPayloadUnassumed er)
                                  , Just o <- [Map.lookup cid (erConstraintTable er)], coFunction o == "c" ])
 
 -- ---------------------------------------------------------------------------
@@ -168,15 +169,17 @@ marksTree src =
 -- Every clause tag through every reader
 -- ---------------------------------------------------------------------------
 
--- | The clause of a constraint origin, from its text. The one place where the
--- tag table names the type of a clause.
-tagOf :: Text -> Text
-tagOf = id
+-- | The clause of a constraint origin, from its text in 'tagRows'. The one
+-- place where the tag table names the type of a clause.
+tagOf :: Text -> Tag.ClauseTag
+tagOf t = case lookup t (zip (map fst tagRows) clauseTags) of
+  Just tag -> tag
+  Nothing  -> error ("no clause tag has the text " <> show t)
 
 -- | The divisors that 'divDefsOf' finds in these constraints. The table is the
 -- one that belongs to them.
 divDefsAt :: Map.Map FQConstraintId ConstraintOrigin -> [FQConstraint] -> Map.Map FQConstraintId PNF.Poly
-divDefsAt _table = divDefsOf
+divDefsAt = divDefsOf
 
 -- | What the readers of a clause tag answer for one constraint of @f@, with
 -- id 5, at site @SITE@.
@@ -543,7 +546,7 @@ genSlot = oneof
 everySlot :: (Text -> QC.Property) -> QC.Property
 everySlot law = conjoin (map law slotRows) .&&. forAll genSlot law
 
--- | The text tests on a slot that the readers use today: the kind from
+-- | The text tests on a slot that the readers used before the tag type: the kind from
 -- 'LLMLL.DiagnosticFQ' (@tabulateObligationText@, @divisionObligationText@),
 -- the contract's name from 'calleePreUnmet'.
 oldKind :: Text -> Tag.CallPreKind
@@ -857,7 +860,7 @@ emitStructureSpec = describe "EMITTER-STRUCTURE-1: the emitter's named arguments
   it "EMITTER-STRUCTURE-1 sort of a term: predSortOf and leafSort" $
     [ (p, predSortOf p, leafSort termEnv p) | (p, _, _) <- termSorts ] `shouldBe` termSorts
 
-  -- 'divDefsOf' reads every element of 'conTag', so the function's name too.
+  -- 'divDefsOf' reads the function's name too ('legacyDivName').
   it "EMITTER-STRUCTURE-1 a function named wd-f: the pre of a call it makes counts as a divisor" $ do
     (calls, divisors) <- callPreDivisors "wd-f"
     length calls `shouldBe` 1
@@ -870,7 +873,7 @@ emitStructureSpec = describe "EMITTER-STRUCTURE-1: the emitter's named arguments
   it "EMITTER-STRUCTURE-1 conTag: every constraint is tagged with the function and the clause of its origin" $ do
     er <- emitFixpointWith defaultEmitOptions { emitBodyVCs = True } "tags.llmll" (parseSrc conTagSrc)
     let cs = sortOn conId (fqConstraints (erFQFile er))
-        originTag c = (\o -> [coFunction o, coClause o]) <$> Map.lookup (conId c) (erConstraintTable er)
+        originTag c = (\o -> [coFunction o, clauseText o]) <$> Map.lookup (conId c) (erConstraintTable er)
     map originTag cs `shouldBe` map (Just . conTag) cs
     map conTag cs `shouldBe`
       [ ["g", "body-post"]
@@ -879,8 +882,8 @@ emitStructureSpec = describe "EMITTER-STRUCTURE-1: the emitter's named arguments
       , ["r", "decreases"], ["r", "body-post-then"], ["r", "body-post-else"], ["r", "call-pre:r"], ["r", "descent"] ]
 
   -- ADV-ES1C-1: the other half of the name rule. 'divDefsOf' accepts
-  -- "call-pre:/" and "call-pre:mod" among all elements of 'conTag', so a
-  -- function of that name counts too; no other call-pre name does.
+  -- the function names "call-pre:/" and "call-pre:mod" too; no other call-pre
+  -- name counts.
   forM_ [("call-pre:/", True), ("call-pre:mod", True), ("call-pre:g", False), ("call-pre:modx", False), ("wdf", False)] $ \(nm, counts) ->
     it ("EMITTER-STRUCTURE-1 ADV-ES1C-1 a function named " <> T.unpack nm <> ": its call's pre "
         <> (if counts then "counts as a divisor" else "is no divisor")) $ do

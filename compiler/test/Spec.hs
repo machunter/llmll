@@ -170,6 +170,8 @@ import LLMLL.AbstractionCone (payloadConeHits)            -- VERDICT-FIXES-1 ste
 import LLMLL.AbstractionVerdict (applyTabulateGenVerdict)  -- BYTES-TABULATE-1 step 3
 import LLMLL.ProductRecheck (recheckVerdict)               -- BYTES-TABULATE-1 step 3
 import LLMLL.DiagnosticFQ (tabulateObligationText)         -- BYTES-TABULATE-1 step 3
+import LLMLL.Emit.Tag (ClauseTag(..), BodyArm(..))         -- EMITTER-STRUCTURE-1
+import TagText (clauseText, isWdText)
 import LLMLL.DiagnosticFQ (nonSafeHeadline)                -- VERIFY-NOVERDICT-HEADLINE-1
 import LLMLL.FixpointEmit (PreObl(..))                     -- BYTES-TABULATE-1 step 3
 import LLMLL.TypeCheck (spelledNames)                      -- aoc-sound1 step 12 (ADV11)
@@ -2253,7 +2255,7 @@ specMain = hspec $ do
         erFQText emitA `shouldBe` erFQText emitB
 
     -- REC-DESCENT Phase 2 (v0.14.25): descent obligation emission + verdict.
-    let clausesOf emitR = map coClause (Map.elems (erConstraintTable emitR))
+    let clausesOf emitR = map clauseText (Map.elems (erConstraintTable emitR))
         parseOrFail s = case parseStatements GrammarCoreInversion "<test>" (T.pack s) of
                           Left e -> error (show e); Right ss -> ss
 
@@ -2323,7 +2325,7 @@ specMain = hspec $ do
           , r  <- take 1 [ l | l <- ls, "  rhs " `T.isPrefixOf` l ]
           , i  <- take 1 [ T.strip (T.drop (T.length "  id ") l) | l <- ls, "  id " `T.isPrefixOf` l ]
           , Just o <- [Map.lookup (read (T.unpack i)) (erConstraintTable emitR)]
-          , coClause o == clause ]
+          , clauseText o == clause ]
         dlEmit src = emitFixpointWith (defaultEmitOptions { emitBodyVCs = True }) "test.llmll" (parseOrFail src)
 
     it "B2B-DL-1: i47min (decreases x 0) emits no well-foundedness constraint with rhs 0 >= 0" $ do
@@ -2376,7 +2378,7 @@ specMain = hspec $ do
       let stmts = parseOrFail "(def-shell f [x: int] -> int (pre (>= x 0)) (post (= result x)) (decreases x) (f x))"
       emitR <- emitFixpointWith (defaultEmitOptions { emitBodyVCs = True }) "test.llmll" stmts
       let table      = erConstraintTable emitR
-          descentIds = [ i | (i, o) <- Map.toList table, coClause o == "descent" ]
+          descentIds = [ i | (i, o) <- Map.toList table, clauseText o == "descent" ]
           fqResult   = FQUnsafe descentIds
           trustRpt   = markMeasureNotDecreasing (Set.fromList ["f"]) (buildTrustReport Map.empty stmts Map.empty)
           reportJson = assembleReport "test.llmll" stmts Map.empty emitR (Just fqResult) trustRpt
@@ -4086,7 +4088,7 @@ specMain = hspec $ do
     -- formatReportJson omits "kind" entirely when diagKind is Nothing.
     it "DF-5: a resolved unsafe id carries diagKind = Just \"lh-unsafe\"" $ do
       let table = Map.fromList
-            [(0, ConstraintOrigin "withdraw" "body-post" "/statements/1/body" "withdraw.ast.json" Nothing)]
+            [(0, ConstraintOrigin "withdraw" (ClauseBodyPost BodyWhole) "/statements/1/body" "withdraw.ast.json" Nothing)]
           r     = fqResultToReport "withdraw.ast.json" table (FQUnsafe [0])
       map diagKind (reportDiagnostics r) `shouldBe` [Just "lh-unsafe"]
       -- the unknown-origin branch of toDiag answers to the same kind
@@ -4113,7 +4115,7 @@ specMain = hspec $ do
     -- /statements/N/body counterexample pointer.
     it "VR-5: fqResultToReport resolves a body-post id to its /body pointer" $ do
       let table = Map.fromList
-            [(0, ConstraintOrigin "withdraw" "body-post" "/statements/1/body" "withdraw.ast.json" Nothing)]
+            [(0, ConstraintOrigin "withdraw" (ClauseBodyPost BodyWhole) "/statements/1/body" "withdraw.ast.json" Nothing)]
           r = fqResultToReport "withdraw.ast.json" table (FQUnsafe [0])
       reportSuccess r                              `shouldBe` False
       map diagPointer (reportDiagnostics r) `shouldBe` [Just "/statements/1/body"]
@@ -8368,7 +8370,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
                               Nothing Nothing [] [])
                     (EApp "+" [EVar "x", EVar "y"])]
           table = Map.fromList
-            [(0, ConstraintOrigin "addPos" "post" "/statements/0/post" "test.llmll" Nothing)]
+            [(0, ConstraintOrigin "addPos" ClausePost "/statements/0/post" "test.llmll" Nothing)]
           -- EFFECT-RESP added trHarnessAssumptions after trSuppressions; the
           -- empty list here is the 4th positional field.
           report = TrustReport [] (TrustSummary 0 0 0 0 0 0) [] [] (TierProfile 0 0 0 0 0 0) (TierProfile 0 0 0 0 0 0) (TierProfile 0 0 0 0 0 0) [] [] Map.empty Set.empty Set.empty Map.empty Map.empty Set.empty Set.empty (OverAnnotationInfo 0.0 overAnnotationThreshold False) Map.empty [] False
@@ -8383,7 +8385,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
                               (Just (EApp ">=" [EVar "result", ELit (LitInt 0)])) Nothing Nothing [] [])
                     (EVar "x")]
           table = Map.fromList
-            [(0, ConstraintOrigin "f" "post" "/statements/0/post" "test.llmll" Nothing)]
+            [(0, ConstraintOrigin "f" ClausePost "/statements/0/post" "test.llmll" Nothing)]
           -- EFFECT-RESP added trHarnessAssumptions after trSuppressions; the
           -- empty list here is the 4th positional field.
           report = TrustReport [] (TrustSummary 0 0 0 0 0 0) [] [] (TierProfile 0 0 0 0 0 0) (TierProfile 0 0 0 0 0 0) (TierProfile 0 0 0 0 0 0) [] [] Map.empty Set.empty Set.empty Map.empty Map.empty Set.empty Set.empty (OverAnnotationInfo 0.0 overAnnotationThreshold False) Map.empty [] False
@@ -8398,7 +8400,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
                               (Just (EApp ">" [EApp "*" [EVar "x", EVar "x"], ELit (LitInt 0)])) Nothing Nothing [] [])
                     (EVar "x")]
           table = Map.fromList
-            [(0, ConstraintOrigin "g" "post" "/statements/0/post" "test.llmll" Nothing)]
+            [(0, ConstraintOrigin "g" ClausePost "/statements/0/post" "test.llmll" Nothing)]
           -- EFFECT-RESP added trHarnessAssumptions after trSuppressions; the
           -- empty list here is the 4th positional field.
           report = TrustReport [] (TrustSummary 0 0 0 0 0 0) [] [] (TierProfile 0 0 0 0 0 0) (TierProfile 0 0 0 0 0 0) (TierProfile 0 0 0 0 0 0) [] [] Map.empty Set.empty Set.empty Map.empty Map.empty Set.empty Set.empty (OverAnnotationInfo 0.0 overAnnotationThreshold False) Map.empty [] False
@@ -8412,7 +8414,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
                               (Just (EApp ">=" [EApp "*" [EVar "x", EVar "y"], ELit (LitInt 0)])) Nothing Nothing [] [])
                     (EVar "x")]
           table = Map.fromList
-            [(0, ConstraintOrigin "g" "post" "/statements/0/post" "test.llmll" Nothing)]
+            [(0, ConstraintOrigin "g" ClausePost "/statements/0/post" "test.llmll" Nothing)]
           report = TrustReport [] (TrustSummary 0 0 0 0 0 0) [] [] (TierProfile 0 0 0 0 0 0) (TierProfile 0 0 0 0 0 0) (TierProfile 0 0 0 0 0 0) [] [] Map.empty Set.empty Set.empty Map.empty Map.empty Set.empty Set.empty (OverAnnotationInfo 0.0 overAnnotationThreshold False) Map.empty [] False
           results = mineObligations table (FQUnsafe [0]) report stmts
       map osStrength results `shouldBe` [Advisory]
@@ -8423,7 +8425,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
                               (Just (EApp ">" [EVar "result", ELit (LitInt 0)])) Nothing Nothing [] [])
                     (EVar "x")]
           table = Map.fromList
-            [(0, ConstraintOrigin "h" "post" "/statements/0/post" "test.llmll" Nothing)]
+            [(0, ConstraintOrigin "h" ClausePost "/statements/0/post" "test.llmll" Nothing)]
           -- EFFECT-RESP added trHarnessAssumptions after trSuppressions; the
           -- empty list here is the 4th positional field.
           report = TrustReport [] (TrustSummary 0 0 0 0 0 0) [] [] (TierProfile 0 0 0 0 0 0) (TierProfile 0 0 0 0 0 0) (TierProfile 0 0 0 0 0 0) [] [] Map.empty Set.empty Set.empty Map.empty Map.empty Set.empty Set.empty (OverAnnotationInfo 0.0 overAnnotationThreshold False) Map.empty [] False
@@ -11133,7 +11135,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
         erBodyFallback er    `shouldNotSatisfy` elem "clamp"
         erCallPreFns er      `shouldSatisfy`    elem "clamp"
         -- each arm's post constraint is tagged with its structural provenance
-        let clauses = map coClause (Map.elems (erConstraintTable er))
+        let clauses = map clauseText (Map.elems (erConstraintTable er))
         clauses `shouldSatisfy` elem "body-post-then"
         clauses `shouldSatisfy` elem "body-post-else"
         -- the else arm pins result to the param map component-wise (NOT a
@@ -11626,8 +11628,8 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
               , "  (pre (>= (string-length s) 1))"
               , "  (post (>= result 1))"
               , "  (string-length s))" ]
-        clauseStrength "slen" "pre"  stmts `shouldBe` Verified
-        clauseStrength "slen" "post" stmts `shouldBe` Verified
+        clauseStrength "slen" ClausePre  stmts `shouldBe` Verified
+        clauseStrength "slen" ClausePost stmts `shouldBe` Verified
 
       it "CM-3 recorded instance (STRLIT): string-literal contract clauses grade Verified (was Advisory)" $ do
         let stmts = parseCM
@@ -11635,7 +11637,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
               , "  (pre (= name \"admin\"))"
               , "  (post (>= result 0))"
               , "  7)" ]
-        clauseStrength "greet" "pre" stmts `shouldBe` Verified
+        clauseStrength "greet" ClausePre stmts `shouldBe` Verified
 
       it "CM-4 classify == the emitter's own decision, across the whole battery" $ do
         -- The sharing pin: recompute the emitter's contract-channel decision
@@ -14155,7 +14157,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
         rpCons er fn = [ (c, o) | c <- fqConstraints (erFQFile er)
                                 , Just o <- [Map.lookup (conId c) (erConstraintTable er)]
                                 , coFunction o == fn
-                                , "return-payload:" `T.isPrefixOf` coClause o ]
+                                , "return-payload:" `T.isPrefixOf` clauseText o ]
         reftText r = emitFQFile emptyFQFile { fqConstraints =
                        [FQConstraint 0 [] r r ["x", "y"]] }
         lhsLine c = head [ l | l <- T.lines (reftText (conLhs c)), "  lhs " `T.isPrefixOf` l ]
@@ -14164,7 +14166,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
     it "B2C-RC-1: a constructor return owes its payload refinement over _bv_payload, with no result equation" $ do
       er <- b2cEmit "(def-shell mkb [n: int] -> Box (post true) (B n))"
       let cs = rpCons er "mkb"
-      map (coClause . snd) cs `shouldBe` ["return-payload:B"]
+      map (clauseText . snd) cs `shouldBe` ["return-payload:B"]
       let c = fst (head cs)
       rhsLine c `shouldSatisfy` T.isInfixOf "_bv_payload >= 1"
       lhsLine c `shouldSatisfy` T.isInfixOf "_bv_payload = n"
@@ -14174,24 +14176,24 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
     it "B2C-RC-2: the obligation carries the leaf's path guard; a nullary leaf owes nothing" $ do
       er <- b2cEmit "(def-shell mkg [n: int] -> Box (post true) (if (> n 0) (B n) E))"
       let cs = rpCons er "mkg"
-      map (coClause . snd) cs `shouldBe` ["return-payload:B"]
+      map (clauseText . snd) cs `shouldBe` ["return-payload:B"]
       lhsLine (fst (head cs)) `shouldSatisfy` T.isInfixOf "n > 0"
 
     it "B2C-RC-3: a parameter leaf with a different payload refinement is unplaced (fallback payload-return)" $ do
       er <- b2cEmit "(def-shell fw2 [r: Result[Nat, int]] -> Result[Pos, int] (post true) r)"
       lookup "fw2" (erFallbackConstructs er) `shouldBe` Just ["payload-return"]
       erBodyFaithfulFns er `shouldSatisfy` notElem "fw2"
-      map (coClause . snd) (rpCons er "fw2") `shouldBe` []
+      map (clauseText . snd) (rpCons er "fw2") `shouldBe` []
 
     it "B2C-RC-4: a sum return with no post stays no-post fallback and owes nothing" $ do
       er <- b2cEmit "(def-shell mkn [a: Nat] -> Button (Div a))"
       lookup "mkn" (erBodyFallbackCauses er) `shouldBe` Just FallbackNoPost
       -- H's own `mk` (post, Button return) owes its two payload arms; the
       -- no-post `mkn` owes nothing.
-      [ coClause o | o <- Map.elems (erConstraintTable er), coFunction o == "mkn"
-                   , "return-payload:" `T.isPrefixOf` coClause o ] `shouldBe` []
-      [ coClause o | o <- Map.elems (erConstraintTable er), coFunction o == "mk"
-                   , "return-payload:" `T.isPrefixOf` coClause o ]
+      [ clauseText o | o <- Map.elems (erConstraintTable er), coFunction o == "mkn"
+                   , "return-payload:" `T.isPrefixOf` clauseText o ] `shouldBe` []
+      [ clauseText o | o <- Map.elems (erConstraintTable er), coFunction o == "mk"
+                   , "return-payload:" `T.isPrefixOf` clauseText o ]
         `shouldMatchList` ["return-payload:Div", "return-payload:Append"]
 
   -- -----------------------------------------------------------------------
@@ -14213,7 +14215,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
         b2cEmit extra = case parseStatements GrammarCoreInversion "b2c.llmll" (b2cH <> extra) of
           Left err    -> error ("parse failed: " <> show err)
           Right stmts -> emitFixpointWith (defaultEmitOptions { emitBodyVCs = True }) "b2c.llmll" stmts
-        clausesOf er fn = [ coClause o | o <- Map.elems (erConstraintTable er), coFunction o == fn ]
+        clausesOf er fn = [ clauseText o | o <- Map.elems (erConstraintTable er), coFunction o == fn ]
 
     it "B2C-CS-1: the repro's call result is reflexive at kind's parameter, so user stays body-faithful" $ do
       er <- b2cEmit "(def-shell user [a: Nat] -> int (post (>= result 0)) (let [[b (mk a)]] (kind b)))"
@@ -14414,23 +14416,23 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
         co fn cl = ConstraintOrigin fn cl "" "" Nothing
 
     it "OA-B1: smt when body-post constraint exists for hole" $ do
-      let table = mkTable [(1, co "withdraw" "body-post")]
+      let table = mkTable [(1, co "withdraw" (ClauseBodyPost BodyWhole))]
       deriveBacking table "withdraw" HoleObligation `shouldBe` "smt"
 
     it "OA-B2: guidance when no body-post for hole" $ do
-      let table = mkTable [(1, co "withdraw" "pre")]
+      let table = mkTable [(1, co "withdraw" ClausePre)]
       deriveBacking table "withdraw" HoleObligation `shouldBe` "guidance"
 
     it "OA-B3: smt for contract when pre constraint exists" $ do
-      let table = mkTable [(1, co "f" "pre")]
+      let table = mkTable [(1, co "f" ClausePre)]
       deriveBacking table "f" ContractObligation `shouldBe` "smt"
 
     it "OA-B4: guidance for contract when no matching constraint" $ do
-      let table = mkTable [(1, co "other" "pre")]
+      let table = mkTable [(1, co "other" ClausePre)]
       deriveBacking table "f" ContractObligation `shouldBe` "guidance"
 
     it "OA-B5: smt for precondition when call-pre constraint exists" $ do
-      let table = mkTable [(1, co "caller" "call-pre:callee")]
+      let table = mkTable [(1, co "caller" (ClauseCallPre "callee"))]
       deriveBacking table "caller" PreconditionObligation `shouldBe` "smt"
 
   describe "ObligationAssembly: obligationStatus" $ do
@@ -14448,11 +14450,11 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
       obligationStatus (Just FQSafe) "f" HoleObligation emptyTable (Set.singleton "f") noRefuted `shouldBe` "deferred"
 
     it "OA-ST4: open when UNSAFE and function failed" $ do
-      let table = Map.fromList [(1, ConstraintOrigin "f" "post" "" "" Nothing)]
+      let table = Map.fromList [(1, ConstraintOrigin "f" ClausePost "" "" Nothing)]
       obligationStatus (Just (FQUnsafe [1])) "f" ContractObligation table noSuppressed noRefuted `shouldBe` "open"
 
     it "OA-ST5: discharged when UNSAFE but function not in failed set" $ do
-      let table = Map.fromList [(1, ConstraintOrigin "other" "post" "" "" Nothing)]
+      let table = Map.fromList [(1, ConstraintOrigin "other" ClausePost "" "" Nothing)]
       obligationStatus (Just (FQUnsafe [1])) "f" ContractObligation table noSuppressed noRefuted `shouldBe` "discharged"
 
     -- VERIFY-RPT-1 (Commit 4): "refuted" status takes precedence
@@ -15021,9 +15023,9 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
       flatR <- emitFixpointWith (EmitOptions True Nothing Set.empty False) "<test>" flatStmts
       -- Exactly one 'call-pre:withdraw' origin (one call site).
       let flatOrigins = [ o | o <- Map.elems (erConstraintTable flatR)
-                            , "call-pre:" `T.isPrefixOf` coClause o ]
+                            , "call-pre:" `T.isPrefixOf` clauseText o ]
       length flatOrigins `shouldBe` 1
-      coClause (head flatOrigins) `shouldBe` "call-pre:withdraw"
+      clauseText (head flatOrigins) `shouldBe` "call-pre:withdraw"
       coJsonPtr (head flatOrigins) `shouldBe` "/statements/2/body"
       -- The SAFE assembler turns each origin into exactly one
       -- PreconditionObligation, preserving the call-site pointer.
@@ -15041,15 +15043,15 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
       -- nested-call argument into a let, so BOTH withdraw call sites now emit a
       -- call-pre origin (the two the proposal prose anticipated).
       wtR <- emitFixpointWith (EmitOptions True Nothing Set.empty False) "<test>" (parse withdrawTwiceSrc)
-      let wtOrigins = [ coClause o | o <- Map.elems (erConstraintTable wtR)
-                                   , "call-pre:" `T.isPrefixOf` coClause o ]
+      let wtOrigins = [ clauseText o | o <- Map.elems (erConstraintTable wtR)
+                                   , "call-pre:" `T.isPrefixOf` clauseText o ]
       length wtOrigins `shouldBe` 2
       all (== "call-pre:withdraw") wtOrigins `shouldBe` True
 
       -- quadruple over pre-free double: zero call-pre obligations (no pre).
       qEmit <- emitFixpointWith (EmitOptions True Nothing Set.empty False) "<test>" (parse quadrupleSrc)
       length [ () | o <- Map.elems (erConstraintTable qEmit)
-                  , "call-pre:" `T.isPrefixOf` coClause o ] `shouldBe` 0
+                  , "call-pre:" `T.isPrefixOf` clauseText o ] `shouldBe` 0
 
     -- Test 6 (REQUIRED soundness guard, §5 edge 3): a recursiveNames-member
     -- function emits NO self-edge consumed_guarantee.
@@ -15097,7 +15099,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
             (erBodyFaithfulFns emitR) (erBodyFallback emitR)
             (erOverflowTaintedFns emitR) (recursiveNames ss) Set.empty ids
         clauseIds emitR c = [ i | (i, o) <- Map.toList (erConstraintTable emitR)
-                                , coClause o == c ]
+                                , clauseText o == c ]
         decodeVal t = decode (BLC.pack (T.unpack t)) :: Maybe Value
 
     -- THE POSITIVE WITNESS. Before this change both obligations carried
@@ -23482,7 +23484,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
                              (elems, _) = moduleSites (buildAliasMap stmts) stmts
                          in fst (tagBindings elems)
         bottomsOf src = let stmts = parseSrc src in snd (moduleSites (buildAliasMap stmts) stmts)
-        originTags er = [ coClause o | o <- Map.elems (erConstraintTable er) ]
+        originTags er = [ clauseText o | o <- Map.elems (erConstraintTable er) ]
         findSolver = do a <- findExecutable "liquid-fixpoint"
                         maybe (findExecutable "fixpoint") (pure . Just) a
         solveFq tag er = do
@@ -23889,7 +23891,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
       it "RF-M6 a scalar-parameter premise emits one call-pre:wasi.http.response constraint in the issuing def, SAFE under its pre" $ do
         src <- fixture "premise-param"
         er <- emitSrc src
-        [ coFunction o | o <- Map.elems (erConstraintTable er), coClause o == "call-pre:wasi.http.response" ] `shouldBe` ["ran-issue"]
+        [ coFunction o | o <- Map.elems (erConstraintTable er), clauseText o == "call-pre:wasi.http.response" ] `shouldBe` ["ran-issue"]
         erCallPreFns er `shouldSatisfy` elem "ran-issue"
         solverSays "premise-param" er "Safe"
       it "RF-M7 the same premise with the pre deleted is refuted on call-pre:wasi.http.response" $ do
@@ -26217,7 +26219,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
         w6   = "(type PositiveInt (where [x: int] (> x 0)))\n(def-shell use-pos [f: (fn [int] -> PositiveInt) a: int] -> int (post (> result 0)) (f a))"
         dsc  = gDef ++ "(def-shell fd [n: int z: float] -> int (pre (>= n 0)) (post (>= result 0)) (decreases n) (if (= n 0) 0 (fd (+ (- n 1) (- (g n z) (g n z))) z)))"
         -- (id, function, clause) of every constraint, from the origin table
-        origins er = [ (i, coFunction o, coClause o) | (i, o) <- Map.toList (erConstraintTable er) ]
+        origins er = [ (i, coFunction o, clauseText o) | (i, o) <- Map.toList (erConstraintTable er) ]
         idsOf er fn clauseP = [ i | (i, f, c) <- origins er, f == fn, clauseP c ]
         isBodyPost c = "body-post" `T.isPrefixOf` c
         marked er = erAbstracted er
@@ -26394,7 +26396,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
         samecons   = allPos ++ posOnly ++ "(def-shell use-it [n: int] -> int (post (>= result 2)) (let [[x (pos-only n)]] 0))"
         sg1        = "(def mk [x: int] -> Result[list[int], string] (post (is-ok result)) (ok [x]))\n(def-shell use [x: int] -> int (post (>= result 1)) (match (mk x) ((Success v) 1) ((Error e) 0)))"
         twice      = allPos ++ posOnly ++ "(def-shell use2 [n: int] -> int (post (>= result 4)) (+ (pos-only n) (+ (pos-only n) 2)))"
-        origins er = [ (i, coFunction o, coClause o) | (i, o) <- Map.toList (erConstraintTable er) ]
+        origins er = [ (i, coFunction o, clauseText o) | (i, o) <- Map.toList (erConstraintTable er) ]
         idsOf er fn clauseP = [ i | (i, f, c) <- origins er, f == fn, clauseP c ]
         isBodyPost c = "body-post" `T.isPrefixOf` c
         marked er = erPostUnassumed er
@@ -29451,7 +29453,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
     let parseD s = case parseStatements GrammarCoreInversion "<dsc>" (T.pack s) of
                      Left e -> error (show e); Right ss -> ss
         emitD s = emitFixpointWith (defaultEmitOptions { emitBodyVCs = True }) "<dsc>.llmll" (parseD s)
-        descentFns r = [ coFunction o | o <- Map.elems (erConstraintTable r), coClause o == "descent" ]
+        descentFns r = [ coFunction o | o <- Map.elems (erConstraintTable r), clauseText o == "descent" ]
         inner = "(def-shell inner [n: int] -> int (pre (>= n 0)) (post (>= result 0)) (decreases n) (if (<= n 0) 0 (inner (- n 1))))\n"
     it "DSC-H1 sccMembership maps each cyclic function to its own SCC only" $ do
       let m = sccMembership [CyclicSCC ["inner"], CyclicSCC ["outer"], CyclicSCC ["a", "b"], AcyclicSCC "leaf"]
@@ -29478,7 +29480,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
     let parseV s = case parseStatements GrammarCoreInversion "<dsv>" (T.pack s) of
                      Left e -> error (show e); Right ss -> ss
         emitV s = emitFixpointWith (defaultEmitOptions { emitBodyVCs = True }) "<dsv>.llmll" (parseV s)
-        descentFns r = [ coFunction o | o <- Map.elems (erConstraintTable r), coClause o == "descent" ]
+        descentFns r = [ coFunction o | o <- Map.elems (erConstraintTable r), clauseText o == "descent" ]
         applyFn = "(def-shell apply-fn [h: (fn [int] -> int) x: int] -> int (pre (>= x 0)) (post (>= result 0)) (let [[r (h x)]] 0))\n"
         fDirect = "(def-shell f [n: int] -> int (pre (>= n 0)) (post (>= result 0)) (decreases n) (if (<= n 0) 0 (let [[y (g n)]] (f (- n 1)))))\n"
         fViaApply = "(def-shell f [n: int] -> int (pre (>= n 0)) (post (>= result 0)) (decreases n) (if (<= n 0) 0 (let [[y (apply-fn g n)]] (f (- n 1)))))\n"
@@ -29546,7 +29548,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
       -- AoC B4 R2 (PATH-CAP-TERM-1): `d = (if h 1 0)` is a pure let-bound
       -- int `if`, now one ite binding, so the recursive call sits on one path
       -- and owes one descent constraint (two before R2; verdict unchanged).
-      length [ () | o <- Map.elems (erConstraintTable r), coClause o == "descent" ] `shouldBe` 1
+      length [ () | o <- Map.elems (erConstraintTable r), clauseText o == "descent" ] `shouldBe` 1
       erFQText r `shouldSatisfy` T.isInfixOf "(if _bv_h_"
 
   describe "PBT-FUEL-MSG-1: the evaluator's nesting limit is its own halt" $ do
@@ -29995,7 +29997,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
         ((ps, r, c, b):_) ->
           classifyContractFragmentTyped (buildAliasMap stmts) ps r (Just b) c `shouldBe` "non_qf_lia"
         [] -> expectationFailure "no def"
-      clauseStrength "same" "post" stmts `shouldNotBe` Verified
+      clauseStrength "same" ClausePost stmts `shouldNotBe` Verified
     it "M-5 markTailArrLeaves marks only unshadowed tail occurrences" $ do
       markM "m" `shouldBe` EVar "m$tail"
       markM "(if c m (put1 m k 1))" `shouldBe`
@@ -30387,7 +30389,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
         bumpOr = "(def bump [m: map[int,int] k: int] -> map[int,int] (pre (map-has m k)) (post (or (= k 0) (= (map-get result k) 7))) (map-put m k 7))\n"
         v14b = allPos ++ flagD ++ "(def-shell lp [x: int] -> int (pre (>= x 0)) (post (>= result 2)) (decreases x) (if (= x 0) 0 (let [(z (flag x))] (let [(y (lp x))] 2))))"
         origins er = Map.toList (erConstraintTable er)
-        idsOf er fn clauseP = [ i | (i, o) <- origins er, coFunction o == fn, clauseP (coClause o) ]
+        idsOf er fn clauseP = [ i | (i, o) <- origins er, coFunction o == fn, clauseP (clauseText o) ]
         wdOf er fn tag = idsOf er fn (== tag)
         anyWd er = [ i | (i, o) <- origins er, isWdClause (coClause o) ]
         conOf er i = case find ((== i) . conId) (fqConstraints (erFQFile er)) of
@@ -30438,7 +30440,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
     it "G1 E1 (dedicated map-return path): one wd-post per leaf, in the truth constraint's environment" $ do
       er <- emitSrc e1
       let wds    = wdOf er "mk" "wd-post"
-          truths = [ i | i <- idsOf er "mk" (not . isWdClause) ]
+          truths = [ i | i <- idsOf er "mk" (not . isWdText) ]
       length wds `shouldBe` 1
       truths `shouldSatisfy` (not . null)
       [ conEnv (conOf er i) | i <- wds ] `shouldSatisfy` all (`elem` [ conEnv (conOf er t) | t <- truths ])
@@ -30447,7 +30449,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
     it "G2 generic path: one wd-post per path, its LHS holds the truth LHS of that path" $ do
       er <- emitSrc "(def-shell g [m: map[int,int] n: int] -> int (post (>= (map-get m 3) 0)) (if (> n 0) 1 2))"
       let wds    = wdOf er "g" "wd-post"
-          truths = idsOf er "g" (not . isWdClause)
+          truths = idsOf er "g" (not . isWdText)
       length wds `shouldBe` 2
       forM_ wds $ \w -> do
         let same = [ t | t <- truths, conEnv (conOf er t) == conEnv (conOf er w) ]
@@ -30502,7 +30504,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
 
     it "G11 a wd origin names the clause, the clause pointer and the site" $ do
       er <- emitSrc e1
-      [ (coClause o, coJsonPtr o, coSite o) | i <- wdOf er "mk" "wd-post", Just o <- [Map.lookup i (erConstraintTable er)] ]
+      [ (clauseText o, coJsonPtr o, coSite o) | i <- wdOf er "mk" "wd-post", Just o <- [Map.lookup i (erConstraintTable er)] ]
         `shouldBe` [("wd-post", "/statements/0/post", Just "(map-get result 3) needs (map-has result 3)")]
       er4 <- emitSrc e4
       [ (coJsonPtr o, coSite o) | i <- wdOf er4 "g" "wd-pre", Just o <- [Map.lookup i (erConstraintTable er4)] ]
@@ -31066,7 +31068,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
       Map.elems (erAbstracted er) `shouldSatisfy` elem "string-code-at"
     it "BC-40 its own call-pre is not marked: the result is not yet in its environment" $ do
       er <- emitS "(def-shell f [s: string] -> int (post (>= result 0)) (string-code-at s 0))"
-      let cpIds = [ i | (i, o) <- Map.toList (erConstraintTable er), coClause o == "call-pre:string-code-at" ]
+      let cpIds = [ i | (i, o) <- Map.toList (erConstraintTable er), clauseText o == "call-pre:string-code-at" ]
       length cpIds `shouldBe` 1
       [ Map.lookup i (erAbstracted er) | i <- cpIds ] `shouldBe` [Nothing]
     it "BC-41 every name lowers to its runtime definition, and each is reserved" $ do
@@ -32058,8 +32060,8 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
                 , "  (mod (list-length (string-split (int-to-string i) \",\")) 256))" ]
         emitV ss = emitFixpointWithCache defaultEmitOptions { emitBodyVCs = True } "t.llmll" Map.empty Map.empty ss
         emitC cache ss = emitFixpointWithCache defaultEmitOptions { emitBodyVCs = True } "t.llmll" cache Map.empty ss
-        clausesOf er fn = [ coClause o | o <- Map.elems (erConstraintTable er), coFunction o == fn ]
-        idsOf er fn p = [ i | (i, o) <- Map.toList (erConstraintTable er), coFunction o == fn, p (coClause o) ]
+        clausesOf er fn = [ clauseText o | o <- Map.elems (erConstraintTable er), coFunction o == fn ]
+        idsOf er fn p = [ i | (i, o) <- Map.toList (erConstraintTable er), coFunction o == fn, p (clauseText o) ]
         conOf er i = head [ c | c <- fqConstraints (erFQFile er), conId c == i ]
         bindName' er b = head [ bindName x | x <- fqBinds (erFQFile er), bindId x == b ]
         isTab = T.isPrefixOf "call-pre:bytes-tabulate"
@@ -32082,7 +32084,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
               (ao, _) <- recheckVerdict er (parseFQOutcome code (T.pack out <> T.pack err))
               k er ao
         failingClauses er ao = case aoResult ao of
-          FQUnsafe ids -> [ (coFunction o, coClause o) | i <- ids, Just o <- [Map.lookup i (erConstraintTable er)] ]
+          FQUnsafe ids -> [ (coFunction o, clauseText o) | i <- ids, Just o <- [Map.lookup i (erConstraintTable er)] ]
           _            -> []
         verifiedIn ao f = f `elem` erBodyFaithfulFns (aoEmit ao) && not (f `Set.member` aoRefuted ao)
                           && aoResult ao == FQSafe
@@ -32303,15 +32305,15 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
       erBodyFaithfulFns (aoEmit ao) `shouldBe` []
       sort (aoTabulateUnverified ao) `shouldBe` [("f", "g2"), ("g2", "g1")]
     it "BT-D-1 the T1 text, and no other tag reads as a tabulate obligation" $ do
-      tabulateObligationText "f" "call-pre:bytes-tabulate" `shouldBe` Just "the length of bytes-tabulate in 'f' may be negative (T1)"
-      tabulateObligationText "f" "call-pre:bytes-get" `shouldBe` Nothing
-      tabulateObligationText "f" "call-pre:bytes-tabulatex" `shouldBe` Nothing
-      tabulateObligationText "f" "body-post" `shouldBe` Nothing
+      tabulateObligationText "f" (ClauseCallPre "bytes-tabulate") `shouldBe` Just "the length of bytes-tabulate in 'f' may be negative (T1)"
+      tabulateObligationText "f" (ClauseCallPre "bytes-get") `shouldBe` Nothing
+      tabulateObligationText "f" (ClauseCallPre "bytes-tabulatex") `shouldBe` Nothing
+      tabulateObligationText "f" (ClauseBodyPost BodyWhole) `shouldBe` Nothing
     it "BT-D-2 the T2 text names the generator" $
-      tabulateObligationText "f" "call-pre:bytes-tabulate:gen-pre:g" `shouldBe`
+      tabulateObligationText "f" (ClauseCallPre "bytes-tabulate:gen-pre:g") `shouldBe`
         Just "the pre of generator 'g' is not proved at every index 0 ≤ i < n of bytes-tabulate in 'f' (T2)"
     it "BT-D-3 the T3 text names the generator and the repair" $
-      tabulateObligationText "f" "call-pre:bytes-tabulate:byte-range:g" `shouldBe`
+      tabulateObligationText "f" (ClauseCallPre "bytes-tabulate:byte-range:g") `shouldBe`
         Just "a value of generator 'g' is not proved to lie in 0..255 at every index of bytes-tabulate in 'f' (T3); its post must bound the result"
     it "BT-S-1 the sets: bytes-tabulate is sealed, abstracted, with an exact length" $ do
       Set.size sealedAxiomBuiltins `shouldBe` 33
@@ -32580,7 +32582,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
     -- abstraction mark goes, and the product mark stays.
     it "T-V12 a constraint that holds a product and an exact-length slice keeps the product mark only" $ do
       er <- emitS "(def-shell f [b: bytes x: int y: int] -> int (pre (and (>= x 0) (>= y 0))) (post (>= result 1)) (+ (* x y) (bytes-length (bytes-slice b 0 (bytes-length b)))))"
-      let posts = [ i | (i, o) <- Map.toList (erConstraintTable er), coClause o == "body-post" ]
+      let posts = [ i | (i, o) <- Map.toList (erConstraintTable er), clauseText o == "body-post" ]
       posts `shouldSatisfy` (not . null)
       [ c | c <- posts, c `Map.member` erAbstracted er ] `shouldBe` []
       [ c | c <- posts, c `Set.member` erProductMarked er ] `shouldSatisfy` (not . null)
@@ -32938,7 +32940,7 @@ callResultMarkSpec = describe "CALL-RESULT-MARK-1 cone (Rev 2b)" $ do
       fixture n = T.unpack <$> TIO.readFile ("../scripts/tests/fixtures/call_result_mark_1/" ++ n ++ ".llmll")
       emitFix n = fixture n >>= emitSrc
       origins er = Map.toList (erConstraintTable er)
-      idsOf er fn clauseP = [ i | (i, o) <- origins er, coFunction o == fn, clauseP (coClause o) ]
+      idsOf er fn clauseP = [ i | (i, o) <- origins er, coFunction o == fn, clauseP (clauseText o) ]
       conOf er i = case find ((== i) . conId) (fqConstraints (erFQFile er)) of
         Just c  -> c
         Nothing -> error ("no constraint " ++ show i)
@@ -33091,7 +33093,7 @@ callResultMarkSpec = describe "CALL-RESULT-MARK-1 cone (Rev 2b)" $ do
       qualifiersToBraces (erFQText er) `shouldBe` pinned
   it "CR-E9 a wd-post id with a slice result in its env has no record and keeps the mark" $ do
     er <- emitSrc "(def-shell f [b: bytes m: map[int,int]] -> int (pre (>= (bytes-length b) 4)) (post (>= (map-get m 3) 0)) (let [(h (bytes-slice b 0 2))] (bytes-length h)))"
-    let wds = idsOf er "f" isWdClause
+    let wds = idsOf er "f" isWdText
     wds `shouldSatisfy` (not . null)
     [ Map.member i (erConeRecs er) | i <- wds ] `shouldSatisfy` all not
     map (marked er) wds `shouldSatisfy` all (== Just "bytes-slice")
@@ -33118,7 +33120,7 @@ callResultMarkSpec = describe "CALL-RESULT-MARK-1 cone (Rev 2b)" $ do
       all (T.isInfixOf "body verification of 'two-codes' may fail: the counterexample uses a value the verifier knows only in part (abstraction:app:string-code-at), so no run may reach it")
   it "CR-H2 a marked WD id renders as an lh-may-fail warning with its definedness text" $ do
     er <- emitSrc "(def-shell f [b: bytes m: map[int,int]] -> int (pre (>= (bytes-length b) 4)) (post (>= (map-get m 3) 0)) (let [(h (bytes-slice b 0 2))] (bytes-length h)))"
-    let wds = idsOf er "f" isWdClause
+    let wds = idsOf er "f" isWdText
         ctx = WdReportCtx (Set.fromList wds) (Map.fromList [("f", WdMarkedOnly)]) Map.empty
         ds  = reportDiagnostics (fqResultToReportWD "t.llmll" (erConstraintTable er) ctx (FQUnsafe wds))
     wds `shouldSatisfy` (not . null)
@@ -33818,7 +33820,7 @@ b5ResultSpec = describe "B5-RESULT" $ do
       builderParts nm g s' as = case lookupContainerLemma nm of
         Just (LemmaRow _ ArmPair (Arms b)) -> b (FQVar g) (FQVar s') as
         _                                  -> []
-      idsOf er fn cl = [ i | (i, o) <- Map.toList (erConstraintTable er), coFunction o == fn, coClause o == cl ]
+      idsOf er fn cl = [ i | (i, o) <- Map.toList (erConstraintTable er), coFunction o == fn, clauseText o == cl ]
       lhsAtoms c = atomsOf (reftPred (conLhs c))
       mentions x p = FQApp "listLen" [FQVar x] `elem` subterms p
       subterms p = p : case p of
@@ -34109,7 +34111,7 @@ b5CatSpec = describe "B5-CAT" $ do
   it "B5-CAT 7 the seed-by-name trigger marks e6_unit's post constraint as string-concat" $ do
     er <- emitSrc "(def-shell ce [a: string] -> int (post (= (string-concat a \"\") a)) 0)"
     let postIds = [ i | (i, o) <- Map.toList (erConstraintTable er)
-                      , coFunction o == "ce", "body-post" `T.isPrefixOf` coClause o ]
+                      , coFunction o == "ce", "body-post" `T.isPrefixOf` clauseText o ]
     postIds `shouldSatisfy` (not . null)
     forM_ postIds $ \i -> Map.lookup i (erAbstracted er) `shouldBe` Just "string-concat"
 
@@ -34258,7 +34260,7 @@ b5MapSpec = describe "B5-MAP" $ do
       byTag er fn tag =
         [ (l, r) | FQConstraint cid _ (FQReft _ _ l) (FQReft _ _ r) _ <- fqConstraints (erFQFile er)
                  , Just o <- [Map.lookup cid (erConstraintTable er)]
-                 , coFunction o == fn, coClause o == tag ]
+                 , coFunction o == fn, clauseText o == tag ]
       sel a k = FQApp "Map_select" [a, k]
       sto a k x = FQApp "Map_store" [a, k, x]
       rdSrc = "(def rd [m: map[int, int] k: int] -> int (pre (map-has m k)) (post (>= result 0)) (max 0 (map-get m k)))"
@@ -34593,7 +34595,7 @@ verdictFixes1Spec = describe "VERDICT-FIXES-1" $ do
         ifLet = "(def-shell c [b: bool n: int] -> int (post (< result 9)) (let [[r (if b (mk n) (mk9 n))]] (match r ((Success k) k) ((Error e) 0))))"
         s4 = "(type S4 (where [s: int] (< s 4)))"
         -- (clause, id) of each constraint of c
-        ofC er = [ (coClause o, i) | (i, o) <- Map.toList (erConstraintTable er), coFunction o == "c" ]
+        ofC er = [ (clauseText o, i) | (i, o) <- Map.toList (erConstraintTable er), coFunction o == "c" ]
         marks er = [ (cl, Map.lookup i (erPayloadUnassumed er)) | (cl, i) <- ofC er ]
         -- the facts of each body-post constraint of c that bound a value by a literal
         boundsOf er = [ [ k | b <- fqBinds (erFQFile er), bindId b `elem` conEnv k', k <- lits (reftPred (bindReft b)) ]
@@ -34866,7 +34868,7 @@ patchDisclose1Spec = describe "PATCH-DISCLOSE-1" $ do
       -- function, so it is in the table and not in the file. With no owner it
       -- would stay in the file, and the first check would name it.
       [ coFunction o | er <- ers, o <- Map.elems (erConstraintTable er)
-                     , coClause o == "payload-sub-blind:unbox" ] `shouldBe` ["blind"]
+                     , clauseText o == "payload-sub-blind:unbox" ] `shouldBe` ["blind"]
 
     it "D2-2 with body checks off: the same rule, for the separate pre and post constraints" $ do
       ers <- mapM (emit False) =<< programs

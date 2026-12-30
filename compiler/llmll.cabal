@@ -181,6 +181,7 @@ test-suite llmll-test
       ModuleSpec
       ProductSpec
       RecheckSpec
+      TagText
       TestPrim
       Paths_llmll
   hs-source-dirs:

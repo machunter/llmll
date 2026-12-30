@@ -41,6 +41,7 @@ import qualified Data.Text.Lazy as TL
 
 import LLMLL.Syntax (Name, Contract(..), Expr(..), Literal(..), Statement(..), DisplayLevel(..), Type, normalizeDefStmt)
 import LLMLL.DiagnosticFQ (ConstraintOrigin(..), ConstraintTable, FQVerifyResult(..))
+import LLMLL.Emit.Tag (ClauseTag(..), renderClauseTag)
 import LLMLL.TrustReport (TrustReport(..), TrustEntry(..), TrustDependency(..))
 -- LEVER-A3: classification derives from the emitter's own predicates (§6.1).
 import LLMLL.FixpointEmit (buildAliasMap, contractArrGuardsBlock, contractSigGuardsBlock, contractMentionsArrOp, exprMentionsArrOp, arrTypeRelevant, sigmaAutoPred)
@@ -109,20 +110,29 @@ suggestForConstraint table report stmts cid =
           -- Find the caller's entry in the trust report to get its callees
           callerEntry = findEntry caller (trEntries report)
           -- For post-condition failures: suggest strengthening on callees
+          self = [selfSuggestion caller clause cid pointer stmts]
           suggestions = case clause of
-            "post" ->
+            ClausePost ->
               case callerEntry of
-                Nothing -> [selfSuggestion caller clause cid pointer stmts]
+                Nothing -> self
                 Just entry ->
                   if null (teDeps entry)
-                  then [selfSuggestion caller clause cid pointer stmts]
+                  then self
                   else map (calleeSuggestion caller clause cid pointer stmts) (teDeps entry)
             -- For pre-condition failures: the caller itself needs fixing
-            _ -> [selfSuggestion caller clause cid pointer stmts]
+            ClausePre               -> self
+            ClauseDecreases         -> self
+            ClauseDescent           -> self
+            ClauseBodyPost _        -> self
+            ClauseWd _              -> self
+            ClauseCallPre _         -> self
+            ClauseReturnPayload _   -> self
+            ClausePayloadSub _      -> self
+            ClausePayloadSubBlind _ -> self
       in suggestions
 
 -- | Suggest strengthening on a callee whose postcondition is insufficient.
-calleeSuggestion :: Name -> Text -> Int -> Text -> [Statement] -> TrustDependency -> ObligationSuggestion
+calleeSuggestion :: Name -> ClauseTag -> Int -> Text -> [Statement] -> TrustDependency -> ObligationSuggestion
 calleeSuggestion caller clause cid pointer stmts dep =
   let callee = tdName dep
       -- Determine strength by checking if the caller's failed clause is in QF-LIA
@@ -130,9 +140,9 @@ calleeSuggestion caller clause cid pointer stmts dep =
   in ObligationSuggestion
     { osCaller       = caller
     , osCallee       = callee
-    , osClause       = clause
+    , osClause       = renderClauseTag clause
     , osConstraintId = cid
-    , osSuggestion   = "Producer '" <> callee <> "' does not guarantee the " <> clause
+    , osSuggestion   = "Producer '" <> callee <> "' does not guarantee the " <> renderClauseTag clause
                      <> "-condition required by '" <> caller <> "'. "
                      <> "Candidate strengthening: add postcondition on '" <> callee <> "'."
     , osJsonPointer  = Just pointer
@@ -140,15 +150,15 @@ calleeSuggestion caller clause cid pointer stmts dep =
     }
 
 -- | Suggest that the function itself needs a stronger contract.
-selfSuggestion :: Name -> Text -> Int -> Text -> [Statement] -> ObligationSuggestion
+selfSuggestion :: Name -> ClauseTag -> Int -> Text -> [Statement] -> ObligationSuggestion
 selfSuggestion caller clause cid pointer stmts =
   let strength = clauseStrength caller clause stmts
   in ObligationSuggestion
     { osCaller       = caller
     , osCallee       = caller
-    , osClause       = clause
+    , osClause       = renderClauseTag clause
     , osConstraintId = cid
-    , osSuggestion   = clause <> "-condition of '" <> caller
+    , osSuggestion   = renderClauseTag clause <> "-condition of '" <> caller
                      <> "' could not be verified (constraint #" <> T.pack (show cid) <> "). "
                      <> "Consider strengthening the postcondition."
     , osJsonPointer  = Just pointer
@@ -158,15 +168,22 @@ selfSuggestion caller clause cid pointer stmts =
 -- | Check whether a function's clause expression is in the QF-LIA fragment.
 -- Reuses the same logic as FixpointEmit: if `exprToPred` would succeed,
 -- the constraint is Verified; otherwise Advisory.
-clauseStrength :: Name -> Text -> [Statement] -> SuggestionStrength
+clauseStrength :: Name -> ClauseTag -> [Statement] -> SuggestionStrength
 clauseStrength fnName clause stmts =
   case findDefSig fnName stmts of
     Nothing -> Advisory  -- No contract found, can't determine
     Just (params, mRet, contract, mBody) ->
       let targetExpr = case clause of
-            "pre"  -> contractPre contract
-            "post" -> contractPost contract
-            _      -> Nothing
+            ClausePre               -> contractPre contract
+            ClausePost              -> contractPost contract
+            ClauseDecreases         -> Nothing
+            ClauseDescent           -> Nothing
+            ClauseBodyPost _        -> Nothing
+            ClauseWd _              -> Nothing
+            ClauseCallPre _         -> Nothing
+            ClauseReturnPayload _   -> Nothing
+            ClausePayloadSub _      -> Nothing
+            ClausePayloadSubBlind _ -> Nothing
           -- LEVER-A3: the emitter's own type-level array guards re-demote what
           -- the structural check admits (whole-array `=`, inadmissible map
           -- classes), applied under the same contract-or-body relevance as the

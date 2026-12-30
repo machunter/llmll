@@ -103,6 +103,7 @@ import LLMLL.FixpointEmit
   -- FALLBACK-CENSUS-1: one hole walker, shared with the emitter's FallbackHole
   , hasHole )
 import LLMLL.DiagnosticFQ (ConstraintOrigin(..), ConstraintTable, FQVerifyResult(..), isWdClause)
+import LLMLL.Emit.Tag (ClauseTag(..), callPreSlotOf)
 import LLMLL.TrustReport
   ( TrustReport(..), TrustEntry(..), injectOpenedAliases
   -- TRUST-CH-HOLE-1: the entry's own assumption rows, rendered by the same
@@ -235,23 +236,23 @@ data ObligationReport = ObligationReport
 -- | Derive obligation backing from ConstraintTable (spec §2.4).
 deriveBacking :: ConstraintTable -> Name -> ObligationKind -> Text
 deriveBacking table fnName kind
-  | kind `elem` [HoleObligation, BranchObligation]
-  = if hasClausePrefix table fnName "body-post" then "smt" else "guidance"
-  | kind == ContractObligation
-  = if hasClausePrefix table fnName "pre"
-    || hasClausePrefix table fnName "post"
-    || hasClausePrefix table fnName "body-post"
-    then "smt" else "guidance"
-  | kind == PreconditionObligation
-  = if hasClausePrefix table fnName "call-pre" then "smt" else "guidance"
-  | kind == TerminationObligation
-  = if hasClausePrefix table fnName "decreases" then "smt" else "guidance"
-  | otherwise = "guidance"
-
-hasClausePrefix :: ConstraintTable -> Name -> Text -> Bool
-hasClausePrefix table fn prefix =
-  any (\origin -> coFunction origin == fn && prefix `T.isPrefixOf` coClause origin)
-      (Map.elems table)
+  | any (\origin -> coFunction origin == fnName && kind `elem` backs (coClause origin))
+        (Map.elems table) = "smt"
+  | otherwise             = "guidance"
+  where
+    -- The obligation kinds that a constraint of this tag backs. A descent, a
+    -- definedness and a payload constraint back none.
+    backs tag = case tag of
+      ClausePre               -> [ContractObligation]
+      ClausePost              -> [ContractObligation]
+      ClauseBodyPost _        -> [HoleObligation, BranchObligation, ContractObligation]
+      ClauseCallPre _         -> [PreconditionObligation]
+      ClauseDecreases         -> [TerminationObligation]
+      ClauseDescent           -> []
+      ClauseWd _              -> []
+      ClauseReturnPayload _   -> []
+      ClausePayloadSub _      -> []
+      ClausePayloadSubBlind _ -> []
 
 -- | Classify a guard expression as a PathEntry (spec §4.2.3).
 classifyGuard :: Map Name Name -> SortEnv -> Expr -> PathEntry
@@ -1502,7 +1503,7 @@ mkHoleObl stmts cache table mFqResult trustRpt faithful fallback tainted recName
 -- gets no channel at all (spec §2.3 scopes it to origin/backing/status).
 constraintContractChannel
   :: [Statement] -> ContractEnv -> [Text] -> [Text] -> Set Name
-  -> ObligationKind -> Name -> Text -> Maybe Text -> Maybe ContractChannel
+  -> ObligationKind -> Name -> ClauseTag -> Maybe Text -> Maybe ContractChannel
 constraintContractChannel stmts cenv faithful fallback recNames kind fnName clause mSite
   | kind /= ContractObligation && kind /= PreconditionObligation = Nothing
   | otherwise = Just ContractChannel
@@ -1531,7 +1532,7 @@ constraintContractChannel stmts cenv faithful fallback recNames kind fnName clau
     instantiatedCalleePre = do
       site <- mSite
       body <- mBody
-      let callee = T.drop (T.length "call-pre:") clause
+      callee <- callPreSlotOf clause
       (cparams, ccontract, _) <- Map.lookup callee cenv
       pre <- contractPre ccontract
       case [ args | (c, args) <- collectContractedCalls cenv body
@@ -1604,18 +1605,31 @@ assembleConstraintObligations stmts cenv table mFqResult trustRpt faithful fallb
         , ooBranchPostGoal  = Nothing
         }
 
-    classifyClause c
-      | "call-pre:" `T.isPrefixOf` c = PreconditionObligation
+    classifyClause tag = case tag of
+      ClauseCallPre _         -> PreconditionObligation
       -- REC-DESCENT: both "decreases" (well-foundedness) and "descent"
       -- (strict-descent) are termination obligations.
-      | c == "decreases" || c == "descent" = TerminationObligation
-      | otherwise                    = ContractObligation
+      ClauseDecreases         -> TerminationObligation
+      ClauseDescent           -> TerminationObligation
+      ClausePre               -> ContractObligation
+      ClausePost              -> ContractObligation
+      ClauseBodyPost _        -> ContractObligation
+      ClauseWd _              -> ContractObligation
+      ClauseReturnPayload _   -> ContractObligation
+      ClausePayloadSub _      -> ContractObligation
+      ClausePayloadSubBlind _ -> ContractObligation
 
-    clauseChannel c
-      | "call-pre:" `T.isPrefixOf` c = "call-pre"
-      | isWdClause c                 = "welldef"   -- CLAUSE-WELLDEF-1
-      | c == "decreases" || c == "descent" = "termination"
-      | otherwise                    = "contract"
+    clauseChannel tag = case tag of
+      ClauseCallPre _         -> "call-pre"
+      ClauseWd _              -> "welldef"   -- CLAUSE-WELLDEF-1
+      ClauseDecreases         -> "termination"
+      ClauseDescent           -> "termination"
+      ClausePre               -> "contract"
+      ClausePost              -> "contract"
+      ClauseBodyPost _        -> "contract"
+      ClauseReturnPayload _   -> "contract"
+      ClausePayloadSub _      -> "contract"
+      ClausePayloadSubBlind _ -> "contract"
 
 -- | DEMO-COMP (§3.3): assemble per-call-site PreconditionObligation entries on
 -- SAFE. A report-level read of the 'call-pre:<callee>' constraints the solver
@@ -1627,14 +1641,13 @@ assembleSafePreObligations :: [Statement] -> ContractEnv -> ConstraintTable -> M
                            -> TrustReport -> [Text] -> [Text] -> [Text] -> Set Name -> Set Name
                            -> [ObligationObj]
 assembleSafePreObligations stmts cenv table mFqResult trustRpt faithful fallback tainted recNames suppressed =
-  [ mkPreObl origin
+  [ mkPreObl origin callee
   | origin <- Map.elems table
-  , "call-pre:" `T.isPrefixOf` coClause origin
+  , Just callee <- [callPreSlotOf (coClause origin)]
   ]
   where
-    mkPreObl origin =
+    mkPreObl origin callee =
       let fnName  = coFunction origin
-          callee  = T.drop (T.length "call-pre:") (coClause origin)
           status  = obligationStatus mFqResult fnName PreconditionObligation
                       table suppressed (trRefutedFns trustRpt)
           backing = deriveBacking table fnName PreconditionObligation

@@ -31,8 +31,10 @@ import LLMLL.FixpointEmit
   , refusedConstructs, bodyToPredFrom, aNormalizeBody, collectCallBinders, exactDivBuiltins
   , sealedAxiomBuiltins, sigmaAutoPred, measureToPred, extractQualifiers, exprHasVarDiv, assumedPostWD
   , productPass, ProductPass(..), firstGroundDivisorBelow1 )
-import LLMLL.DiagnosticFQ (FQVerifyResult(..), ConstraintOrigin(..), isWdClause
+import LLMLL.DiagnosticFQ (FQVerifyResult(..), ConstraintOrigin(..)
   , fqResultToReportWD, emptyWdReportCtx, WdReportCtx(..), divisionObligationText)
+import LLMLL.Emit.Tag (ClauseTag(..), WdClause(..))
+import TagText (clauseText, isWdText)
 import LLMLL.Diagnostic (mkBodyFallbackProduct, ProductWhy(..), DiagnosticReport(..), Severity(..))
 import LLMLL.HoleAnalysis (isNonLinear, leanWorklistSelects)
 import LLMLL.PatchApply (notProvedMessage, PatchedFn(..))
@@ -321,8 +323,8 @@ divSpec = describe "DIV-VAR-1 step 1b: the emitter, the gates and the recheck" $
       let wc = FQBinArith FQMul (FQVar "w") (FQVar "c")
       fmap (Set.fromList . Map.elems) (Right (erDivDefs er) :: Either PNF.Refusal (Map.Map FQConstraintId PNF.Poly))
         `shouldBe` Set.fromList . pure <$> PNF.toPoly wc
-      [ t | k <- Map.keys (erDivDefs er), Just o <- [Map.lookup k (erConstraintTable er)], let t = coClause o
-          , not (isWdClause t || t == "call-pre:/") ] `shouldBe` []
+      [ t | k <- Map.keys (erDivDefs er), Just o <- [Map.lookup k (erConstraintTable er)], let t = clauseText o
+          , not (isWdText t || t == "call-pre:/") ] `shouldBe` []
       lin <- emitSrc "(module l (export f) (def f [x: int] -> int (post (= result (/ x 2))) (/ x 2)))"
       concatMap snd (erGroundFactFamilies lin) `shouldNotContain` ["division-facts"]
       erDivDefs lin `shouldBe` Map.empty
@@ -460,13 +462,13 @@ divSpec = describe "DIV-VAR-1 step 1b: the emitter, the gates and the recheck" $
 divStep2Spec :: Spec
 divStep2Spec = describe "DIV-VAR-1 step 2: messages, holes and other callers" $ do
   let origin cl = ConstraintOrigin "f" cl "/statements/1/body" "t.llmll" Nothing
-      table = Map.fromList [ (5, origin "call-pre:/"), (6, origin "call-pre:mod"), (7, origin "call-pre:g") ]
+      table = Map.fromList [ (5, origin (ClauseCallPre "/")), (6, origin (ClauseCallPre "mod")), (7, origin (ClauseCallPre "g")) ]
       report ctx is = reportDiagnostics (fqResultToReportWD "t.llmll" table ctx (FQUnsafe is))
   it "DV-M-1 a refuted d >= 1 names the divisor's operator; another call-pre keeps its text" $ do
-    divisionObligationText "f" "call-pre:/" `shouldBe` Just "the divisor of '/' in 'f' is not proved to be at least 1 (call-pre:/)"
-    divisionObligationText "f" "call-pre:mod" `shouldBe` Just "the divisor of 'mod' in 'f' is not proved to be at least 1 (call-pre:mod)"
-    divisionObligationText "f" "call-pre:g" `shouldBe` Nothing
-    divisionObligationText "f" "call-pre:bytes-tabulate" `shouldBe` Nothing
+    divisionObligationText "f" (ClauseCallPre "/") `shouldBe` Just "the divisor of '/' in 'f' is not proved to be at least 1 (call-pre:/)"
+    divisionObligationText "f" (ClauseCallPre "mod") `shouldBe` Just "the divisor of 'mod' in 'f' is not proved to be at least 1 (call-pre:mod)"
+    divisionObligationText "f" (ClauseCallPre "g") `shouldBe` Nothing
+    divisionObligationText "f" (ClauseCallPre "bytes-tabulate") `shouldBe` Nothing
     let ds = report emptyWdReportCtx [5, 6, 7]
     map diagMessage ds `shouldBe`
       [ "the divisor of '/' in 'f' is not proved to be at least 1 (call-pre:/) (constraint #5)"
@@ -709,7 +711,7 @@ divStep2Spec = describe "DIV-VAR-1 step 2: messages, holes and other callers" $ 
       , "  (def f [x: int y: int] -> int (pre (and (>= y 1) (> (/ x y) 0))) (post (> result 0)) (/ x y))"
       , "  (def g [u: int] -> int (post (> result 0)) (f 7 (- 0 2))))" ]
     let ros = Set.toList (erRefuteOnlyIds er)
-        er' = er { erConstraintTable = foldr (Map.adjust (\o -> o { coClause = "wd-pre" })) (erConstraintTable er) ros }
+        er' = er { erConstraintTable = foldr (Map.adjust (\o -> o { coClause = ClauseWd WdPre })) (erConstraintTable er) ros }
     ros `shouldSatisfy` ((== 1) . length)
     aoRefuted (applyAbstractionVerdict Set.empty er' (FQUnsafe ros)) `shouldBe` Set.empty
 
