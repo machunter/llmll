@@ -36,6 +36,15 @@ import LLMLL.Syntax
 -- | D5: the nine packages, each mapped to the Haskell module its exports are
 -- read from. A @haskell.*@ path naming any other package is
 -- @ffi-unknown-package@.
+--
+-- FFI-CALLBACK-LAZY-1: 'LLMLL.CodegenHs.emitFfiBindings' evaluates the arguments
+-- a library gives to a callback to the outermost constructor only. That is
+-- enough while each callback argument an entry can declare has a type variable
+-- for its type in the export. Before you add a package here, or let 'allowed'
+-- accept a boundary type (@hs-text@, @hs-maybe@, @hs-int@) inside a function
+-- type, check again: list the exports that take a function (@:browse@ in GHCi)
+-- and read each argument type their callbacks receive (@exports.py@ of the plan
+-- did this for the nine packages).
 ffiPackageModules :: Map Text Text
 ffiPackageModules = Map.fromList
   [ ("aeson",       "Data.Aeson")

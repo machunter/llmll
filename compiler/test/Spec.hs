@@ -25476,9 +25476,28 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
       let src = [ "(import haskell.containers (interface [[filter (fn [p: (fn [v: int] -> bool) m: map[string, int]] -> map[string, int])] [lookup (fn [k: string m: map[string, int]] -> int)]]))"
                 , "(def-shell g [m: map[string, int]] -> int (lookup \"a\" (filter (fn [v: int] (> v 1)) m)))" ]
           lib = T.unlines (libLines "<test>" src)
-      lib `shouldSatisfy` T.isInfixOf "filter_u1 a1 a2 = llmll_full (llmll_uM llmll_uS llmll_uW) (Data.Map.Strict.filter a1 a2)"
+      lib `shouldSatisfy` T.isInfixOf "filter_u1 a1 a2 = llmll_full (llmll_uM llmll_uS llmll_uW) (Data.Map.Strict.filter (\\ !c1 -> c1 `LConc.pseq` a1 c1) a2)"
       lib `shouldSatisfy` T.isInfixOf "lookup_u1 :: String -> (Map.Map String Integer) -> Integer"
       lib `shouldSatisfy` T.isInfixOf "(lookup_u1 (\"a\")"
+    -- FFI-CALLBACK-LAZY-1
+    let boundTo iface = [ l | l <- libLines "<test>" ["(import haskell.containers (interface [" <> iface <> "]))"]
+                            , "probe" `T.isPrefixOf` l, " = " `T.isInfixOf` l ]
+    it "FC-1 a function argument is wrapped to evaluate its two, one or zero parameters in order" $ do
+      boundTo "[probe (fn [f: (fn [int string] -> int) z: int] -> int)]" `shouldBe`
+        ["probe a1 a2 = llmll_full llmll_uW (Data.Map.Strict.probe (\\ !c1 !c2 -> c1 `LConc.pseq` c2 `LConc.pseq` a1 c1 c2) a2)"]
+      boundTo "[probe (fn [z: int f: (fn [string] -> int)] -> int)]" `shouldBe`
+        ["probe a1 a2 = llmll_full llmll_uW (Data.Map.Strict.probe a1 (\\ !c1 -> c1 `LConc.pseq` a2 c1))"]
+      boundTo "[probe (fn [f: (fn [] -> int)] -> int)]" `shouldBe`
+        ["probe a1 = llmll_full llmll_uW (Data.Map.Strict.probe (\\ !c1 -> c1 `LConc.pseq` a1 c1))"]
+    it "FC-2 a callback that returns a function gets the parameters of its own type only" $
+      boundTo "[probe (fn [f: (fn [int (fn [int] -> int)] -> (fn [int] -> int)) x: int] -> int)]" `shouldBe`
+        ["probe a1 a2 = llmll_full llmll_uW (Data.Map.Strict.probe (\\ !c1 !c2 -> c1 `LConc.pseq` c2 `LConc.pseq` case a1 c1 c2 of { !c3 -> (\\ !c4 -> c4 `LConc.pseq` c3 c4) }) a2)"]
+    it "FC-3 an entry with no function parameter keeps the plain binding" $
+      boundTo "[probe (fn [k: string m: map[string, int]] -> int)]" `shouldBe`
+        ["probe a1 a2 = llmll_full llmll_uW (Data.Map.Strict.probe a1 a2)"]
+    it "FC-4 a returned function is wrapped at every nesting" $
+      boundTo "[probe (fn [f: (fn [int] -> (fn [] -> (fn [int int] -> int)))] -> int)]" `shouldBe`
+        ["probe a1 = llmll_full llmll_uW (Data.Map.Strict.probe (\\ !c1 -> c1 `LConc.pseq` case a1 c1 of { !c2 -> (\\ !c3 -> c3 `LConc.pseq` case c2 c3 of { !c4 -> (\\ !c5 !c6 -> c5 `LConc.pseq` c6 `LConc.pseq` c4 c5 c6) }) }))"]
     it "an entry named show is bound as show_u1 calling the module's show" $
       T.unlines (libLines "<test>" ["(import haskell.text (interface [[show (fn [n: int] -> string)]]))"])
         `shouldSatisfy` T.isInfixOf "show_u1 a1 = llmll_full llmll_uS (Data.Text.show a1)"

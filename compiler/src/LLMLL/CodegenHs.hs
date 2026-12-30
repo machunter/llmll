@@ -377,6 +377,26 @@ emitLibHs _modName hackagePkgs httpGet posixFs srcOf noEq ffiLines stmts = T.unl
 -- or a type the export does not instantiate at the .llmll import line (D7). An
 -- import read from JSON-AST has no line, and gets a comment instead. Identical
 -- entries from two modules give one binding (D6).
+--
+-- FFI-CALLBACK-LAZY-1: a library may call an LLMLL function with an argument it
+-- has not evaluated, so a function-typed parameter is passed in a wrapper that
+-- evaluates each argument, left to right, before the call (LLMLL.md §4.7). The
+-- wrapper has exactly the parameters the LLMLL type lists. Haskell does not
+-- separate @(fn [a b] -> (fn [x] -> c))@ from a function of three arguments,
+-- and with a third parameter the evaluation would wait for @x@.
+-- For the same reason the library can call the function that a callback
+-- returned: @foldr@ does, when its callback is declared as
+-- @(fn [a] -> (fn [b] -> c))@. So a returned function gets a wrapper of its own,
+-- at every nesting. The binding cannot tell this case from a returned function
+-- the library only passes on, such as a function accumulator, and wraps both.
+-- A callback that returns its function accumulator unchanged therefore adds one
+-- wrapper at each step, and a call of the last one runs through them all.
+-- The outermost constructor is enough, and a full forcer would make a fold that
+-- builds a list quadratic: each callback argument an entry can declare has a
+-- type variable for its type in the export, so the library can only pass on a
+-- value LLMLL built, and the WHNF of such a value is a full value
+-- (EVAL-STRICT-1). A new package in 'ffiPackageModules', or a boundary type
+-- allowed inside a function type, can make that false: see the comment there.
 emitFfiBindings :: Map Name Text -> [Statement] -> [Text]
 emitFfiBindings renameMap stmts = case entries of
   [] -> []
@@ -415,6 +435,8 @@ emitFfiBindings renameMap stmts = case entries of
           -- id converter emits nothing, so an entry with no boundary type is
           -- the plain Rev 2 binding. The signature and the forcer read the
           -- LOWERED type, the type the program sees.
+          -- A function type has no converter, so the wrapper replaces none.
+          argIn (TFn cs cr, a) = callbackIn 1 cs cr a
           argIn (p, a) = maybe a (\c -> "(" <> c <> " " <> a <> ")") (convIn p)
           call0    = T.unwords ((feModule e <> "." <> camelName (feName e)) : map argIn (zip ps args))
           call     = maybe call0 (\c -> c <> " (" <> call0 <> ")") (convOut r)
@@ -428,6 +450,22 @@ emitFfiBindings renameMap stmts = case entries of
                        Nothing -> " (no source line: read from JSON-AST)"
       in ("-- haskell." <> fePackage e <> " interface entry " <> feName e <> note)
          : pragma ++ [sig] ++ pragma ++ [defn]
+    -- FFI-CALLBACK-LAZY-1: the wrapper of the function f, of type
+    -- @(fn ps -> res)@; a zero-parameter function takes one unit argument. The
+    -- bangs let GHC keep the arguments unboxed; pseq is what promises the order.
+    -- k numbers the first name, so that nested wrappers do not reuse one.
+    callbackIn :: Int -> [Type] -> Type -> Text -> Text
+    callbackIn k ps res f =
+      let k'   = k + max 1 (length ps)
+          var  = ("c" <>) . T.pack . show
+          cs   = map var [k .. k' - 1]
+          call = T.unwords (f : cs)
+          body = case res of
+            TFn qs res' -> "case " <> call <> " of { !" <> var k' <> " -> "
+                           <> callbackIn (k' + 1) qs res' (var k') <> " }"
+            _           -> call
+      in "(\\ " <> T.unwords (map ("!" <>) cs) <> " -> "
+         <> T.concat (map (<> " `LConc.pseq` ") cs) <> body <> ")"
     hsString f = "\"" <> T.concatMap esc (T.pack f) <> "\""
     esc '"'  = "\\\""
     esc '\\' = "\\\\"
@@ -4462,6 +4500,8 @@ esTotalOps = spellingsOf (Set.fromList
 --
 -- REPEAT-CALL-COST-1: a length has no pre, and it ends because its argument is
 -- a full value (EVAL-STRICT-1), so a complete and finite string, list or bytes.
+-- That holds for a parameter of a @fn@ that a @haskell.*@ library calls too: the
+-- wrapper in 'emitFfiBindings' evaluates it before the call.
 -- A pseq after a length also stops GHC from sharing the repeated call, which
 -- then walks the string again. A builtin that returned a lazy or an endless
 -- list would make this "no" wrong: give it a forcer in 'esResultForcers'.
