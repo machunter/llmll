@@ -4,10 +4,10 @@
 
 <a id="Latest"></a>
 
-## Unreleased: `patch` names the calls that nothing checked; repeated `string-length` calls are shared again (2026-12-29)
+## v0.56.0: `patch` names the calls that nothing checked; repeated `string-length` calls are shared again (2026-12-30)
 
-**Not released. No verdict, exit code, sidecar or version stamp changes, and no program behaves differently.
-`PatchSuccess` has one new key.**
+**No verdict, exit code, sidecar or version stamp changes, and no built program gives a different result.
+`PatchSuccess` has one new key, `call_pre_unchecked`. A reader that refuses unknown keys must accept it.**
 
 ### `patch`, `refine` and `POST /patch`
 
@@ -39,6 +39,16 @@
   such as `string-code-at`, still computes a repeated length each time.
 - **Closed:** `REPEAT-CALL-COST-1`. **Filed:** `FFI-CALLBACK-LAZY-1`, an older defect: a `haskell.*` library
   can call an LLMLL function with an argument that is not evaluated yet, so a failure in it is lost.
+
+### Internal
+
+- **The verification emitter is being divided into modules, with no change of behaviour**
+  (`EMITTER-STRUCTURE-1`, step 4 of 9). The label of a constraint is a closed type instead of text
+  (`LLMLL.Emit.Tag`), and the functions that choose a solver sort are in their own module, with one case per
+  type (`LLMLL.Emit.Sort`), so a new type does not compile until it has a sort. `scripts/emit_equiv.py` found
+  no difference in 2,003 example files. `79910ce4`, `4724d79d`, `50cb21d8`, `b931e6a9`.
+- **Tests:** hspec 4185 → 4269, 0 failures; pytest 3870 → 3942 passed, 39 skipped. New test files are listed
+  in `scripts/solver-cells/manifest.json`.
 
 ## v0.55.0: `patch` checks everything that a fill can break (breaking for `patch`, `refine` and `serve`); built programs evaluate from left to right (2026-12-29)
 
