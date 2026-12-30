@@ -274,6 +274,8 @@ import Data.Functor.Identity (Identity(..))
 import LLMLL.Syntax
 import LLMLL.Emit.BodyVC  -- EMITTER-STRUCTURE-1: the body-VC tree and the walks over it
 import LLMLL.Emit.Env  -- EMITTER-STRUCTURE-1: the argument records and the types they hold
+import LLMLL.Emit.Oblig.ContractOnly (emitStandalonePre, emitStandalonePost)  -- EMITTER-STRUCTURE-1: one module per obligation family
+import LLMLL.Emit.Oblig.Floor (emitFloor)
 import LLMLL.Emit.Pred  -- EMITTER-STRUCTURE-1: operations on solver predicates
 import LLMLL.Emit.Sort  -- EMITTER-STRUCTURE-1: the sort of a type and of a term
 import LLMLL.Resolve (Resolved(..), resolveProgram, resolveExprIn, resolveApplied, assertResolved)
@@ -2023,19 +2025,20 @@ tabulateGensOf cache stmts = Map.fromList
 
 -- | EMITTER-STRUCTURE-1: the head gives each field the local name the body
 -- uses. 'skConst' is @addConst0@: the body defines its own @addConst@ over it.
+-- An obligation family in its own module gets @fn@, whose sink holds that
+-- @addConst@.
 emitFnConstraints :: ProgEnv -> Sink -> FnInput -> IO ()
 emitFnConstraints
     ProgEnv
       { peOpts = opts, peSrcFile = srcFile, peAliases = aliases
       , peDeclaredSums = declaredSums, peContracts = cenvAll
       , peMeasures = measureMap, peRespRefs = respRefs }
-    Sink
+    sink@Sink
       { skFreshCid = freshCid, skFreshBid = freshBid
       , skBind = addBind, skConst = addConst0, skQuals = addQuals
-      , skSkip = addSkip, skOrigin = addOrigin
+      , skOrigin = addOrigin
       , skBodyFaithful = addBodyFaithful, skBodyFallback = addBodyFallback
       , skDiag = addDiag
-      , skEmittedPre = addEmittedPre, skEmittedPost = addEmittedPost
       , skCallPre = addCallPre, skOverflowTainted = addOverflowTainted
       , skBuiltinAxioms = addBuiltinAxioms, skCallBinders = addCallBinders
       , skPayloadSeeds = addPayloadSeeds, skGroundFacts = addGroundFacts
@@ -2351,6 +2354,12 @@ emitFnConstraints
       addBind b
       return b
     let envIds = map bindId paramBinds ++ map bindId mapCompBinds ++ map bindId sumValBinds
+    -- EMITTER-STRUCTURE-1: what the obligation families read. Its 'skConst' is
+    -- the wrapped @addConst@; a family gets no other sink, so none can leave out
+    -- the range facts.
+        fn = FnScope
+          { fsSink = sink { skConst = addConst }, fsName = name
+          , fsStmtIdx = stmtIdx, fsSrcFile = srcFile, fsEnvIds = envIds }
     -- CALL-RESULT-MARK-1 (Rev 2b item 2.5): the parameters are frozen in the
     -- clause-1 cone, in emitted form.
         coneParams = Set.unions (map (predSymbols . FQVar)
@@ -2376,18 +2385,7 @@ emitFnConstraints
     unless (emitBodyVCs opts) $ case contractPre contract of
       Nothing  -> pure ()
       Just pre ->
-        case exprToPredR pre of
-          Nothing   -> addSkip name  -- non-linear: skip with note
-          Just pred -> do
-            cid  <- freshCid
-            let lhs = FQReft "v" FQInt FQTrue   -- no lhs restriction
-                rhs = FQReft "v" FQInt pred
-                tag = ClausePre
-                c   = FQConstraint cid envIds lhs rhs [name, renderClauseTag tag]
-            addConst c
-            addEmittedPre name  -- v0.8.0: track that this pre actually emitted
-            let ptr = "/statements/" <> T.pack (show stmtIdx) <> "/pre"
-            addOrigin cid (ConstraintOrigin name tag ptr srcFile Nothing)
+        emitStandalonePre fn (exprToPredR pre)
 
     -- Emit standalone post-condition constraint (legacy, non-body-VC mode only)
     -- PAIR-RET-2: a non-sortable pair component would mis-sort the result binder
@@ -2395,56 +2393,18 @@ emitFnConstraints
     unless (emitBodyVCs opts || sigPairUnsafe aliases params mRet || resultReturnUnsafe aliases mRet) $ case contractPost contract of
       Nothing   -> pure ()
       Just post ->
-        case exprToPredR post of
-          Nothing   -> addSkip name
-          Just pred -> do
-            cid    <- freshCid
-            -- 'result' binder: type inferred from return annotation
-            let retSort = maybe FQInt sortA1 mRet
-            rbid   <- freshBid
-            let resultBind = FQBind rbid "result" (FQReft "v" retSort FQTrue)
-            addBind resultBind
-            let lhs = FQReft "result" retSort FQTrue
-                rhs = FQReft "result" retSort pred
-                tag = ClausePost
-                c   = FQConstraint cid (envIds ++ [rbid]) lhs rhs [name, renderClauseTag tag]
-            addConst c
-            addEmittedPost name  -- v0.8.0: track that this post actually emitted
-            let ptr = "/statements/" <> T.pack (show stmtIdx) <> "/post"
-            addOrigin cid (ConstraintOrigin name tag ptr srcFile Nothing)
+        -- 'result' binder: type inferred from return annotation
+        let retSort = maybe FQInt sortA1 mRet
+        in emitStandalonePost fn retSort (exprToPredR post)
 
-    -- Emit well-foundedness constraints: pre ⟹ eᵢ ≥ 0, ONE PER measure component.
-    -- REC-DESCENT lexicographic: a def-shell's FULL tuple comes from 'measureMap'
-    -- (a ≥0 floor per component, so the lexicographic order on ℕᵏ is well-founded —
-    -- professor ruling (a)); a letrec's single :decreases still comes from 'mDec'.
-    -- The measure is a TERM (decPred), not a predicate — the constraint proves the
-    -- value is a natural number, well-founding the < order the descent uses. k=1 is
-    -- unchanged (a single ≥0, same constraint-id order → byte-identical .fq).
+    -- The measure floor: one constraint per component ('emitFloor').
     let wfMeasures = case Map.lookup name measureMap of
                        Just (_, decs) -> decs             -- def-shell: full tuple
                        -- letrec: single measure (UPPER-BINDER-VERIFY-1: marked
                        -- with the parameters, as 'measureMap' is)
                        Nothing        -> maybe [] (pure . markCtorRefs ctorSet paramSet) mDec
         mWfPre = contractPre contract >>= exprToPredR
-    forM_ wfMeasures $ \decE ->
-      case measureToPredR decE of
-        Nothing      -> addSkip name  -- untranslatable component: skip (SCC stays partial)
-        -- DECREASES-LIT-COMPONENT-1 (D10): a closed component is decided
-        -- here. A true floor (a literal @0 >= 0@) emits no constraint:
-        -- liquid-fixpoint simplifies it to @true@ and stops ("RHS without
-        -- single conjunct"). A false floor keeps the constraint, rhs
-        -- @false@, same origin, so it is refuted with the same message.
-        Just decPred | evalClosedFQ (FQBinPred FQGe decPred (FQLit 0)) == Just True -> pure ()
-        Just decPred -> do
-          cid  <- freshCid
-          let wfGoal = FQBinPred FQGe decPred (FQLit 0)
-              lhs = FQReft "v" FQInt (fromMaybe FQTrue mWfPre)
-              rhs = FQReft "v" FQInt (if evalClosedFQ wfGoal == Just False then FQFalse else wfGoal)
-              tag = ClauseDecreases
-              c   = FQConstraint cid envIds lhs rhs [name, renderClauseTag tag]
-          addConst c
-          let ptr = "/statements/" <> T.pack (show stmtIdx) <> "/decreases"
-          addOrigin cid (ConstraintOrigin name tag ptr srcFile Nothing)
+    emitFloor fn mWfPre (map measureToPredR wfMeasures)
 
     -- v0.8.0: Emit body-faithful verification conditions
     -- Body VCs prove: P ∧ (result = ⟦body⟧) ⟹ Q

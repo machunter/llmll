@@ -45,6 +45,8 @@ library
       LLMLL.Emit.Env
       LLMLL.Emit.Tag
       LLMLL.Emit.Sort
+      LLMLL.Emit.Oblig.ContractOnly
+      LLMLL.Emit.Oblig.Floor
       LLMLL.FixpointEmit
       LLMLL.GuardClassifier
       LLMLL.DiagnosticFQ

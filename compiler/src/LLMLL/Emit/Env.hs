@@ -12,6 +12,10 @@
 -- changes at a recursion, and 'BodyCtx', its read-only context, which holds a
 -- 'MatchCtx'. The same rule holds for them.
 --
+-- An obligation family (a module under @LLMLL.Emit.Oblig@) reads 'FnScope',
+-- which 'LLMLL.FixpointEmit.emitFnConstraints' builds once per function. The
+-- same rule holds for it.
+--
 -- Every field is lazy on purpose. Some values hold assertions
 -- ('LLMLL.Resolve.assertResolved') that raise only when they are read; a
 -- strict field could raise one for a value the emitter never reads.
@@ -23,6 +27,8 @@ module LLMLL.Emit.Env
     ProgEnv(..)
   , Sink(..)
   , FnInput(..)
+    -- * The argument of an obligation family
+  , FnScope(..)
     -- * The arguments of 'LLMLL.FixpointEmit.bodyToPredM'
   , BodyEnv(..)
   , BodyCtx(..)
@@ -130,6 +136,22 @@ data FnInput = FnInput
   , fiScc      :: Set.Set Name
     -- ^ DESCENT-SCC-1: the function's own SCC (empty when acyclic)
   , fiStmtIdx  :: Int          -- ^ statement index (for JSON Pointer)
+  }
+
+-- ---------------------------------------------------------------------------
+-- The argument of an obligation family
+-- ---------------------------------------------------------------------------
+
+-- | What every obligation family reads from its function. A value that only one
+-- family needs is an argument of that family, not a field.
+data FnScope = FnScope
+  { fsSink    :: Sink
+    -- ^ the function's own sink: its 'skConst' first adds the range facts of
+    -- the bool-valued maps to the constraint. A family takes no other 'Sink'.
+  , fsName    :: Name
+  , fsStmtIdx :: Int         -- ^ statement index (for JSON Pointer)
+  , fsSrcFile :: FilePath
+  , fsEnvIds  :: [FQBindId]  -- ^ the parameter environment
   }
 
 -- ---------------------------------------------------------------------------

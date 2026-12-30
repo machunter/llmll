@@ -47,6 +47,10 @@
     "retired": 0,
     "table": 1
   },
+  "compiler/src/LLMLL/Emit/Oblig/ContractOnly.hs": {
+    "retired": 3,
+    "table": 0
+  },
   "compiler/src/LLMLL/Feasibility.hs": {
     "retired": 1,
     "table": 13
@@ -56,7 +60,7 @@
     "table": 1
   },
   "compiler/src/LLMLL/FixpointEmit.hs": {
-    "retired": 43,
+    "retired": 40,
     "table": 207
   },
   "compiler/src/LLMLL/FixpointIR.hs": {
