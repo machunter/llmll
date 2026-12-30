@@ -87,6 +87,7 @@ import qualified Data.Text.Lazy as TL
 import LLMLL.Syntax
 import LLMLL.Module (mergeCS)
 import LLMLL.PBT (canonicalPropBodyHash)
+import LLMLL.BuildScope (closureOf, stripModuleQualifiers)  -- XMOD-PBT-STALE-1
 import LLMLL.FixpointEmit (augmentContractPost, buildAliasMap, cacheAwareAliasMap, BuiltinAxiom(..), KeyEnv, buildKeyEnv)  -- DEF-RET Unit 2; RESP-FACT-1 merged aliases; TRUST-AXIOM rows
 -- REFINED-PARAM-UNCHECKED-1: a refined parameter or payload type is a declared pre ('implicitParamPre').
 import LLMLL.FixpointEmit (AliasMap, resolveAllRefinements, payloadArms, renameVar, paramRefinementPieces)
@@ -631,7 +632,7 @@ buildTrustReportWithCDP cache entryStmts sidecar cdpMap =
       liveSet            = liveCheckHashes cache entryStmts
       (sidecar', stales) = downgradeStaleSidecar liveSet sidecar
       -- Collect all contract statuses: qualified names from cache + entry module
-      baseCS      = collectAllContractStatus cache entryStmts
+      (baseCS, importStales) = collectAllContractStatus cache entryStmts
       -- v0.9.0: merge sidecar evidence (verified, contract-checked, etc.)
       -- into the base contract status map. Sidecar upgrades; base defaults remain
       -- if the sidecar is missing a clause.
@@ -728,7 +729,7 @@ buildTrustReportWithCDP cache entryStmts sidecar cdpMap =
        , trTierProfile     = tierProfile
        , trTierProfilePre  = tierProfilePre
        , trTierProfilePost = tierProfilePost
-       , trStaleDowngrades = stales
+       , trStaleDowngrades = nub (stales ++ importStales)
        , trJointWitnesses  = jointGroups
        , trCDP             = cdpMap
        , trRefutedFns      = Set.empty  -- VERIFY-RPT-1: populated by markRefuted post-solver
@@ -1264,29 +1265,57 @@ extractSuppressions stmts = nubBy' [(n, r) | SWeaknessOk n r <- stmts]
 -- read a @tested@ record whose @subject_key@ no longer matched as @tested@, and
 -- a @(trust f :level tested)@ declaration silenced it. The check only lowers a
 -- record, so applying it again (as 'collectAllContractStatus' and
--- 'ProgramGraph' do) changes nothing.
+-- 'ProgramGraph' do) lowers nothing more.
+--
+-- XMOD-PBT-STALE-1: a @tested@ record whose property is gone is lowered here
+-- too, but keeps its dead witnesses. No level rests on them; they let
+-- 'collectAllContractStatus' find the record again and name it in
+-- 'trStaleDowngrades', and that pass clears them.
 checkCacheEvidence :: ModuleCache -> ModuleCache
 checkCacheEvidence cache = Map.map check cache
   where
     check menv =
-      let (validated, _diags) = downgradeStaleVerifiedSidecarIn
-                                  cache (moduleKeyEnv cache menv)
-                                  (meStatements menv) (meContractStatus menv)
-      in menv { meContractStatus = validated }
+      let (keyed, checked, _) = importedEvidence cache menv
+      in menv { meContractStatus = Map.intersectionWith keepWitnesses keyed checked }
+    keepWitnesses k c = c { csPre = keep (csPre k) (csPre c), csPost = keep (csPost k) (csPost c) }
+    keep k c = (\er er' -> er' { erPbtWitnesses = erPbtWitnesses er }) <$> k <*> c
 
-collectAllContractStatus :: ModuleCache -> [Statement] -> Map Name ContractStatus
+-- | XMOD-PBT-STALE-1: the two read checks of one cached module's records, in
+-- the order the entry file's records pass them: the evidence key
+-- ('downgradeStaleVerifiedSidecarIn'), then a live property
+-- ('downgradeStaleSidecar'). Answers the records after the first check, the
+-- records after both, and the diagnostics of the second.
+--
+-- The live set is the module's OWN checks and laws, because @llmll test@ writes
+-- a module's sidecar from that module's properties only; a copy of a deleted
+-- property in the importer keeps nothing alive. The bodies are hashed as @llmll
+-- test@ hashes them, with @M.f@ rewritten to @f@ ('PBT.assembleTestStatements'),
+-- or a live property that names an import qualified would match no witness.
+importedEvidence
+  :: ModuleCache -> ModuleEnv
+  -> (Map Name ContractStatus, Map Name ContractStatus, [Text])
+importedEvidence cache menv =
+  let stmts           = meStatements menv
+      (keyed, _)      = downgradeStaleVerifiedSidecarIn
+                          cache (moduleKeyEnv cache menv) stmts (meContractStatus menv)
+      paths           = Map.keysSet (closureOf stmts cache)
+      live            = liveCheckHashes Map.empty (stripModuleQualifiers paths stmts)
+      (checked, gone) = downgradeStaleSidecar live keyed
+  in (keyed, checked, gone)
+
+-- | The statuses, and the diagnostics of the imported records dropped because
+-- their property is gone, under the qualified name.
+collectAllContractStatus :: ModuleCache -> [Statement] -> (Map Name ContractStatus, [Text])
 collectAllContractStatus cache entryStmts =
-  let cacheCS = Map.foldlWithKey' (\acc path menv ->
+  let (cacheCS, stales) = Map.foldlWithKey' (\(acc, ds) path menv ->
         let prefix = T.intercalate "." path <> "."
             -- XMOD-TIER: hash-validate this cached module's verified evidence
             -- against its OWN live statements before it can upgrade a tier.
-            (validated, _diags) = downgradeStaleVerifiedSidecarIn
-                                    cache (moduleKeyEnv cache menv)
-                                    (meStatements menv) (meContractStatus menv)
-            qualified = Map.mapKeys (prefix <>) validated
-        in Map.union qualified acc) Map.empty cache
+            (_, checked, gone) = importedEvidence cache menv
+            qualified = Map.mapKeys (prefix <>) checked
+        in (Map.union qualified acc, ds ++ map (prefix <>) gone)) (Map.empty, []) cache
       entryCS = Map.fromList $ mapMaybe extractCS entryStmts
-  in Map.union entryCS cacheCS
+  in (Map.union entryCS cacheCS, stales)
   where
     extractCS (SDefLogic name _ mRet c _)  = mkCS name mRet c
     extractCS (SLetrec name _ mRet c _ _)  = mkCS name mRet c
