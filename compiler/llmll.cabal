@@ -43,6 +43,7 @@ library
       LLMLL.Emit.BodyVC
       LLMLL.Emit.Env
       LLMLL.Emit.Tag
+      LLMLL.Emit.Sort
       LLMLL.FixpointEmit
       LLMLL.GuardClassifier
       LLMLL.DiagnosticFQ
@@ -181,6 +182,7 @@ test-suite llmll-test
       ModuleSpec
       ProductSpec
       RecheckSpec
+      SortMovedSpec
       TagText
       TestPrim
       Paths_llmll

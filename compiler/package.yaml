@@ -119,6 +119,8 @@ library:
     - LLMLL.Emit.Env
     # EMITTER-STRUCTURE-1: the closed type of clause tags
     - LLMLL.Emit.Tag
+    # EMITTER-STRUCTURE-1: the solver sort of a type and of a term
+    - LLMLL.Emit.Sort
     - LLMLL.FixpointEmit
     - LLMLL.GuardClassifier
     - LLMLL.DiagnosticFQ

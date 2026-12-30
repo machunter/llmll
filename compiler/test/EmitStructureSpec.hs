@@ -32,6 +32,7 @@ import LLMLL.ObligationMining (ObligationSuggestion(..), SuggestionStrength(..),
 import LLMLL.PatchApply (CalleePreUnmet(..), calleePreUnmet)
 import LLMLL.TrustReport (buildTrustReport)
 import LLMLL.Emit.Env (FallbackCause(..), MatchCtx(..))
+import LLMLL.Emit.Sort (leafSort, predSortOf)
 import qualified LLMLL.Emit.Tag as Tag
 import TagText (clauseText)
 import LLMLL.FixpointIR
@@ -39,7 +40,7 @@ import LLMLL.FixpointEmit
   ( EmitResult(..), EmitOptions(..), defaultEmitOptions, emitFixpoint, emitFixpointWith
   , BodyVC(..), CallSite(..), PreObl(..), SortEnv, ContractEnv, buildContractEnv, bodyToPredFrom, bodyToPredFromRS
   , CongKey, addCongruence, setCallVCContinuation
-  , AliasMap, typeToSort, typeToSortA, leafSort, predSortOf, divDefsOf, productRefusalCause )
+  , AliasMap, typeToSort, typeToSortA, divDefsOf, productRefusalCause )
 
 parseSrc :: Text -> [Statement]
 parseSrc src = case parseTopLevel GrammarCoreInversion "w1.llmll" src of

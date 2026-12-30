@@ -122,6 +122,7 @@ import RecheckSpec (recheckSpec)
 import DivSpec (divSpec, divStep2Spec)
 import DeterminacySpec (determinacySpec)
 import EmitStructureSpec (emitStructureSpec)  -- EMITTER-STRUCTURE-1
+import qualified SortMovedSpec  -- EMITTER-STRUCTURE-1
 import LLMLL.EvidenceKey (evidenceKey, evidenceKeys, moduleKeyEnv)  -- HASH-PRE-ASYM; TRUST-REPORT-GATE-1
 import LLMLL.Specialize (specialize, specializeWithRet, GenericStats(..), emptyGenericStats, gsDefinitions, gsInstances, copyTypeArgsSuffix, unreadGenerics, unverifiedGenerics)  -- GENERICS-1 S5
 import LLMLL.CodegenHs (typeParamContext, constraintHsClasses)  -- GENERICS-1 S6
@@ -20252,8 +20253,8 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
       let am = Map.fromList [("A", TCustom "B"), ("B", TCustom "A")]
       mentionsJson am (TCustom "A") `shouldBe` False
 
-    -- Without this clause TCustom "Json" falls through typeToSort's
-    -- `_ -> FQInt` default and a Json binder is DECLARED AS AN INTEGER.
+    -- Without its own clause TCustom "Json" takes typeToSort's `TCustom _` case
+    -- ('legacyIntSort') and a Json binder is DECLARED AS AN INTEGER.
     it "Json lowers to the opaque Jsn sort, not to int" $ do
       typeToSort (TCustom "Json") `shouldBe` FQJson
       emitSort FQJson `shouldBe` "Jsn"
@@ -32870,6 +32871,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
   divStep2Spec
   determinacySpec
   emitStructureSpec
+  SortMovedSpec.spec
 
   -- CALL-RESULT-MARK-1: the clause-1 cone and the H4 rendering
   callResultMarkSpec

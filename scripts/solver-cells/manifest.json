@@ -183,6 +183,10 @@
    "passed": 4,
    "seconds": 0.6
   },
+  "test_emitter_structure_1_map_return_tags.py": {
+   "passed": 4,
+   "seconds": 0.8
+  },
   "test_emitter_structure_1_second_arm.py": {
    "passed": 4,
    "seconds": 1.8
