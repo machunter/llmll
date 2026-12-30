@@ -13,19 +13,17 @@ module LLMLL.Emit.Oblig.Descent
   ) where
 
 import Control.Monad (forM_, when)
-import Data.List (nub)
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
 import Data.Text (Text)
 import qualified Data.Text as T
 
-import LLMLL.AbstractionCone (ConeRec(..), atomsOf, emptyConeRec)
 import LLMLL.Diagnostic (mkWarning)
 import LLMLL.DiagnosticFQ (ConstraintOrigin(..))
-import LLMLL.Emit.BodyVC (LetBinding(..), inScopeLbs, lbName, lbReft)
+import LLMLL.Emit.BodyVC (LetBinding)
 import LLMLL.Emit.Env
-import LLMLL.Emit.Pred (applySubst, conjoinAll, foldClosedFQ, lexLess)
-import LLMLL.Emit.Sort (isMapArrRetSort, markerHasSort, markerValSort)
+import LLMLL.Emit.Oblig.CallContext (CallContext(..), declareCallContext)
+import LLMLL.Emit.Pred (applySubst, foldClosedFQ, lexLess)
 import LLMLL.Emit.Tag (ClauseTag(..), renderClauseTag)
 import LLMLL.FixpointIR
 import LLMLL.Syntax (Name)
@@ -48,17 +46,12 @@ emitDescent
   -> [(Name, [FQPred], FQPred, [(Text, FQSort, FQPred)], [LetBinding])]
   -> IO ()
 emitDescent
-    FnScope
+    fn@FnScope
       { fsSink = Sink
-          { skFreshCid = freshCid, skFreshBid = freshBid, skBind = addBind
-          , skConst = addConst, skOrigin = addOrigin, skDiag = addDiag
-          , skConeRec = addConeRec }
-      , fsName = name, fsStmtIdx = stmtIdx, fsSrcFile = srcFile
-      , fsEnvIds = envIds }
-    BodyScope
-      { bsPre = mPre, bsBranchIds = extraBindIds, bsNames = declaredNames
-      , bsConeParams = coneParams, bsLenDefs = coneLenDefs }
-    sccSet measureOf sites =
+          { skFreshCid = freshCid, skConst = addConst, skOrigin = addOrigin
+          , skDiag = addDiag, skConeRec = addConeRec }
+      , fsName = name, fsStmtIdx = stmtIdx, fsSrcFile = srcFile }
+    bodyScope sccSet measureOf sites =
   case measureOf name of
     Nothing -> pure ()   -- f declares no measure
     Just (_fParams, mFMeasPreds) -> case mFMeasPreds of
@@ -88,48 +81,15 @@ emitDescent
                   | otherwise -> do
                   let subst       = Map.fromList (zip gParams cArgs)
                       gMeasSubsts = map (applySubst subst) gMeasPreds
-                      priorRVars  = [ rv | (rv, _, _) <- ctxCalls ]
-                      -- REC-BOOL-LET-1: as in "LLMLL.Emit.Oblig.CallPre".
-                      -- SCRUT-DEAD-ARM-PRE-1: branch binders too.
-                      scope0      = Set.fromList priorRVars `Set.union` declaredNames
-                      usableLbs   = inScopeLbs scope0 (nub pathLbs)
-                  -- LEVER-A2.1: expand map-returning prior-call
-                  -- results into their split components (mirrors
-                  -- "LLMLL.Emit.Oblig.CallPre").
-                  -- A2.2-string: mirrors the call-pre ctxDecls widening.
-                  let dCtxDecls = concat
-                        [ (rv, rs) : [ (rv <> "$has", markerHasSort rs)
-                                     | isMapArrRetSort rs ]
-                                  ++ [ (rv <> "$val", markerValSort rs)
-                                     | isMapArrRetSort rs ]
-                        | (rv, rs, _) <- ctxCalls ]
-                  ctxBindIds <- mapM (\(dv, ds) -> do
-                    bid <- freshBid
-                    addBind (FQBind bid dv (FQReft "v" ds FQTrue))
-                    return bid) dCtxDecls
-                  lbCtxBindIds <- mapM (\lb -> do
-                    bid <- freshBid
-                    addBind (FQBind bid (lbName lb) (lbReft lb))
-                    return bid) usableLbs
+                  ctx <- declareCallContext fn bodyScope pathGuard ctxCalls pathLbs
                   dcid <- freshCid
-                  let ctxPosts = [ post | (_, _, post) <- ctxCalls, post /= FQTrue ]
-                      lhsPred = conjoinAll $ [pathGuard | pathGuard /= FQTrue]
-                                           ++ maybe [] (:[]) mPre
-                                           ++ ctxPosts
-                      lhs = FQReft "v" FQInt lhsPred
-                      -- callee tuple <_lex caller tuple (k=1 → bare '<').
+                  let -- callee tuple <_lex caller tuple (k=1 → bare '<').
                       -- DECREASES-LIT-COMPONENT-1: closed comparisons
                       -- folded; a closed-false descent is rhs false.
                       rhs = FQReft "v" FQInt (foldClosedFQ (lexLess gMeasSubsts fMeasPreds))
                       dTag = ClauseDescent
-                      dc  = FQConstraint dcid (envIds ++ extraBindIds ++ ctxBindIds ++ lbCtxBindIds) lhs rhs [name, renderClauseTag dTag]
-                  -- CALL-RESULT-MARK-1 (C1): as in "LLMLL.Emit.Oblig.CallPre".
-                  addConeRec dcid emptyConeRec
-                    { crFacts    = concatMap atomsOf ctxPosts
-                    , crGuards   = atomsOf pathGuard ++ maybe [] atomsOf mPre
-                    , crLetBinds = Set.fromList lbCtxBindIds
-                    , crParams   = coneParams
-                    , crLenDefs  = coneLenDefs }
+                      dc  = FQConstraint dcid (ccEnvIds ctx) (ccLhs ctx) rhs [name, renderClauseTag dTag]
+                  addConeRec dcid (ccCone ctx)
                   addConst dc
                   let dptr = "/statements/" <> T.pack (show stmtIdx) <> "/decreases"
                   addOrigin dcid (ConstraintOrigin name dTag dptr srcFile Nothing)

@@ -11,17 +11,14 @@ module LLMLL.Emit.Oblig.CallPre
   ) where
 
 import Control.Monad (forM_, unless)
-import Data.List (nub)
-import qualified Data.Set as Set
 import Data.Text (Text)
 import qualified Data.Text as T
 
-import LLMLL.AbstractionCone (ConeRec(..), atomsOf, emptyConeRec)
 import LLMLL.DiagnosticFQ (ConstraintOrigin(..))
-import LLMLL.Emit.BodyVC (LetBinding(..), inScopeLbs, lbName, lbReft)
+import LLMLL.Emit.BodyVC (LetBinding)
 import LLMLL.Emit.Env
-import LLMLL.Emit.Pred (conjoinAll, evalClosedFQ)
-import LLMLL.Emit.Sort (isMapArrRetSort, markerHasSort, markerValSort)
+import LLMLL.Emit.Oblig.CallContext (CallContext(..), declareCallContext)
+import LLMLL.Emit.Pred (evalClosedFQ)
 import LLMLL.Emit.Tag (ClauseTag(..), renderClauseTag)
 import LLMLL.FixpointIR
 import LLMLL.Syntax (Expr, Name)
@@ -35,20 +32,16 @@ emitCallPre
   -> [(Name, FQPred, FQPred, [(Text, FQSort, FQPred)], [LetBinding], [Expr], [(Name, FQSort)])]
   -> IO ()
 emitCallPre
-    FnScope
+    fn@FnScope
       { fsSink = Sink
           { skFreshCid = freshCid, skFreshBid = freshBid, skBind = addBind
           , skConst = addConst, skOrigin = addOrigin, skCallPre = addCallPre
           , skConeRec = addConeRec }
-      , fsName = name, fsStmtIdx = stmtIdx, fsSrcFile = srcFile
-      , fsEnvIds = envIds }
-    BodyScope
-      { bsPre = mPre, bsBranchIds = extraBindIds, bsNames = declaredNames
-      , bsConeParams = coneParams, bsLenDefs = coneLenDefs }
-    callSite callObligations =
+      , fsName = name, fsStmtIdx = stmtIdx, fsSrcFile = srcFile }
+    bodyScope callSite callObligations =
   unless (null callObligations) $ do
     addCallPre name
-    forM_ (zip [0::Int ..] callObligations) $ \(cpIdx, (callee, prePred0, pathGuard, ctxCalls, pathLbs, cpArgEs, cpBinders)) ->
+    forM_ callObligations $ \(callee, prePred0, pathGuard, ctxCalls, pathLbs, cpArgEs, cpBinders) ->
      -- RESP-FACT-1 (§16 item 7, cell c38; §8 item 21): a callee
      -- precondition that is CLOSED after argument substitution and
      -- constructor lowering — `(= p Ran)` at `(h Ran x)` becomes
@@ -63,43 +56,7 @@ emitCallPre
      let mClosed = evalClosedFQ prePred0
          prePred = if mClosed == Just False then FQFalse else prePred0
      in unless (mClosed == Just True) $ do
-      -- F-NIW-4: declare the prior-call result vars on this path so
-      -- a precondition referencing one is not a free variable; their
-      -- assumed posts join the LHS hypothesis (assume-guarantee).
-      -- LEVER-A2.1: a map-returning prior call also declares its
-      -- split components (rv$has/rv$val) — the assumed post and a
-      -- later map-op obligation root on them.
-      -- A2.2-string: string-map returns (strMapArraySort marker)
-      -- split too; $val carries the marker's value sort.
-      let ctxDecls = concat
-            [ (rv, rs) : [ (rv <> "$has", markerHasSort rs)
-                         | isMapArrRetSort rs ]
-                      ++ [ (rv <> "$val", markerValSort rs)
-                         | isMapArrRetSort rs ]
-            | (rv, rs, _) <- ctxCalls ]
-      ctxBindIds <- mapM (\(dv, ds) -> do
-        bid <- freshBid
-        addBind (FQBind bid dv (FQReft "v" ds FQTrue))
-        return bid) ctxDecls
-      -- F-NIW-4b: declare the in-scope let-bound non-call values on
-      -- this path with their defining equality, so a precondition
-      -- referencing one is provable. Filtered to the subset whose RHS
-      -- is in scope (params ∪ prior results ∪ branch binders ∪
-      -- earlier lbs). SCRUT-DEAD-ARM-PRE-1: a match's tag and
-      -- payload binders are declared in this environment
-      -- (ARM-CALL-FREEVAR-1, 'extraBindIds'), so a let fact naming
-      -- one (the match's tester fact) is admitted; without it a
-      -- call in a dead arm was refuted.
-      let priorRVars = [ rv | (rv, _, _) <- ctxCalls ]
-          -- REC-BOOL-LET-1: every binder the env declares,
-          -- the split map components and sum values too, so a
-          -- let over `m$has` (a map-has result) is in scope.
-          scope0     = Set.fromList priorRVars `Set.union` declaredNames
-          usableLbs  = inScopeLbs scope0 (nub pathLbs)
-      lbCtxBindIds <- mapM (\lb -> do
-        bid <- freshBid
-        addBind (FQBind bid (lbName lb) (lbReft lb))
-        return bid) usableLbs
+      ctx <- declareCallContext fn bodyScope pathGuard ctxCalls pathLbs
       -- BYTES-TABULATE-1: the obligation's own constants (the
       -- index and value of T2 and T3), declared at true in this
       -- constraint's environment only.
@@ -109,23 +66,10 @@ emitCallPre
         return bid) cpBinders
       cid <- freshCid
       let cpTag = ClauseCallPre callee
-          ctxPosts = [ post | (_, _, post) <- ctxCalls, post /= FQTrue ]
-          -- LHS: path guard ∧ caller pre ∧ prior-call assumed posts
-          lhsPred = conjoinAll $ [pathGuard | pathGuard /= FQTrue]
-                               ++ maybe [] (:[]) mPre
-                               ++ ctxPosts
-          lhs = FQReft "v" FQInt lhsPred
           -- RHS: callee's precondition (PROVE polarity — caller must prove this)
           rhs = FQReft "v" FQInt prePred
-          c = FQConstraint cid (envIds ++ extraBindIds ++ ctxBindIds ++ lbCtxBindIds ++ poBindIds) lhs rhs [name, renderClauseTag cpTag]
-      -- CALL-RESULT-MARK-1 (C1): the walk already keeps the
-      -- path guard apart from the prior calls' posts.
-      addConeRec cid emptyConeRec
-        { crFacts    = concatMap atomsOf ctxPosts
-        , crGuards   = atomsOf pathGuard ++ maybe [] atomsOf mPre
-        , crLetBinds = Set.fromList lbCtxBindIds
-        , crParams   = coneParams
-        , crLenDefs  = coneLenDefs }
+          c = FQConstraint cid (ccEnvIds ctx ++ poBindIds) (ccLhs ctx) rhs [name, renderClauseTag cpTag]
+      addConeRec cid (ccCone ctx)
       addConst c
       -- OBLIG-D4: the pointer stays on the enclosing BODY —
       -- oblig-0-spec §3.2 treats `origin` as separate mutable
