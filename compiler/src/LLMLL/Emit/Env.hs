@@ -13,8 +13,9 @@
 -- 'MatchCtx'. The same rule holds for them.
 --
 -- An obligation family (a module under @LLMLL.Emit.Oblig@) reads 'FnScope',
--- which 'LLMLL.FixpointEmit.emitFnConstraints' builds once per function. The
--- same rule holds for it.
+-- and a family over the body may also read 'BodyScope'.
+-- 'LLMLL.FixpointEmit.emitFnConstraints' builds each of them once per
+-- function. The same rule holds for them.
 --
 -- Every field is lazy on purpose. Some values hold assertions
 -- ('LLMLL.Resolve.assertResolved') that raise only when they are read; a
@@ -27,8 +28,9 @@ module LLMLL.Emit.Env
     ProgEnv(..)
   , Sink(..)
   , FnInput(..)
-    -- * The argument of an obligation family
+    -- * The arguments of an obligation family
   , FnScope(..)
+  , BodyScope(..)
     -- * The arguments of 'LLMLL.FixpointEmit.bodyToPredM'
   , BodyEnv(..)
   , BodyCtx(..)
@@ -139,7 +141,7 @@ data FnInput = FnInput
   }
 
 -- ---------------------------------------------------------------------------
--- The argument of an obligation family
+-- The arguments of an obligation family
 -- ---------------------------------------------------------------------------
 
 -- | What every obligation family reads from its function. A value that only one
@@ -152,6 +154,19 @@ data FnScope = FnScope
   , fsStmtIdx :: Int         -- ^ statement index (for JSON Pointer)
   , fsSrcFile :: FilePath
   , fsEnvIds  :: [FQBindId]  -- ^ the parameter environment
+  }
+
+-- | What the families over the paths and the calls of a body read besides
+-- 'FnScope'.
+data BodyScope = BodyScope
+  { bsPre        :: Maybe FQPred  -- ^ the translated pre, an assumption
+  , bsBranchIds  :: [FQBindId]    -- ^ the match binders of the whole tree
+  , bsNames      :: Set.Set Text  -- ^ every name that 'fsEnvIds' and 'bsBranchIds' declare
+  , bsConeParams :: Set.Set Text
+    -- ^ CALL-RESULT-MARK-1: the parameters in emitted form, for 'crParams'
+  , bsLenDefs    :: Map Name FQPred
+    -- ^ ABSTRACTION-LEN-EXACT-1: the length lemmas of the body's exact-length
+    -- calls, for 'crLenDefs'
   }
 
 -- ---------------------------------------------------------------------------

@@ -274,7 +274,9 @@ import Data.Functor.Identity (Identity(..))
 import LLMLL.Syntax
 import LLMLL.Emit.BodyVC  -- EMITTER-STRUCTURE-1: the body-VC tree and the walks over it
 import LLMLL.Emit.Env  -- EMITTER-STRUCTURE-1: the argument records and the types they hold
+import LLMLL.Emit.Oblig.CallPre (emitCallPre)
 import LLMLL.Emit.Oblig.ContractOnly (emitStandalonePre, emitStandalonePost)  -- EMITTER-STRUCTURE-1: one module per obligation family
+import LLMLL.Emit.Oblig.Descent (emitDescent)
 import LLMLL.Emit.Oblig.Floor (emitFloor)
 import LLMLL.Emit.Pred  -- EMITTER-STRUCTURE-1: operations on solver predicates
 import LLMLL.Emit.Sort  -- EMITTER-STRUCTURE-1: the sort of a type and of a term
@@ -2990,6 +2992,12 @@ emitFnConstraints
                     -- let fact that names one (a match's '_bv_tagfact_N' tester
                     -- fact on its tag binder) is in scope there too.
                     let branchNames = [ vn | (vn, _, _) <- collectBranchBinders bvc ]
+                        -- EMITTER-STRUCTURE-1: what call-pre and descent read
+                        -- from the body part, built once per function.
+                        bodyScope = BodyScope
+                          { bsPre = mPre, bsBranchIds = extraBindIds
+                          , bsNames = Set.fromList (map bindName (paramBinds ++ mapCompBinds ++ sumValBinds) ++ branchNames)
+                          , bsConeParams = coneParams, bsLenDefs = coneLenDefs }
                     -- MAP-RET-CALL (F-2): in map-ret mode (map-returning fn whose
                     -- tails are call results — the 1034 guard admitted it), the
                     -- result is pinned COMPONENT-wise; a bare `result` binder is
@@ -3195,196 +3203,17 @@ emitFnConstraints
                     -- See docs/design/int-2-boundary-shims.md §4.
                     -- when (bodyHasOverflowArith body) (addOverflowTainted name)
 
-                    -- v0.9.0: Emit call-pre obligations for any CallVC nodes
-                    -- Each obligation is a separate constraint proving the callee's
-                    -- precondition is satisfied at the call site.
-                    let callObligations = collectCallPreObligations bvc
-                    unless (null callObligations) $ do
-                      addCallPre name
-                      forM_ (zip [0::Int ..] callObligations) $ \(cpIdx, (callee, prePred0, pathGuard, ctxCalls, pathLbs, cpArgEs, cpBinders)) ->
-                       -- RESP-FACT-1 (§16 item 7, cell c38; §8 item 21): a callee
-                       -- precondition that is CLOSED after argument substitution and
-                       -- constructor lowering — `(= p Ran)` at `(h Ran x)` becomes
-                       -- `(1 = 1)` — is decided here. Closed-true: nothing to prove,
-                       -- and liquid-fixpoint's sanitizer rejects a `true` RHS ("RHS
-                       -- without single conjunct"), so the constraint is not emitted.
-                       -- Closed-false (`(0 = 1)` from a literal tag that violates the
-                       -- pre): KEPT, as `false`, so the refutation stands. Open: as
-                       -- before. Only a closed predicate changes; the corpus has none
-                       -- that reaches a verdict today (the closed-true case crashed).
-                       -- POST-SELF-EQ-1: a reflexive pre, `(>= y y)`, is decided too.
-                       let mClosed = evalClosedFQ prePred0
-                           prePred = if mClosed == Just False then FQFalse else prePred0
-                       in unless (mClosed == Just True) $ do
-                        -- F-NIW-4: declare the prior-call result vars on this path so
-                        -- a precondition referencing one is not a free variable; their
-                        -- assumed posts join the LHS hypothesis (assume-guarantee).
-                        -- LEVER-A2.1: a map-returning prior call also declares its
-                        -- split components (rv$has/rv$val) — the assumed post and a
-                        -- later map-op obligation root on them.
-                        -- A2.2-string: string-map returns (strMapArraySort marker)
-                        -- split too; $val carries the marker's value sort.
-                        let ctxDecls = concat
-                              [ (rv, rs) : [ (rv <> "$has", markerHasSort rs)
-                                           | isMapArrRetSort rs ]
-                                        ++ [ (rv <> "$val", markerValSort rs)
-                                           | isMapArrRetSort rs ]
-                              | (rv, rs, _) <- ctxCalls ]
-                        ctxBindIds <- mapM (\(dv, ds) -> do
-                          bid <- freshBid
-                          addBind (FQBind bid dv (FQReft "v" ds FQTrue))
-                          return bid) ctxDecls
-                        -- F-NIW-4b: declare the in-scope let-bound non-call values on
-                        -- this path with their defining equality, so a precondition
-                        -- referencing one is provable. Filtered to the subset whose RHS
-                        -- is in scope (params ∪ prior results ∪ branch binders ∪
-                        -- earlier lbs). SCRUT-DEAD-ARM-PRE-1: a match's tag and
-                        -- payload binders are declared in this environment
-                        -- (ARM-CALL-FREEVAR-1, 'extraBindIds'), so a let fact naming
-                        -- one (the match's tester fact) is admitted; without it a
-                        -- call in a dead arm was refuted.
-                        let priorRVars = [ rv | (rv, _, _) <- ctxCalls ]
-                            -- REC-BOOL-LET-1: every binder the env declares,
-                            -- the split map components and sum values too, so a
-                            -- let over `m$has` (a map-has result) is in scope.
-                            scope0     = Set.fromList (map bindName (paramBinds ++ mapCompBinds ++ sumValBinds) ++ priorRVars ++ branchNames)
-                            usableLbs  = inScopeLbs scope0 (nub pathLbs)
-                        lbCtxBindIds <- mapM (\lb -> do
-                          bid <- freshBid
-                          addBind (FQBind bid (lbName lb) (lbReft lb))
-                          return bid) usableLbs
-                        -- BYTES-TABULATE-1: the obligation's own constants (the
-                        -- index and value of T2 and T3), declared at true in this
-                        -- constraint's environment only.
-                        poBindIds <- mapM (\(dv, ds) -> do
-                          bid <- freshBid
-                          addBind (FQBind bid dv (FQReft "v" ds FQTrue))
-                          return bid) cpBinders
-                        cid <- freshCid
-                        let cpTag = ClauseCallPre callee
-                            ctxPosts = [ post | (_, _, post) <- ctxCalls, post /= FQTrue ]
-                            -- LHS: path guard ∧ caller pre ∧ prior-call assumed posts
-                            lhsPred = conjoinAll $ [pathGuard | pathGuard /= FQTrue]
-                                                 ++ maybe [] (:[]) mPre
-                                                 ++ ctxPosts
-                            lhs = FQReft "v" FQInt lhsPred
-                            -- RHS: callee's precondition (PROVE polarity — caller must prove this)
-                            rhs = FQReft "v" FQInt prePred
-                            c = FQConstraint cid (envIds ++ extraBindIds ++ ctxBindIds ++ lbCtxBindIds ++ poBindIds) lhs rhs [name, renderClauseTag cpTag]
-                        -- CALL-RESULT-MARK-1 (C1): the walk already keeps the
-                        -- path guard apart from the prior calls' posts.
-                        addConeRec cid emptyConeRec
-                          { crFacts    = concatMap atomsOf ctxPosts
-                          , crGuards   = atomsOf pathGuard ++ maybe [] atomsOf mPre
-                          , crLetBinds = Set.fromList lbCtxBindIds
-                          , crParams   = coneParams
-                          , crLenDefs  = coneLenDefs }
-                        addConst c
-                        -- OBLIG-D4: the pointer stays on the enclosing BODY —
-                        -- oblig-0-spec §3.2 treats `origin` as separate mutable
-                        -- metadata, and the id is the key. The call-level
-                        -- discriminator rides 'coSite' instead: the call's
-                        -- alpha-normalized surface argument vector, which names
-                        -- the call without naming a position in the body.
-                        --
-                        -- NO ARGUMENT VECTOR, NO SITE. This walk also yields the
-                        -- BUILTIN call-pre nodes (bytes-get, bytes-set, map-get),
-                        -- which carry no surface arguments, and a nullary callee
-                        -- carries none either. An empty vector is the same token
-                        -- at every call, so it discriminates nothing; emitting it
-                        -- would only lengthen the id. Those obligations keep the
-                        -- original un-sited id and stay indistinguishable from a
-                        -- sibling — a real residual limit, not a silent one.
-                        let ptr = "/statements/" <> T.pack (show stmtIdx) <> "/body"
-                            mSite | null cpArgEs = Nothing
-                                  | otherwise    = Just (renderCallSite params cpArgEs)
-                        addOrigin cid (ConstraintOrigin name cpTag ptr srcFile mSite)
+                    -- The precondition of each call ('emitCallPre'). A call with no
+                    -- arguments has no site.
+                    let callSite as | null as   = Nothing
+                                    | otherwise = Just (renderCallSite params as)
+                    emitCallPre fn bodyScope callSite (collectCallPreObligations bvc)
 
-                    -- REC-DESCENT (v0.14.25): strict-descent obligations. For each
-                    -- intra-cycle call f→g (g in f's OWN SCC, DESCENT-SCC-1) where BOTH f and g declare a k=1 measure,
-                    -- emit  pathGuard ∧ preᶠ ∧ ctxPosts ⟹ eᵍ[a/params_g] < eᶠ
-                    -- (tag "descent"). Common ℕ order (< floored by the ≥0
-                    -- well-foundedness constraint) — sound for different-measure
-                    -- mutual recursion (Floyd ranking; professor Q2). A callee with
-                    -- no measure, or an untranslatable measure, emits no descent
-                    -- constraint (the SCC stays termination_unverified; §3.4.5).
-                    -- REC-DESCENT lexicographic (k≥1): the caller's FULL tuple. Every
-                    -- component must translate (any untranslatable → no descent, the
-                    -- SCC stays termination_unverified; §3.4.5 firewall).
-                    case Map.lookup name measureMap of
-                      Nothing -> pure ()   -- f declares no measure
-                      Just (_fParams, fMeasEs) -> case traverse measureToPredR fMeasEs of
-                        Nothing ->           -- some caller measure component untranslatable
-                          addDiag $ mkWarning Nothing $ "decreases measure of '" <> name
-                            <> "' has a non-linear-arithmetic component; no descent obligation emitted "
-                            <> "(the function stays termination_unverified)."
-                        Just fMeasPreds ->
-                          forM_ (collectDescentSites bvc) $ \(callee, cArgs, pathGuard, ctxCalls, pathLbs) ->
-                            when (Set.member callee sccSet) $
-                              case Map.lookup callee measureMap of
-                                Nothing -> pure ()   -- callee unmeasured → SCC not fully-declared; stays partial
-                                Just (gParams, gMeasEs) -> case traverse measureToPredR gMeasEs of
-                                  Nothing -> pure ()  -- callee component untranslatable → skip (stays partial)
-                                  Just gMeasPreds
-                                    -- EQUAL-LENGTH GATE (professor ruling (b)): a
-                                    -- lexicographic '<' between tuples of DIFFERENT arity is
-                                    -- undefined; refuse cleanly (SCC stays partial). NEVER
-                                    -- prefix-compare/truncate — that is the one unsound move.
-                                    | length gMeasPreds /= length fMeasPreds -> pure ()
-                                    -- DECREASES-LIT-COMPONENT-1 (D10): a descent
-                                    -- whose closed comparisons fold to true is
-                                    -- discharged here (liquid-fixpoint rejects a
-                                    -- goal it simplifies to true).
-                                    | foldClosedFQ (lexLess (map (applySubst (Map.fromList (zip gParams cArgs))) gMeasPreds) fMeasPreds) == FQTrue
-                                      -> pure ()
-                                    | otherwise -> do
-                                    let subst       = Map.fromList (zip gParams cArgs)
-                                        gMeasSubsts = map (applySubst subst) gMeasPreds
-                                        priorRVars  = [ rv | (rv, _, _) <- ctxCalls ]
-                                        -- REC-BOOL-LET-1: as at the call-pre site.
-                                        -- SCRUT-DEAD-ARM-PRE-1: branch binders too.
-                                        scope0      = Set.fromList (map bindName (paramBinds ++ mapCompBinds ++ sumValBinds) ++ priorRVars ++ branchNames)
-                                        usableLbs   = inScopeLbs scope0 (nub pathLbs)
-                                    -- LEVER-A2.1: expand map-returning prior-call
-                                    -- results into their split components (mirrors
-                                    -- the call-pre emission above).
-                                    -- A2.2-string: mirrors the call-pre ctxDecls widening.
-                                    let dCtxDecls = concat
-                                          [ (rv, rs) : [ (rv <> "$has", markerHasSort rs)
-                                                       | isMapArrRetSort rs ]
-                                                    ++ [ (rv <> "$val", markerValSort rs)
-                                                       | isMapArrRetSort rs ]
-                                          | (rv, rs, _) <- ctxCalls ]
-                                    ctxBindIds <- mapM (\(dv, ds) -> do
-                                      bid <- freshBid
-                                      addBind (FQBind bid dv (FQReft "v" ds FQTrue))
-                                      return bid) dCtxDecls
-                                    lbCtxBindIds <- mapM (\lb -> do
-                                      bid <- freshBid
-                                      addBind (FQBind bid (lbName lb) (lbReft lb))
-                                      return bid) usableLbs
-                                    dcid <- freshCid
-                                    let ctxPosts = [ post | (_, _, post) <- ctxCalls, post /= FQTrue ]
-                                        lhsPred = conjoinAll $ [pathGuard | pathGuard /= FQTrue]
-                                                             ++ maybe [] (:[]) mPre
-                                                             ++ ctxPosts
-                                        lhs = FQReft "v" FQInt lhsPred
-                                        -- callee tuple <_lex caller tuple (k=1 → bare '<').
-                                        -- DECREASES-LIT-COMPONENT-1: closed comparisons
-                                        -- folded; a closed-false descent is rhs false.
-                                        rhs = FQReft "v" FQInt (foldClosedFQ (lexLess gMeasSubsts fMeasPreds))
-                                        dTag = ClauseDescent
-                                        dc  = FQConstraint dcid (envIds ++ extraBindIds ++ ctxBindIds ++ lbCtxBindIds) lhs rhs [name, renderClauseTag dTag]
-                                    -- CALL-RESULT-MARK-1 (C1): as at the call-pre site.
-                                    addConeRec dcid emptyConeRec
-                                      { crFacts    = concatMap atomsOf ctxPosts
-                                      , crGuards   = atomsOf pathGuard ++ maybe [] atomsOf mPre
-                                      , crLetBinds = Set.fromList lbCtxBindIds
-                                      , crParams   = coneParams
-                                      , crLenDefs  = coneLenDefs }
-                                    addConst dc
-                                    let dptr = "/statements/" <> T.pack (show stmtIdx) <> "/decreases"
-                                    addOrigin dcid (ConstraintOrigin name dTag dptr srcFile Nothing)
+                    -- REC-DESCENT: each call in the function's cycle makes the
+                    -- measure smaller ('emitDescent').
+                    emitDescent fn bodyScope sccSet
+                      (\f -> fmap (traverse measureToPredR) <$> Map.lookup f measureMap)
+                      (collectDescentSites bvc)
 
                     -- COMP-4 (b) intro-side: payload-subtyping obligations. For
                     -- each call passing an arg to a refined-payload Result/ADT
