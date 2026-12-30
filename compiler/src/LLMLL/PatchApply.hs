@@ -53,8 +53,9 @@ import GHC.Generics (Generic)
 import LLMLL.JsonPointer (resolvePointer, setAtPointer, removeAtPointer, parsePointer)
 import LLMLL.Checkout (loadLock, saveLock, expireStale, CheckoutToken(..), CheckoutLock(..))
 import LLMLL.ParserJSON (parseJSONASTValue)
-import LLMLL.TypeCheck (typeCheckWithCacheRetSites, emptyEnv, sccOf)
+import LLMLL.TypeCheck (typeCheckWithCacheRetSites, typeCheckStrictWithCache, emptyEnv, sccOf)
 import LLMLL.LoadClosure (loadImportClosure)
+import LLMLL.BuildScope (closureOf, resolveQualifiedTypes)
 import LLMLL.Diagnostic (Diagnostic(..), DiagnosticReport(..), PatchOpInfo(..), rebaseToPatch)
 import LLMLL.Syntax (Statement(..), Contract(..), GrammarMode(..), ModuleCache, GenericSites, Type, normalizeDefStmt, legacyProgram, Expr(..), PrimSrc(..), PrimForm(..), varDivisions)
 import LLMLL.ObligationAssembly (exprToSExpr)
@@ -564,6 +565,7 @@ applyPatchWithMode scopeMode requireProof mode fp pr = do
                               -- R8: a fill of a body is checked for that function
                               -- and its call cycle; any other fill, the whole file.
                               verifyResult <- reVerify fp cache retTypes sites stmts (patchTargetFns (prPatch pr) stmts) addedFns
+                                                       (copyNamesBefore mode cache astVal stmts)
                               case verifyResult of
                                 -- PATCH-FAILOPEN-1: no verdict is not a pass. Don't
                                 -- write, preserve the lock so the same token can retry
@@ -731,11 +733,15 @@ patchTargetFns ops stmts =
 --
 -- PATCH-CALLPRE-DISCLOSE-1: a pass also gives the calls whose callee pre nothing
 -- checked, as `verify` names them. A sliced check gives only those of the
--- patched function, its copies and its call cycle, so an older unchecked call
--- elsewhere is not blamed on the fill.
-reVerify :: FilePath -> ModuleCache -> Map.Map Text Type -> GenericSites -> [Statement] -> (Maybe [Text], Maybe [Text]) -> [Text]
+-- patched function, its copies, its call cycle and the copies that the fill
+-- creates, so an older unchecked call elsewhere is not blamed on the fill.
+--
+-- PATCH-CALLPRE-COPY-1: @oldCopies@ are the copies of the file before the fill
+-- ('copyNamesBefore'). It is read only by a sliced check of a file with a copy,
+-- so no other patch pays for the second type check.
+reVerify :: FilePath -> ModuleCache -> Map.Map Text Type -> GenericSites -> [Statement] -> (Maybe [Text], Maybe [Text]) -> [Text] -> [Text]
          -> IO (Either VerifyUnavailable (Either (DiagnosticReport, Maybe CalleePreUnmet) ([PatchedFn], [(Text, Text)])))
-reVerify fp cache retTypes0 sites srcStmts (checkedFns, reportedFns) addedFns = do
+reVerify fp cache retTypes0 sites srcStmts (checkedFns, reportedFns) addedFns oldCopies = do
   -- Emit .fq constraints with body-faithful VCs (R8: sliced to checkedTargets)
   -- DIV-POST-WD-EVIDENCE-1: the same proved-callee set as `verify`.
   let emitOpts = defaultEmitOptions { emitBodyVCs = True, emitBodyVCTargets = checkedTargets
@@ -796,13 +802,8 @@ reVerify fp cache retTypes0 sites srcStmts (checkedFns, reportedFns) addedFns = 
     (stmts, genStats, copyRets) = specializeWithRet retTypes0 cache sites srcStmts
     retTypes = Map.union copyRets retTypes0
 
-    -- The specialized program is the non-generic statements in source order,
-    -- then the copies.
     keptIdx   = [ i | (i, s) <- zip [0 :: Int ..] srcStmts, not (isGeneric s) ]
-    copyNames = [ defShellName s | s@SDefShell{} <- drop (length keptIdx) stmts ]
-    isGeneric s = case s of
-      SDefShell{ defShellTypeParams = (_ : _) } -> True
-      _                                         -> False
+    copyNames = copyNamesOf srcStmts stmts
     isCopyOf n g = (g <> "@[") `T.isPrefixOf` n
 
     -- What the solver checks; 'reported' is what the result names. A body fill of
@@ -820,15 +821,18 @@ reVerify fp cache retTypes0 sites srcStmts (checkedFns, reportedFns) addedFns = 
       _                          -> False
 
     -- PATCH-CALLPRE-DISCLOSE-1: every copy is in the slice, but a copy of a
-    -- generic of this file is listed only when it is the patched function's.
+    -- generic of this file is listed only when it is the patched function's or
+    -- in its cycle, or when the fill creates it (PATCH-CALLPRE-COPY-1).
     -- 'cycleOf' gives the function or its copies, also when they are in no cycle
     -- ('sccOf'). The emit result is the one that 'outcomes' reads, after the
     -- solver, so a function that the abstraction rule moved to the fallbacks
     -- counts as unchecked.
     uncheckedIn er = listed cache stmts (erBodyFaithfulFns er)
     listed = case (checkedTargets, checkedFns) of
-      (Just _, Just fs) -> uncheckedCallPresFrom (concatMap cycleOf fs)
+      (Just _, Just fs) -> uncheckedCallPresFrom (concatMap cycleOf fs ++ newCopies)
       _                 -> allUncheckedCallPres
+    -- By the full name of the copy: a fill can use an old generic at a new type.
+    newCopies = filter (`Set.notMember` Set.fromList oldCopies) copyNames
 
     -- A function with no post has nothing to prove, also when its body has a hole
     -- (the emitter names the hole first). The return refinement is a post.
@@ -870,6 +874,42 @@ reVerify fp cache retTypes0 sites srcStmts (checkedFns, reportedFns) addedFns = 
       (i : _) -> stmtPtr i <> "/body"
       []      -> "/"  -- spelling-ok: the root of the file as a pointer, not the builtin
     stmtPtr i = "/statements/" <> T.pack (show i)
+
+isGeneric :: Statement -> Bool
+isGeneric s = case s of
+  SDefShell{ defShellTypeParams = (_ : _) } -> True
+  _                                         -> False
+
+-- | The names of the copies in a specialized program, given its source: it is the
+-- non-generic statements in source order, then the copies ('specializeWithRet').
+copyNamesOf :: [Statement] -> [Statement] -> [Text]
+copyNamesOf srcStmts stmts =
+  [ defShellName s | s@SDefShell{} <- drop (length (filter (not . isGeneric) srcStmts)) stmts ]
+
+-- | PATCH-CALLPRE-COPY-1: the copies of a document as it was before the fill,
+-- from the same passes as the patched one. A fill of a body changes no import, so
+-- the cache is the one already loaded.
+--
+-- A document that `verify` refused before the solver has none: `verify` named no
+-- call in it. That is one that does not parse, or one with a type error. The
+-- type of a hole is often that error, and the specializer takes an unknown type
+-- at @int@, so the copies that it finds there are not ones the file had.
+-- `verify` checks in strict mode, where some warnings are errors. A document
+-- with only such errors has no copies when the fill removes them (@patched@
+-- passes). When @patched@ still has them, they are not about the hole, and the
+-- copies are kept: a call elsewhere is then not blamed on the fill.
+copyNamesBefore :: GrammarMode -> ModuleCache -> Value -> [Statement] -> [Text]
+copyNamesBefore mode cache doc patched = case parseJSONASTValue mode doc of
+  Left _ -> []
+  Right stmts0
+    | not (reportSuccess report)                  -> []
+    | not (strictOk srcStmts) && strictOk patched -> []
+    | otherwise                                   -> copyNamesOf srcStmts stmts
+    where
+      srcStmts                  = resolveQualifiedTypes stmts0 (closureOf stmts0 cache)
+      (report, retTypes, sites) = typeCheckWithCacheRetSites mode cache emptyEnv srcStmts
+      (stmts, _, _)             = specializeWithRet retTypes cache sites srcStmts
+      strictOk                  = reportSuccess . typeCheckStrictWithCache mode cache emptyEnv
 
 -- | The @fallback_cause@ of a patched generic that nothing read at a concrete
 -- type: the cause name `verify --strict-verified-core` gives it.
