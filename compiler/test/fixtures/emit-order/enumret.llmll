@@ -1,0 +1,3 @@
+;; EMITTER-STRUCTURE-1. An enum return: the domain of the result.
+(type C (| Red) (| Blue))
+(def-shell f [x: int] -> C (post (or (= result Red) (= result Blue))) (if (> x 0) Red Blue))

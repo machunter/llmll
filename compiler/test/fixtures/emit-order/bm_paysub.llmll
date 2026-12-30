@@ -1,0 +1,4 @@
+;; EMITTER-STRUCTURE-1. A bool-valued map in scope of a payload obligation, after a disclosure record.
+(type R (| A (where [s: int] (< s 4))) (| B int))
+(def-shell g [m: map[int,bool] k: int r: R] -> int (post (>= result 0)) 0)
+(def-shell f [m: map[int,bool] k: int] -> int (pre (and (map-has m k) (= (map-get m k) true))) (post (>= result 0)) (g m k (A 2)))

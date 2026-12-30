@@ -1,0 +1,2 @@
+;; EMITTER-STRUCTURE-1. A pre that does not translate: a fallback.
+(def-shell f [x: int] -> int (pre (>= (/ x 0) 0)) (post (>= result 0)) 0)

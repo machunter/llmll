@@ -247,6 +247,8 @@ module LLMLL.FixpointEmit
     -- * EMITTER-STRUCTURE-1: the readers of a clause tag (exported for testing)
   , divDefsOf
   , productRefusalCause
+    -- * EMITTER-STRUCTURE-1: one function's effects, in order (exported for testing)
+  , emitFnConstraints
   ) where
 
 import Data.Text (Text)

@@ -1,0 +1,5 @@
+;; EMITTER-STRUCTURE-1. A let binder that reads a match binder, in a call pre and a descent.
+(type R (| A int) (| B int))
+(def-shell need [x: int] -> int (pre (>= x 0)) (post (>= result 0)) x)
+(def-shell f [r: R n: int] -> int (pre (>= n 0)) (post (>= result 0)) (decreases n)
+  (match r ((A p) (if (or (< p 1) (< n p)) 0 (let [[b (- n p)] [d (need b)]] (f r b)))) ((B q) 0)))

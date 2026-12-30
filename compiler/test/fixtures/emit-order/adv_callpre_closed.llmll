@@ -1,0 +1,3 @@
+;; EMITTER-STRUCTURE-1. Every call pre is closed and true: the call-pre mark without a constraint.
+(def-shell g [x: int] -> int (pre (>= x 0)) (post (>= result 0)) x)
+(def-shell f [y: int] -> int (post (>= result 0)) (g 1))

@@ -122,6 +122,7 @@ import RecheckSpec (recheckSpec)
 import DivSpec (divSpec, divStep2Spec)
 import DeterminacySpec (determinacySpec)
 import EmitStructureSpec (emitStructureSpec)  -- EMITTER-STRUCTURE-1
+import EmitOrderSpec (emitOrderSpec)  -- EMITTER-STRUCTURE-1
 import qualified SortMovedSpec  -- EMITTER-STRUCTURE-1
 import LLMLL.EvidenceKey (evidenceKey, evidenceKeys, moduleKeyEnv)  -- HASH-PRE-ASYM; TRUST-REPORT-GATE-1
 import LLMLL.Specialize (specialize, specializeWithRet, GenericStats(..), emptyGenericStats, gsDefinitions, gsInstances, copyTypeArgsSuffix, unreadGenerics, unverifiedGenerics)  -- GENERICS-1 S5
@@ -32871,6 +32872,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
   divStep2Spec
   determinacySpec
   emitStructureSpec
+  emitOrderSpec
   SortMovedSpec.spec
 
   -- CALL-RESULT-MARK-1: the clause-1 cone and the H4 rendering

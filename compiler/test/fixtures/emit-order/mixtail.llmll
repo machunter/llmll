@@ -1,0 +1,4 @@
+;; EMITTER-STRUCTURE-1. A map-returning call beside a number: a fallback. The type checker rejects this
+;; program on purpose; the emitter does not check types.
+(def-shell mk [m: map[int,int] k: int] -> map[int,int] (post (map-has result k)) (map-put m k 0))
+(def-shell f [m: map[int,int] k: int b: bool] -> map[int,int] (post (map-has result k)) (if b (mk m k) 0))

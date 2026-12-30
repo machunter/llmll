@@ -1,0 +1,2 @@
+;; EMITTER-STRUCTURE-1. An open post over a string result: a body post and no determinacy record.
+(def-shell f [s: string] -> string (post (= result s)) s)

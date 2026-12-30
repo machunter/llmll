@@ -1,0 +1,3 @@
+;; EMITTER-STRUCTURE-1. A payload refinement that reads the callee's map: no reading at the call.
+(def-shell g [m: map[int,bool] r: Result[(where [s: int] (= (map-get m s) true)), string]] -> int (post (>= result 0)) 0)
+(def-shell f [m: map[int,bool] q: Result[int, string]] -> int (post (>= result 0)) (g m q))

@@ -1,0 +1,2560 @@
+=== body bm_post
+-- f
+bytes f []
+bid 0
+bind 0 k v:FQInt|FQTrue
+bid 1
+bind 1 m$has v:FQMapArr|FQTrue
+bid 2
+bind 2 m$val v:FQMapArr|FQTrue
+quals []
+bytes f []
+det DetPending {dpName = "f", dpEnv = [0,1,2], dpSort = FQInt, dpPre = Just (FQAnd [FQBinPred FQEq (FQApp "Map_select" [FQVar "m$has",FQVar "k"]) (FQLit 1),FQBinPred FQNeq (FQApp "Map_select" [FQVar "m$val",FQVar "k"]) (FQLit 1)]), dpPost = FQBinPred FQEq (FQApp "Map_select" [FQVar "m$val",FQVar "k"]) (FQLit 0), dpStmt = 0}
+bid 3
+bind 3 result v:FQInt|FQTrue
+cid 0
+cone 0 ConeRec {crFacts = [], crGuards = [FQBinPred FQEq (FQApp "Map_select" [FQVar "m$has",FQVar "k"]) (FQLit 1),FQBinPred FQNeq (FQApp "Map_select" [FQVar "m$val",FQVar "k"]) (FQLit 1)], crLetBinds = fromList [], crInjected = [], crParams = fromList ["k","m","m_has","m_val"], crLenDefs = fromList [], crResultDef = Just (FQLit 0)}
+ground f ["bool-value-range"]
+const 0 ["f","body-post"] env [0,1,2,3]
+    lhs result:FQInt|FQAnd [FQBinPred FQGe (FQApp "Map_select" [FQVar "m$val",FQVar "k"]) (FQLit 0),FQAnd [FQBinPred FQLe (FQApp "Map_select" [FQVar "m$val",FQVar "k"]) (FQLit 1),FQAnd [FQAnd [FQBinPred FQEq (FQApp "Map_select" [FQVar "m$has",FQVar "k"]) (FQLit 1),FQBinPred FQNeq (FQApp "Map_select" [FQVar "m$val",FQVar "k"]) (FQLit 1)],FQBinPred FQEq (FQVar "result") (FQLit 0)]]]
+    rhs result:FQInt|FQBinPred FQEq (FQApp "Map_select" [FQVar "m$val",FQVar "k"]) (FQLit 0)
+origin 0 "body-post" f "/statements/0/body" Nothing t.llmll
+faithful f
+axioms f []
+binders f []
+counter 0
+=== body bm_floor
+-- f
+bytes f []
+bid 0
+bind 0 k v:FQInt|FQTrue
+bid 1
+bind 1 n v:FQInt|FQTrue
+bid 2
+bind 2 m$has v:FQMapArr|FQTrue
+bid 3
+bind 3 m$val v:FQMapArr|FQTrue
+quals [FQQualifier {qualName = "Q_f_post_41", qualParams = [("v",FQInt),("result",FQInt)], qualBody = FQBinPred FQGe (FQVar "result") (FQLit 0)}]
+cid 0
+ground f ["bool-value-range"]
+const 0 ["f","decreases"] env [0,1,2,3]
+    lhs v:FQInt|FQAnd [FQBinPred FQGe (FQApp "Map_select" [FQVar "m$val",FQVar "k"]) (FQLit 0),FQAnd [FQBinPred FQLe (FQApp "Map_select" [FQVar "m$val",FQVar "k"]) (FQLit 1),FQAnd [FQBinPred FQGe (FQVar "n") (FQLit 0),FQAnd [FQBinPred FQEq (FQApp "Map_select" [FQVar "m$has",FQVar "k"]) (FQLit 1),FQBinPred FQEq (FQApp "Map_select" [FQVar "m$val",FQVar "k"]) (FQLit 1)]]]]
+    rhs v:FQInt|FQBinPred FQGe (FQVar "n") (FQLit 0)
+origin 0 "decreases" f "/statements/0/decreases" Nothing t.llmll
+bytes f []
+det DetPending {dpName = "f", dpEnv = [0,1,2,3], dpSort = FQInt, dpPre = Just (FQAnd [FQBinPred FQGe (FQVar "n") (FQLit 0),FQAnd [FQBinPred FQEq (FQApp "Map_select" [FQVar "m$has",FQVar "k"]) (FQLit 1),FQBinPred FQEq (FQApp "Map_select" [FQVar "m$val",FQVar "k"]) (FQLit 1)]]), dpPost = FQBinPred FQGe (FQVar "result") (FQLit 0), dpStmt = 0}
+bid 4
+bind 4 result v:FQInt|FQTrue
+cid 1
+cone 1 ConeRec {crFacts = [], crGuards = [FQBinPred FQLe (FQVar "n") (FQLit 0),FQBinPred FQGe (FQVar "n") (FQLit 0),FQBinPred FQEq (FQApp "Map_select" [FQVar "m$has",FQVar "k"]) (FQLit 1),FQBinPred FQEq (FQApp "Map_select" [FQVar "m$val",FQVar "k"]) (FQLit 1)], crLetBinds = fromList [], crInjected = [], crParams = fromList ["k","m","m_has","m_val","n"], crLenDefs = fromList [], crResultDef = Just (FQLit 0)}
+ground f ["bool-value-range"]
+const 1 ["f","body-post-then"] env [0,1,2,3,4]
+    lhs result:FQInt|FQAnd [FQBinPred FQGe (FQApp "Map_select" [FQVar "m$val",FQVar "k"]) (FQLit 0),FQAnd [FQBinPred FQLe (FQApp "Map_select" [FQVar "m$val",FQVar "k"]) (FQLit 1),FQAnd [FQBinPred FQLe (FQVar "n") (FQLit 0),FQAnd [FQAnd [FQBinPred FQGe (FQVar "n") (FQLit 0),FQAnd [FQBinPred FQEq (FQApp "Map_select" [FQVar "m$has",FQVar "k"]) (FQLit 1),FQBinPred FQEq (FQApp "Map_select" [FQVar "m$val",FQVar "k"]) (FQLit 1)]],FQBinPred FQEq (FQVar "result") (FQLit 0)]]]]
+    rhs result:FQInt|FQBinPred FQGe (FQVar "result") (FQLit 0)
+origin 1 "body-post-then" f "/statements/0/body" Nothing t.llmll
+bid 5
+bind 5 _bv_call_f_0 v:FQInt|FQBinPred FQEq (FQVar "v") (FQVar "_bv_call_f_0")
+bid 6
+bind 6 result v:FQInt|FQTrue
+cid 2
+cone 2 ConeRec {crFacts = [FQBinPred FQGe (FQVar "_bv_call_f_0") (FQLit 0)], crGuards = [FQNot (FQBinPred FQLe (FQVar "n") (FQLit 0)),FQBinPred FQGe (FQVar "n") (FQLit 0),FQBinPred FQEq (FQApp "Map_select" [FQVar "m$has",FQVar "k"]) (FQLit 1),FQBinPred FQEq (FQApp "Map_select" [FQVar "m$val",FQVar "k"]) (FQLit 1)], crLetBinds = fromList [5], crInjected = [], crParams = fromList ["k","m","m_has","m_val","n"], crLenDefs = fromList [], crResultDef = Just (FQVar "_bv_call_f_0")}
+ground f ["bool-value-range"]
+const 2 ["f","body-post-else"] env [0,1,2,3,5,6]
+    lhs result:FQInt|FQAnd [FQBinPred FQGe (FQApp "Map_select" [FQVar "m$val",FQVar "k"]) (FQLit 0),FQAnd [FQBinPred FQLe (FQApp "Map_select" [FQVar "m$val",FQVar "k"]) (FQLit 1),FQAnd [FQAnd [FQNot (FQBinPred FQLe (FQVar "n") (FQLit 0)),FQBinPred FQGe (FQVar "_bv_call_f_0") (FQLit 0)],FQAnd [FQAnd [FQBinPred FQGe (FQVar "n") (FQLit 0),FQAnd [FQBinPred FQEq (FQApp "Map_select" [FQVar "m$has",FQVar "k"]) (FQLit 1),FQBinPred FQEq (FQApp "Map_select" [FQVar "m$val",FQVar "k"]) (FQLit 1)]],FQBinPred FQEq (FQVar "result") (FQVar "_bv_call_f_0")]]]]
+    rhs result:FQInt|FQBinPred FQGe (FQVar "result") (FQLit 0)
+origin 2 "body-post-else" f "/statements/0/body" Nothing t.llmll
+faithful f
+callpre f
+cid 3
+cone 3 ConeRec {crFacts = [], crGuards = [FQNot (FQBinPred FQLe (FQVar "n") (FQLit 0)),FQBinPred FQGe (FQVar "n") (FQLit 0),FQBinPred FQEq (FQApp "Map_select" [FQVar "m$has",FQVar "k"]) (FQLit 1),FQBinPred FQEq (FQApp "Map_select" [FQVar "m$val",FQVar "k"]) (FQLit 1)], crLetBinds = fromList [], crInjected = [], crParams = fromList ["k","m","m_has","m_val","n"], crLenDefs = fromList [], crResultDef = Nothing}
+ground f ["bool-value-range"]
+const 3 ["f","call-pre:f"] env [0,1,2,3]
+    lhs v:FQInt|FQAnd [FQBinPred FQGe (FQApp "Map_select" [FQVar "m$val",FQVar "k"]) (FQLit 0),FQAnd [FQBinPred FQLe (FQApp "Map_select" [FQVar "m$val",FQVar "k"]) (FQLit 1),FQAnd [FQNot (FQBinPred FQLe (FQVar "n") (FQLit 0)),FQAnd [FQBinPred FQGe (FQVar "n") (FQLit 0),FQAnd [FQBinPred FQEq (FQApp "Map_select" [FQVar "m$has",FQVar "k"]) (FQLit 1),FQBinPred FQEq (FQApp "Map_select" [FQVar "m$val",FQVar "k"]) (FQLit 1)]]]]]
+    rhs v:FQInt|FQAnd [FQBinPred FQGe (FQBinArith FQSub (FQVar "n") (FQLit 1)) (FQLit 0),FQAnd [FQBinPred FQEq (FQApp "Map_select" [FQVar "m$has",FQVar "k"]) (FQLit 1),FQBinPred FQEq (FQApp "Map_select" [FQVar "m$val",FQVar "k"]) (FQLit 1)]]
+origin 3 "call-pre:f" f "/statements/0/body" Just "($p0 $p1 (- $p2 1))" t.llmll
+cid 4
+cone 4 ConeRec {crFacts = [], crGuards = [FQNot (FQBinPred FQLe (FQVar "n") (FQLit 0)),FQBinPred FQGe (FQVar "n") (FQLit 0),FQBinPred FQEq (FQApp "Map_select" [FQVar "m$has",FQVar "k"]) (FQLit 1),FQBinPred FQEq (FQApp "Map_select" [FQVar "m$val",FQVar "k"]) (FQLit 1)], crLetBinds = fromList [], crInjected = [], crParams = fromList ["k","m","m_has","m_val","n"], crLenDefs = fromList [], crResultDef = Nothing}
+ground f ["bool-value-range"]
+const 4 ["f","descent"] env [0,1,2,3]
+    lhs v:FQInt|FQAnd [FQBinPred FQGe (FQApp "Map_select" [FQVar "m$val",FQVar "k"]) (FQLit 0),FQAnd [FQBinPred FQLe (FQApp "Map_select" [FQVar "m$val",FQVar "k"]) (FQLit 1),FQAnd [FQNot (FQBinPred FQLe (FQVar "n") (FQLit 0)),FQAnd [FQBinPred FQGe (FQVar "n") (FQLit 0),FQAnd [FQBinPred FQEq (FQApp "Map_select" [FQVar "m$has",FQVar "k"]) (FQLit 1),FQBinPred FQEq (FQApp "Map_select" [FQVar "m$val",FQVar "k"]) (FQLit 1)]]]]]
+    rhs v:FQInt|FQBinPred FQLt (FQBinArith FQSub (FQVar "n") (FQLit 1)) (FQVar "n")
+origin 4 "descent" f "/statements/0/decreases" Nothing t.llmll
+axioms f []
+binders f [("_bv_call_f_0",CallBinder {cbCallee = "f", cbRoot = "_bv_call_f_0", cbAbstractable = True, cbUnassumed = False, cbLocalFn = False})]
+counter 1
+=== body bm_callpre
+-- need1
+bytes need1 []
+bid 0
+bind 0 k v:FQInt|FQTrue
+bid 1
+bind 1 m$has v:FQMapArr|FQTrue
+bid 2
+bind 2 m$val v:FQMapArr|FQTrue
+quals [FQQualifier {qualName = "Q_need1_post_41", qualParams = [("v",FQInt),("result",FQInt)], qualBody = FQBinPred FQGe (FQVar "result") (FQLit 0)}]
+bytes need1 []
+det DetPending {dpName = "need1", dpEnv = [0,1,2], dpSort = FQInt, dpPre = Just (FQAnd [FQBinPred FQEq (FQApp "Map_select" [FQVar "m$has",FQVar "k"]) (FQLit 1),FQBinPred FQEq (FQApp "Map_select" [FQVar "m$val",FQVar "k"]) (FQLit 1)]), dpPost = FQBinPred FQGe (FQVar "result") (FQLit 0), dpStmt = 0}
+bid 3
+bind 3 result v:FQInt|FQTrue
+cid 0
+cone 0 ConeRec {crFacts = [], crGuards = [FQBinPred FQEq (FQApp "Map_select" [FQVar "m$has",FQVar "k"]) (FQLit 1),FQBinPred FQEq (FQApp "Map_select" [FQVar "m$val",FQVar "k"]) (FQLit 1)], crLetBinds = fromList [], crInjected = [], crParams = fromList ["k","m","m_has","m_val"], crLenDefs = fromList [], crResultDef = Just (FQLit 0)}
+ground need1 ["bool-value-range"]
+const 0 ["need1","body-post"] env [0,1,2,3]
+    lhs result:FQInt|FQAnd [FQBinPred FQGe (FQApp "Map_select" [FQVar "m$val",FQVar "k"]) (FQLit 0),FQAnd [FQBinPred FQLe (FQApp "Map_select" [FQVar "m$val",FQVar "k"]) (FQLit 1),FQAnd [FQAnd [FQBinPred FQEq (FQApp "Map_select" [FQVar "m$has",FQVar "k"]) (FQLit 1),FQBinPred FQEq (FQApp "Map_select" [FQVar "m$val",FQVar "k"]) (FQLit 1)],FQBinPred FQEq (FQVar "result") (FQLit 0)]]]
+    rhs result:FQInt|FQBinPred FQGe (FQVar "result") (FQLit 0)
+origin 0 "body-post" need1 "/statements/0/body" Nothing t.llmll
+faithful need1
+axioms need1 []
+binders need1 []
+counter 0
+-- f
+bytes f []
+bid 4
+bind 4 k v:FQInt|FQTrue
+bid 5
+bind 5 m$has v:FQMapArr|FQTrue
+bid 6
+bind 6 m$val v:FQMapArr|FQTrue
+quals [FQQualifier {qualName = "Q_f_post_41", qualParams = [("v",FQInt),("result",FQInt)], qualBody = FQBinPred FQGe (FQVar "result") (FQLit 0)}]
+bytes f []
+det DetPending {dpName = "f", dpEnv = [4,5,6], dpSort = FQInt, dpPre = Just (FQAnd [FQBinPred FQEq (FQApp "Map_select" [FQVar "m$has",FQVar "k"]) (FQLit 1),FQBinPred FQEq (FQApp "Map_select" [FQVar "m$val",FQVar "k"]) (FQLit 1)]), dpPost = FQBinPred FQGe (FQVar "result") (FQLit 0), dpStmt = 1}
+bid 7
+bind 7 _bv_call_need1_0 v:FQInt|FQBinPred FQEq (FQVar "v") (FQVar "_bv_call_need1_0")
+bid 8
+bind 8 result v:FQInt|FQTrue
+cid 1
+cone 1 ConeRec {crFacts = [FQBinPred FQGe (FQVar "_bv_call_need1_0") (FQLit 0)], crGuards = [FQBinPred FQEq (FQApp "Map_select" [FQVar "m$has",FQVar "k"]) (FQLit 1),FQBinPred FQEq (FQApp "Map_select" [FQVar "m$val",FQVar "k"]) (FQLit 1)], crLetBinds = fromList [7], crInjected = [], crParams = fromList ["k","m","m_has","m_val"], crLenDefs = fromList [], crResultDef = Just (FQVar "_bv_call_need1_0")}
+ground f ["bool-value-range"]
+const 1 ["f","body-post"] env [4,5,6,7,8]
+    lhs result:FQInt|FQAnd [FQBinPred FQGe (FQApp "Map_select" [FQVar "m$val",FQVar "k"]) (FQLit 0),FQAnd [FQBinPred FQLe (FQApp "Map_select" [FQVar "m$val",FQVar "k"]) (FQLit 1),FQAnd [FQBinPred FQGe (FQVar "_bv_call_need1_0") (FQLit 0),FQAnd [FQAnd [FQBinPred FQEq (FQApp "Map_select" [FQVar "m$has",FQVar "k"]) (FQLit 1),FQBinPred FQEq (FQApp "Map_select" [FQVar "m$val",FQVar "k"]) (FQLit 1)],FQBinPred FQEq (FQVar "result") (FQVar "_bv_call_need1_0")]]]]
+    rhs result:FQInt|FQBinPred FQGe (FQVar "result") (FQLit 0)
+origin 1 "body-post" f "/statements/1/body" Nothing t.llmll
+faithful f
+callpre f
+cid 2
+cone 2 ConeRec {crFacts = [], crGuards = [FQBinPred FQEq (FQApp "Map_select" [FQVar "m$has",FQVar "k"]) (FQLit 1),FQBinPred FQEq (FQApp "Map_select" [FQVar "m$val",FQVar "k"]) (FQLit 1)], crLetBinds = fromList [], crInjected = [], crParams = fromList ["k","m","m_has","m_val"], crLenDefs = fromList [], crResultDef = Nothing}
+ground f ["bool-value-range"]
+const 2 ["f","call-pre:need1"] env [4,5,6]
+    lhs v:FQInt|FQAnd [FQBinPred FQGe (FQApp "Map_select" [FQVar "m$val",FQVar "k"]) (FQLit 0),FQAnd [FQBinPred FQLe (FQApp "Map_select" [FQVar "m$val",FQVar "k"]) (FQLit 1),FQAnd [FQBinPred FQEq (FQApp "Map_select" [FQVar "m$has",FQVar "k"]) (FQLit 1),FQBinPred FQEq (FQApp "Map_select" [FQVar "m$val",FQVar "k"]) (FQLit 1)]]]
+    rhs v:FQInt|FQAnd [FQBinPred FQEq (FQApp "Map_select" [FQVar "m$has",FQVar "k"]) (FQLit 1),FQBinPred FQEq (FQApp "Map_select" [FQVar "m$val",FQVar "k"]) (FQLit 1)]
+origin 2 "call-pre:need1" f "/statements/1/body" Just "($p0 $p1)" t.llmll
+axioms f []
+binders f [("_bv_call_need1_0",CallBinder {cbCallee = "need1", cbRoot = "_bv_call_need1_0", cbAbstractable = True, cbUnassumed = False, cbLocalFn = False})]
+counter 1
+=== body bm_wdpre
+-- f
+bytes f []
+bid 0
+bind 0 k v:FQInt|FQTrue
+bid 1
+bind 1 j v:FQInt|FQTrue
+bid 2
+bind 2 m$has v:FQMapArr|FQTrue
+bid 3
+bind 3 m$val v:FQMapArr|FQTrue
+quals [FQQualifier {qualName = "Q_f_post_41", qualParams = [("v",FQInt),("result",FQInt)], qualBody = FQBinPred FQGe (FQVar "result") (FQLit 0)}]
+cid 0
+ground f ["bool-value-range"]
+const 0 ["f","wd-pre"] env [0,1,2,3]
+    lhs v:FQInt|FQAnd [FQBinPred FQGe (FQApp "Map_select" [FQVar "m$val",FQVar "k"]) (FQLit 0),FQAnd [FQBinPred FQLe (FQApp "Map_select" [FQVar "m$val",FQVar "k"]) (FQLit 1),FQAnd [FQBinPred FQEq (FQApp "Map_select" [FQVar "m$has",FQVar "k"]) (FQLit 1),FQBinPred FQEq (FQApp "Map_select" [FQVar "m$val",FQVar "k"]) (FQLit 1)]]]
+    rhs v:FQInt|FQBinPred FQEq (FQApp "Map_select" [FQVar "m$has",FQVar "j"]) (FQLit 1)
+origin 0 "wd-pre" f "/statements/0/pre" Just "(map-get m j) needs (map-has m j)" t.llmll
+bytes f []
+det DetPending {dpName = "f", dpEnv = [0,1,2,3], dpSort = FQInt, dpPre = Just (FQAnd [FQAnd [FQBinPred FQEq (FQApp "Map_select" [FQVar "m$has",FQVar "k"]) (FQLit 1),FQBinPred FQEq (FQApp "Map_select" [FQVar "m$val",FQVar "k"]) (FQLit 1)],FQBinPred FQEq (FQApp "Map_select" [FQVar "m$val",FQVar "j"]) (FQLit 1)]), dpPost = FQBinPred FQGe (FQVar "result") (FQLit 0), dpStmt = 0}
+bid 4
+bind 4 result v:FQInt|FQTrue
+cid 1
+cone 1 ConeRec {crFacts = [], crGuards = [FQBinPred FQEq (FQApp "Map_select" [FQVar "m$has",FQVar "k"]) (FQLit 1),FQBinPred FQEq (FQApp "Map_select" [FQVar "m$val",FQVar "k"]) (FQLit 1),FQBinPred FQEq (FQApp "Map_select" [FQVar "m$val",FQVar "j"]) (FQLit 1)], crLetBinds = fromList [], crInjected = [], crParams = fromList ["j","k","m","m_has","m_val"], crLenDefs = fromList [], crResultDef = Just (FQLit 0)}
+ground f ["bool-value-range"]
+const 1 ["f","body-post"] env [0,1,2,3,4]
+    lhs result:FQInt|FQAnd [FQBinPred FQGe (FQApp "Map_select" [FQVar "m$val",FQVar "k"]) (FQLit 0),FQAnd [FQBinPred FQLe (FQApp "Map_select" [FQVar "m$val",FQVar "k"]) (FQLit 1),FQAnd [FQBinPred FQGe (FQApp "Map_select" [FQVar "m$val",FQVar "j"]) (FQLit 0),FQAnd [FQBinPred FQLe (FQApp "Map_select" [FQVar "m$val",FQVar "j"]) (FQLit 1),FQAnd [FQAnd [FQAnd [FQBinPred FQEq (FQApp "Map_select" [FQVar "m$has",FQVar "k"]) (FQLit 1),FQBinPred FQEq (FQApp "Map_select" [FQVar "m$val",FQVar "k"]) (FQLit 1)],FQBinPred FQEq (FQApp "Map_select" [FQVar "m$val",FQVar "j"]) (FQLit 1)],FQBinPred FQEq (FQVar "result") (FQLit 0)]]]]]
+    rhs result:FQInt|FQBinPred FQGe (FQVar "result") (FQLit 0)
+origin 1 "body-post" f "/statements/0/body" Nothing t.llmll
+faithful f
+axioms f []
+binders f []
+counter 0
+=== body bm_wdpost
+-- f
+bytes f []
+bid 0
+bind 0 k v:FQInt|FQTrue
+bid 1
+bind 1 j v:FQInt|FQTrue
+bid 2
+bind 2 m$has v:FQMapArr|FQTrue
+bid 3
+bind 3 m$val v:FQMapArr|FQTrue
+quals []
+bytes f []
+det DetPending {dpName = "f", dpEnv = [0,1,2,3], dpSort = FQInt, dpPre = Just (FQAnd [FQBinPred FQEq (FQApp "Map_select" [FQVar "m$has",FQVar "k"]) (FQLit 1),FQBinPred FQEq (FQApp "Map_select" [FQVar "m$val",FQVar "k"]) (FQLit 1)]), dpPost = FQOr [FQBinPred FQEq (FQApp "Map_select" [FQVar "m$val",FQVar "j"]) (FQLit 1),FQBinPred FQGe (FQVar "result") (FQLit 0)], dpStmt = 0}
+bid 4
+bind 4 result v:FQInt|FQTrue
+cid 0
+cone 0 ConeRec {crFacts = [], crGuards = [FQBinPred FQEq (FQApp "Map_select" [FQVar "m$has",FQVar "k"]) (FQLit 1),FQBinPred FQEq (FQApp "Map_select" [FQVar "m$val",FQVar "k"]) (FQLit 1)], crLetBinds = fromList [], crInjected = [], crParams = fromList ["j","k","m","m_has","m_val"], crLenDefs = fromList [], crResultDef = Just (FQLit 0)}
+ground f ["bool-value-range"]
+const 0 ["f","body-post"] env [0,1,2,3,4]
+    lhs result:FQInt|FQAnd [FQBinPred FQGe (FQApp "Map_select" [FQVar "m$val",FQVar "k"]) (FQLit 0),FQAnd [FQBinPred FQLe (FQApp "Map_select" [FQVar "m$val",FQVar "k"]) (FQLit 1),FQAnd [FQBinPred FQGe (FQApp "Map_select" [FQVar "m$val",FQVar "j"]) (FQLit 0),FQAnd [FQBinPred FQLe (FQApp "Map_select" [FQVar "m$val",FQVar "j"]) (FQLit 1),FQAnd [FQAnd [FQBinPred FQEq (FQApp "Map_select" [FQVar "m$has",FQVar "k"]) (FQLit 1),FQBinPred FQEq (FQApp "Map_select" [FQVar "m$val",FQVar "k"]) (FQLit 1)],FQBinPred FQEq (FQVar "result") (FQLit 0)]]]]]
+    rhs result:FQInt|FQOr [FQBinPred FQEq (FQApp "Map_select" [FQVar "m$val",FQVar "j"]) (FQLit 1),FQBinPred FQGe (FQVar "result") (FQLit 0)]
+origin 0 "body-post" f "/statements/0/body" Nothing t.llmll
+cid 1
+ground f ["bool-value-range"]
+const 1 ["f","wd-post"] env [0,1,2,3,4]
+    lhs v:FQInt|FQAnd [FQBinPred FQGe (FQApp "Map_select" [FQVar "m$val",FQVar "k"]) (FQLit 0),FQAnd [FQBinPred FQLe (FQApp "Map_select" [FQVar "m$val",FQVar "k"]) (FQLit 1),FQAnd [FQAnd [FQBinPred FQEq (FQApp "Map_select" [FQVar "m$has",FQVar "k"]) (FQLit 1),FQBinPred FQEq (FQApp "Map_select" [FQVar "m$val",FQVar "k"]) (FQLit 1)],FQBinPred FQEq (FQVar "result") (FQLit 0)]]]
+    rhs v:FQInt|FQBinPred FQEq (FQApp "Map_select" [FQVar "m$has",FQVar "j"]) (FQLit 1)
+origin 1 "wd-post" f "/statements/0/post" Just "(map-get m j) needs (map-has m j)" t.llmll
+faithful f
+axioms f []
+binders f []
+counter 0
+=== body bm_mapret
+-- nn
+bytes nn []
+bid 0
+bind 0 k v:FQInt|FQTrue
+bid 1
+bind 1 m$has v:FQMapArr|FQTrue
+bid 2
+bind 2 m$val v:FQMapArr|FQTrue
+quals [FQQualifier {qualName = "Q_nn_post_41", qualParams = [("v",FQInt),("result",FQInt)], qualBody = FQBinPred FQGe (FQVar "result") (FQLit 0)}]
+bytes nn []
+det DetPending {dpName = "nn", dpEnv = [0,1,2], dpSort = FQInt, dpPre = Just (FQAnd [FQBinPred FQEq (FQApp "Map_select" [FQVar "m$has",FQVar "k"]) (FQLit 1),FQBinPred FQEq (FQApp "Map_select" [FQVar "m$val",FQVar "k"]) (FQLit 1)]), dpPost = FQBinPred FQGe (FQVar "result") (FQLit 0), dpStmt = 0}
+bid 3
+bind 3 result v:FQInt|FQTrue
+cid 0
+cone 0 ConeRec {crFacts = [], crGuards = [FQBinPred FQEq (FQApp "Map_select" [FQVar "m$has",FQVar "k"]) (FQLit 1),FQBinPred FQEq (FQApp "Map_select" [FQVar "m$val",FQVar "k"]) (FQLit 1)], crLetBinds = fromList [], crInjected = [], crParams = fromList ["k","m","m_has","m_val"], crLenDefs = fromList [], crResultDef = Just (FQLit 0)}
+ground nn ["bool-value-range"]
+const 0 ["nn","body-post"] env [0,1,2,3]
+    lhs result:FQInt|FQAnd [FQBinPred FQGe (FQApp "Map_select" [FQVar "m$val",FQVar "k"]) (FQLit 0),FQAnd [FQBinPred FQLe (FQApp "Map_select" [FQVar "m$val",FQVar "k"]) (FQLit 1),FQAnd [FQAnd [FQBinPred FQEq (FQApp "Map_select" [FQVar "m$has",FQVar "k"]) (FQLit 1),FQBinPred FQEq (FQApp "Map_select" [FQVar "m$val",FQVar "k"]) (FQLit 1)],FQBinPred FQEq (FQVar "result") (FQLit 0)]]]
+    rhs result:FQInt|FQBinPred FQGe (FQVar "result") (FQLit 0)
+origin 0 "body-post" nn "/statements/0/body" Nothing t.llmll
+faithful nn
+axioms nn []
+binders nn []
+counter 0
+-- g
+bytes g []
+bid 4
+bind 4 k v:FQInt|FQTrue
+bid 5
+bind 5 m$has v:FQMapArr|FQTrue
+bid 6
+bind 6 m$val v:FQMapArr|FQTrue
+quals []
+bid 7
+bind 7 result$has v:FQMapArr|FQTrue
+bid 8
+bind 8 result$val v:FQMapArr|FQTrue
+cid 1
+ground g ["bool-value-range"]
+const 1 ["g","body-post"] env [4,5,6,7,8]
+    lhs result:FQInt|FQAnd [FQBinPred FQGe (FQApp "Map_select" [FQVar "m$val",FQVar "k"]) (FQLit 0),FQAnd [FQBinPred FQLe (FQApp "Map_select" [FQVar "m$val",FQVar "k"]) (FQLit 1),FQAnd [FQBinPred FQGe (FQApp "Map_select" [FQVar "result$val",FQVar "k"]) (FQLit 0),FQAnd [FQBinPred FQLe (FQApp "Map_select" [FQVar "result$val",FQVar "k"]) (FQLit 1),FQAnd [FQAnd [FQBinPred FQEq (FQApp "Map_select" [FQVar "m$has",FQVar "k"]) (FQLit 1),FQBinPred FQEq (FQApp "Map_select" [FQVar "m$val",FQVar "k"]) (FQLit 1)],FQAnd [FQBinPred FQEq (FQVar "result$has") (FQApp "Map_store" [FQVar "m$has",FQVar "k",FQLit 1]),FQBinPred FQEq (FQVar "result$val") (FQApp "Map_store" [FQVar "m$val",FQVar "k",FQLit 1])]]]]]]
+    rhs result:FQInt|FQAnd [FQBinPred FQEq (FQApp "Map_select" [FQVar "result$has",FQVar "k"]) (FQLit 1),FQBinPred FQEq (FQApp "Map_select" [FQVar "result$val",FQVar "k"]) (FQLit 1)]
+origin 1 "body-post" g "/statements/1/body" Nothing t.llmll
+faithful g
+counter 0
+-- f
+bytes f []
+bid 9
+bind 9 k v:FQInt|FQTrue
+bid 10
+bind 10 m$has v:FQMapArr|FQTrue
+bid 11
+bind 11 m$val v:FQMapArr|FQTrue
+quals []
+callpre f
+bid 12
+bind 12 q$has v:FQMapArr|FQTrue
+bid 13
+bind 13 q$val v:FQMapArr|FQTrue
+bid 14
+bind 14 result$has v:FQMapArr|FQTrue
+bid 15
+bind 15 result$val v:FQMapArr|FQTrue
+cid 2
+ground f ["bool-value-range"]
+const 2 ["f","call-pre:g"] env [9,10,11,12,13]
+    lhs v:FQInt|FQAnd [FQBinPred FQGe (FQApp "Map_select" [FQVar "m$val",FQVar "k"]) (FQLit 0),FQAnd [FQBinPred FQLe (FQApp "Map_select" [FQVar "m$val",FQVar "k"]) (FQLit 1),FQAnd [FQBinPred FQEq (FQApp "Map_select" [FQVar "m$has",FQVar "k"]) (FQLit 1),FQBinPred FQEq (FQApp "Map_select" [FQVar "m$val",FQVar "k"]) (FQLit 1)]]]
+    rhs v:FQInt|FQAnd [FQBinPred FQEq (FQApp "Map_select" [FQVar "m$has",FQVar "k"]) (FQLit 1),FQBinPred FQEq (FQApp "Map_select" [FQVar "m$val",FQVar "k"]) (FQLit 1)]
+origin 2 "call-pre:g" f "/statements/2/body" Just "($p0 $p1)" t.llmll
+cid 3
+ground f ["bool-value-range"]
+const 3 ["f","body-post"] env [9,10,11,12,13,14,15]
+    lhs result:FQInt|FQAnd [FQBinPred FQGe (FQApp "Map_select" [FQVar "m$val",FQVar "k"]) (FQLit 0),FQAnd [FQBinPred FQLe (FQApp "Map_select" [FQVar "m$val",FQVar "k"]) (FQLit 1),FQAnd [FQAnd [FQBinPred FQEq (FQApp "Map_select" [FQVar "m$has",FQVar "k"]) (FQLit 1),FQBinPred FQEq (FQApp "Map_select" [FQVar "m$val",FQVar "k"]) (FQLit 1)],FQAnd [FQAnd [FQBinPred FQEq (FQApp "Map_select" [FQVar "q$has",FQVar "k"]) (FQLit 1),FQBinPred FQEq (FQApp "Map_select" [FQVar "q$val",FQVar "k"]) (FQLit 1)],FQAnd [FQBinPred FQEq (FQVar "result$has") (FQApp "Map_store" [FQVar "q$has",FQVar "k",FQLit 1]),FQBinPred FQEq (FQVar "result$val") (FQApp "Map_store" [FQVar "q$val",FQVar "k",FQLit 1])]]]]]
+    rhs result:FQInt|FQBinPred FQEq (FQApp "Map_select" [FQVar "result$has",FQVar "k"]) (FQLit 1)
+origin 3 "body-post" f "/statements/2/body" Nothing t.llmll
+faithful f
+counter 0
+=== body bm_mrwd
+-- g
+bytes g []
+bid 0
+bind 0 k v:FQInt|FQTrue
+bid 1
+bind 1 m$has v:FQMapArr|FQTrue
+bid 2
+bind 2 m$val v:FQMapArr|FQTrue
+quals []
+bid 3
+bind 3 result$has v:FQMapArr|FQTrue
+bid 4
+bind 4 result$val v:FQMapArr|FQTrue
+cid 0
+const 0 ["g","body-post"] env [0,1,2,3,4]
+    lhs result:FQInt|FQAnd [FQBinPred FQEq (FQApp "Map_select" [FQVar "m$has",FQVar "k"]) (FQLit 1),FQAnd [FQBinPred FQEq (FQVar "result$has") (FQApp "Map_store" [FQVar "m$has",FQVar "k",FQLit 1]),FQBinPred FQEq (FQVar "result$val") (FQApp "Map_store" [FQVar "m$val",FQVar "k",FQLit 1])]]
+    rhs result:FQInt|FQBinPred FQEq (FQApp "Map_select" [FQVar "result$has",FQVar "k"]) (FQLit 1)
+origin 0 "body-post" g "/statements/0/body" Nothing t.llmll
+faithful g
+counter 0
+-- f
+bytes f []
+bid 5
+bind 5 k v:FQInt|FQTrue
+bid 6
+bind 6 j v:FQInt|FQTrue
+bid 7
+bind 7 m$has v:FQMapArr|FQTrue
+bid 8
+bind 8 m$val v:FQMapArr|FQTrue
+quals []
+callpre f
+bid 9
+bind 9 v$has v:FQMapArr|FQTrue
+bid 10
+bind 10 v$val v:FQMapArr|FQTrue
+bid 11
+bind 11 result$has v:FQMapArr|FQTrue
+bid 12
+bind 12 result$val v:FQMapArr|FQTrue
+cid 1
+ground f ["bool-value-range"]
+const 1 ["f","call-pre:g"] env [5,6,7,8,9,10]
+    lhs v:FQInt|FQAnd [FQBinPred FQGe (FQApp "Map_select" [FQVar "m$val",FQVar "k"]) (FQLit 0),FQAnd [FQBinPred FQLe (FQApp "Map_select" [FQVar "m$val",FQVar "k"]) (FQLit 1),FQAnd [FQBinPred FQEq (FQApp "Map_select" [FQVar "m$has",FQVar "k"]) (FQLit 1),FQBinPred FQEq (FQApp "Map_select" [FQVar "m$val",FQVar "k"]) (FQLit 1)]]]
+    rhs v:FQInt|FQBinPred FQEq (FQApp "Map_select" [FQVar "m$has",FQVar "k"]) (FQLit 1)
+origin 1 "call-pre:g" f "/statements/1/body" Just "($p0 $p1)" t.llmll
+cid 2
+ground f ["bool-value-range"]
+const 2 ["f","body-post"] env [5,6,7,8,9,10,11,12]
+    lhs result:FQInt|FQAnd [FQBinPred FQGe (FQApp "Map_select" [FQVar "m$val",FQVar "k"]) (FQLit 0),FQAnd [FQBinPred FQLe (FQApp "Map_select" [FQVar "m$val",FQVar "k"]) (FQLit 1),FQAnd [FQBinPred FQGe (FQApp "Map_select" [FQVar "result$val",FQVar "j"]) (FQLit 0),FQAnd [FQBinPred FQLe (FQApp "Map_select" [FQVar "result$val",FQVar "j"]) (FQLit 1),FQAnd [FQAnd [FQBinPred FQEq (FQApp "Map_select" [FQVar "m$has",FQVar "k"]) (FQLit 1),FQBinPred FQEq (FQApp "Map_select" [FQVar "m$val",FQVar "k"]) (FQLit 1)],FQAnd [FQBinPred FQEq (FQApp "Map_select" [FQVar "v$has",FQVar "k"]) (FQLit 1),FQAnd [FQBinPred FQEq (FQVar "result$has") (FQApp "Map_store" [FQVar "v$has",FQVar "k",FQLit 1]),FQBinPred FQEq (FQVar "result$val") (FQApp "Map_store" [FQVar "v$val",FQVar "k",FQLit 1])]]]]]]]
+    rhs result:FQInt|FQAnd [FQBinPred FQEq (FQApp "Map_select" [FQVar "result$has",FQVar "k"]) (FQLit 1),FQBinPred FQEq (FQApp "Map_select" [FQVar "result$val",FQVar "j"]) (FQLit 1)]
+origin 2 "body-post" f "/statements/1/body" Nothing t.llmll
+cid 3
+ground f ["bool-value-range"]
+const 3 ["f","wd-post"] env [5,6,7,8,9,10,11,12]
+    lhs v:FQInt|FQAnd [FQBinPred FQGe (FQApp "Map_select" [FQVar "m$val",FQVar "k"]) (FQLit 0),FQAnd [FQBinPred FQLe (FQApp "Map_select" [FQVar "m$val",FQVar "k"]) (FQLit 1),FQAnd [FQAnd [FQAnd [FQBinPred FQEq (FQApp "Map_select" [FQVar "m$has",FQVar "k"]) (FQLit 1),FQBinPred FQEq (FQApp "Map_select" [FQVar "m$val",FQVar "k"]) (FQLit 1)],FQAnd [FQBinPred FQEq (FQApp "Map_select" [FQVar "v$has",FQVar "k"]) (FQLit 1),FQAnd [FQBinPred FQEq (FQVar "result$has") (FQApp "Map_store" [FQVar "v$has",FQVar "k",FQLit 1]),FQBinPred FQEq (FQVar "result$val") (FQApp "Map_store" [FQVar "v$val",FQVar "k",FQLit 1])]]],FQBinPred FQEq (FQApp "Map_select" [FQVar "result$has",FQVar "k"]) (FQLit 1)]]]
+    rhs v:FQInt|FQBinPred FQEq (FQApp "Map_select" [FQVar "result$has",FQVar "j"]) (FQLit 1)
+origin 3 "wd-post" f "/statements/1/post" Just "(map-get result j) needs (map-has result j)" t.llmll
+faithful f
+counter 0
+=== body bm_ret
+-- f
+bytes f []
+bid 0
+bind 0 k v:FQInt|FQTrue
+bid 1
+bind 1 m$has v:FQMapArr|FQTrue
+bid 2
+bind 2 m$val v:FQMapArr|FQTrue
+quals []
+bytes f []
+bid 3
+bind 3 result v:FQDataApp "Result" [FQInt,FQStr]|FQTrue
+cid 0
+cone 0 ConeRec {crFacts = [], crGuards = [FQBinPred FQEq (FQApp "Map_select" [FQVar "m$has",FQVar "k"]) (FQLit 1),FQBinPred FQEq (FQApp "Map_select" [FQVar "m$val",FQVar "k"]) (FQLit 1)], crLetBinds = fromList [], crInjected = [], crParams = fromList ["k","m","m_has","m_val"], crLenDefs = fromList [], crResultDef = Just (FQApp "ok" [FQLit 1])}
+cid 1
+cone 1 ConeRec {crFacts = [], crGuards = [FQBinPred FQEq (FQApp "Map_select" [FQVar "m$has",FQVar "k"]) (FQLit 1),FQBinPred FQEq (FQApp "Map_select" [FQVar "m$val",FQVar "k"]) (FQLit 1)], crLetBinds = fromList [], crInjected = [], crParams = fromList ["k","m","m_has","m_val"], crLenDefs = fromList [], crResultDef = Nothing}
+ground f ["bool-value-range"]
+const 1 ["f","return-payload:ok"] env [0,1,2,3]
+    lhs _bv_payload:FQInt|FQAnd [FQBinPred FQGe (FQApp "Map_select" [FQVar "m$val",FQVar "k"]) (FQLit 0),FQAnd [FQBinPred FQLe (FQApp "Map_select" [FQVar "m$val",FQVar "k"]) (FQLit 1),FQAnd [FQAnd [FQBinPred FQEq (FQApp "Map_select" [FQVar "m$has",FQVar "k"]) (FQLit 1),FQBinPred FQEq (FQApp "Map_select" [FQVar "m$val",FQVar "k"]) (FQLit 1)],FQBinPred FQEq (FQVar "_bv_payload") (FQLit 1)]]]
+    rhs _bv_payload:FQInt|FQBinPred FQGt (FQVar "_bv_payload") (FQLit 0)
+origin 1 "return-payload:ok" f "/statements/1/body" Nothing t.llmll
+faithful f
+axioms f []
+binders f []
+counter 0
+=== body bm_paysub
+-- g
+bytes g []
+bid 0
+bind 0 k v:FQInt|FQTrue
+bid 1
+bind 1 m$has v:FQMapArr|FQTrue
+bid 2
+bind 2 m$val v:FQMapArr|FQTrue
+quals [FQQualifier {qualName = "Q_g_post_41", qualParams = [("v",FQInt),("result",FQInt)], qualBody = FQBinPred FQGe (FQVar "result") (FQLit 0)}]
+bytes g []
+det DetPending {dpName = "g", dpEnv = [0,1,2], dpSort = FQInt, dpPre = Nothing, dpPost = FQBinPred FQGe (FQVar "result") (FQLit 0), dpStmt = 1}
+bid 3
+bind 3 result v:FQInt|FQTrue
+cid 0
+cone 0 ConeRec {crFacts = [], crGuards = [], crLetBinds = fromList [], crInjected = [], crParams = fromList ["k","m","m_has","m_val","r"], crLenDefs = fromList [], crResultDef = Just (FQLit 0)}
+const 0 ["g","body-post"] env [0,1,2,3]
+    lhs result:FQInt|FQBinPred FQEq (FQVar "result") (FQLit 0)
+    rhs result:FQInt|FQBinPred FQGe (FQVar "result") (FQLit 0)
+origin 0 "body-post" g "/statements/1/body" Nothing t.llmll
+faithful g
+axioms g []
+binders g []
+counter 0
+-- f
+bytes f []
+bid 4
+bind 4 k v:FQInt|FQTrue
+bid 5
+bind 5 m$has v:FQMapArr|FQTrue
+bid 6
+bind 6 m$val v:FQMapArr|FQTrue
+quals [FQQualifier {qualName = "Q_f_post_41", qualParams = [("v",FQInt),("result",FQInt)], qualBody = FQBinPred FQGe (FQVar "result") (FQLit 0)}]
+bytes f []
+det DetPending {dpName = "f", dpEnv = [4,5,6], dpSort = FQInt, dpPre = Just (FQAnd [FQBinPred FQEq (FQApp "Map_select" [FQVar "m$has",FQVar "k"]) (FQLit 1),FQBinPred FQEq (FQApp "Map_select" [FQVar "m$val",FQVar "k"]) (FQLit 1)]), dpPost = FQBinPred FQGe (FQVar "result") (FQLit 0), dpStmt = 2}
+bid 7
+bind 7 _bv_call_g_0 v:FQInt|FQBinPred FQEq (FQVar "v") (FQVar "_bv_call_g_0")
+bid 8
+bind 8 result v:FQInt|FQTrue
+cid 1
+cone 1 ConeRec {crFacts = [FQBinPred FQGe (FQVar "_bv_call_g_0") (FQLit 0)], crGuards = [FQBinPred FQEq (FQApp "Map_select" [FQVar "m$has",FQVar "k"]) (FQLit 1),FQBinPred FQEq (FQApp "Map_select" [FQVar "m$val",FQVar "k"]) (FQLit 1)], crLetBinds = fromList [7], crInjected = [], crParams = fromList ["k","m","m_has","m_val"], crLenDefs = fromList [], crResultDef = Just (FQVar "_bv_call_g_0")}
+ground f ["bool-value-range"]
+const 1 ["f","body-post"] env [4,5,6,7,8]
+    lhs result:FQInt|FQAnd [FQBinPred FQGe (FQApp "Map_select" [FQVar "m$val",FQVar "k"]) (FQLit 0),FQAnd [FQBinPred FQLe (FQApp "Map_select" [FQVar "m$val",FQVar "k"]) (FQLit 1),FQAnd [FQBinPred FQGe (FQVar "_bv_call_g_0") (FQLit 0),FQAnd [FQAnd [FQBinPred FQEq (FQApp "Map_select" [FQVar "m$has",FQVar "k"]) (FQLit 1),FQBinPred FQEq (FQApp "Map_select" [FQVar "m$val",FQVar "k"]) (FQLit 1)],FQBinPred FQEq (FQVar "result") (FQVar "_bv_call_g_0")]]]]
+    rhs result:FQInt|FQBinPred FQGe (FQVar "result") (FQLit 0)
+origin 1 "body-post" f "/statements/2/body" Nothing t.llmll
+faithful f
+axioms f []
+binders f [("_bv_call_g_0",CallBinder {cbCallee = "g", cbRoot = "_bv_call_g_0", cbAbstractable = True, cbUnassumed = False, cbLocalFn = False})]
+cid 2
+const 2 ["f","payload-sub-blind:g"] env [4,5,6]
+    lhs v:FQInt|FQTrue
+    rhs v:FQInt|FQBinPred FQLt (FQVar "v") (FQLit 4)
+origin 2 "payload-sub-blind:g" f "/statements/2/body" Nothing t.llmll
+counter 1
+=== body bm_paysub2
+-- g
+bytes g []
+bid 0
+bind 0 m$has v:FQMapArr|FQTrue
+bid 1
+bind 1 m$val v:FQMapArr|FQTrue
+quals [FQQualifier {qualName = "Q_g_post_41", qualParams = [("v",FQInt),("result",FQInt)], qualBody = FQBinPred FQGe (FQVar "result") (FQLit 0)}]
+bytes g []
+det DetPending {dpName = "g", dpEnv = [0,1], dpSort = FQInt, dpPre = Nothing, dpPost = FQBinPred FQGe (FQVar "result") (FQLit 0), dpStmt = 0}
+bid 2
+bind 2 result v:FQInt|FQTrue
+cid 0
+cone 0 ConeRec {crFacts = [], crGuards = [], crLetBinds = fromList [], crInjected = [], crParams = fromList ["m","m_has","m_val","r"], crLenDefs = fromList [], crResultDef = Just (FQLit 0)}
+const 0 ["g","body-post"] env [0,1,2]
+    lhs result:FQInt|FQBinPred FQEq (FQVar "result") (FQLit 0)
+    rhs result:FQInt|FQBinPred FQGe (FQVar "result") (FQLit 0)
+origin 0 "body-post" g "/statements/0/body" Nothing t.llmll
+faithful g
+axioms g []
+binders g []
+counter 0
+-- f
+bytes f []
+bid 3
+bind 3 m$has v:FQMapArr|FQTrue
+bid 4
+bind 4 m$val v:FQMapArr|FQTrue
+quals [FQQualifier {qualName = "Q_f_post_41", qualParams = [("v",FQInt),("result",FQInt)], qualBody = FQBinPred FQGe (FQVar "result") (FQLit 0)}]
+bytes f []
+det DetPending {dpName = "f", dpEnv = [3,4], dpSort = FQInt, dpPre = Nothing, dpPost = FQBinPred FQGe (FQVar "result") (FQLit 0), dpStmt = 1}
+bid 5
+bind 5 _bv_call_g_0 v:FQInt|FQBinPred FQEq (FQVar "v") (FQVar "_bv_call_g_0")
+bid 6
+bind 6 result v:FQInt|FQTrue
+cid 1
+cone 1 ConeRec {crFacts = [FQBinPred FQGe (FQVar "_bv_call_g_0") (FQLit 0)], crGuards = [], crLetBinds = fromList [5], crInjected = [], crParams = fromList ["m","m_has","m_val","q"], crLenDefs = fromList [], crResultDef = Just (FQVar "_bv_call_g_0")}
+const 1 ["f","body-post"] env [3,4,5,6]
+    lhs result:FQInt|FQAnd [FQBinPred FQGe (FQVar "_bv_call_g_0") (FQLit 0),FQBinPred FQEq (FQVar "result") (FQVar "_bv_call_g_0")]
+    rhs result:FQInt|FQBinPred FQGe (FQVar "result") (FQLit 0)
+origin 1 "body-post" f "/statements/1/body" Nothing t.llmll
+faithful f
+axioms f []
+binders f [("_bv_call_g_0",CallBinder {cbCallee = "g", cbRoot = "_bv_call_g_0", cbAbstractable = True, cbUnassumed = False, cbLocalFn = False})]
+cid 2
+const 2 ["f","payload-sub-blind:g"] env [3,4]
+    lhs v:FQInt|FQTrue
+    rhs v:FQInt|FQFalse
+origin 2 "payload-sub-blind:g" f "/statements/1/body" Nothing t.llmll
+counter 1
+=== body bm_paysub3
+-- g
+bytes g []
+quals [FQQualifier {qualName = "Q_g_post_41", qualParams = [("v",FQInt),("result",FQInt)], qualBody = FQBinPred FQGe (FQVar "result") (FQLit 0)}]
+bytes g []
+det DetPending {dpName = "g", dpEnv = [], dpSort = FQInt, dpPre = Nothing, dpPost = FQBinPred FQGe (FQVar "result") (FQLit 0), dpStmt = 0}
+bid 0
+bind 0 result v:FQInt|FQTrue
+cid 0
+cone 0 ConeRec {crFacts = [], crGuards = [], crLetBinds = fromList [], crInjected = [], crParams = fromList ["r"], crLenDefs = fromList [], crResultDef = Just (FQLit 0)}
+const 0 ["g","body-post"] env [0]
+    lhs result:FQInt|FQBinPred FQEq (FQVar "result") (FQLit 0)
+    rhs result:FQInt|FQBinPred FQGe (FQVar "result") (FQLit 0)
+origin 0 "body-post" g "/statements/0/body" Nothing t.llmll
+faithful g
+axioms g []
+binders g []
+counter 0
+-- f
+bytes f []
+bid 1
+bind 1 m$has v:FQMapArr|FQTrue
+bid 2
+bind 2 m$val v:FQMapArr|FQTrue
+quals [FQQualifier {qualName = "Q_f_post_41", qualParams = [("v",FQInt),("result",FQInt)], qualBody = FQBinPred FQGe (FQVar "result") (FQLit 0)}]
+bytes f []
+det DetPending {dpName = "f", dpEnv = [1,2], dpSort = FQInt, dpPre = Nothing, dpPost = FQBinPred FQGe (FQVar "result") (FQLit 0), dpStmt = 1}
+bid 3
+bind 3 _bv_call_g_0 v:FQInt|FQBinPred FQEq (FQVar "v") (FQVar "_bv_call_g_0")
+bid 4
+bind 4 result v:FQInt|FQTrue
+cid 1
+cone 1 ConeRec {crFacts = [FQBinPred FQGe (FQVar "_bv_call_g_0") (FQLit 0)], crGuards = [], crLetBinds = fromList [3], crInjected = [], crParams = fromList ["m","m_has","m_val","q"], crLenDefs = fromList [], crResultDef = Just (FQVar "_bv_call_g_0")}
+const 1 ["f","body-post"] env [1,2,3,4]
+    lhs result:FQInt|FQAnd [FQBinPred FQGe (FQVar "_bv_call_g_0") (FQLit 0),FQBinPred FQEq (FQVar "result") (FQVar "_bv_call_g_0")]
+    rhs result:FQInt|FQBinPred FQGe (FQVar "result") (FQLit 0)
+origin 1 "body-post" f "/statements/1/body" Nothing t.llmll
+faithful f
+axioms f []
+binders f [("_bv_call_g_0",CallBinder {cbCallee = "g", cbRoot = "_bv_call_g_0", cbAbstractable = True, cbUnassumed = False, cbLocalFn = False})]
+cid 2
+ground f ["bool-value-range"]
+const 2 ["f","payload-sub-blind:g"] env [1,2]
+    lhs v:FQInt|FQAnd [FQBinPred FQGe (FQApp "Map_select" [FQVar "m$val",FQVar "v"]) (FQLit 0),FQAnd [FQBinPred FQLe (FQApp "Map_select" [FQVar "m$val",FQVar "v"]) (FQLit 1),FQBinPred FQEq (FQApp "Map_select" [FQVar "m$val",FQVar "v"]) (FQLit 1)]]
+    rhs v:FQInt|FQBinPred FQLt (FQVar "v") (FQLit 4)
+origin 2 "payload-sub-blind:g" f "/statements/1/body" Nothing t.llmll
+counter 1
+=== body legacy
+-- f
+bytes f []
+bid 0
+bind 0 k v:FQInt|FQTrue
+bid 1
+bind 1 x v:FQInt|FQTrue
+bid 2
+bind 2 m$has v:FQMapArr|FQTrue
+bid 3
+bind 3 m$val v:FQMapArr|FQTrue
+quals []
+cid 0
+ground f ["bool-value-range"]
+const 0 ["f","decreases"] env [0,1,2,3]
+    lhs v:FQInt|FQAnd [FQBinPred FQGe (FQApp "Map_select" [FQVar "m$val",FQVar "k"]) (FQLit 0),FQAnd [FQBinPred FQLe (FQApp "Map_select" [FQVar "m$val",FQVar "k"]) (FQLit 1),FQAnd [FQBinPred FQGe (FQVar "x") (FQLit 0),FQAnd [FQBinPred FQEq (FQApp "Map_select" [FQVar "m$has",FQVar "k"]) (FQLit 1),FQBinPred FQEq (FQApp "Map_select" [FQVar "m$val",FQVar "k"]) (FQLit 1)]]]]
+    rhs v:FQInt|FQBinPred FQGe (FQVar "x") (FQLit 0)
+origin 0 "decreases" f "/statements/0/decreases" Nothing t.llmll
+bytes f []
+det DetPending {dpName = "f", dpEnv = [0,1,2,3], dpSort = FQInt, dpPre = Just (FQAnd [FQBinPred FQGe (FQVar "x") (FQLit 0),FQAnd [FQBinPred FQEq (FQApp "Map_select" [FQVar "m$has",FQVar "k"]) (FQLit 1),FQBinPred FQEq (FQApp "Map_select" [FQVar "m$val",FQVar "k"]) (FQLit 1)]]), dpPost = FQOr [FQNot (FQBinPred FQEq (FQApp "Map_select" [FQVar "m$val",FQVar "k"]) (FQLit 1)),FQBinPred FQGe (FQVar "result") (FQLit 0)], dpStmt = 0}
+bid 4
+bind 4 result v:FQInt|FQTrue
+cid 1
+cone 1 ConeRec {crFacts = [], crGuards = [FQBinPred FQEq (FQVar "x") (FQLit 0),FQBinPred FQGe (FQVar "x") (FQLit 0),FQBinPred FQEq (FQApp "Map_select" [FQVar "m$has",FQVar "k"]) (FQLit 1),FQBinPred FQEq (FQApp "Map_select" [FQVar "m$val",FQVar "k"]) (FQLit 1)], crLetBinds = fromList [], crInjected = [], crParams = fromList ["k","m","m_has","m_val","x"], crLenDefs = fromList [], crResultDef = Just (FQLit 0)}
+ground f ["bool-value-range"]
+const 1 ["f","body-post-then"] env [0,1,2,3,4]
+    lhs result:FQInt|FQAnd [FQBinPred FQGe (FQApp "Map_select" [FQVar "m$val",FQVar "k"]) (FQLit 0),FQAnd [FQBinPred FQLe (FQApp "Map_select" [FQVar "m$val",FQVar "k"]) (FQLit 1),FQAnd [FQBinPred FQEq (FQVar "x") (FQLit 0),FQAnd [FQAnd [FQBinPred FQGe (FQVar "x") (FQLit 0),FQAnd [FQBinPred FQEq (FQApp "Map_select" [FQVar "m$has",FQVar "k"]) (FQLit 1),FQBinPred FQEq (FQApp "Map_select" [FQVar "m$val",FQVar "k"]) (FQLit 1)]],FQBinPred FQEq (FQVar "result") (FQLit 0)]]]]
+    rhs result:FQInt|FQOr [FQNot (FQBinPred FQEq (FQApp "Map_select" [FQVar "m$val",FQVar "k"]) (FQLit 1)),FQBinPred FQGe (FQVar "result") (FQLit 0)]
+origin 1 "body-post-then" f "/statements/0/body" Nothing t.llmll
+bid 5
+bind 5 _bv_call_f_0 v:FQInt|FQBinPred FQEq (FQVar "v") (FQVar "_bv_call_f_0")
+bid 6
+bind 6 result v:FQInt|FQTrue
+cid 2
+cone 2 ConeRec {crFacts = [FQOr [FQNot (FQBinPred FQEq (FQApp "Map_select" [FQVar "m$val",FQVar "k"]) (FQLit 1)),FQBinPred FQGe (FQVar "_bv_call_f_0") (FQLit 0)],FQBinPred FQEq (FQApp "Map_select" [FQVar "m$has",FQVar "k"]) (FQLit 1)], crGuards = [FQNot (FQBinPred FQEq (FQVar "x") (FQLit 0)),FQBinPred FQGe (FQVar "x") (FQLit 0),FQBinPred FQEq (FQApp "Map_select" [FQVar "m$has",FQVar "k"]) (FQLit 1),FQBinPred FQEq (FQApp "Map_select" [FQVar "m$val",FQVar "k"]) (FQLit 1)], crLetBinds = fromList [5], crInjected = [], crParams = fromList ["k","m","m_has","m_val","x"], crLenDefs = fromList [], crResultDef = Just (FQVar "_bv_call_f_0")}
+ground f ["bool-value-range"]
+const 2 ["f","body-post-else"] env [0,1,2,3,5,6]
+    lhs result:FQInt|FQAnd [FQBinPred FQGe (FQApp "Map_select" [FQVar "m$val",FQVar "k"]) (FQLit 0),FQAnd [FQBinPred FQLe (FQApp "Map_select" [FQVar "m$val",FQVar "k"]) (FQLit 1),FQAnd [FQAnd [FQNot (FQBinPred FQEq (FQVar "x") (FQLit 0)),FQAnd [FQOr [FQNot (FQBinPred FQEq (FQApp "Map_select" [FQVar "m$val",FQVar "k"]) (FQLit 1)),FQBinPred FQGe (FQVar "_bv_call_f_0") (FQLit 0)],FQBinPred FQEq (FQApp "Map_select" [FQVar "m$has",FQVar "k"]) (FQLit 1)]],FQAnd [FQAnd [FQBinPred FQGe (FQVar "x") (FQLit 0),FQAnd [FQBinPred FQEq (FQApp "Map_select" [FQVar "m$has",FQVar "k"]) (FQLit 1),FQBinPred FQEq (FQApp "Map_select" [FQVar "m$val",FQVar "k"]) (FQLit 1)]],FQBinPred FQEq (FQVar "result") (FQVar "_bv_call_f_0")]]]]
+    rhs result:FQInt|FQOr [FQNot (FQBinPred FQEq (FQApp "Map_select" [FQVar "m$val",FQVar "k"]) (FQLit 1)),FQBinPred FQGe (FQVar "result") (FQLit 0)]
+origin 2 "body-post-else" f "/statements/0/body" Nothing t.llmll
+faithful f
+callpre f
+cid 3
+cone 3 ConeRec {crFacts = [], crGuards = [FQNot (FQBinPred FQEq (FQVar "x") (FQLit 0)),FQBinPred FQGe (FQVar "x") (FQLit 0),FQBinPred FQEq (FQApp "Map_select" [FQVar "m$has",FQVar "k"]) (FQLit 1),FQBinPred FQEq (FQApp "Map_select" [FQVar "m$val",FQVar "k"]) (FQLit 1)], crLetBinds = fromList [], crInjected = [], crParams = fromList ["k","m","m_has","m_val","x"], crLenDefs = fromList [], crResultDef = Nothing}
+ground f ["bool-value-range"]
+const 3 ["f","call-pre:f"] env [0,1,2,3]
+    lhs v:FQInt|FQAnd [FQBinPred FQGe (FQApp "Map_select" [FQVar "m$val",FQVar "k"]) (FQLit 0),FQAnd [FQBinPred FQLe (FQApp "Map_select" [FQVar "m$val",FQVar "k"]) (FQLit 1),FQAnd [FQNot (FQBinPred FQEq (FQVar "x") (FQLit 0)),FQAnd [FQBinPred FQGe (FQVar "x") (FQLit 0),FQAnd [FQBinPred FQEq (FQApp "Map_select" [FQVar "m$has",FQVar "k"]) (FQLit 1),FQBinPred FQEq (FQApp "Map_select" [FQVar "m$val",FQVar "k"]) (FQLit 1)]]]]]
+    rhs v:FQInt|FQAnd [FQBinPred FQGe (FQBinArith FQSub (FQVar "x") (FQLit 1)) (FQLit 0),FQAnd [FQBinPred FQEq (FQApp "Map_select" [FQVar "m$has",FQVar "k"]) (FQLit 1),FQBinPred FQEq (FQApp "Map_select" [FQVar "m$val",FQVar "k"]) (FQLit 1)]]
+origin 3 "call-pre:f" f "/statements/0/body" Just "($p0 $p1 (- $p2 1))" t.llmll
+cid 4
+cone 4 ConeRec {crFacts = [], crGuards = [FQNot (FQBinPred FQEq (FQVar "x") (FQLit 0)),FQBinPred FQGe (FQVar "x") (FQLit 0),FQBinPred FQEq (FQApp "Map_select" [FQVar "m$has",FQVar "k"]) (FQLit 1),FQBinPred FQEq (FQApp "Map_select" [FQVar "m$val",FQVar "k"]) (FQLit 1)], crLetBinds = fromList [], crInjected = [], crParams = fromList ["k","m","m_has","m_val","x"], crLenDefs = fromList [], crResultDef = Nothing}
+ground f ["bool-value-range"]
+const 4 ["f","descent"] env [0,1,2,3]
+    lhs v:FQInt|FQAnd [FQBinPred FQGe (FQApp "Map_select" [FQVar "m$val",FQVar "k"]) (FQLit 0),FQAnd [FQBinPred FQLe (FQApp "Map_select" [FQVar "m$val",FQVar "k"]) (FQLit 1),FQAnd [FQNot (FQBinPred FQEq (FQVar "x") (FQLit 0)),FQAnd [FQBinPred FQGe (FQVar "x") (FQLit 0),FQAnd [FQBinPred FQEq (FQApp "Map_select" [FQVar "m$has",FQVar "k"]) (FQLit 1),FQBinPred FQEq (FQApp "Map_select" [FQVar "m$val",FQVar "k"]) (FQLit 1)]]]]]
+    rhs v:FQInt|FQBinPred FQLt (FQBinArith FQSub (FQVar "x") (FQLit 1)) (FQVar "x")
+origin 4 "descent" f "/statements/0/decreases" Nothing t.llmll
+axioms f []
+binders f [("_bv_call_f_0",CallBinder {cbCallee = "f", cbRoot = "_bv_call_f_0", cbAbstractable = True, cbUnassumed = False, cbLocalFn = False})]
+counter 1
+-- g
+bytes g []
+bid 7
+bind 7 x v:FQInt|FQTrue
+quals []
+fallback g FallbackContractPost ["nonlinear:/"]
+diag SevWarning Just "W-BODY-FALLBACK" "W-BODY-FALLBACK: 'g' fell back from body-faithful verification (contract-post-outside-fragment), so its post is not proved, and callers do not assume it. Refused by: nonlinear:/."
+counter 1
+=== body noparam
+-- f
+bytes f []
+quals [FQQualifier {qualName = "Q_f_post_41", qualParams = [("v",FQInt),("result",FQInt)], qualBody = FQBinPred FQGe (FQVar "result") (FQLit 0)}]
+bytes f []
+det DetPending {dpName = "f", dpEnv = [], dpSort = FQInt, dpPre = Nothing, dpPost = FQBinPred FQGe (FQVar "result") (FQLit 0), dpStmt = 0}
+bid 0
+bind 0 result v:FQInt|FQTrue
+cid 0
+cone 0 ConeRec {crFacts = [], crGuards = [], crLetBinds = fromList [], crInjected = [], crParams = fromList [], crLenDefs = fromList [], crResultDef = Just (FQLit 0)}
+const 0 ["f","body-post"] env [0]
+    lhs result:FQInt|FQBinPred FQEq (FQVar "result") (FQLit 0)
+    rhs result:FQInt|FQBinPred FQGe (FQVar "result") (FQLit 0)
+origin 0 "body-post" f "/statements/0/body" Nothing t.llmll
+faithful f
+axioms f []
+binders f []
+counter 0
+-- g
+bytes g []
+fallback g FallbackNoPost []
+counter 0
+-- h
+bytes h []
+bid 1
+bind 1 x v:FQInt|FQTrue
+quals [FQQualifier {qualName = "Q_h_pre_36", qualParams = [("v",FQInt),("x",FQInt)], qualBody = FQBinPred FQGe (FQVar "x") (FQLit 0)}]
+fallback h FallbackNoPost []
+counter 0
+-- k
+bytes k []
+bid 2
+bind 2 x v:FQInt|FQTrue
+quals []
+fallback k FallbackHole []
+counter 0
+=== body wdcf
+-- f
+bytes f []
+bid 0
+bind 0 x v:FQInt|FQTrue
+quals [FQQualifier {qualName = "Q_f_post_41", qualParams = [("v",FQInt),("result",FQInt)], qualBody = FQBinPred FQGe (FQVar "result") (FQLit 0)}]
+fallback f FallbackContractPre ["nonlinear:/"]
+diag SevWarning Just "W-BODY-FALLBACK" "W-BODY-FALLBACK: 'f' fell back from body-faithful verification (contract-pre-outside-fragment), so its post is not proved, and a function that calls it falls back. Refused by: nonlinear:/."
+counter 0
+=== body floor_skip
+-- f
+bytes f []
+bid 0
+bind 0 m v:FQInt|FQTrue
+bid 1
+bind 1 n v:FQInt|FQTrue
+quals [FQQualifier {qualName = "Q_f_pre_36", qualParams = [("v",FQInt),("m",FQInt)], qualBody = FQBinPred FQGe (FQVar "m") (FQLit 0)},FQQualifier {qualName = "Q_f_pre_36", qualParams = [("v",FQInt),("n",FQInt)], qualBody = FQBinPred FQGe (FQVar "n") (FQLit 0)},FQQualifier {qualName = "Q_f_post_41", qualParams = [("v",FQInt),("result",FQInt)], qualBody = FQBinPred FQGe (FQVar "result") (FQLit 0)}]
+cid 0
+const 0 ["f","decreases"] env [0,1]
+    lhs v:FQInt|FQAnd [FQBinPred FQGe (FQVar "m") (FQLit 0),FQBinPred FQGe (FQVar "n") (FQLit 0)]
+    rhs v:FQInt|FQBinPred FQGe (FQVar "m") (FQLit 0)
+origin 0 "decreases" f "/statements/0/decreases" Nothing t.llmll
+skip f
+bytes f []
+det DetPending {dpName = "f", dpEnv = [0,1], dpSort = FQInt, dpPre = Just (FQAnd [FQBinPred FQGe (FQVar "m") (FQLit 0),FQBinPred FQGe (FQVar "n") (FQLit 0)]), dpPost = FQBinPred FQGe (FQVar "result") (FQLit 0), dpStmt = 0}
+bid 2
+bind 2 result v:FQInt|FQTrue
+cid 1
+cone 1 ConeRec {crFacts = [], crGuards = [FQBinPred FQEq (FQVar "m") (FQLit 0),FQBinPred FQGe (FQVar "m") (FQLit 0),FQBinPred FQGe (FQVar "n") (FQLit 0)], crLetBinds = fromList [], crInjected = [], crParams = fromList ["m","n"], crLenDefs = fromList [], crResultDef = Just (FQLit 0)}
+const 1 ["f","body-post-then"] env [0,1,2]
+    lhs result:FQInt|FQAnd [FQBinPred FQEq (FQVar "m") (FQLit 0),FQAnd [FQAnd [FQBinPred FQGe (FQVar "m") (FQLit 0),FQBinPred FQGe (FQVar "n") (FQLit 0)],FQBinPred FQEq (FQVar "result") (FQLit 0)]]
+    rhs result:FQInt|FQBinPred FQGe (FQVar "result") (FQLit 0)
+origin 1 "body-post-then" f "/statements/0/body" Nothing t.llmll
+bid 3
+bind 3 _bv_call_f_0 v:FQInt|FQBinPred FQEq (FQVar "v") (FQVar "_bv_call_f_0")
+bid 4
+bind 4 result v:FQInt|FQTrue
+cid 2
+cone 2 ConeRec {crFacts = [FQBinPred FQGe (FQVar "_bv_call_f_0") (FQLit 0)], crGuards = [FQNot (FQBinPred FQEq (FQVar "m") (FQLit 0)),FQBinPred FQGe (FQVar "m") (FQLit 0),FQBinPred FQGe (FQVar "n") (FQLit 0)], crLetBinds = fromList [3], crInjected = [], crParams = fromList ["m","n"], crLenDefs = fromList [], crResultDef = Just (FQVar "_bv_call_f_0")}
+const 2 ["f","body-post-else"] env [0,1,3,4]
+    lhs result:FQInt|FQAnd [FQAnd [FQNot (FQBinPred FQEq (FQVar "m") (FQLit 0)),FQBinPred FQGe (FQVar "_bv_call_f_0") (FQLit 0)],FQAnd [FQAnd [FQBinPred FQGe (FQVar "m") (FQLit 0),FQBinPred FQGe (FQVar "n") (FQLit 0)],FQBinPred FQEq (FQVar "result") (FQVar "_bv_call_f_0")]]
+    rhs result:FQInt|FQBinPred FQGe (FQVar "result") (FQLit 0)
+origin 2 "body-post-else" f "/statements/0/body" Nothing t.llmll
+faithful f
+callpre f
+cid 3
+cone 3 ConeRec {crFacts = [], crGuards = [FQNot (FQBinPred FQEq (FQVar "m") (FQLit 0)),FQBinPred FQGe (FQVar "m") (FQLit 0),FQBinPred FQGe (FQVar "n") (FQLit 0)], crLetBinds = fromList [], crInjected = [], crParams = fromList ["m","n"], crLenDefs = fromList [], crResultDef = Nothing}
+const 3 ["f","call-pre:f"] env [0,1]
+    lhs v:FQInt|FQAnd [FQNot (FQBinPred FQEq (FQVar "m") (FQLit 0)),FQAnd [FQBinPred FQGe (FQVar "m") (FQLit 0),FQBinPred FQGe (FQVar "n") (FQLit 0)]]
+    rhs v:FQInt|FQAnd [FQBinPred FQGe (FQBinArith FQSub (FQVar "m") (FQLit 1)) (FQLit 0),FQBinPred FQGe (FQVar "n") (FQLit 0)]
+origin 3 "call-pre:f" f "/statements/0/body" Just "((- $p0 1) $p1)" t.llmll
+diag SevWarning Nothing "decreases measure of 'f' has a non-linear-arithmetic component; no descent obligation emitted (the function stays termination_unverified)."
+axioms f []
+binders f [("_bv_call_f_0",CallBinder {cbCallee = "f", cbRoot = "_bv_call_f_0", cbAbstractable = False, cbUnassumed = False, cbLocalFn = False})]
+counter 1
+=== body floor_neg
+-- f
+bytes f []
+bid 0
+bind 0 n v:FQInt|FQTrue
+quals [FQQualifier {qualName = "Q_f_pre_36", qualParams = [("v",FQInt),("n",FQInt)], qualBody = FQBinPred FQGe (FQVar "n") (FQLit 0)},FQQualifier {qualName = "Q_f_post_41", qualParams = [("v",FQInt),("result",FQInt)], qualBody = FQBinPred FQGe (FQVar "result") (FQLit 0)}]
+cid 0
+const 0 ["f","decreases"] env [0]
+    lhs v:FQInt|FQBinPred FQGe (FQVar "n") (FQLit 0)
+    rhs v:FQInt|FQFalse
+origin 0 "decreases" f "/statements/0/decreases" Nothing t.llmll
+bytes f []
+det DetPending {dpName = "f", dpEnv = [0], dpSort = FQInt, dpPre = Just (FQBinPred FQGe (FQVar "n") (FQLit 0)), dpPost = FQBinPred FQGe (FQVar "result") (FQLit 0), dpStmt = 0}
+bid 1
+bind 1 result v:FQInt|FQTrue
+cid 1
+cone 1 ConeRec {crFacts = [], crGuards = [FQBinPred FQEq (FQVar "n") (FQLit 0),FQBinPred FQGe (FQVar "n") (FQLit 0)], crLetBinds = fromList [], crInjected = [], crParams = fromList ["n"], crLenDefs = fromList [], crResultDef = Just (FQLit 0)}
+const 1 ["f","body-post-then"] env [0,1]
+    lhs result:FQInt|FQAnd [FQBinPred FQEq (FQVar "n") (FQLit 0),FQAnd [FQBinPred FQGe (FQVar "n") (FQLit 0),FQBinPred FQEq (FQVar "result") (FQLit 0)]]
+    rhs result:FQInt|FQBinPred FQGe (FQVar "result") (FQLit 0)
+origin 1 "body-post-then" f "/statements/0/body" Nothing t.llmll
+bid 2
+bind 2 _bv_call_f_0 v:FQInt|FQBinPred FQEq (FQVar "v") (FQVar "_bv_call_f_0")
+bid 3
+bind 3 result v:FQInt|FQTrue
+cid 2
+cone 2 ConeRec {crFacts = [FQBinPred FQGe (FQVar "_bv_call_f_0") (FQLit 0)], crGuards = [FQNot (FQBinPred FQEq (FQVar "n") (FQLit 0)),FQBinPred FQGe (FQVar "n") (FQLit 0)], crLetBinds = fromList [2], crInjected = [], crParams = fromList ["n"], crLenDefs = fromList [], crResultDef = Just (FQVar "_bv_call_f_0")}
+const 2 ["f","body-post-else"] env [0,2,3]
+    lhs result:FQInt|FQAnd [FQAnd [FQNot (FQBinPred FQEq (FQVar "n") (FQLit 0)),FQBinPred FQGe (FQVar "_bv_call_f_0") (FQLit 0)],FQAnd [FQBinPred FQGe (FQVar "n") (FQLit 0),FQBinPred FQEq (FQVar "result") (FQVar "_bv_call_f_0")]]
+    rhs result:FQInt|FQBinPred FQGe (FQVar "result") (FQLit 0)
+origin 2 "body-post-else" f "/statements/0/body" Nothing t.llmll
+faithful f
+callpre f
+cid 3
+cone 3 ConeRec {crFacts = [], crGuards = [FQNot (FQBinPred FQEq (FQVar "n") (FQLit 0)),FQBinPred FQGe (FQVar "n") (FQLit 0)], crLetBinds = fromList [], crInjected = [], crParams = fromList ["n"], crLenDefs = fromList [], crResultDef = Nothing}
+const 3 ["f","call-pre:f"] env [0]
+    lhs v:FQInt|FQAnd [FQNot (FQBinPred FQEq (FQVar "n") (FQLit 0)),FQBinPred FQGe (FQVar "n") (FQLit 0)]
+    rhs v:FQInt|FQBinPred FQGe (FQBinArith FQSub (FQVar "n") (FQLit 1)) (FQLit 0)
+origin 3 "call-pre:f" f "/statements/0/body" Just "((- $p0 1))" t.llmll
+cid 4
+cone 4 ConeRec {crFacts = [], crGuards = [FQNot (FQBinPred FQEq (FQVar "n") (FQLit 0)),FQBinPred FQGe (FQVar "n") (FQLit 0)], crLetBinds = fromList [], crInjected = [], crParams = fromList ["n"], crLenDefs = fromList [], crResultDef = Nothing}
+const 4 ["f","descent"] env [0]
+    lhs v:FQInt|FQAnd [FQNot (FQBinPred FQEq (FQVar "n") (FQLit 0)),FQBinPred FQGe (FQVar "n") (FQLit 0)]
+    rhs v:FQInt|FQFalse
+origin 4 "descent" f "/statements/0/decreases" Nothing t.llmll
+axioms f []
+binders f [("_bv_call_f_0",CallBinder {cbCallee = "f", cbRoot = "_bv_call_f_0", cbAbstractable = False, cbUnassumed = False, cbLocalFn = False})]
+counter 1
+=== body fold_true
+-- f
+bytes f []
+bid 0
+bind 0 m v:FQInt|FQTrue
+quals [FQQualifier {qualName = "Q_f_pre_36", qualParams = [("v",FQInt),("m",FQInt)], qualBody = FQBinPred FQGe (FQVar "m") (FQLit 0)},FQQualifier {qualName = "Q_f_post_41", qualParams = [("v",FQInt),("result",FQInt)], qualBody = FQBinPred FQGe (FQVar "result") (FQLit 0)}]
+bytes f []
+det DetPending {dpName = "f", dpEnv = [0], dpSort = FQInt, dpPre = Just (FQBinPred FQGe (FQVar "m") (FQLit 0)), dpPost = FQBinPred FQGe (FQVar "result") (FQLit 0), dpStmt = 0}
+bid 1
+bind 1 result v:FQInt|FQTrue
+cid 0
+cone 0 ConeRec {crFacts = [], crGuards = [FQBinPred FQEq (FQVar "m") (FQLit 0),FQBinPred FQGe (FQVar "m") (FQLit 0)], crLetBinds = fromList [], crInjected = [], crParams = fromList ["m"], crLenDefs = fromList [], crResultDef = Just (FQLit 0)}
+const 0 ["f","body-post-then"] env [0,1]
+    lhs result:FQInt|FQAnd [FQBinPred FQEq (FQVar "m") (FQLit 0),FQAnd [FQBinPred FQGe (FQVar "m") (FQLit 0),FQBinPred FQEq (FQVar "result") (FQLit 0)]]
+    rhs result:FQInt|FQBinPred FQGe (FQVar "result") (FQLit 0)
+origin 0 "body-post-then" f "/statements/0/body" Nothing t.llmll
+bid 2
+bind 2 _bv_call_g_0 v:FQInt|FQBinPred FQEq (FQVar "v") (FQVar "_bv_call_g_0")
+bid 3
+bind 3 result v:FQInt|FQTrue
+cid 1
+cone 1 ConeRec {crFacts = [FQBinPred FQGe (FQVar "_bv_call_g_0") (FQLit 0)], crGuards = [FQNot (FQBinPred FQEq (FQVar "m") (FQLit 0)),FQBinPred FQGe (FQVar "m") (FQLit 0)], crLetBinds = fromList [2], crInjected = [], crParams = fromList ["m"], crLenDefs = fromList [], crResultDef = Just (FQVar "_bv_call_g_0")}
+const 1 ["f","body-post-else"] env [0,2,3]
+    lhs result:FQInt|FQAnd [FQAnd [FQNot (FQBinPred FQEq (FQVar "m") (FQLit 0)),FQBinPred FQGe (FQVar "_bv_call_g_0") (FQLit 0)],FQAnd [FQBinPred FQGe (FQVar "m") (FQLit 0),FQBinPred FQEq (FQVar "result") (FQVar "_bv_call_g_0")]]
+    rhs result:FQInt|FQBinPred FQGe (FQVar "result") (FQLit 0)
+origin 1 "body-post-else" f "/statements/0/body" Nothing t.llmll
+faithful f
+callpre f
+cid 2
+cone 2 ConeRec {crFacts = [], crGuards = [FQNot (FQBinPred FQEq (FQVar "m") (FQLit 0)),FQBinPred FQGe (FQVar "m") (FQLit 0)], crLetBinds = fromList [], crInjected = [], crParams = fromList ["m"], crLenDefs = fromList [], crResultDef = Nothing}
+const 2 ["f","call-pre:g"] env [0]
+    lhs v:FQInt|FQAnd [FQNot (FQBinPred FQEq (FQVar "m") (FQLit 0)),FQBinPred FQGe (FQVar "m") (FQLit 0)]
+    rhs v:FQInt|FQBinPred FQGe (FQBinArith FQSub (FQVar "m") (FQLit 1)) (FQLit 0)
+origin 2 "call-pre:g" f "/statements/0/body" Just "((- $p0 1))" t.llmll
+axioms f []
+binders f [("_bv_call_g_0",CallBinder {cbCallee = "g", cbRoot = "_bv_call_g_0", cbAbstractable = False, cbUnassumed = False, cbLocalFn = False})]
+counter 1
+-- g
+bytes g []
+bid 4
+bind 4 p v:FQInt|FQTrue
+quals [FQQualifier {qualName = "Q_g_pre_36", qualParams = [("v",FQInt),("p",FQInt)], qualBody = FQBinPred FQGe (FQVar "p") (FQLit 0)},FQQualifier {qualName = "Q_g_post_41", qualParams = [("v",FQInt),("result",FQInt)], qualBody = FQBinPred FQGe (FQVar "result") (FQLit 0)}]
+bytes g []
+det DetPending {dpName = "g", dpEnv = [4], dpSort = FQInt, dpPre = Just (FQBinPred FQGe (FQVar "p") (FQLit 0)), dpPost = FQBinPred FQGe (FQVar "result") (FQLit 0), dpStmt = 1}
+bid 5
+bind 5 result v:FQInt|FQTrue
+cid 3
+cone 3 ConeRec {crFacts = [], crGuards = [FQBinPred FQEq (FQVar "p") (FQLit 0),FQBinPred FQGe (FQVar "p") (FQLit 0)], crLetBinds = fromList [], crInjected = [], crParams = fromList ["p"], crLenDefs = fromList [], crResultDef = Just (FQLit 0)}
+const 3 ["g","body-post-then"] env [4,5]
+    lhs result:FQInt|FQAnd [FQBinPred FQEq (FQVar "p") (FQLit 0),FQAnd [FQBinPred FQGe (FQVar "p") (FQLit 0),FQBinPred FQEq (FQVar "result") (FQLit 0)]]
+    rhs result:FQInt|FQBinPred FQGe (FQVar "result") (FQLit 0)
+origin 3 "body-post-then" g "/statements/1/body" Nothing t.llmll
+bid 6
+bind 6 _bv_call_f_1 v:FQInt|FQBinPred FQEq (FQVar "v") (FQVar "_bv_call_f_1")
+bid 7
+bind 7 result v:FQInt|FQTrue
+cid 4
+cone 4 ConeRec {crFacts = [FQBinPred FQGe (FQVar "_bv_call_f_1") (FQLit 0)], crGuards = [FQNot (FQBinPred FQEq (FQVar "p") (FQLit 0)),FQBinPred FQGe (FQVar "p") (FQLit 0)], crLetBinds = fromList [6], crInjected = [], crParams = fromList ["p"], crLenDefs = fromList [], crResultDef = Just (FQVar "_bv_call_f_1")}
+const 4 ["g","body-post-else"] env [4,6,7]
+    lhs result:FQInt|FQAnd [FQAnd [FQNot (FQBinPred FQEq (FQVar "p") (FQLit 0)),FQBinPred FQGe (FQVar "_bv_call_f_1") (FQLit 0)],FQAnd [FQBinPred FQGe (FQVar "p") (FQLit 0),FQBinPred FQEq (FQVar "result") (FQVar "_bv_call_f_1")]]
+    rhs result:FQInt|FQBinPred FQGe (FQVar "result") (FQLit 0)
+origin 4 "body-post-else" g "/statements/1/body" Nothing t.llmll
+faithful g
+callpre g
+cid 5
+cone 5 ConeRec {crFacts = [], crGuards = [FQNot (FQBinPred FQEq (FQVar "p") (FQLit 0)),FQBinPred FQGe (FQVar "p") (FQLit 0)], crLetBinds = fromList [], crInjected = [], crParams = fromList ["p"], crLenDefs = fromList [], crResultDef = Nothing}
+const 5 ["g","call-pre:f"] env [4]
+    lhs v:FQInt|FQAnd [FQNot (FQBinPred FQEq (FQVar "p") (FQLit 0)),FQBinPred FQGe (FQVar "p") (FQLit 0)]
+    rhs v:FQInt|FQBinPred FQGe (FQVar "p") (FQLit 0)
+origin 5 "call-pre:f" g "/statements/1/body" Just "($p0)" t.llmll
+cid 6
+cone 6 ConeRec {crFacts = [], crGuards = [FQNot (FQBinPred FQEq (FQVar "p") (FQLit 0)),FQBinPred FQGe (FQVar "p") (FQLit 0)], crLetBinds = fromList [], crInjected = [], crParams = fromList ["p"], crLenDefs = fromList [], crResultDef = Nothing}
+const 6 ["g","descent"] env [4]
+    lhs v:FQInt|FQAnd [FQNot (FQBinPred FQEq (FQVar "p") (FQLit 0)),FQBinPred FQGe (FQVar "p") (FQLit 0)]
+    rhs v:FQInt|FQFalse
+origin 6 "descent" g "/statements/1/decreases" Nothing t.llmll
+axioms g []
+binders g [("_bv_call_f_1",CallBinder {cbCallee = "f", cbRoot = "_bv_call_f_1", cbAbstractable = False, cbUnassumed = False, cbLocalFn = False})]
+counter 2
+=== body fold_ctx
+-- f
+bytes f []
+bid 0
+bind 0 m v:FQInt|FQTrue
+quals [FQQualifier {qualName = "Q_f_pre_36", qualParams = [("v",FQInt),("m",FQInt)], qualBody = FQBinPred FQGe (FQVar "m") (FQLit 0)},FQQualifier {qualName = "Q_f_post_41", qualParams = [("v",FQInt),("result",FQInt)], qualBody = FQBinPred FQGe (FQVar "result") (FQLit 0)}]
+bytes f []
+det DetPending {dpName = "f", dpEnv = [0], dpSort = FQInt, dpPre = Just (FQBinPred FQGe (FQVar "m") (FQLit 0)), dpPost = FQBinPred FQGe (FQVar "result") (FQLit 0), dpStmt = 0}
+bid 1
+bind 1 result v:FQInt|FQTrue
+cid 0
+cone 0 ConeRec {crFacts = [], crGuards = [FQBinPred FQEq (FQVar "m") (FQLit 0),FQBinPred FQGe (FQVar "m") (FQLit 0)], crLetBinds = fromList [], crInjected = [], crParams = fromList ["m"], crLenDefs = fromList [], crResultDef = Just (FQLit 0)}
+const 0 ["f","body-post-then"] env [0,1]
+    lhs result:FQInt|FQAnd [FQBinPred FQEq (FQVar "m") (FQLit 0),FQAnd [FQBinPred FQGe (FQVar "m") (FQLit 0),FQBinPred FQEq (FQVar "result") (FQLit 0)]]
+    rhs result:FQInt|FQBinPred FQGe (FQVar "result") (FQLit 0)
+origin 0 "body-post-then" f "/statements/0/body" Nothing t.llmll
+bid 2
+bind 2 _bv_call_g_1 v:FQInt|FQBinPred FQEq (FQVar "v") (FQVar "_bv_call_g_1")
+bid 3
+bind 3 _bv_d_0 v:FQInt|FQBinPred FQEq (FQVar "v") (FQBinArith FQSub (FQVar "m") (FQLit 1))
+bid 4
+bind 4 result v:FQInt|FQTrue
+cid 1
+cone 1 ConeRec {crFacts = [FQBinPred FQGe (FQVar "_bv_call_g_1") (FQLit 0)], crGuards = [FQNot (FQBinPred FQEq (FQVar "m") (FQLit 0)),FQBinPred FQGe (FQVar "m") (FQLit 0)], crLetBinds = fromList [2,3], crInjected = [], crParams = fromList ["m"], crLenDefs = fromList [], crResultDef = Just (FQVar "_bv_call_g_1")}
+const 1 ["f","body-post-else"] env [0,2,3,4]
+    lhs result:FQInt|FQAnd [FQAnd [FQNot (FQBinPred FQEq (FQVar "m") (FQLit 0)),FQBinPred FQGe (FQVar "_bv_call_g_1") (FQLit 0)],FQAnd [FQBinPred FQGe (FQVar "m") (FQLit 0),FQBinPred FQEq (FQVar "result") (FQVar "_bv_call_g_1")]]
+    rhs result:FQInt|FQBinPred FQGe (FQVar "result") (FQLit 0)
+origin 1 "body-post-else" f "/statements/0/body" Nothing t.llmll
+faithful f
+callpre f
+bid 5
+bind 5 _bv_d_0 v:FQInt|FQBinPred FQEq (FQVar "v") (FQBinArith FQSub (FQVar "m") (FQLit 1))
+cid 2
+cone 2 ConeRec {crFacts = [], crGuards = [FQNot (FQBinPred FQEq (FQVar "m") (FQLit 0)),FQBinPred FQGe (FQVar "m") (FQLit 0)], crLetBinds = fromList [5], crInjected = [], crParams = fromList ["m"], crLenDefs = fromList [], crResultDef = Nothing}
+const 2 ["f","call-pre:g"] env [0,5]
+    lhs v:FQInt|FQAnd [FQNot (FQBinPred FQEq (FQVar "m") (FQLit 0)),FQBinPred FQGe (FQVar "m") (FQLit 0)]
+    rhs v:FQInt|FQBinPred FQGe (FQVar "_bv_d_0") (FQLit 0)
+origin 2 "call-pre:g" f "/statements/0/body" Just "(d)" t.llmll
+axioms f []
+binders f [("_bv_call_g_1",CallBinder {cbCallee = "g", cbRoot = "_bv_call_g_1", cbAbstractable = False, cbUnassumed = False, cbLocalFn = False})]
+counter 2
+-- g
+bytes g []
+bid 6
+bind 6 p v:FQInt|FQTrue
+quals [FQQualifier {qualName = "Q_g_pre_36", qualParams = [("v",FQInt),("p",FQInt)], qualBody = FQBinPred FQGe (FQVar "p") (FQLit 0)},FQQualifier {qualName = "Q_g_post_41", qualParams = [("v",FQInt),("result",FQInt)], qualBody = FQBinPred FQGe (FQVar "result") (FQLit 0)}]
+bytes g []
+det DetPending {dpName = "g", dpEnv = [6], dpSort = FQInt, dpPre = Just (FQBinPred FQGe (FQVar "p") (FQLit 0)), dpPost = FQBinPred FQGe (FQVar "result") (FQLit 0), dpStmt = 1}
+bid 7
+bind 7 result v:FQInt|FQTrue
+cid 3
+cone 3 ConeRec {crFacts = [], crGuards = [FQBinPred FQEq (FQVar "p") (FQLit 0),FQBinPred FQGe (FQVar "p") (FQLit 0)], crLetBinds = fromList [], crInjected = [], crParams = fromList ["p"], crLenDefs = fromList [], crResultDef = Just (FQLit 0)}
+const 3 ["g","body-post-then"] env [6,7]
+    lhs result:FQInt|FQAnd [FQBinPred FQEq (FQVar "p") (FQLit 0),FQAnd [FQBinPred FQGe (FQVar "p") (FQLit 0),FQBinPred FQEq (FQVar "result") (FQLit 0)]]
+    rhs result:FQInt|FQBinPred FQGe (FQVar "result") (FQLit 0)
+origin 3 "body-post-then" g "/statements/1/body" Nothing t.llmll
+bid 8
+bind 8 _bv_call_f_3 v:FQInt|FQBinPred FQEq (FQVar "v") (FQVar "_bv_call_f_3")
+bid 9
+bind 9 _bv_d_2 v:FQInt|FQBinPred FQEq (FQVar "v") (FQBinArith FQSub (FQVar "p") (FQLit 1))
+bid 10
+bind 10 result v:FQInt|FQTrue
+cid 4
+cone 4 ConeRec {crFacts = [FQBinPred FQGe (FQVar "_bv_call_f_3") (FQLit 0)], crGuards = [FQNot (FQBinPred FQEq (FQVar "p") (FQLit 0)),FQBinPred FQGe (FQVar "p") (FQLit 0)], crLetBinds = fromList [8,9], crInjected = [], crParams = fromList ["p"], crLenDefs = fromList [], crResultDef = Just (FQVar "_bv_call_f_3")}
+const 4 ["g","body-post-else"] env [6,8,9,10]
+    lhs result:FQInt|FQAnd [FQAnd [FQNot (FQBinPred FQEq (FQVar "p") (FQLit 0)),FQBinPred FQGe (FQVar "_bv_call_f_3") (FQLit 0)],FQAnd [FQBinPred FQGe (FQVar "p") (FQLit 0),FQBinPred FQEq (FQVar "result") (FQVar "_bv_call_f_3")]]
+    rhs result:FQInt|FQBinPred FQGe (FQVar "result") (FQLit 0)
+origin 4 "body-post-else" g "/statements/1/body" Nothing t.llmll
+faithful g
+callpre g
+bid 11
+bind 11 _bv_d_2 v:FQInt|FQBinPred FQEq (FQVar "v") (FQBinArith FQSub (FQVar "p") (FQLit 1))
+cid 5
+cone 5 ConeRec {crFacts = [], crGuards = [FQNot (FQBinPred FQEq (FQVar "p") (FQLit 0)),FQBinPred FQGe (FQVar "p") (FQLit 0)], crLetBinds = fromList [11], crInjected = [], crParams = fromList ["p"], crLenDefs = fromList [], crResultDef = Nothing}
+const 5 ["g","call-pre:f"] env [6,11]
+    lhs v:FQInt|FQAnd [FQNot (FQBinPred FQEq (FQVar "p") (FQLit 0)),FQBinPred FQGe (FQVar "p") (FQLit 0)]
+    rhs v:FQInt|FQBinPred FQGe (FQVar "_bv_d_2") (FQLit 0)
+origin 5 "call-pre:f" g "/statements/1/body" Just "(d)" t.llmll
+bid 12
+bind 12 _bv_d_2 v:FQInt|FQBinPred FQEq (FQVar "v") (FQBinArith FQSub (FQVar "p") (FQLit 1))
+cid 6
+cone 6 ConeRec {crFacts = [], crGuards = [FQNot (FQBinPred FQEq (FQVar "p") (FQLit 0)),FQBinPred FQGe (FQVar "p") (FQLit 0)], crLetBinds = fromList [12], crInjected = [], crParams = fromList ["p"], crLenDefs = fromList [], crResultDef = Nothing}
+const 6 ["g","descent"] env [6,12]
+    lhs v:FQInt|FQAnd [FQNot (FQBinPred FQEq (FQVar "p") (FQLit 0)),FQBinPred FQGe (FQVar "p") (FQLit 0)]
+    rhs v:FQInt|FQFalse
+origin 6 "descent" g "/statements/1/decreases" Nothing t.llmll
+axioms g []
+binders g [("_bv_call_f_3",CallBinder {cbCallee = "f", cbRoot = "_bv_call_f_3", cbAbstractable = False, cbUnassumed = False, cbLocalFn = False})]
+counter 4
+=== body len_mix
+-- f
+bytes f []
+bid 0
+bind 0 m v:FQInt|FQTrue
+bid 1
+bind 1 n v:FQInt|FQTrue
+quals [FQQualifier {qualName = "Q_f_pre_36", qualParams = [("v",FQInt),("m",FQInt)], qualBody = FQBinPred FQGe (FQVar "m") (FQLit 0)},FQQualifier {qualName = "Q_f_pre_36", qualParams = [("v",FQInt),("n",FQInt)], qualBody = FQBinPred FQGe (FQVar "n") (FQLit 0)},FQQualifier {qualName = "Q_f_post_41", qualParams = [("v",FQInt),("result",FQInt)], qualBody = FQBinPred FQGe (FQVar "result") (FQLit 0)}]
+cid 0
+const 0 ["f","decreases"] env [0,1]
+    lhs v:FQInt|FQAnd [FQBinPred FQGe (FQVar "m") (FQLit 0),FQBinPred FQGe (FQVar "n") (FQLit 0)]
+    rhs v:FQInt|FQBinPred FQGe (FQVar "m") (FQLit 0)
+origin 0 "decreases" f "/statements/0/decreases" Nothing t.llmll
+cid 1
+const 1 ["f","decreases"] env [0,1]
+    lhs v:FQInt|FQAnd [FQBinPred FQGe (FQVar "m") (FQLit 0),FQBinPred FQGe (FQVar "n") (FQLit 0)]
+    rhs v:FQInt|FQBinPred FQGe (FQVar "n") (FQLit 0)
+origin 1 "decreases" f "/statements/0/decreases" Nothing t.llmll
+bytes f []
+det DetPending {dpName = "f", dpEnv = [0,1], dpSort = FQInt, dpPre = Just (FQAnd [FQBinPred FQGe (FQVar "m") (FQLit 0),FQBinPred FQGe (FQVar "n") (FQLit 0)]), dpPost = FQBinPred FQGe (FQVar "result") (FQLit 0), dpStmt = 0}
+bid 2
+bind 2 result v:FQInt|FQTrue
+cid 2
+cone 2 ConeRec {crFacts = [], crGuards = [FQBinPred FQEq (FQVar "m") (FQLit 0),FQBinPred FQGe (FQVar "m") (FQLit 0),FQBinPred FQGe (FQVar "n") (FQLit 0)], crLetBinds = fromList [], crInjected = [], crParams = fromList ["m","n"], crLenDefs = fromList [], crResultDef = Just (FQLit 0)}
+const 2 ["f","body-post-then"] env [0,1,2]
+    lhs result:FQInt|FQAnd [FQBinPred FQEq (FQVar "m") (FQLit 0),FQAnd [FQAnd [FQBinPred FQGe (FQVar "m") (FQLit 0),FQBinPred FQGe (FQVar "n") (FQLit 0)],FQBinPred FQEq (FQVar "result") (FQLit 0)]]
+    rhs result:FQInt|FQBinPred FQGe (FQVar "result") (FQLit 0)
+origin 2 "body-post-then" f "/statements/0/body" Nothing t.llmll
+bid 3
+bind 3 _bv_call_g_0 v:FQInt|FQBinPred FQEq (FQVar "v") (FQVar "_bv_call_g_0")
+bid 4
+bind 4 result v:FQInt|FQTrue
+cid 3
+cone 3 ConeRec {crFacts = [FQBinPred FQGe (FQVar "_bv_call_g_0") (FQLit 0)], crGuards = [FQNot (FQBinPred FQEq (FQVar "m") (FQLit 0)),FQBinPred FQGe (FQVar "m") (FQLit 0),FQBinPred FQGe (FQVar "n") (FQLit 0)], crLetBinds = fromList [3], crInjected = [], crParams = fromList ["m","n"], crLenDefs = fromList [], crResultDef = Just (FQVar "_bv_call_g_0")}
+const 3 ["f","body-post-else"] env [0,1,3,4]
+    lhs result:FQInt|FQAnd [FQAnd [FQNot (FQBinPred FQEq (FQVar "m") (FQLit 0)),FQBinPred FQGe (FQVar "_bv_call_g_0") (FQLit 0)],FQAnd [FQAnd [FQBinPred FQGe (FQVar "m") (FQLit 0),FQBinPred FQGe (FQVar "n") (FQLit 0)],FQBinPred FQEq (FQVar "result") (FQVar "_bv_call_g_0")]]
+    rhs result:FQInt|FQBinPred FQGe (FQVar "result") (FQLit 0)
+origin 3 "body-post-else" f "/statements/0/body" Nothing t.llmll
+faithful f
+callpre f
+cid 4
+cone 4 ConeRec {crFacts = [], crGuards = [FQNot (FQBinPred FQEq (FQVar "m") (FQLit 0)),FQBinPred FQGe (FQVar "m") (FQLit 0),FQBinPred FQGe (FQVar "n") (FQLit 0)], crLetBinds = fromList [], crInjected = [], crParams = fromList ["m","n"], crLenDefs = fromList [], crResultDef = Nothing}
+const 4 ["f","call-pre:g"] env [0,1]
+    lhs v:FQInt|FQAnd [FQNot (FQBinPred FQEq (FQVar "m") (FQLit 0)),FQAnd [FQBinPred FQGe (FQVar "m") (FQLit 0),FQBinPred FQGe (FQVar "n") (FQLit 0)]]
+    rhs v:FQInt|FQBinPred FQGe (FQBinArith FQSub (FQVar "m") (FQLit 1)) (FQLit 0)
+origin 4 "call-pre:g" f "/statements/0/body" Just "((- $p0 1))" t.llmll
+axioms f []
+binders f [("_bv_call_g_0",CallBinder {cbCallee = "g", cbRoot = "_bv_call_g_0", cbAbstractable = False, cbUnassumed = False, cbLocalFn = False})]
+counter 1
+-- g
+bytes g []
+bid 5
+bind 5 p v:FQInt|FQTrue
+quals [FQQualifier {qualName = "Q_g_pre_36", qualParams = [("v",FQInt),("p",FQInt)], qualBody = FQBinPred FQGe (FQVar "p") (FQLit 0)},FQQualifier {qualName = "Q_g_post_41", qualParams = [("v",FQInt),("result",FQInt)], qualBody = FQBinPred FQGe (FQVar "result") (FQLit 0)}]
+cid 5
+const 5 ["g","decreases"] env [5]
+    lhs v:FQInt|FQBinPred FQGe (FQVar "p") (FQLit 0)
+    rhs v:FQInt|FQBinPred FQGe (FQVar "p") (FQLit 0)
+origin 5 "decreases" g "/statements/1/decreases" Nothing t.llmll
+bytes g []
+det DetPending {dpName = "g", dpEnv = [5], dpSort = FQInt, dpPre = Just (FQBinPred FQGe (FQVar "p") (FQLit 0)), dpPost = FQBinPred FQGe (FQVar "result") (FQLit 0), dpStmt = 1}
+bid 6
+bind 6 result v:FQInt|FQTrue
+cid 6
+cone 6 ConeRec {crFacts = [], crGuards = [FQBinPred FQEq (FQVar "p") (FQLit 0),FQBinPred FQGe (FQVar "p") (FQLit 0)], crLetBinds = fromList [], crInjected = [], crParams = fromList ["p"], crLenDefs = fromList [], crResultDef = Just (FQLit 0)}
+const 6 ["g","body-post-then"] env [5,6]
+    lhs result:FQInt|FQAnd [FQBinPred FQEq (FQVar "p") (FQLit 0),FQAnd [FQBinPred FQGe (FQVar "p") (FQLit 0),FQBinPred FQEq (FQVar "result") (FQLit 0)]]
+    rhs result:FQInt|FQBinPred FQGe (FQVar "result") (FQLit 0)
+origin 6 "body-post-then" g "/statements/1/body" Nothing t.llmll
+bid 7
+bind 7 _bv_call_f_1 v:FQInt|FQBinPred FQEq (FQVar "v") (FQVar "_bv_call_f_1")
+bid 8
+bind 8 result v:FQInt|FQTrue
+cid 7
+cone 7 ConeRec {crFacts = [FQBinPred FQGe (FQVar "_bv_call_f_1") (FQLit 0)], crGuards = [FQNot (FQBinPred FQEq (FQVar "p") (FQLit 0)),FQBinPred FQGe (FQVar "p") (FQLit 0)], crLetBinds = fromList [7], crInjected = [], crParams = fromList ["p"], crLenDefs = fromList [], crResultDef = Just (FQVar "_bv_call_f_1")}
+const 7 ["g","body-post-else"] env [5,7,8]
+    lhs result:FQInt|FQAnd [FQAnd [FQNot (FQBinPred FQEq (FQVar "p") (FQLit 0)),FQBinPred FQGe (FQVar "_bv_call_f_1") (FQLit 0)],FQAnd [FQBinPred FQGe (FQVar "p") (FQLit 0),FQBinPred FQEq (FQVar "result") (FQVar "_bv_call_f_1")]]
+    rhs result:FQInt|FQBinPred FQGe (FQVar "result") (FQLit 0)
+origin 7 "body-post-else" g "/statements/1/body" Nothing t.llmll
+faithful g
+callpre g
+cid 8
+cone 8 ConeRec {crFacts = [], crGuards = [FQNot (FQBinPred FQEq (FQVar "p") (FQLit 0)),FQBinPred FQGe (FQVar "p") (FQLit 0)], crLetBinds = fromList [], crInjected = [], crParams = fromList ["p"], crLenDefs = fromList [], crResultDef = Nothing}
+const 8 ["g","call-pre:f"] env [5]
+    lhs v:FQInt|FQAnd [FQNot (FQBinPred FQEq (FQVar "p") (FQLit 0)),FQBinPred FQGe (FQVar "p") (FQLit 0)]
+    rhs v:FQInt|FQAnd [FQBinPred FQGe (FQVar "p") (FQLit 0),FQBinPred FQGe (FQBinArith FQSub (FQVar "p") (FQLit 1)) (FQLit 0)]
+origin 8 "call-pre:f" g "/statements/1/body" Just "($p0 (- $p0 1))" t.llmll
+axioms g []
+binders g [("_bv_call_f_1",CallBinder {cbCallee = "f", cbRoot = "_bv_call_f_1", cbAbstractable = False, cbUnassumed = False, cbLocalFn = False})]
+counter 2
+=== body callee_unm
+-- f
+bytes f []
+bid 0
+bind 0 m v:FQInt|FQTrue
+quals [FQQualifier {qualName = "Q_f_pre_36", qualParams = [("v",FQInt),("m",FQInt)], qualBody = FQBinPred FQGe (FQVar "m") (FQLit 0)},FQQualifier {qualName = "Q_f_post_41", qualParams = [("v",FQInt),("result",FQInt)], qualBody = FQBinPred FQGe (FQVar "result") (FQLit 0)}]
+cid 0
+const 0 ["f","decreases"] env [0]
+    lhs v:FQInt|FQBinPred FQGe (FQVar "m") (FQLit 0)
+    rhs v:FQInt|FQBinPred FQGe (FQVar "m") (FQLit 0)
+origin 0 "decreases" f "/statements/0/decreases" Nothing t.llmll
+bytes f []
+det DetPending {dpName = "f", dpEnv = [0], dpSort = FQInt, dpPre = Just (FQBinPred FQGe (FQVar "m") (FQLit 0)), dpPost = FQBinPred FQGe (FQVar "result") (FQLit 0), dpStmt = 0}
+bid 1
+bind 1 result v:FQInt|FQTrue
+cid 1
+cone 1 ConeRec {crFacts = [], crGuards = [FQBinPred FQEq (FQVar "m") (FQLit 0),FQBinPred FQGe (FQVar "m") (FQLit 0)], crLetBinds = fromList [], crInjected = [], crParams = fromList ["m"], crLenDefs = fromList [], crResultDef = Just (FQLit 0)}
+const 1 ["f","body-post-then"] env [0,1]
+    lhs result:FQInt|FQAnd [FQBinPred FQEq (FQVar "m") (FQLit 0),FQAnd [FQBinPred FQGe (FQVar "m") (FQLit 0),FQBinPred FQEq (FQVar "result") (FQLit 0)]]
+    rhs result:FQInt|FQBinPred FQGe (FQVar "result") (FQLit 0)
+origin 1 "body-post-then" f "/statements/0/body" Nothing t.llmll
+bid 2
+bind 2 _bv_call_g_0 v:FQInt|FQBinPred FQEq (FQVar "v") (FQVar "_bv_call_g_0")
+bid 3
+bind 3 result v:FQInt|FQTrue
+cid 2
+cone 2 ConeRec {crFacts = [FQBinPred FQGe (FQVar "_bv_call_g_0") (FQLit 0)], crGuards = [FQNot (FQBinPred FQEq (FQVar "m") (FQLit 0)),FQBinPred FQGe (FQVar "m") (FQLit 0)], crLetBinds = fromList [2], crInjected = [], crParams = fromList ["m"], crLenDefs = fromList [], crResultDef = Just (FQVar "_bv_call_g_0")}
+const 2 ["f","body-post-else"] env [0,2,3]
+    lhs result:FQInt|FQAnd [FQAnd [FQNot (FQBinPred FQEq (FQVar "m") (FQLit 0)),FQBinPred FQGe (FQVar "_bv_call_g_0") (FQLit 0)],FQAnd [FQBinPred FQGe (FQVar "m") (FQLit 0),FQBinPred FQEq (FQVar "result") (FQVar "_bv_call_g_0")]]
+    rhs result:FQInt|FQBinPred FQGe (FQVar "result") (FQLit 0)
+origin 2 "body-post-else" f "/statements/0/body" Nothing t.llmll
+faithful f
+callpre f
+cid 3
+cone 3 ConeRec {crFacts = [], crGuards = [FQNot (FQBinPred FQEq (FQVar "m") (FQLit 0)),FQBinPred FQGe (FQVar "m") (FQLit 0)], crLetBinds = fromList [], crInjected = [], crParams = fromList ["m"], crLenDefs = fromList [], crResultDef = Nothing}
+const 3 ["f","call-pre:g"] env [0]
+    lhs v:FQInt|FQAnd [FQNot (FQBinPred FQEq (FQVar "m") (FQLit 0)),FQBinPred FQGe (FQVar "m") (FQLit 0)]
+    rhs v:FQInt|FQBinPred FQGe (FQBinArith FQSub (FQVar "m") (FQLit 1)) (FQLit 0)
+origin 3 "call-pre:g" f "/statements/0/body" Just "((- $p0 1))" t.llmll
+axioms f []
+binders f [("_bv_call_g_0",CallBinder {cbCallee = "g", cbRoot = "_bv_call_g_0", cbAbstractable = False, cbUnassumed = False, cbLocalFn = False})]
+counter 1
+-- g
+bytes g []
+bid 4
+bind 4 p v:FQInt|FQTrue
+quals [FQQualifier {qualName = "Q_g_pre_36", qualParams = [("v",FQInt),("p",FQInt)], qualBody = FQBinPred FQGe (FQVar "p") (FQLit 0)},FQQualifier {qualName = "Q_g_post_41", qualParams = [("v",FQInt),("result",FQInt)], qualBody = FQBinPred FQGe (FQVar "result") (FQLit 0)}]
+bytes g []
+det DetPending {dpName = "g", dpEnv = [4], dpSort = FQInt, dpPre = Just (FQBinPred FQGe (FQVar "p") (FQLit 0)), dpPost = FQBinPred FQGe (FQVar "result") (FQLit 0), dpStmt = 1}
+bid 5
+bind 5 result v:FQInt|FQTrue
+cid 4
+cone 4 ConeRec {crFacts = [], crGuards = [FQBinPred FQEq (FQVar "p") (FQLit 0),FQBinPred FQGe (FQVar "p") (FQLit 0)], crLetBinds = fromList [], crInjected = [], crParams = fromList ["p"], crLenDefs = fromList [], crResultDef = Just (FQLit 0)}
+const 4 ["g","body-post-then"] env [4,5]
+    lhs result:FQInt|FQAnd [FQBinPred FQEq (FQVar "p") (FQLit 0),FQAnd [FQBinPred FQGe (FQVar "p") (FQLit 0),FQBinPred FQEq (FQVar "result") (FQLit 0)]]
+    rhs result:FQInt|FQBinPred FQGe (FQVar "result") (FQLit 0)
+origin 4 "body-post-then" g "/statements/1/body" Nothing t.llmll
+bid 6
+bind 6 _bv_call_f_1 v:FQInt|FQBinPred FQEq (FQVar "v") (FQVar "_bv_call_f_1")
+bid 7
+bind 7 result v:FQInt|FQTrue
+cid 5
+cone 5 ConeRec {crFacts = [FQBinPred FQGe (FQVar "_bv_call_f_1") (FQLit 0)], crGuards = [FQNot (FQBinPred FQEq (FQVar "p") (FQLit 0)),FQBinPred FQGe (FQVar "p") (FQLit 0)], crLetBinds = fromList [6], crInjected = [], crParams = fromList ["p"], crLenDefs = fromList [], crResultDef = Just (FQVar "_bv_call_f_1")}
+const 5 ["g","body-post-else"] env [4,6,7]
+    lhs result:FQInt|FQAnd [FQAnd [FQNot (FQBinPred FQEq (FQVar "p") (FQLit 0)),FQBinPred FQGe (FQVar "_bv_call_f_1") (FQLit 0)],FQAnd [FQBinPred FQGe (FQVar "p") (FQLit 0),FQBinPred FQEq (FQVar "result") (FQVar "_bv_call_f_1")]]
+    rhs result:FQInt|FQBinPred FQGe (FQVar "result") (FQLit 0)
+origin 5 "body-post-else" g "/statements/1/body" Nothing t.llmll
+faithful g
+callpre g
+cid 6
+cone 6 ConeRec {crFacts = [], crGuards = [FQNot (FQBinPred FQEq (FQVar "p") (FQLit 0)),FQBinPred FQGe (FQVar "p") (FQLit 0)], crLetBinds = fromList [], crInjected = [], crParams = fromList ["p"], crLenDefs = fromList [], crResultDef = Nothing}
+const 6 ["g","call-pre:f"] env [4]
+    lhs v:FQInt|FQAnd [FQNot (FQBinPred FQEq (FQVar "p") (FQLit 0)),FQBinPred FQGe (FQVar "p") (FQLit 0)]
+    rhs v:FQInt|FQBinPred FQGe (FQVar "p") (FQLit 0)
+origin 6 "call-pre:f" g "/statements/1/body" Just "($p0)" t.llmll
+axioms g []
+binders g [("_bv_call_f_1",CallBinder {cbCallee = "f", cbRoot = "_bv_call_f_1", cbAbstractable = False, cbUnassumed = False, cbLocalFn = False})]
+counter 2
+=== body callee_unt
+-- f
+bytes f []
+bid 0
+bind 0 m v:FQInt|FQTrue
+quals [FQQualifier {qualName = "Q_f_pre_36", qualParams = [("v",FQInt),("m",FQInt)], qualBody = FQBinPred FQGe (FQVar "m") (FQLit 0)},FQQualifier {qualName = "Q_f_post_41", qualParams = [("v",FQInt),("result",FQInt)], qualBody = FQBinPred FQGe (FQVar "result") (FQLit 0)}]
+cid 0
+const 0 ["f","decreases"] env [0]
+    lhs v:FQInt|FQBinPred FQGe (FQVar "m") (FQLit 0)
+    rhs v:FQInt|FQBinPred FQGe (FQVar "m") (FQLit 0)
+origin 0 "decreases" f "/statements/0/decreases" Nothing t.llmll
+bytes f []
+det DetPending {dpName = "f", dpEnv = [0], dpSort = FQInt, dpPre = Just (FQBinPred FQGe (FQVar "m") (FQLit 0)), dpPost = FQBinPred FQGe (FQVar "result") (FQLit 0), dpStmt = 0}
+bid 1
+bind 1 result v:FQInt|FQTrue
+cid 1
+cone 1 ConeRec {crFacts = [], crGuards = [FQBinPred FQEq (FQVar "m") (FQLit 0),FQBinPred FQGe (FQVar "m") (FQLit 0)], crLetBinds = fromList [], crInjected = [], crParams = fromList ["m"], crLenDefs = fromList [], crResultDef = Just (FQLit 0)}
+const 1 ["f","body-post-then"] env [0,1]
+    lhs result:FQInt|FQAnd [FQBinPred FQEq (FQVar "m") (FQLit 0),FQAnd [FQBinPred FQGe (FQVar "m") (FQLit 0),FQBinPred FQEq (FQVar "result") (FQLit 0)]]
+    rhs result:FQInt|FQBinPred FQGe (FQVar "result") (FQLit 0)
+origin 1 "body-post-then" f "/statements/0/body" Nothing t.llmll
+bid 2
+bind 2 _bv_call_g_0 v:FQInt|FQBinPred FQEq (FQVar "v") (FQVar "_bv_call_g_0")
+bid 3
+bind 3 result v:FQInt|FQTrue
+cid 2
+cone 2 ConeRec {crFacts = [FQBinPred FQGe (FQVar "_bv_call_g_0") (FQLit 0)], crGuards = [FQNot (FQBinPred FQEq (FQVar "m") (FQLit 0)),FQBinPred FQGe (FQVar "m") (FQLit 0)], crLetBinds = fromList [2], crInjected = [], crParams = fromList ["m"], crLenDefs = fromList [], crResultDef = Just (FQVar "_bv_call_g_0")}
+const 2 ["f","body-post-else"] env [0,2,3]
+    lhs result:FQInt|FQAnd [FQAnd [FQNot (FQBinPred FQEq (FQVar "m") (FQLit 0)),FQBinPred FQGe (FQVar "_bv_call_g_0") (FQLit 0)],FQAnd [FQBinPred FQGe (FQVar "m") (FQLit 0),FQBinPred FQEq (FQVar "result") (FQVar "_bv_call_g_0")]]
+    rhs result:FQInt|FQBinPred FQGe (FQVar "result") (FQLit 0)
+origin 2 "body-post-else" f "/statements/0/body" Nothing t.llmll
+faithful f
+callpre f
+cid 3
+cone 3 ConeRec {crFacts = [], crGuards = [FQNot (FQBinPred FQEq (FQVar "m") (FQLit 0)),FQBinPred FQGe (FQVar "m") (FQLit 0)], crLetBinds = fromList [], crInjected = [], crParams = fromList ["m"], crLenDefs = fromList [], crResultDef = Nothing}
+const 3 ["f","call-pre:g"] env [0]
+    lhs v:FQInt|FQAnd [FQNot (FQBinPred FQEq (FQVar "m") (FQLit 0)),FQBinPred FQGe (FQVar "m") (FQLit 0)]
+    rhs v:FQInt|FQBinPred FQGe (FQBinArith FQSub (FQVar "m") (FQLit 1)) (FQLit 0)
+origin 3 "call-pre:g" f "/statements/0/body" Just "((- $p0 1))" t.llmll
+axioms f []
+binders f [("_bv_call_g_0",CallBinder {cbCallee = "g", cbRoot = "_bv_call_g_0", cbAbstractable = False, cbUnassumed = False, cbLocalFn = False})]
+counter 1
+-- g
+bytes g []
+bid 4
+bind 4 p v:FQInt|FQTrue
+quals [FQQualifier {qualName = "Q_g_pre_36", qualParams = [("v",FQInt),("p",FQInt)], qualBody = FQBinPred FQGe (FQVar "p") (FQLit 0)},FQQualifier {qualName = "Q_g_post_41", qualParams = [("v",FQInt),("result",FQInt)], qualBody = FQBinPred FQGe (FQVar "result") (FQLit 0)}]
+skip g
+bytes g []
+det DetPending {dpName = "g", dpEnv = [4], dpSort = FQInt, dpPre = Just (FQBinPred FQGe (FQVar "p") (FQLit 0)), dpPost = FQBinPred FQGe (FQVar "result") (FQLit 0), dpStmt = 1}
+bid 5
+bind 5 result v:FQInt|FQTrue
+cid 4
+cone 4 ConeRec {crFacts = [], crGuards = [FQBinPred FQEq (FQVar "p") (FQLit 0),FQBinPred FQGe (FQVar "p") (FQLit 0)], crLetBinds = fromList [], crInjected = [], crParams = fromList ["p"], crLenDefs = fromList [], crResultDef = Just (FQLit 0)}
+const 4 ["g","body-post-then"] env [4,5]
+    lhs result:FQInt|FQAnd [FQBinPred FQEq (FQVar "p") (FQLit 0),FQAnd [FQBinPred FQGe (FQVar "p") (FQLit 0),FQBinPred FQEq (FQVar "result") (FQLit 0)]]
+    rhs result:FQInt|FQBinPred FQGe (FQVar "result") (FQLit 0)
+origin 4 "body-post-then" g "/statements/1/body" Nothing t.llmll
+bid 6
+bind 6 _bv_call_f_1 v:FQInt|FQBinPred FQEq (FQVar "v") (FQVar "_bv_call_f_1")
+bid 7
+bind 7 result v:FQInt|FQTrue
+cid 5
+cone 5 ConeRec {crFacts = [FQBinPred FQGe (FQVar "_bv_call_f_1") (FQLit 0)], crGuards = [FQNot (FQBinPred FQEq (FQVar "p") (FQLit 0)),FQBinPred FQGe (FQVar "p") (FQLit 0)], crLetBinds = fromList [6], crInjected = [], crParams = fromList ["p"], crLenDefs = fromList [], crResultDef = Just (FQVar "_bv_call_f_1")}
+const 5 ["g","body-post-else"] env [4,6,7]
+    lhs result:FQInt|FQAnd [FQAnd [FQNot (FQBinPred FQEq (FQVar "p") (FQLit 0)),FQBinPred FQGe (FQVar "_bv_call_f_1") (FQLit 0)],FQAnd [FQBinPred FQGe (FQVar "p") (FQLit 0),FQBinPred FQEq (FQVar "result") (FQVar "_bv_call_f_1")]]
+    rhs result:FQInt|FQBinPred FQGe (FQVar "result") (FQLit 0)
+origin 5 "body-post-else" g "/statements/1/body" Nothing t.llmll
+faithful g
+callpre g
+cid 6
+cone 6 ConeRec {crFacts = [], crGuards = [FQNot (FQBinPred FQEq (FQVar "p") (FQLit 0)),FQBinPred FQGe (FQVar "p") (FQLit 0)], crLetBinds = fromList [], crInjected = [], crParams = fromList ["p"], crLenDefs = fromList [], crResultDef = Nothing}
+const 6 ["g","call-pre:f"] env [4]
+    lhs v:FQInt|FQAnd [FQNot (FQBinPred FQEq (FQVar "p") (FQLit 0)),FQBinPred FQGe (FQVar "p") (FQLit 0)]
+    rhs v:FQInt|FQBinPred FQGe (FQVar "p") (FQLit 0)
+origin 6 "call-pre:f" g "/statements/1/body" Just "($p0)" t.llmll
+diag SevWarning Nothing "decreases measure of 'g' has a non-linear-arithmetic component; no descent obligation emitted (the function stays termination_unverified)."
+axioms g []
+binders g [("_bv_call_f_1",CallBinder {cbCallee = "f", cbRoot = "_bv_call_f_1", cbAbstractable = False, cbUnassumed = False, cbLocalFn = False})]
+counter 2
+=== body desc_ctx
+-- w
+bytes w []
+bid 0
+bind 0 k v:FQInt|FQTrue
+bid 1
+bind 1 m$has v:FQMapArr|FQTrue
+bid 2
+bind 2 m$val v:FQMapArr|FQTrue
+quals []
+bid 3
+bind 3 result$has v:FQMapArr|FQTrue
+bid 4
+bind 4 result$val v:FQMapArr|FQTrue
+cid 0
+const 0 ["w","body-post"] env [0,1,2,3,4]
+    lhs result:FQInt|FQAnd [FQBinPred FQEq (FQVar "result$has") (FQApp "Map_store" [FQVar "m$has",FQVar "k",FQLit 1]),FQBinPred FQEq (FQVar "result$val") (FQApp "Map_store" [FQVar "m$val",FQVar "k",FQLit 1])]
+    rhs result:FQInt|FQBinPred FQEq (FQApp "Map_select" [FQVar "result$has",FQVar "k"]) (FQLit 1)
+origin 0 "body-post" w "/statements/0/body" Nothing t.llmll
+faithful w
+counter 0
+-- f
+bytes f []
+bid 5
+bind 5 n v:FQInt|FQTrue
+bid 6
+bind 6 m$has v:FQMapArr|FQTrue
+bid 7
+bind 7 m$val v:FQMapArr|FQTrue
+quals [FQQualifier {qualName = "Q_f_pre_36", qualParams = [("v",FQInt),("n",FQInt)], qualBody = FQBinPred FQGe (FQVar "n") (FQLit 0)},FQQualifier {qualName = "Q_f_post_41", qualParams = [("v",FQInt),("result",FQInt)], qualBody = FQBinPred FQGe (FQVar "result") (FQLit 0)}]
+cid 1
+const 1 ["f","decreases"] env [5,6,7]
+    lhs v:FQInt|FQBinPred FQGe (FQVar "n") (FQLit 0)
+    rhs v:FQInt|FQBinPred FQGe (FQVar "n") (FQLit 0)
+origin 1 "decreases" f "/statements/1/decreases" Nothing t.llmll
+bytes f []
+det DetPending {dpName = "f", dpEnv = [5,6,7], dpSort = FQInt, dpPre = Just (FQBinPred FQGe (FQVar "n") (FQLit 0)), dpPost = FQBinPred FQGe (FQVar "result") (FQLit 0), dpStmt = 1}
+bid 8
+bind 8 result v:FQInt|FQTrue
+cid 2
+cone 2 ConeRec {crFacts = [], crGuards = [FQBinPred FQEq (FQVar "n") (FQLit 0),FQBinPred FQGe (FQVar "n") (FQLit 0)], crLetBinds = fromList [], crInjected = [], crParams = fromList ["m","m_has","m_val","n"], crLenDefs = fromList [], crResultDef = Just (FQLit 0)}
+const 2 ["f","body-post-then"] env [5,6,7,8]
+    lhs result:FQInt|FQAnd [FQBinPred FQEq (FQVar "n") (FQLit 0),FQAnd [FQBinPred FQGe (FQVar "n") (FQLit 0),FQBinPred FQEq (FQVar "result") (FQLit 0)]]
+    rhs result:FQInt|FQBinPred FQGe (FQVar "result") (FQLit 0)
+origin 2 "body-post-then" f "/statements/1/body" Nothing t.llmll
+bid 9
+bind 9 _bv_call_w_0 v:FQMapArr|FQBinPred FQEq (FQVar "v") (FQVar "_bv_call_w_0")
+bid 10
+bind 10 _bv_call_w_0$has v:FQMapArr|FQBinPred FQEq (FQVar "v") (FQVar "_bv_call_w_0$has")
+bid 11
+bind 11 _bv_call_w_0$val v:FQMapArr|FQBinPred FQEq (FQVar "v") (FQVar "_bv_call_w_0$val")
+bid 12
+bind 12 _bv_call_f_2 v:FQInt|FQBinPred FQEq (FQVar "v") (FQVar "_bv_call_f_2")
+bid 13
+bind 13 _bv_d_1 v:FQInt|FQBinPred FQEq (FQVar "v") (FQBinArith FQSub (FQVar "n") (FQLit 1))
+bid 14
+bind 14 result v:FQInt|FQTrue
+cid 3
+cone 3 ConeRec {crFacts = [FQBinPred FQEq (FQApp "Map_select" [FQVar "_bv_call_w_0$has",FQVar "n"]) (FQLit 1),FQBinPred FQGe (FQVar "_bv_call_f_2") (FQLit 0)], crGuards = [FQNot (FQBinPred FQEq (FQVar "n") (FQLit 0)),FQBinPred FQGe (FQVar "n") (FQLit 0)], crLetBinds = fromList [9,10,11,12,13], crInjected = [], crParams = fromList ["m","m_has","m_val","n"], crLenDefs = fromList [], crResultDef = Just (FQVar "_bv_call_f_2")}
+const 3 ["f","body-post-else"] env [5,6,7,9,10,11,12,13,14]
+    lhs result:FQInt|FQAnd [FQAnd [FQNot (FQBinPred FQEq (FQVar "n") (FQLit 0)),FQAnd [FQBinPred FQGe (FQVar "_bv_call_f_2") (FQLit 0),FQBinPred FQEq (FQApp "Map_select" [FQVar "_bv_call_w_0$has",FQVar "n"]) (FQLit 1)]],FQAnd [FQBinPred FQGe (FQVar "n") (FQLit 0),FQBinPred FQEq (FQVar "result") (FQVar "_bv_call_f_2")]]
+    rhs result:FQInt|FQBinPred FQGe (FQVar "result") (FQLit 0)
+origin 3 "body-post-else" f "/statements/1/body" Nothing t.llmll
+faithful f
+callpre f
+bid 15
+bind 15 _bv_call_w_0 v:FQMapArr|FQTrue
+bid 16
+bind 16 _bv_call_w_0$has v:FQMapArr|FQTrue
+bid 17
+bind 17 _bv_call_w_0$val v:FQMapArr|FQTrue
+bid 18
+bind 18 _bv_d_1 v:FQInt|FQBinPred FQEq (FQVar "v") (FQBinArith FQSub (FQVar "n") (FQLit 1))
+cid 4
+cone 4 ConeRec {crFacts = [FQBinPred FQEq (FQApp "Map_select" [FQVar "_bv_call_w_0$has",FQVar "n"]) (FQLit 1)], crGuards = [FQNot (FQBinPred FQEq (FQVar "n") (FQLit 0)),FQBinPred FQGe (FQVar "n") (FQLit 0)], crLetBinds = fromList [18], crInjected = [], crParams = fromList ["m","m_has","m_val","n"], crLenDefs = fromList [], crResultDef = Nothing}
+const 4 ["f","call-pre:f"] env [5,6,7,15,16,17,18]
+    lhs v:FQInt|FQAnd [FQNot (FQBinPred FQEq (FQVar "n") (FQLit 0)),FQAnd [FQBinPred FQGe (FQVar "n") (FQLit 0),FQBinPred FQEq (FQApp "Map_select" [FQVar "_bv_call_w_0$has",FQVar "n"]) (FQLit 1)]]
+    rhs v:FQInt|FQBinPred FQGe (FQVar "_bv_d_1") (FQLit 0)
+origin 4 "call-pre:f" f "/statements/1/body" Just "(q d)" t.llmll
+bid 19
+bind 19 _bv_call_w_0 v:FQMapArr|FQTrue
+bid 20
+bind 20 _bv_call_w_0$has v:FQMapArr|FQTrue
+bid 21
+bind 21 _bv_call_w_0$val v:FQMapArr|FQTrue
+bid 22
+bind 22 _bv_d_1 v:FQInt|FQBinPred FQEq (FQVar "v") (FQBinArith FQSub (FQVar "n") (FQLit 1))
+cid 5
+cone 5 ConeRec {crFacts = [FQBinPred FQEq (FQApp "Map_select" [FQVar "_bv_call_w_0$has",FQVar "n"]) (FQLit 1)], crGuards = [FQNot (FQBinPred FQEq (FQVar "n") (FQLit 0)),FQBinPred FQGe (FQVar "n") (FQLit 0)], crLetBinds = fromList [22], crInjected = [], crParams = fromList ["m","m_has","m_val","n"], crLenDefs = fromList [], crResultDef = Nothing}
+const 5 ["f","descent"] env [5,6,7,19,20,21,22]
+    lhs v:FQInt|FQAnd [FQNot (FQBinPred FQEq (FQVar "n") (FQLit 0)),FQAnd [FQBinPred FQGe (FQVar "n") (FQLit 0),FQBinPred FQEq (FQApp "Map_select" [FQVar "_bv_call_w_0$has",FQVar "n"]) (FQLit 1)]]
+    rhs v:FQInt|FQBinPred FQLt (FQVar "_bv_d_1") (FQVar "n")
+origin 5 "descent" f "/statements/1/decreases" Nothing t.llmll
+axioms f []
+binders f [("_bv_call_w_0",CallBinder {cbCallee = "w", cbRoot = "_bv_call_w_0", cbAbstractable = True, cbUnassumed = False, cbLocalFn = False}),("_bv_call_w_0$has",CallBinder {cbCallee = "w", cbRoot = "_bv_call_w_0", cbAbstractable = True, cbUnassumed = False, cbLocalFn = False}),("_bv_call_w_0$val",CallBinder {cbCallee = "w", cbRoot = "_bv_call_w_0", cbAbstractable = True, cbUnassumed = False, cbLocalFn = False}),("_bv_call_f_2",CallBinder {cbCallee = "f", cbRoot = "_bv_call_f_2", cbAbstractable = True, cbUnassumed = False, cbLocalFn = False})]
+counter 3
+=== body lendef
+-- need
+bytes need ["b"]
+bid 0
+bind 0 i v:FQInt|FQTrue
+bid 1
+bind 1 b v:FQArr FQInt FQInt|FQTrue
+quals [FQQualifier {qualName = "Q_need_post_41", qualParams = [("v",FQInt),("result",FQInt)], qualBody = FQBinPred FQGe (FQVar "result") (FQLit 0)}]
+bytes need ["b"]
+det DetPending {dpName = "need", dpEnv = [0,1], dpSort = FQInt, dpPre = Just (FQAnd [FQBinPred FQGe (FQVar "i") (FQLit 0),FQBinPred FQLt (FQVar "i") (FQApp "bytesLen" [FQVar "b"])]), dpPost = FQBinPred FQGe (FQVar "result") (FQLit 0), dpStmt = 0}
+bid 2
+bind 2 result v:FQInt|FQTrue
+cid 0
+cone 0 ConeRec {crFacts = [], crGuards = [FQBinPred FQGe (FQVar "i") (FQLit 0),FQBinPred FQLt (FQVar "i") (FQApp "bytesLen" [FQVar "b"])], crLetBinds = fromList [], crInjected = [], crParams = fromList ["b","i"], crLenDefs = fromList [], crResultDef = Just (FQLit 0)}
+const 0 ["need","body-post"] env [0,1,2]
+    lhs result:FQInt|FQAnd [FQAnd [FQBinPred FQGe (FQVar "i") (FQLit 0),FQBinPred FQLt (FQVar "i") (FQApp "bytesLen" [FQVar "b"])],FQBinPred FQEq (FQVar "result") (FQLit 0)]
+    rhs result:FQInt|FQBinPred FQGe (FQVar "result") (FQLit 0)
+origin 0 "body-post" need "/statements/0/body" Nothing t.llmll
+faithful need
+axioms need []
+binders need []
+counter 0
+-- f
+bytes f ["b"]
+bid 3
+bind 3 n v:FQInt|FQTrue
+bid 4
+bind 4 b v:FQArr FQInt FQInt|FQTrue
+quals [FQQualifier {qualName = "Q_f_post_41", qualParams = [("v",FQInt),("result",FQInt)], qualBody = FQBinPred FQGe (FQVar "result") (FQLit 0)}]
+cid 1
+const 1 ["f","decreases"] env [3,4]
+    lhs v:FQInt|FQAnd [FQBinPred FQGe (FQVar "n") (FQLit 1),FQBinPred FQLe (FQVar "n") (FQApp "bytesLen" [FQVar "b"])]
+    rhs v:FQInt|FQBinPred FQGe (FQVar "n") (FQLit 0)
+origin 1 "decreases" f "/statements/1/decreases" Nothing t.llmll
+bytes f ["_bv_call_bytes_slice_0","b"]
+det DetPending {dpName = "f", dpEnv = [3,4], dpSort = FQInt, dpPre = Just (FQAnd [FQBinPred FQGe (FQVar "n") (FQLit 1),FQBinPred FQLe (FQVar "n") (FQApp "bytesLen" [FQVar "b"])]), dpPost = FQBinPred FQGe (FQVar "result") (FQLit 0), dpStmt = 1}
+bid 5
+bind 5 _bv_call_bytes_slice_0 v:FQArr FQInt FQInt|FQBinPred FQEq (FQVar "v") (FQVar "_bv_call_bytes_slice_0")
+bid 6
+bind 6 _bv_call_need_2 v:FQInt|FQBinPred FQEq (FQVar "v") (FQVar "_bv_call_need_2")
+bid 7
+bind 7 _bv_call_f_3 v:FQInt|FQBinPred FQEq (FQVar "v") (FQVar "_bv_call_f_3")
+bid 8
+bind 8 _bv_z_1 v:FQInt|FQBinPred FQEq (FQVar "v") (FQBinArith FQSub (FQVar "n") (FQLit 1))
+bid 9
+bind 9 result v:FQInt|FQTrue
+cid 2
+cone 2 ConeRec {crFacts = [FQBinPred FQEq (FQApp "bytesLen" [FQVar "_bv_call_bytes_slice_0"]) (FQBinArith FQSub (FQVar "n") (FQLit 0)),FQBinPred FQGe (FQVar "_bv_call_need_2") (FQLit 0),FQBinPred FQGe (FQVar "_bv_call_f_3") (FQLit 0)], crGuards = [FQBinPred FQGt (FQVar "n") (FQLit 1),FQBinPred FQGe (FQVar "n") (FQLit 1),FQBinPred FQLe (FQVar "n") (FQApp "bytesLen" [FQVar "b"])], crLetBinds = fromList [5,6,7,8], crInjected = [], crParams = fromList ["b","n"], crLenDefs = fromList [("_bv_call_bytes_slice_0",FQBinPred FQEq (FQApp "bytesLen" [FQVar "_bv_call_bytes_slice_0"]) (FQBinArith FQSub (FQVar "n") (FQLit 0)))], crResultDef = Just (FQVar "_bv_call_f_3")}
+const 2 ["f","body-post-then"] env [3,4,5,6,7,8,9]
+    lhs result:FQInt|FQAnd [FQAnd [FQAnd [FQAnd [FQBinPred FQGt (FQVar "n") (FQLit 1),FQBinPred FQGe (FQVar "_bv_call_f_3") (FQLit 0)],FQBinPred FQGe (FQVar "_bv_call_need_2") (FQLit 0)],FQBinPred FQEq (FQApp "bytesLen" [FQVar "_bv_call_bytes_slice_0"]) (FQBinArith FQSub (FQVar "n") (FQLit 0))],FQAnd [FQAnd [FQBinPred FQGe (FQVar "n") (FQLit 1),FQBinPred FQLe (FQVar "n") (FQApp "bytesLen" [FQVar "b"])],FQBinPred FQEq (FQVar "result") (FQVar "_bv_call_f_3")]]
+    rhs result:FQInt|FQBinPred FQGe (FQVar "result") (FQLit 0)
+origin 2 "body-post-then" f "/statements/1/body" Nothing t.llmll
+bid 10
+bind 10 _bv_call_bytes_slice_0 v:FQArr FQInt FQInt|FQBinPred FQEq (FQVar "v") (FQVar "_bv_call_bytes_slice_0")
+bid 11
+bind 11 _bv_call_need_2 v:FQInt|FQBinPred FQEq (FQVar "v") (FQVar "_bv_call_need_2")
+bid 12
+bind 12 _bv_z_1 v:FQInt|FQBinPred FQEq (FQVar "v") (FQBinArith FQSub (FQVar "n") (FQLit 1))
+bid 13
+bind 13 result v:FQInt|FQTrue
+cid 3
+cone 3 ConeRec {crFacts = [FQBinPred FQEq (FQApp "bytesLen" [FQVar "_bv_call_bytes_slice_0"]) (FQBinArith FQSub (FQVar "n") (FQLit 0)),FQBinPred FQGe (FQVar "_bv_call_need_2") (FQLit 0)], crGuards = [FQNot (FQBinPred FQGt (FQVar "n") (FQLit 1)),FQBinPred FQGe (FQVar "n") (FQLit 1),FQBinPred FQLe (FQVar "n") (FQApp "bytesLen" [FQVar "b"])], crLetBinds = fromList [10,11,12], crInjected = [], crParams = fromList ["b","n"], crLenDefs = fromList [("_bv_call_bytes_slice_0",FQBinPred FQEq (FQApp "bytesLen" [FQVar "_bv_call_bytes_slice_0"]) (FQBinArith FQSub (FQVar "n") (FQLit 0)))], crResultDef = Just (FQVar "_bv_call_need_2")}
+const 3 ["f","body-post-else"] env [3,4,10,11,12,13]
+    lhs result:FQInt|FQAnd [FQAnd [FQAnd [FQNot (FQBinPred FQGt (FQVar "n") (FQLit 1)),FQBinPred FQGe (FQVar "_bv_call_need_2") (FQLit 0)],FQBinPred FQEq (FQApp "bytesLen" [FQVar "_bv_call_bytes_slice_0"]) (FQBinArith FQSub (FQVar "n") (FQLit 0))],FQAnd [FQAnd [FQBinPred FQGe (FQVar "n") (FQLit 1),FQBinPred FQLe (FQVar "n") (FQApp "bytesLen" [FQVar "b"])],FQBinPred FQEq (FQVar "result") (FQVar "_bv_call_need_2")]]
+    rhs result:FQInt|FQBinPred FQGe (FQVar "result") (FQLit 0)
+origin 3 "body-post-else" f "/statements/1/body" Nothing t.llmll
+faithful f
+callpre f
+bid 14
+bind 14 _bv_z_1 v:FQInt|FQBinPred FQEq (FQVar "v") (FQBinArith FQSub (FQVar "n") (FQLit 1))
+cid 4
+cone 4 ConeRec {crFacts = [], crGuards = [FQBinPred FQGe (FQVar "n") (FQLit 1),FQBinPred FQLe (FQVar "n") (FQApp "bytesLen" [FQVar "b"])], crLetBinds = fromList [14], crInjected = [], crParams = fromList ["b","n"], crLenDefs = fromList [("_bv_call_bytes_slice_0",FQBinPred FQEq (FQApp "bytesLen" [FQVar "_bv_call_bytes_slice_0"]) (FQBinArith FQSub (FQVar "n") (FQLit 0)))], crResultDef = Nothing}
+const 4 ["f","call-pre:bytes-slice"] env [3,4,14]
+    lhs v:FQInt|FQAnd [FQBinPred FQGe (FQVar "n") (FQLit 1),FQBinPred FQLe (FQVar "n") (FQApp "bytesLen" [FQVar "b"])]
+    rhs v:FQInt|FQAnd [FQBinPred FQGe (FQLit 0) (FQLit 0),FQBinPred FQLe (FQLit 0) (FQVar "n"),FQBinPred FQLe (FQVar "n") (FQApp "bytesLen" [FQVar "b"])]
+origin 4 "call-pre:bytes-slice" f "/statements/1/body" Nothing t.llmll
+bid 15
+bind 15 _bv_call_bytes_slice_0 v:FQArr FQInt FQInt|FQTrue
+bid 16
+bind 16 _bv_z_1 v:FQInt|FQBinPred FQEq (FQVar "v") (FQBinArith FQSub (FQVar "n") (FQLit 1))
+cid 5
+cone 5 ConeRec {crFacts = [FQBinPred FQEq (FQApp "bytesLen" [FQVar "_bv_call_bytes_slice_0"]) (FQBinArith FQSub (FQVar "n") (FQLit 0))], crGuards = [FQBinPred FQGe (FQVar "n") (FQLit 1),FQBinPred FQLe (FQVar "n") (FQApp "bytesLen" [FQVar "b"])], crLetBinds = fromList [16], crInjected = [], crParams = fromList ["b","n"], crLenDefs = fromList [("_bv_call_bytes_slice_0",FQBinPred FQEq (FQApp "bytesLen" [FQVar "_bv_call_bytes_slice_0"]) (FQBinArith FQSub (FQVar "n") (FQLit 0)))], crResultDef = Nothing}
+const 5 ["f","call-pre:need"] env [3,4,15,16]
+    lhs v:FQInt|FQAnd [FQAnd [FQBinPred FQGe (FQVar "n") (FQLit 1),FQBinPred FQLe (FQVar "n") (FQApp "bytesLen" [FQVar "b"])],FQBinPred FQEq (FQApp "bytesLen" [FQVar "_bv_call_bytes_slice_0"]) (FQBinArith FQSub (FQVar "n") (FQLit 0))]
+    rhs v:FQInt|FQAnd [FQBinPred FQGe (FQVar "_bv_z_1") (FQLit 0),FQBinPred FQLt (FQVar "_bv_z_1") (FQApp "bytesLen" [FQVar "_bv_call_bytes_slice_0"])]
+origin 5 "call-pre:need" f "/statements/1/body" Just "(s z)" t.llmll
+bid 17
+bind 17 _bv_call_bytes_slice_0 v:FQArr FQInt FQInt|FQTrue
+bid 18
+bind 18 _bv_call_need_2 v:FQInt|FQTrue
+bid 19
+bind 19 _bv_z_1 v:FQInt|FQBinPred FQEq (FQVar "v") (FQBinArith FQSub (FQVar "n") (FQLit 1))
+cid 6
+cone 6 ConeRec {crFacts = [FQBinPred FQEq (FQApp "bytesLen" [FQVar "_bv_call_bytes_slice_0"]) (FQBinArith FQSub (FQVar "n") (FQLit 0)),FQBinPred FQGe (FQVar "_bv_call_need_2") (FQLit 0)], crGuards = [FQBinPred FQGt (FQVar "n") (FQLit 1),FQBinPred FQGe (FQVar "n") (FQLit 1),FQBinPred FQLe (FQVar "n") (FQApp "bytesLen" [FQVar "b"])], crLetBinds = fromList [19], crInjected = [], crParams = fromList ["b","n"], crLenDefs = fromList [("_bv_call_bytes_slice_0",FQBinPred FQEq (FQApp "bytesLen" [FQVar "_bv_call_bytes_slice_0"]) (FQBinArith FQSub (FQVar "n") (FQLit 0)))], crResultDef = Nothing}
+const 6 ["f","call-pre:f"] env [3,4,17,18,19]
+    lhs v:FQInt|FQAnd [FQBinPred FQGt (FQVar "n") (FQLit 1),FQAnd [FQAnd [FQBinPred FQGe (FQVar "n") (FQLit 1),FQBinPred FQLe (FQVar "n") (FQApp "bytesLen" [FQVar "b"])],FQAnd [FQBinPred FQEq (FQApp "bytesLen" [FQVar "_bv_call_bytes_slice_0"]) (FQBinArith FQSub (FQVar "n") (FQLit 0)),FQBinPred FQGe (FQVar "_bv_call_need_2") (FQLit 0)]]]
+    rhs v:FQInt|FQAnd [FQBinPred FQGe (FQVar "_bv_z_1") (FQLit 1),FQBinPred FQLe (FQVar "_bv_z_1") (FQApp "bytesLen" [FQVar "_bv_call_bytes_slice_0"])]
+origin 6 "call-pre:f" f "/statements/1/body" Just "(s z)" t.llmll
+bid 20
+bind 20 _bv_call_bytes_slice_0 v:FQArr FQInt FQInt|FQTrue
+bid 21
+bind 21 _bv_call_need_2 v:FQInt|FQTrue
+bid 22
+bind 22 _bv_z_1 v:FQInt|FQBinPred FQEq (FQVar "v") (FQBinArith FQSub (FQVar "n") (FQLit 1))
+cid 7
+cone 7 ConeRec {crFacts = [FQBinPred FQEq (FQApp "bytesLen" [FQVar "_bv_call_bytes_slice_0"]) (FQBinArith FQSub (FQVar "n") (FQLit 0)),FQBinPred FQGe (FQVar "_bv_call_need_2") (FQLit 0)], crGuards = [FQBinPred FQGt (FQVar "n") (FQLit 1),FQBinPred FQGe (FQVar "n") (FQLit 1),FQBinPred FQLe (FQVar "n") (FQApp "bytesLen" [FQVar "b"])], crLetBinds = fromList [22], crInjected = [], crParams = fromList ["b","n"], crLenDefs = fromList [("_bv_call_bytes_slice_0",FQBinPred FQEq (FQApp "bytesLen" [FQVar "_bv_call_bytes_slice_0"]) (FQBinArith FQSub (FQVar "n") (FQLit 0)))], crResultDef = Nothing}
+const 7 ["f","descent"] env [3,4,20,21,22]
+    lhs v:FQInt|FQAnd [FQBinPred FQGt (FQVar "n") (FQLit 1),FQAnd [FQAnd [FQBinPred FQGe (FQVar "n") (FQLit 1),FQBinPred FQLe (FQVar "n") (FQApp "bytesLen" [FQVar "b"])],FQAnd [FQBinPred FQEq (FQApp "bytesLen" [FQVar "_bv_call_bytes_slice_0"]) (FQBinArith FQSub (FQVar "n") (FQLit 0)),FQBinPred FQGe (FQVar "_bv_call_need_2") (FQLit 0)]]]
+    rhs v:FQInt|FQBinPred FQLt (FQVar "_bv_z_1") (FQVar "n")
+origin 7 "descent" f "/statements/1/decreases" Nothing t.llmll
+axioms f [BuiltinAxiom {baDef = "f", baBuiltin = "bytes-slice", baPredicate = "((bytesLen result) = (n - 0))", baCategory = "codegen-determined", baStamp = "codegen_semantics_version", baConjuncts = [("lemma","((bytesLen result) = (n - 0))")]}]
+binders f [("_bv_call_bytes_slice_0",CallBinder {cbCallee = "bytes-slice", cbRoot = "_bv_call_bytes_slice_0", cbAbstractable = False, cbUnassumed = False, cbLocalFn = False}),("_bv_call_need_2",CallBinder {cbCallee = "need", cbRoot = "_bv_call_need_2", cbAbstractable = True, cbUnassumed = False, cbLocalFn = False}),("_bv_call_f_3",CallBinder {cbCallee = "f", cbRoot = "_bv_call_f_3", cbAbstractable = True, cbUnassumed = False, cbLocalFn = False})]
+counter 4
+=== body branch
+-- g
+bytes g []
+bid 0
+bind 0 x v:FQInt|FQTrue
+quals [FQQualifier {qualName = "Q_g_pre_36", qualParams = [("v",FQInt),("x",FQInt)], qualBody = FQBinPred FQGe (FQVar "x") (FQLit 1)},FQQualifier {qualName = "Q_g_post_41", qualParams = [("v",FQInt),("result",FQInt)], qualBody = FQBinPred FQGe (FQVar "result") (FQLit 1)}]
+bytes g []
+det DetPending {dpName = "g", dpEnv = [0], dpSort = FQInt, dpPre = Just (FQBinPred FQGe (FQVar "x") (FQLit 1)), dpPost = FQBinPred FQGe (FQVar "result") (FQLit 1), dpStmt = 1}
+bid 1
+bind 1 result v:FQInt|FQTrue
+cid 0
+cone 0 ConeRec {crFacts = [], crGuards = [FQBinPred FQGe (FQVar "x") (FQLit 1)], crLetBinds = fromList [], crInjected = [], crParams = fromList ["x"], crLenDefs = fromList [], crResultDef = Just (FQVar "x")}
+const 0 ["g","body-post"] env [0,1]
+    lhs result:FQInt|FQAnd [FQBinPred FQGe (FQVar "x") (FQLit 1),FQBinPred FQEq (FQVar "result") (FQVar "x")]
+    rhs result:FQInt|FQBinPred FQGe (FQVar "result") (FQLit 1)
+origin 0 "body-post" g "/statements/1/body" Nothing t.llmll
+faithful g
+axioms g []
+binders g []
+counter 0
+-- f
+bytes f []
+bid 2
+bind 2 n v:FQInt|FQTrue
+quals [FQQualifier {qualName = "Q_f_pre_36", qualParams = [("v",FQInt),("n",FQInt)], qualBody = FQBinPred FQGe (FQVar "n") (FQLit 1)},FQQualifier {qualName = "Q_f_post_41", qualParams = [("v",FQInt),("result",FQInt)], qualBody = FQBinPred FQGe (FQVar "result") (FQLit 1)}]
+cid 1
+const 1 ["f","decreases"] env [2]
+    lhs v:FQInt|FQBinPred FQGe (FQVar "n") (FQLit 1)
+    rhs v:FQInt|FQBinPred FQGe (FQVar "n") (FQLit 0)
+origin 1 "decreases" f "/statements/2/decreases" Nothing t.llmll
+bytes f []
+bid 3
+bind 3 s$tag v:FQInt|FQOr [FQBinPred FQEq (FQVar "s$tag") (FQLit 0),FQBinPred FQEq (FQVar "s$tag") (FQLit 1)]
+bid 4
+bind 4 _bv_k_0 v:FQInt|FQTrue
+bid 5
+bind 5 _bv_k_2 v:FQInt|FQTrue
+det DetPending {dpName = "f", dpEnv = [2], dpSort = FQInt, dpPre = Just (FQBinPred FQGe (FQVar "n") (FQLit 1)), dpPost = FQBinPred FQGe (FQVar "result") (FQLit 1), dpStmt = 2}
+bid 6
+bind 6 _bv_call_f_1 v:FQInt|FQBinPred FQEq (FQVar "v") (FQVar "_bv_call_f_1")
+bid 7
+bind 7 result v:FQInt|FQTrue
+cid 2
+cone 2 ConeRec {crFacts = [FQBinPred FQGe (FQVar "_bv_call_f_1") (FQLit 1)], crGuards = [FQBinPred FQEq (FQVar "s$tag") (FQLit 0),FQBinPred FQGt (FQVar "n") (FQLit 1),FQBinPred FQGe (FQVar "n") (FQLit 1)], crLetBinds = fromList [6], crInjected = [], crParams = fromList ["n","s"], crLenDefs = fromList [], crResultDef = Just (FQVar "_bv_call_f_1")}
+const 2 ["f","body-post-then"] env [2,3,4,5,6,7]
+    lhs result:FQInt|FQAnd [FQAnd [FQBinPred FQEq (FQVar "s$tag") (FQLit 0),FQAnd [FQBinPred FQGt (FQVar "n") (FQLit 1),FQBinPred FQGe (FQVar "_bv_call_f_1") (FQLit 1)]],FQAnd [FQBinPred FQGe (FQVar "n") (FQLit 1),FQBinPred FQEq (FQVar "result") (FQVar "_bv_call_f_1")]]
+    rhs result:FQInt|FQBinPred FQGe (FQVar "result") (FQLit 1)
+origin 2 "body-post-then" f "/statements/2/body" Nothing t.llmll
+bid 8
+bind 8 result v:FQInt|FQTrue
+cid 3
+cone 3 ConeRec {crFacts = [], crGuards = [FQBinPred FQEq (FQVar "s$tag") (FQLit 0),FQNot (FQBinPred FQGt (FQVar "n") (FQLit 1)),FQBinPred FQGe (FQVar "n") (FQLit 1)], crLetBinds = fromList [], crInjected = [], crParams = fromList ["n","s"], crLenDefs = fromList [], crResultDef = Just (FQLit 1)}
+const 3 ["f","body-post-then"] env [2,3,4,5,8]
+    lhs result:FQInt|FQAnd [FQAnd [FQBinPred FQEq (FQVar "s$tag") (FQLit 0),FQNot (FQBinPred FQGt (FQVar "n") (FQLit 1))],FQAnd [FQBinPred FQGe (FQVar "n") (FQLit 1),FQBinPred FQEq (FQVar "result") (FQLit 1)]]
+    rhs result:FQInt|FQBinPred FQGe (FQVar "result") (FQLit 1)
+origin 3 "body-post-then" f "/statements/2/body" Nothing t.llmll
+bid 9
+bind 9 _bv_call_g_3 v:FQInt|FQBinPred FQEq (FQVar "v") (FQVar "_bv_call_g_3")
+bid 10
+bind 10 result v:FQInt|FQTrue
+cid 4
+cone 4 ConeRec {crFacts = [FQBinPred FQGe (FQVar "_bv_call_g_3") (FQLit 1)], crGuards = [FQNot (FQBinPred FQEq (FQVar "s$tag") (FQLit 0)),FQBinPred FQGt (FQVar "_bv_k_2") (FQLit 0),FQBinPred FQGe (FQVar "n") (FQLit 1)], crLetBinds = fromList [9], crInjected = [], crParams = fromList ["n","s"], crLenDefs = fromList [], crResultDef = Just (FQVar "_bv_call_g_3")}
+const 4 ["f","body-post-else"] env [2,3,4,5,9,10]
+    lhs result:FQInt|FQAnd [FQAnd [FQNot (FQBinPred FQEq (FQVar "s$tag") (FQLit 0)),FQAnd [FQBinPred FQGt (FQVar "_bv_k_2") (FQLit 0),FQBinPred FQGe (FQVar "_bv_call_g_3") (FQLit 1)]],FQAnd [FQBinPred FQGe (FQVar "n") (FQLit 1),FQBinPred FQEq (FQVar "result") (FQVar "_bv_call_g_3")]]
+    rhs result:FQInt|FQBinPred FQGe (FQVar "result") (FQLit 1)
+origin 4 "body-post-else" f "/statements/2/body" Nothing t.llmll
+bid 11
+bind 11 result v:FQInt|FQTrue
+cid 5
+cone 5 ConeRec {crFacts = [], crGuards = [FQNot (FQBinPred FQEq (FQVar "s$tag") (FQLit 0)),FQNot (FQBinPred FQGt (FQVar "_bv_k_2") (FQLit 0)),FQBinPred FQGe (FQVar "n") (FQLit 1)], crLetBinds = fromList [], crInjected = [], crParams = fromList ["n","s"], crLenDefs = fromList [], crResultDef = Just (FQLit 1)}
+const 5 ["f","body-post-else"] env [2,3,4,5,11]
+    lhs result:FQInt|FQAnd [FQAnd [FQNot (FQBinPred FQEq (FQVar "s$tag") (FQLit 0)),FQNot (FQBinPred FQGt (FQVar "_bv_k_2") (FQLit 0))],FQAnd [FQBinPred FQGe (FQVar "n") (FQLit 1),FQBinPred FQEq (FQVar "result") (FQLit 1)]]
+    rhs result:FQInt|FQBinPred FQGe (FQVar "result") (FQLit 1)
+origin 5 "body-post-else" f "/statements/2/body" Nothing t.llmll
+faithful f
+callpre f
+cid 6
+cone 6 ConeRec {crFacts = [], crGuards = [FQBinPred FQEq (FQVar "s$tag") (FQLit 0),FQBinPred FQGt (FQVar "n") (FQLit 1),FQBinPred FQGe (FQVar "n") (FQLit 1)], crLetBinds = fromList [], crInjected = [], crParams = fromList ["n","s"], crLenDefs = fromList [], crResultDef = Nothing}
+const 6 ["f","call-pre:f"] env [2,3,4,5]
+    lhs v:FQInt|FQAnd [FQAnd [FQBinPred FQEq (FQVar "s$tag") (FQLit 0),FQBinPred FQGt (FQVar "n") (FQLit 1)],FQBinPred FQGe (FQVar "n") (FQLit 1)]
+    rhs v:FQInt|FQBinPred FQGe (FQBinArith FQSub (FQVar "n") (FQLit 1)) (FQLit 1)
+origin 6 "call-pre:f" f "/statements/2/body" Just "($p0 (- $p1 1))" t.llmll
+cid 7
+cone 7 ConeRec {crFacts = [], crGuards = [FQNot (FQBinPred FQEq (FQVar "s$tag") (FQLit 0)),FQBinPred FQGt (FQVar "_bv_k_2") (FQLit 0),FQBinPred FQGe (FQVar "n") (FQLit 1)], crLetBinds = fromList [], crInjected = [], crParams = fromList ["n","s"], crLenDefs = fromList [], crResultDef = Nothing}
+const 7 ["f","call-pre:g"] env [2,3,4,5]
+    lhs v:FQInt|FQAnd [FQAnd [FQNot (FQBinPred FQEq (FQVar "s$tag") (FQLit 0)),FQBinPred FQGt (FQVar "_bv_k_2") (FQLit 0)],FQBinPred FQGe (FQVar "n") (FQLit 1)]
+    rhs v:FQInt|FQBinPred FQGe (FQVar "_bv_k_2") (FQLit 1)
+origin 7 "call-pre:g" f "/statements/2/body" Just "(k)" t.llmll
+cid 8
+cone 8 ConeRec {crFacts = [], crGuards = [FQBinPred FQEq (FQVar "s$tag") (FQLit 0),FQBinPred FQGt (FQVar "n") (FQLit 1),FQBinPred FQGe (FQVar "n") (FQLit 1)], crLetBinds = fromList [], crInjected = [], crParams = fromList ["n","s"], crLenDefs = fromList [], crResultDef = Nothing}
+const 8 ["f","descent"] env [2,3,4,5]
+    lhs v:FQInt|FQAnd [FQAnd [FQBinPred FQEq (FQVar "s$tag") (FQLit 0),FQBinPred FQGt (FQVar "n") (FQLit 1)],FQBinPred FQGe (FQVar "n") (FQLit 1)]
+    rhs v:FQInt|FQBinPred FQLt (FQBinArith FQSub (FQVar "n") (FQLit 1)) (FQVar "n")
+origin 8 "descent" f "/statements/2/decreases" Nothing t.llmll
+axioms f []
+binders f [("_bv_call_f_1",CallBinder {cbCallee = "f", cbRoot = "_bv_call_f_1", cbAbstractable = True, cbUnassumed = False, cbLocalFn = False}),("_bv_call_g_3",CallBinder {cbCallee = "g", cbRoot = "_bv_call_g_3", cbAbstractable = False, cbUnassumed = False, cbLocalFn = False})]
+counter 4
+=== body tabnest
+-- id-at
+bytes id-at []
+bid 0
+bind 0 i v:FQInt|FQTrue
+quals [FQQualifier {qualName = "Q_id-at_pre_36", qualParams = [("v",FQInt),("i",FQInt)], qualBody = FQBinPred FQGe (FQVar "i") (FQLit 0)},FQQualifier {qualName = "Q_id-at_pre_38", qualParams = [("v",FQInt),("i",FQInt)], qualBody = FQBinPred FQLt (FQVar "i") (FQLit 256)},FQQualifier {qualName = "Q_id-at_post_43", qualParams = [("v",FQInt),("result",FQInt),("i",FQInt)], qualBody = FQBinPred FQEq (FQVar "result") (FQVar "i")}]
+bytes id-at []
+det DetPending {dpName = "id-at", dpEnv = [0], dpSort = FQInt, dpPre = Just (FQAnd [FQBinPred FQGe (FQVar "i") (FQLit 0),FQBinPred FQLt (FQVar "i") (FQLit 256)]), dpPost = FQBinPred FQEq (FQVar "result") (FQVar "i"), dpStmt = 0}
+bid 1
+bind 1 result v:FQInt|FQTrue
+cid 0
+cone 0 ConeRec {crFacts = [], crGuards = [FQBinPred FQGe (FQVar "i") (FQLit 0),FQBinPred FQLt (FQVar "i") (FQLit 256)], crLetBinds = fromList [], crInjected = [], crParams = fromList ["i"], crLenDefs = fromList [], crResultDef = Just (FQVar "i")}
+const 0 ["id-at","body-post"] env [0,1]
+    lhs result:FQInt|FQAnd [FQAnd [FQBinPred FQGe (FQVar "i") (FQLit 0),FQBinPred FQLt (FQVar "i") (FQLit 256)],FQBinPred FQEq (FQVar "result") (FQVar "i")]
+    rhs result:FQInt|FQBinPred FQEq (FQVar "result") (FQVar "i")
+origin 0 "body-post" id-at "/statements/0/body" Nothing t.llmll
+faithful id-at
+axioms id-at []
+binders id-at []
+counter 0
+-- p1
+bytes p1 []
+bid 2
+bind 2 x v:FQInt|FQTrue
+quals [FQQualifier {qualName = "Q_p1_pre_36", qualParams = [("v",FQInt),("x",FQInt)], qualBody = FQBinPred FQGe (FQVar "x") (FQLit 0)},FQQualifier {qualName = "Q_p1_post_43", qualParams = [("v",FQInt),("result",FQInt),("x",FQInt)], qualBody = FQBinPred FQGe (FQVar "result") (FQVar "x")}]
+bytes p1 []
+det DetPending {dpName = "p1", dpEnv = [2], dpSort = FQInt, dpPre = Just (FQBinPred FQGe (FQVar "x") (FQLit 0)), dpPost = FQBinPred FQGe (FQVar "result") (FQVar "x"), dpStmt = 1}
+bid 3
+bind 3 result v:FQInt|FQTrue
+cid 1
+cone 1 ConeRec {crFacts = [], crGuards = [FQBinPred FQGe (FQVar "x") (FQLit 0)], crLetBinds = fromList [], crInjected = [], crParams = fromList ["x"], crLenDefs = fromList [], crResultDef = Just (FQVar "x")}
+const 1 ["p1","body-post"] env [2,3]
+    lhs result:FQInt|FQAnd [FQBinPred FQGe (FQVar "x") (FQLit 0),FQBinPred FQEq (FQVar "result") (FQVar "x")]
+    rhs result:FQInt|FQBinPred FQGe (FQVar "result") (FQVar "x")
+origin 1 "body-post" p1 "/statements/1/body" Nothing t.llmll
+faithful p1
+axioms p1 []
+binders p1 []
+counter 0
+-- f
+bytes f []
+bid 4
+bind 4 u v:FQInt|FQTrue
+quals [FQQualifier {qualName = "Q_f_pre_36", qualParams = [("v",FQInt),("u",FQInt)], qualBody = FQBinPred FQGe (FQVar "u") (FQLit 0)},FQQualifier {qualName = "Q_f_post_41", qualParams = [("v",FQInt),("result",FQInt)], qualBody = FQBinPred FQGe (FQVar "result") (FQLit 0)}]
+bytes f ["_bv_call_bytes_tabulate_4"]
+det DetPending {dpName = "f", dpEnv = [4], dpSort = FQInt, dpPre = Just (FQBinPred FQGe (FQVar "u") (FQLit 0)), dpPost = FQBinPred FQGe (FQVar "result") (FQLit 0), dpStmt = 2}
+bid 5
+bind 5 _bv_call_p1_0 v:FQInt|FQBinPred FQEq (FQVar "v") (FQVar "_bv_call_p1_0")
+bid 6
+bind 6 _bv_call_bytes_tabulate_4 v:FQArr FQInt FQInt|FQBinPred FQEq (FQVar "v") (FQVar "_bv_call_bytes_tabulate_4")
+bid 7
+bind 7 _bv_call_p1_5 v:FQInt|FQBinPred FQEq (FQVar "v") (FQVar "_bv_call_p1_5")
+bid 8
+bind 8 _bv_n_1 v:FQInt|FQBinPred FQEq (FQVar "v") (FQLit 3)
+bid 9
+bind 9 result v:FQInt|FQTrue
+cid 2
+cone 2 ConeRec {crFacts = [FQBinPred FQGe (FQVar "_bv_call_p1_0") (FQVar "u"),FQBinPred FQEq (FQApp "bytesLen" [FQVar "_bv_call_bytes_tabulate_4"]) (FQVar "_bv_n_1"),FQBinPred FQGe (FQVar "_bv_call_p1_5") (FQApp "bytesLen" [FQVar "_bv_call_bytes_tabulate_4"]),FQOr [FQNot (FQBinPred FQEq (FQApp "bytesLen" [FQVar "_bv_call_bytes_tabulate_4"]) (FQVar "u")),FQBinPred FQEq (FQVar "_bv_call_p1_5") (FQVar "_bv_call_p1_0")]], crGuards = [FQBinPred FQGe (FQVar "u") (FQLit 0)], crLetBinds = fromList [5,6,7,8], crInjected = [], crParams = fromList ["u"], crLenDefs = fromList [("_bv_call_bytes_tabulate_4",FQBinPred FQEq (FQApp "bytesLen" [FQVar "_bv_call_bytes_tabulate_4"]) (FQVar "_bv_n_1"))], crResultDef = Just (FQVar "_bv_call_p1_5")}
+const 2 ["f","body-post"] env [4,5,6,7,8,9]
+    lhs result:FQInt|FQAnd [FQAnd [FQAnd [FQAnd [FQBinPred FQGe (FQVar "_bv_call_p1_5") (FQApp "bytesLen" [FQVar "_bv_call_bytes_tabulate_4"]),FQOr [FQNot (FQBinPred FQEq (FQApp "bytesLen" [FQVar "_bv_call_bytes_tabulate_4"]) (FQVar "u")),FQBinPred FQEq (FQVar "_bv_call_p1_5") (FQVar "_bv_call_p1_0")]],FQBinPred FQEq (FQApp "bytesLen" [FQVar "_bv_call_bytes_tabulate_4"]) (FQVar "_bv_n_1")],FQBinPred FQGe (FQVar "_bv_call_p1_0") (FQVar "u")],FQAnd [FQBinPred FQGe (FQVar "u") (FQLit 0),FQBinPred FQEq (FQVar "result") (FQVar "_bv_call_p1_5")]]
+    rhs result:FQInt|FQBinPred FQGe (FQVar "result") (FQLit 0)
+origin 2 "body-post" f "/statements/2/body" Nothing t.llmll
+faithful f
+callpre f
+bid 10
+bind 10 _bv_n_1 v:FQInt|FQBinPred FQEq (FQVar "v") (FQLit 3)
+cid 3
+cone 3 ConeRec {crFacts = [], crGuards = [FQBinPred FQGe (FQVar "u") (FQLit 0)], crLetBinds = fromList [10], crInjected = [], crParams = fromList ["u"], crLenDefs = fromList [("_bv_call_bytes_tabulate_4",FQBinPred FQEq (FQApp "bytesLen" [FQVar "_bv_call_bytes_tabulate_4"]) (FQVar "_bv_n_1"))], crResultDef = Nothing}
+const 3 ["f","call-pre:p1"] env [4,10]
+    lhs v:FQInt|FQBinPred FQGe (FQVar "u") (FQLit 0)
+    rhs v:FQInt|FQBinPred FQGe (FQVar "u") (FQLit 0)
+origin 3 "call-pre:p1" f "/statements/2/body" Just "($p0)" t.llmll
+bid 11
+bind 11 _bv_call_p1_0 v:FQInt|FQTrue
+bid 12
+bind 12 _bv_n_1 v:FQInt|FQBinPred FQEq (FQVar "v") (FQLit 3)
+cid 4
+cone 4 ConeRec {crFacts = [FQBinPred FQGe (FQVar "_bv_call_p1_0") (FQVar "u")], crGuards = [FQBinPred FQGe (FQVar "u") (FQLit 0)], crLetBinds = fromList [12], crInjected = [], crParams = fromList ["u"], crLenDefs = fromList [("_bv_call_bytes_tabulate_4",FQBinPred FQEq (FQApp "bytesLen" [FQVar "_bv_call_bytes_tabulate_4"]) (FQVar "_bv_n_1"))], crResultDef = Nothing}
+const 4 ["f","call-pre:bytes-tabulate"] env [4,11,12]
+    lhs v:FQInt|FQAnd [FQBinPred FQGe (FQVar "u") (FQLit 0),FQBinPred FQGe (FQVar "_bv_call_p1_0") (FQVar "u")]
+    rhs v:FQInt|FQBinPred FQGe (FQVar "_bv_n_1") (FQLit 0)
+origin 4 "call-pre:bytes-tabulate" f "/statements/2/body" Nothing t.llmll
+bid 13
+bind 13 _bv_call_p1_0 v:FQInt|FQTrue
+bid 14
+bind 14 _bv_n_1 v:FQInt|FQBinPred FQEq (FQVar "v") (FQLit 3)
+bid 15
+bind 15 _bv_tab_idx_2 v:FQInt|FQTrue
+cid 5
+cone 5 ConeRec {crFacts = [FQBinPred FQGe (FQVar "_bv_call_p1_0") (FQVar "u")], crGuards = [FQBinPred FQGe (FQVar "u") (FQLit 0)], crLetBinds = fromList [14], crInjected = [], crParams = fromList ["u"], crLenDefs = fromList [("_bv_call_bytes_tabulate_4",FQBinPred FQEq (FQApp "bytesLen" [FQVar "_bv_call_bytes_tabulate_4"]) (FQVar "_bv_n_1"))], crResultDef = Nothing}
+const 5 ["f","call-pre:bytes-tabulate:gen-pre:id-at"] env [4,13,14,15]
+    lhs v:FQInt|FQAnd [FQBinPred FQGe (FQVar "u") (FQLit 0),FQBinPred FQGe (FQVar "_bv_call_p1_0") (FQVar "u")]
+    rhs v:FQInt|FQOr [FQNot (FQAnd [FQBinPred FQLe (FQLit 0) (FQVar "_bv_tab_idx_2"),FQBinPred FQLt (FQVar "_bv_tab_idx_2") (FQVar "_bv_n_1")]),FQAnd [FQBinPred FQGe (FQVar "_bv_tab_idx_2") (FQLit 0),FQBinPred FQLt (FQVar "_bv_tab_idx_2") (FQLit 256)]]
+origin 5 "call-pre:bytes-tabulate:gen-pre:id-at" f "/statements/2/body" Nothing t.llmll
+bid 16
+bind 16 _bv_call_p1_0 v:FQInt|FQTrue
+bid 17
+bind 17 _bv_n_1 v:FQInt|FQBinPred FQEq (FQVar "v") (FQLit 3)
+bid 18
+bind 18 _bv_tab_idx_2 v:FQInt|FQTrue
+bid 19
+bind 19 _bv_tab_val_3 v:FQInt|FQTrue
+cid 6
+cone 6 ConeRec {crFacts = [FQBinPred FQGe (FQVar "_bv_call_p1_0") (FQVar "u")], crGuards = [FQBinPred FQGe (FQVar "u") (FQLit 0)], crLetBinds = fromList [17], crInjected = [], crParams = fromList ["u"], crLenDefs = fromList [("_bv_call_bytes_tabulate_4",FQBinPred FQEq (FQApp "bytesLen" [FQVar "_bv_call_bytes_tabulate_4"]) (FQVar "_bv_n_1"))], crResultDef = Nothing}
+const 6 ["f","call-pre:bytes-tabulate:byte-range:id-at"] env [4,16,17,18,19]
+    lhs v:FQInt|FQAnd [FQBinPred FQGe (FQVar "u") (FQLit 0),FQBinPred FQGe (FQVar "_bv_call_p1_0") (FQVar "u")]
+    rhs v:FQInt|FQOr [FQNot (FQAnd [FQAnd [FQBinPred FQLe (FQLit 0) (FQVar "_bv_tab_idx_2"),FQBinPred FQLt (FQVar "_bv_tab_idx_2") (FQVar "_bv_n_1")],FQAnd [FQAnd [FQBinPred FQGe (FQVar "_bv_tab_idx_2") (FQLit 0),FQBinPred FQLt (FQVar "_bv_tab_idx_2") (FQLit 256)],FQBinPred FQEq (FQVar "_bv_tab_val_3") (FQVar "_bv_tab_idx_2")]]),FQAnd [FQBinPred FQLe (FQLit 0) (FQVar "_bv_tab_val_3"),FQBinPred FQLe (FQVar "_bv_tab_val_3") (FQLit 255)]]
+origin 6 "call-pre:bytes-tabulate:byte-range:id-at" f "/statements/2/body" Nothing t.llmll
+bid 20
+bind 20 _bv_call_p1_0 v:FQInt|FQTrue
+bid 21
+bind 21 _bv_call_bytes_tabulate_4 v:FQArr FQInt FQInt|FQTrue
+bid 22
+bind 22 _bv_n_1 v:FQInt|FQBinPred FQEq (FQVar "v") (FQLit 3)
+cid 7
+cone 7 ConeRec {crFacts = [FQBinPred FQGe (FQVar "_bv_call_p1_0") (FQVar "u"),FQBinPred FQEq (FQApp "bytesLen" [FQVar "_bv_call_bytes_tabulate_4"]) (FQVar "_bv_n_1")], crGuards = [FQBinPred FQGe (FQVar "u") (FQLit 0)], crLetBinds = fromList [22], crInjected = [], crParams = fromList ["u"], crLenDefs = fromList [("_bv_call_bytes_tabulate_4",FQBinPred FQEq (FQApp "bytesLen" [FQVar "_bv_call_bytes_tabulate_4"]) (FQVar "_bv_n_1"))], crResultDef = Nothing}
+const 7 ["f","call-pre:p1"] env [4,20,21,22]
+    lhs v:FQInt|FQAnd [FQBinPred FQGe (FQVar "u") (FQLit 0),FQAnd [FQBinPred FQGe (FQVar "_bv_call_p1_0") (FQVar "u"),FQBinPred FQEq (FQApp "bytesLen" [FQVar "_bv_call_bytes_tabulate_4"]) (FQVar "_bv_n_1")]]
+    rhs v:FQInt|FQBinPred FQGe (FQApp "bytesLen" [FQVar "_bv_call_bytes_tabulate_4"]) (FQLit 0)
+origin 7 "call-pre:p1" f "/statements/2/body" Just "((bytes-length r1))" t.llmll
+axioms f [BuiltinAxiom {baDef = "f", baBuiltin = "bytes-tabulate", baPredicate = "((bytesLen result) = _bv_n_1)", baCategory = "codegen-determined", baStamp = "codegen_semantics_version", baConjuncts = [("lemma","((bytesLen result) = _bv_n_1)")]}]
+binders f [("_bv_call_p1_0",CallBinder {cbCallee = "p1", cbRoot = "_bv_call_p1_0", cbAbstractable = False, cbUnassumed = False, cbLocalFn = False}),("_bv_call_bytes_tabulate_4",CallBinder {cbCallee = "bytes-tabulate", cbRoot = "_bv_call_bytes_tabulate_4", cbAbstractable = False, cbUnassumed = False, cbLocalFn = False}),("_bv_call_p1_5",CallBinder {cbCallee = "p1", cbRoot = "_bv_call_p1_5", cbAbstractable = False, cbUnassumed = False, cbLocalFn = False})]
+counter 6
+=== body cpfalse
+-- g
+bytes g []
+bid 0
+bind 0 x v:FQInt|FQTrue
+quals [FQQualifier {qualName = "Q_g_pre_36", qualParams = [("v",FQInt),("x",FQInt)], qualBody = FQBinPred FQGe (FQVar "x") (FQLit 1)},FQQualifier {qualName = "Q_g_post_41", qualParams = [("v",FQInt),("result",FQInt)], qualBody = FQBinPred FQGe (FQVar "result") (FQLit 1)}]
+bytes g []
+det DetPending {dpName = "g", dpEnv = [0], dpSort = FQInt, dpPre = Just (FQBinPred FQGe (FQVar "x") (FQLit 1)), dpPost = FQBinPred FQGe (FQVar "result") (FQLit 1), dpStmt = 0}
+bid 1
+bind 1 result v:FQInt|FQTrue
+cid 0
+cone 0 ConeRec {crFacts = [], crGuards = [FQBinPred FQGe (FQVar "x") (FQLit 1)], crLetBinds = fromList [], crInjected = [], crParams = fromList ["x"], crLenDefs = fromList [], crResultDef = Just (FQVar "x")}
+const 0 ["g","body-post"] env [0,1]
+    lhs result:FQInt|FQAnd [FQBinPred FQGe (FQVar "x") (FQLit 1),FQBinPred FQEq (FQVar "result") (FQVar "x")]
+    rhs result:FQInt|FQBinPred FQGe (FQVar "result") (FQLit 1)
+origin 0 "body-post" g "/statements/0/body" Nothing t.llmll
+faithful g
+axioms g []
+binders g []
+counter 0
+-- f
+bytes f []
+quals [FQQualifier {qualName = "Q_f_post_41", qualParams = [("v",FQInt),("result",FQInt)], qualBody = FQBinPred FQGe (FQVar "result") (FQLit 1)}]
+bytes f []
+det DetPending {dpName = "f", dpEnv = [], dpSort = FQInt, dpPre = Nothing, dpPost = FQBinPred FQGe (FQVar "result") (FQLit 1), dpStmt = 1}
+bid 2
+bind 2 _bv_call_g_0 v:FQInt|FQBinPred FQEq (FQVar "v") (FQVar "_bv_call_g_0")
+bid 3
+bind 3 _bv_call_g_1 v:FQInt|FQBinPred FQEq (FQVar "v") (FQVar "_bv_call_g_1")
+bid 4
+bind 4 result v:FQInt|FQTrue
+cid 1
+cone 1 ConeRec {crFacts = [FQBinPred FQGe (FQVar "_bv_call_g_0") (FQLit 1),FQBinPred FQGe (FQVar "_bv_call_g_1") (FQLit 1),FQOr [FQNot (FQBinPred FQEq (FQLit 5) (FQLit 0)),FQBinPred FQEq (FQVar "_bv_call_g_1") (FQVar "_bv_call_g_0")]], crGuards = [], crLetBinds = fromList [2,3], crInjected = [], crParams = fromList [], crLenDefs = fromList [], crResultDef = Just (FQBinArith FQAdd (FQVar "_bv_call_g_0") (FQVar "_bv_call_g_1"))}
+const 1 ["f","body-post"] env [2,3,4]
+    lhs result:FQInt|FQAnd [FQAnd [FQAnd [FQBinPred FQGe (FQVar "_bv_call_g_1") (FQLit 1),FQOr [FQNot (FQBinPred FQEq (FQLit 5) (FQLit 0)),FQBinPred FQEq (FQVar "_bv_call_g_1") (FQVar "_bv_call_g_0")]],FQBinPred FQGe (FQVar "_bv_call_g_0") (FQLit 1)],FQBinPred FQEq (FQVar "result") (FQBinArith FQAdd (FQVar "_bv_call_g_0") (FQVar "_bv_call_g_1"))]
+    rhs result:FQInt|FQBinPred FQGe (FQVar "result") (FQLit 1)
+origin 1 "body-post" f "/statements/1/body" Nothing t.llmll
+faithful f
+callpre f
+cid 2
+cone 2 ConeRec {crFacts = [], crGuards = [], crLetBinds = fromList [], crInjected = [], crParams = fromList [], crLenDefs = fromList [], crResultDef = Nothing}
+const 2 ["f","call-pre:g"] env []
+    lhs v:FQInt|FQTrue
+    rhs v:FQInt|FQFalse
+origin 2 "call-pre:g" f "/statements/1/body" Just "(0)" t.llmll
+axioms f []
+binders f [("_bv_call_g_0",CallBinder {cbCallee = "g", cbRoot = "_bv_call_g_0", cbAbstractable = False, cbUnassumed = False, cbLocalFn = False}),("_bv_call_g_1",CallBinder {cbCallee = "g", cbRoot = "_bv_call_g_1", cbAbstractable = False, cbUnassumed = False, cbLocalFn = False})]
+counter 2
+=== body retpay
+-- g
+bytes g []
+bid 0
+bind 0 n v:FQInt|FQTrue
+quals [FQQualifier {qualName = "Q_g_pre_36", qualParams = [("v",FQInt),("n",FQInt)], qualBody = FQBinPred FQGe (FQVar "n") (FQLit 1)},FQQualifier {qualName = "Q_g_post_43", qualParams = [("v",FQInt),("result",FQInt),("n",FQInt)], qualBody = FQBinPred FQGe (FQVar "result") (FQVar "n")}]
+bytes g []
+det DetPending {dpName = "g", dpEnv = [0], dpSort = FQInt, dpPre = Just (FQBinPred FQGe (FQVar "n") (FQLit 1)), dpPost = FQBinPred FQGe (FQVar "result") (FQVar "n"), dpStmt = 1}
+bid 1
+bind 1 result v:FQInt|FQTrue
+cid 0
+cone 0 ConeRec {crFacts = [], crGuards = [FQBinPred FQGe (FQVar "n") (FQLit 1)], crLetBinds = fromList [], crInjected = [], crParams = fromList ["n"], crLenDefs = fromList [], crResultDef = Just (FQVar "n")}
+const 0 ["g","body-post"] env [0,1]
+    lhs result:FQInt|FQAnd [FQBinPred FQGe (FQVar "n") (FQLit 1),FQBinPred FQEq (FQVar "result") (FQVar "n")]
+    rhs result:FQInt|FQBinPred FQGe (FQVar "result") (FQVar "n")
+origin 0 "body-post" g "/statements/1/body" Nothing t.llmll
+faithful g
+axioms g []
+binders g []
+counter 0
+-- f
+bytes f []
+bid 2
+bind 2 n v:FQInt|FQTrue
+quals [FQQualifier {qualName = "Q_f_pre_36", qualParams = [("v",FQInt),("n",FQInt)], qualBody = FQBinPred FQGe (FQVar "n") (FQLit 0)}]
+bytes f []
+bid 3
+bind 3 _bv_call_g_1 v:FQInt|FQBinPred FQEq (FQVar "v") (FQVar "_bv_call_g_1")
+bid 4
+bind 4 _bv_a_0 v:FQInt|FQBinPred FQEq (FQVar "v") (FQBinArith FQAdd (FQVar "n") (FQLit 1))
+bid 5
+bind 5 result v:FQDataApp "Result" [FQInt,FQStr]|FQTrue
+cid 1
+cone 1 ConeRec {crFacts = [FQBinPred FQGe (FQVar "_bv_call_g_1") (FQVar "_bv_a_0")], crGuards = [FQBinPred FQGt (FQVar "n") (FQLit 5),FQBinPred FQGe (FQVar "n") (FQLit 0)], crLetBinds = fromList [3,4], crInjected = [], crParams = fromList ["n"], crLenDefs = fromList [], crResultDef = Just (FQApp "ok" [FQVar "_bv_call_g_1"])}
+cid 2
+cone 2 ConeRec {crFacts = [FQBinPred FQGe (FQVar "_bv_call_g_1") (FQVar "_bv_a_0")], crGuards = [FQBinPred FQGt (FQVar "n") (FQLit 5),FQBinPred FQGe (FQVar "n") (FQLit 0)], crLetBinds = fromList [3,4], crInjected = [], crParams = fromList ["n"], crLenDefs = fromList [], crResultDef = Nothing}
+const 2 ["f","return-payload:ok"] env [2,3,4,5]
+    lhs _bv_payload:FQInt|FQAnd [FQAnd [FQBinPred FQGt (FQVar "n") (FQLit 5),FQBinPred FQGe (FQVar "_bv_call_g_1") (FQVar "_bv_a_0")],FQAnd [FQBinPred FQGe (FQVar "n") (FQLit 0),FQBinPred FQEq (FQVar "_bv_payload") (FQVar "_bv_call_g_1")]]
+    rhs _bv_payload:FQInt|FQBinPred FQGt (FQVar "_bv_payload") (FQLit 0)
+origin 2 "return-payload:ok" f "/statements/2/body" Nothing t.llmll
+bid 6
+bind 6 _bv_call_g_1 v:FQInt|FQBinPred FQEq (FQVar "v") (FQVar "_bv_call_g_1")
+bid 7
+bind 7 _bv_a_0 v:FQInt|FQBinPred FQEq (FQVar "v") (FQBinArith FQAdd (FQVar "n") (FQLit 1))
+bid 8
+bind 8 result v:FQDataApp "Result" [FQInt,FQStr]|FQTrue
+cid 3
+cone 3 ConeRec {crFacts = [FQBinPred FQGe (FQVar "_bv_call_g_1") (FQVar "_bv_a_0")], crGuards = [FQNot (FQBinPred FQGt (FQVar "n") (FQLit 5)),FQBinPred FQGe (FQVar "n") (FQLit 0)], crLetBinds = fromList [6,7], crInjected = [], crParams = fromList ["n"], crLenDefs = fromList [], crResultDef = Just (FQApp "ok" [FQVar "_bv_a_0"])}
+cid 4
+cone 4 ConeRec {crFacts = [FQBinPred FQGe (FQVar "_bv_call_g_1") (FQVar "_bv_a_0")], crGuards = [FQNot (FQBinPred FQGt (FQVar "n") (FQLit 5)),FQBinPred FQGe (FQVar "n") (FQLit 0)], crLetBinds = fromList [6,7], crInjected = [], crParams = fromList ["n"], crLenDefs = fromList [], crResultDef = Nothing}
+const 4 ["f","return-payload:ok"] env [2,6,7,8]
+    lhs _bv_payload:FQInt|FQAnd [FQAnd [FQNot (FQBinPred FQGt (FQVar "n") (FQLit 5)),FQBinPred FQGe (FQVar "_bv_call_g_1") (FQVar "_bv_a_0")],FQAnd [FQBinPred FQGe (FQVar "n") (FQLit 0),FQBinPred FQEq (FQVar "_bv_payload") (FQVar "_bv_a_0")]]
+    rhs _bv_payload:FQInt|FQBinPred FQGt (FQVar "_bv_payload") (FQLit 0)
+origin 4 "return-payload:ok" f "/statements/2/body" Nothing t.llmll
+faithful f
+callpre f
+bid 9
+bind 9 _bv_a_0 v:FQInt|FQBinPred FQEq (FQVar "v") (FQBinArith FQAdd (FQVar "n") (FQLit 1))
+cid 5
+cone 5 ConeRec {crFacts = [], crGuards = [FQBinPred FQGe (FQVar "n") (FQLit 0)], crLetBinds = fromList [9], crInjected = [], crParams = fromList ["n"], crLenDefs = fromList [], crResultDef = Nothing}
+const 5 ["f","call-pre:g"] env [2,9]
+    lhs v:FQInt|FQBinPred FQGe (FQVar "n") (FQLit 0)
+    rhs v:FQInt|FQBinPred FQGe (FQVar "_bv_a_0") (FQLit 1)
+origin 5 "call-pre:g" f "/statements/2/body" Just "(a)" t.llmll
+axioms f []
+binders f [("_bv_call_g_1",CallBinder {cbCallee = "g", cbRoot = "_bv_call_g_1", cbAbstractable = False, cbUnassumed = False, cbLocalFn = False})]
+counter 2
+=== body enumret
+-- f
+bytes f []
+bid 0
+bind 0 x v:FQInt|FQTrue
+quals [FQQualifier {qualName = "Q_f_post_41", qualParams = [("v",FQInt),("result",FQInt)], qualBody = FQBinPred FQEq (FQVar "result") (FQLit 0)},FQQualifier {qualName = "Q_f_post_41", qualParams = [("v",FQInt),("result",FQInt)], qualBody = FQBinPred FQEq (FQVar "result") (FQLit 1)}]
+bytes f []
+det DetPending {dpName = "f", dpEnv = [0], dpSort = FQInt, dpPre = Nothing, dpPost = FQOr [FQBinPred FQEq (FQVar "result") (FQLit 0),FQBinPred FQEq (FQVar "result") (FQLit 1)], dpStmt = 1}
+bid 1
+bind 1 result v:FQInt|FQTrue
+cid 0
+cone 0 ConeRec {crFacts = [], crGuards = [FQBinPred FQGt (FQVar "x") (FQLit 0)], crLetBinds = fromList [], crInjected = [], crParams = fromList ["x"], crLenDefs = fromList [], crResultDef = Just (FQLit 0)}
+const 0 ["f","body-post-then"] env [0,1]
+    lhs result:FQInt|FQAnd [FQBinPred FQGt (FQVar "x") (FQLit 0),FQAnd [FQBinPred FQEq (FQVar "result") (FQLit 0),FQAnd [FQBinPred FQGe (FQVar "result") (FQLit 0),FQBinPred FQLe (FQVar "result") (FQLit 1)]]]
+    rhs result:FQInt|FQOr [FQBinPred FQEq (FQVar "result") (FQLit 0),FQBinPred FQEq (FQVar "result") (FQLit 1)]
+origin 0 "body-post-then" f "/statements/1/body" Nothing t.llmll
+bid 2
+bind 2 result v:FQInt|FQTrue
+cid 1
+cone 1 ConeRec {crFacts = [], crGuards = [FQNot (FQBinPred FQGt (FQVar "x") (FQLit 0))], crLetBinds = fromList [], crInjected = [], crParams = fromList ["x"], crLenDefs = fromList [], crResultDef = Just (FQLit 1)}
+const 1 ["f","body-post-else"] env [0,2]
+    lhs result:FQInt|FQAnd [FQNot (FQBinPred FQGt (FQVar "x") (FQLit 0)),FQAnd [FQBinPred FQEq (FQVar "result") (FQLit 1),FQAnd [FQBinPred FQGe (FQVar "result") (FQLit 0),FQBinPred FQLe (FQVar "result") (FQLit 1)]]]
+    rhs result:FQInt|FQOr [FQBinPred FQEq (FQVar "result") (FQLit 0),FQBinPred FQEq (FQVar "result") (FQLit 1)]
+origin 1 "body-post-else" f "/statements/1/body" Nothing t.llmll
+faithful f
+axioms f []
+binders f []
+counter 0
+=== body unplaced
+-- mk
+bytes mk []
+bid 0
+bind 0 n v:FQInt|FQTrue
+quals []
+bytes mk []
+bid 1
+bind 1 result v:FQDataApp "Result" [FQInt,FQStr]|FQTrue
+cid 0
+cone 0 ConeRec {crFacts = [], crGuards = [], crLetBinds = fromList [], crInjected = [], crParams = fromList ["n"], crLenDefs = fromList [], crResultDef = Just (FQApp "ok" [FQVar "n"])}
+faithful mk
+axioms mk []
+binders mk []
+counter 0
+-- f
+bytes f []
+bid 2
+bind 2 q v:FQDataApp "Result" [FQInt,FQStr]|FQTrue
+quals []
+bytes f []
+fallback f FallbackBody ["payload-return"]
+diag SevWarning Just "W-BODY-FALLBACK" "W-BODY-FALLBACK: 'f' fell back from body-faithful verification (body-outside-fragment), so its post is assumed and not proved. Refused by: payload-return."
+axioms f []
+binders f []
+counter 0
+=== body mr_get
+-- f
+bytes f []
+bid 0
+bind 0 k v:FQInt|FQTrue
+bid 1
+bind 1 j v:FQInt|FQTrue
+bid 2
+bind 2 m$has v:FQMapArr|FQTrue
+bid 3
+bind 3 m$val v:FQMapArr|FQTrue
+quals []
+callpre f
+bid 4
+bind 4 v v:FQInt|FQBinPred FQEq (FQVar "v") (FQApp "Map_select" [FQVar "m$val",FQVar "k"])
+bid 5
+bind 5 u v0:FQInt|FQBinPred FQEq (FQVar "v0") (FQBinArith FQAdd (FQVar "v") (FQLit 1))
+bid 6
+bind 6 w v:FQInt|FQBinPred FQEq (FQVar "v") (FQApp "Map_select" [FQVar "m$val",FQVar "k"])
+bid 7
+bind 7 result$has v:FQMapArr|FQTrue
+bid 8
+bind 8 result$val v:FQMapArr|FQTrue
+cid 0
+const 0 ["f","call-pre:map-get"] env [0,1,2,3,4,5,6]
+    lhs v:FQInt|FQAnd [FQBinPred FQEq (FQApp "Map_select" [FQVar "m$has",FQVar "k"]) (FQLit 1),FQBinPred FQGt (FQVar "j") (FQLit 0)]
+    rhs v:FQInt|FQBinPred FQEq (FQApp "Map_select" [FQVar "m$has",FQVar "k"]) (FQLit 1)
+origin 0 "call-pre:map-get" f "/statements/0/body" Nothing t.llmll
+cid 1
+const 1 ["f","call-pre:map-get"] env [0,1,2,3,4,5,6]
+    lhs v:FQInt|FQAnd [FQBinPred FQEq (FQApp "Map_select" [FQVar "m$has",FQVar "k"]) (FQLit 1),FQBinPred FQGt (FQVar "j") (FQLit 0)]
+    rhs v:FQInt|FQBinPred FQEq (FQApp "Map_select" [FQVar "m$has",FQVar "k"]) (FQLit 1)
+origin 1 "call-pre:map-get" f "/statements/0/body" Nothing t.llmll
+cid 2
+const 2 ["f","body-post-then"] env [0,1,2,3,4,5,6,7,8]
+    lhs result:FQInt|FQAnd [FQBinPred FQEq (FQApp "Map_select" [FQVar "m$has",FQVar "k"]) (FQLit 1),FQAnd [FQBinPred FQGt (FQVar "j") (FQLit 0),FQAnd [FQBinPred FQEq (FQVar "result$has") (FQApp "Map_store" [FQVar "m$has",FQVar "k",FQLit 1]),FQBinPred FQEq (FQVar "result$val") (FQApp "Map_store" [FQVar "m$val",FQVar "k",FQVar "u"])]]]
+    rhs result:FQInt|FQBinPred FQEq (FQApp "Map_select" [FQVar "result$has",FQVar "k"]) (FQLit 1)
+origin 2 "body-post-then" f "/statements/0/body" Nothing t.llmll
+bid 9
+bind 9 v v:FQInt|FQBinPred FQEq (FQVar "v") (FQApp "Map_select" [FQVar "m$val",FQVar "k"])
+bid 10
+bind 10 u v0:FQInt|FQBinPred FQEq (FQVar "v0") (FQBinArith FQAdd (FQVar "v") (FQLit 1))
+bid 11
+bind 11 w v:FQInt|FQBinPred FQEq (FQVar "v") (FQApp "Map_select" [FQVar "m$val",FQVar "k"])
+bid 12
+bind 12 result$has v:FQMapArr|FQTrue
+bid 13
+bind 13 result$val v:FQMapArr|FQTrue
+cid 3
+const 3 ["f","call-pre:map-get"] env [0,1,2,3,9,10,11]
+    lhs v:FQInt|FQAnd [FQBinPred FQEq (FQApp "Map_select" [FQVar "m$has",FQVar "k"]) (FQLit 1),FQNot (FQBinPred FQGt (FQVar "j") (FQLit 0))]
+    rhs v:FQInt|FQBinPred FQEq (FQApp "Map_select" [FQVar "m$has",FQVar "k"]) (FQLit 1)
+origin 3 "call-pre:map-get" f "/statements/0/body" Nothing t.llmll
+cid 4
+const 4 ["f","call-pre:map-get"] env [0,1,2,3,9,10,11]
+    lhs v:FQInt|FQAnd [FQBinPred FQEq (FQApp "Map_select" [FQVar "m$has",FQVar "k"]) (FQLit 1),FQNot (FQBinPred FQGt (FQVar "j") (FQLit 0))]
+    rhs v:FQInt|FQBinPred FQEq (FQApp "Map_select" [FQVar "m$has",FQVar "k"]) (FQLit 1)
+origin 4 "call-pre:map-get" f "/statements/0/body" Nothing t.llmll
+cid 5
+const 5 ["f","body-post-else"] env [0,1,2,3,9,10,11,12,13]
+    lhs result:FQInt|FQAnd [FQBinPred FQEq (FQApp "Map_select" [FQVar "m$has",FQVar "k"]) (FQLit 1),FQAnd [FQNot (FQBinPred FQGt (FQVar "j") (FQLit 0)),FQAnd [FQBinPred FQEq (FQVar "result$has") (FQApp "Map_store" [FQVar "m$has",FQVar "k",FQLit 1]),FQBinPred FQEq (FQVar "result$val") (FQApp "Map_store" [FQVar "m$val",FQVar "k",FQVar "w"])]]]
+    rhs result:FQInt|FQBinPred FQEq (FQApp "Map_select" [FQVar "result$has",FQVar "k"]) (FQLit 1)
+origin 5 "body-post-else" f "/statements/0/body" Nothing t.llmll
+faithful f
+counter 0
+=== body mr_prior
+-- w
+bytes w []
+bid 0
+bind 0 k v:FQInt|FQTrue
+bid 1
+bind 1 m$has v:FQMapArr|FQTrue
+bid 2
+bind 2 m$val v:FQMapArr|FQTrue
+quals [FQQualifier {qualName = "Q_w_pre_36", qualParams = [("v",FQInt),("k",FQInt)], qualBody = FQBinPred FQGe (FQVar "k") (FQLit 0)}]
+bid 3
+bind 3 result$has v:FQMapArr|FQTrue
+bid 4
+bind 4 result$val v:FQMapArr|FQTrue
+cid 0
+const 0 ["w","body-post"] env [0,1,2,3,4]
+    lhs result:FQInt|FQAnd [FQBinPred FQGe (FQVar "k") (FQLit 0),FQAnd [FQBinPred FQEq (FQVar "result$has") (FQApp "Map_store" [FQVar "m$has",FQVar "k",FQLit 1]),FQBinPred FQEq (FQVar "result$val") (FQApp "Map_store" [FQVar "m$val",FQVar "k",FQLit 1])]]
+    rhs result:FQInt|FQBinPred FQEq (FQApp "Map_select" [FQVar "result$has",FQVar "k"]) (FQLit 1)
+origin 0 "body-post" w "/statements/0/body" Nothing t.llmll
+faithful w
+counter 0
+-- f
+bytes f []
+bid 5
+bind 5 k v:FQInt|FQTrue
+bid 6
+bind 6 j v:FQInt|FQTrue
+bid 7
+bind 7 m$has v:FQMapArr|FQTrue
+bid 8
+bind 8 m$val v:FQMapArr|FQTrue
+quals [FQQualifier {qualName = "Q_f_pre_36", qualParams = [("v",FQInt),("k",FQInt)], qualBody = FQBinPred FQGe (FQVar "k") (FQLit 1)},FQQualifier {qualName = "Q_f_pre_36", qualParams = [("v",FQInt),("j",FQInt)], qualBody = FQBinPred FQGe (FQVar "j") (FQLit 0)}]
+callpre f
+bid 9
+bind 9 a$has v:FQMapArr|FQTrue
+bid 10
+bind 10 a$val v:FQMapArr|FQTrue
+bid 11
+bind 11 g1 v:FQInt|FQBinPred FQEq (FQVar "v") (FQApp "Map_select" [FQVar "a$val",FQVar "k"])
+bid 12
+bind 12 b$has v:FQMapArr|FQTrue
+bid 13
+bind 13 b$val v:FQMapArr|FQTrue
+bid 14
+bind 14 result$has v:FQMapArr|FQTrue
+bid 15
+bind 15 result$val v:FQMapArr|FQTrue
+cid 1
+const 1 ["f","call-pre:w"] env [5,6,7,8,9,10,11,12,13]
+    lhs v:FQInt|FQAnd [FQBinPred FQGe (FQVar "k") (FQLit 1),FQBinPred FQGe (FQVar "j") (FQLit 0)]
+    rhs v:FQInt|FQBinPred FQGe (FQVar "k") (FQLit 0)
+origin 1 "call-pre:w" f "/statements/1/body" Just "($p0 $p1)" t.llmll
+cid 2
+const 2 ["f","call-pre:map-get"] env [5,6,7,8,9,10,11,12,13]
+    lhs v:FQInt|FQAnd [FQAnd [FQBinPred FQGe (FQVar "k") (FQLit 1),FQBinPred FQGe (FQVar "j") (FQLit 0)],FQBinPred FQEq (FQApp "Map_select" [FQVar "a$has",FQVar "k"]) (FQLit 1)]
+    rhs v:FQInt|FQBinPred FQEq (FQApp "Map_select" [FQVar "a$has",FQVar "k"]) (FQLit 1)
+origin 2 "call-pre:map-get" f "/statements/1/body" Nothing t.llmll
+cid 3
+const 3 ["f","call-pre:w"] env [5,6,7,8,9,10,11,12,13]
+    lhs v:FQInt|FQAnd [FQAnd [FQBinPred FQGe (FQVar "k") (FQLit 1),FQBinPred FQGe (FQVar "j") (FQLit 0)],FQBinPred FQEq (FQApp "Map_select" [FQVar "a$has",FQVar "k"]) (FQLit 1)]
+    rhs v:FQInt|FQBinPred FQGe (FQVar "j") (FQLit 0)
+origin 3 "call-pre:w" f "/statements/1/body" Just "(a $p2)" t.llmll
+cid 4
+const 4 ["f","body-post"] env [5,6,7,8,9,10,11,12,13,14,15]
+    lhs result:FQInt|FQAnd [FQAnd [FQBinPred FQGe (FQVar "k") (FQLit 1),FQBinPred FQGe (FQVar "j") (FQLit 0)],FQAnd [FQBinPred FQEq (FQApp "Map_select" [FQVar "a$has",FQVar "k"]) (FQLit 1),FQAnd [FQBinPred FQEq (FQApp "Map_select" [FQVar "b$has",FQVar "j"]) (FQLit 1),FQAnd [FQBinPred FQEq (FQVar "result$has") (FQApp "Map_store" [FQVar "b$has",FQVar "k",FQLit 1]),FQBinPred FQEq (FQVar "result$val") (FQApp "Map_store" [FQVar "b$val",FQVar "k",FQVar "g1"])]]]]
+    rhs result:FQInt|FQBinPred FQEq (FQApp "Map_select" [FQVar "result$has",FQVar "k"]) (FQLit 1)
+origin 4 "body-post" f "/statements/1/body" Nothing t.llmll
+faithful f
+counter 0
+=== body mr_wd
+-- f
+bytes f []
+bid 0
+bind 0 k v:FQInt|FQTrue
+bid 1
+bind 1 m$has v:FQMapArr|FQTrue
+bid 2
+bind 2 m$val v:FQMapArr|FQTrue
+quals []
+bid 3
+bind 3 result$has v:FQMapArr|FQTrue
+bid 4
+bind 4 result$val v:FQMapArr|FQTrue
+cid 0
+cid 1
+const 1 ["f","wd-post"] env [0,1,2,3,4]
+    lhs v:FQInt|FQAnd [FQBinPred FQEq (FQVar "result$has") (FQApp "Map_store" [FQVar "m$has",FQVar "k",FQLit 1]),FQBinPred FQEq (FQVar "result$val") (FQApp "Map_store" [FQVar "m$val",FQVar "k",FQLit 1])]
+    rhs v:FQInt|FQBinPred FQEq (FQApp "Map_select" [FQVar "result$has",FQVar "k"]) (FQLit 1)
+origin 1 "wd-post" f "/statements/0/post" Just "(map-get result k) needs (map-has result k)" t.llmll
+cid 2
+const 2 ["f","wd-post"] env [0,1,2,3,4]
+    lhs v:FQInt|FQAnd [FQBinPred FQEq (FQVar "result$has") (FQApp "Map_store" [FQVar "m$has",FQVar "k",FQLit 1]),FQBinPred FQEq (FQVar "result$val") (FQApp "Map_store" [FQVar "m$val",FQVar "k",FQLit 1])]
+    rhs v:FQInt|FQBinPred FQEq (FQApp "Map_select" [FQVar "result$has",FQVar "k"]) (FQLit 1)
+origin 2 "wd-post" f "/statements/0/post" Just "(map-get result k) needs (map-has result k)" t.llmll
+faithful f
+counter 0
+=== body mapcalltail
+-- mk
+bytes mk []
+bid 0
+bind 0 k v:FQInt|FQTrue
+bid 1
+bind 1 m$has v:FQMapArr|FQTrue
+bid 2
+bind 2 m$val v:FQMapArr|FQTrue
+quals [FQQualifier {qualName = "Q_mk_pre_36", qualParams = [("v",FQInt),("k",FQInt)], qualBody = FQBinPred FQGe (FQVar "k") (FQLit 0)}]
+bid 3
+bind 3 result$has v:FQMapArr|FQTrue
+bid 4
+bind 4 result$val v:FQMapArr|FQTrue
+cid 0
+const 0 ["mk","body-post"] env [0,1,2,3,4]
+    lhs result:FQInt|FQAnd [FQBinPred FQGe (FQVar "k") (FQLit 0),FQAnd [FQBinPred FQEq (FQVar "result$has") (FQApp "Map_store" [FQVar "m$has",FQVar "k",FQLit 1]),FQBinPred FQEq (FQVar "result$val") (FQApp "Map_store" [FQVar "m$val",FQVar "k",FQLit 0])]]
+    rhs result:FQInt|FQBinPred FQEq (FQApp "Map_select" [FQVar "result$has",FQVar "k"]) (FQLit 1)
+origin 0 "body-post" mk "/statements/0/body" Nothing t.llmll
+faithful mk
+counter 0
+-- f
+bytes f []
+bid 5
+bind 5 k v:FQInt|FQTrue
+bid 6
+bind 6 b v:FQBool|FQTrue
+bid 7
+bind 7 m$has v:FQMapArr|FQTrue
+bid 8
+bind 8 m$val v:FQMapArr|FQTrue
+quals [FQQualifier {qualName = "Q_f_pre_36", qualParams = [("v",FQInt),("k",FQInt)], qualBody = FQBinPred FQGe (FQVar "k") (FQLit 1)}]
+bytes f []
+bid 9
+bind 9 _bv_call_mk_0 v:FQMapArr|FQBinPred FQEq (FQVar "v") (FQVar "_bv_call_mk_0")
+bid 10
+bind 10 _bv_call_mk_0$has v:FQMapArr|FQBinPred FQEq (FQVar "v") (FQVar "_bv_call_mk_0$has")
+bid 11
+bind 11 _bv_call_mk_0$val v:FQMapArr|FQBinPred FQEq (FQVar "v") (FQVar "_bv_call_mk_0$val")
+bid 12
+bind 12 result$has v:FQMapArr|FQTrue
+bid 13
+bind 13 result$val v:FQMapArr|FQTrue
+cid 1
+cone 1 ConeRec {crFacts = [FQBinPred FQEq (FQApp "Map_select" [FQVar "_bv_call_mk_0$has",FQVar "k"]) (FQLit 1)], crGuards = [FQVar "b",FQBinPred FQGe (FQVar "k") (FQLit 1)], crLetBinds = fromList [9,10,11], crInjected = [], crParams = fromList ["b","k","m","m_has","m_val"], crLenDefs = fromList [], crResultDef = Nothing}
+cid 2
+const 2 ["f","wd-post"] env [5,6,7,8,9,10,11,12,13]
+    lhs v:FQInt|FQAnd [FQAnd [FQVar "b",FQBinPred FQEq (FQApp "Map_select" [FQVar "_bv_call_mk_0$has",FQVar "k"]) (FQLit 1)],FQAnd [FQBinPred FQGe (FQVar "k") (FQLit 1),FQAnd [FQBinPred FQEq (FQVar "result$has") (FQVar "_bv_call_mk_0$has"),FQBinPred FQEq (FQVar "result$val") (FQVar "_bv_call_mk_0$val")]]]
+    rhs v:FQInt|FQBinPred FQEq (FQApp "Map_select" [FQVar "result$has",FQVar "k"]) (FQLit 1)
+origin 2 "wd-post" f "/statements/1/post" Just "(map-get result k) needs (map-has result k)" t.llmll
+cid 3
+const 3 ["f","wd-post"] env [5,6,7,8,9,10,11,12,13]
+    lhs v:FQInt|FQAnd [FQAnd [FQVar "b",FQBinPred FQEq (FQApp "Map_select" [FQVar "_bv_call_mk_0$has",FQVar "k"]) (FQLit 1)],FQAnd [FQBinPred FQGe (FQVar "k") (FQLit 1),FQAnd [FQBinPred FQEq (FQVar "result$has") (FQVar "_bv_call_mk_0$has"),FQBinPred FQEq (FQVar "result$val") (FQVar "_bv_call_mk_0$val")]]]
+    rhs v:FQInt|FQBinPred FQEq (FQApp "Map_select" [FQVar "result$has",FQVar "k"]) (FQLit 1)
+origin 3 "wd-post" f "/statements/1/post" Just "(map-get result k) needs (map-has result k)" t.llmll
+bid 14
+bind 14 _bv_call_mk_1 v:FQMapArr|FQBinPred FQEq (FQVar "v") (FQVar "_bv_call_mk_1")
+bid 15
+bind 15 _bv_call_mk_1$has v:FQMapArr|FQBinPred FQEq (FQVar "v") (FQVar "_bv_call_mk_1$has")
+bid 16
+bind 16 _bv_call_mk_1$val v:FQMapArr|FQBinPred FQEq (FQVar "v") (FQVar "_bv_call_mk_1$val")
+bid 17
+bind 17 result$has v:FQMapArr|FQTrue
+bid 18
+bind 18 result$val v:FQMapArr|FQTrue
+cid 4
+cone 4 ConeRec {crFacts = [FQBinPred FQEq (FQApp "Map_select" [FQVar "_bv_call_mk_1$has",FQBinArith FQAdd (FQVar "k") (FQLit 1)]) (FQLit 1)], crGuards = [FQNot (FQVar "b"),FQBinPred FQGe (FQVar "k") (FQLit 1)], crLetBinds = fromList [14,15,16], crInjected = [], crParams = fromList ["b","k","m","m_has","m_val"], crLenDefs = fromList [], crResultDef = Nothing}
+cid 5
+const 5 ["f","wd-post"] env [5,6,7,8,14,15,16,17,18]
+    lhs v:FQInt|FQAnd [FQAnd [FQNot (FQVar "b"),FQBinPred FQEq (FQApp "Map_select" [FQVar "_bv_call_mk_1$has",FQBinArith FQAdd (FQVar "k") (FQLit 1)]) (FQLit 1)],FQAnd [FQBinPred FQGe (FQVar "k") (FQLit 1),FQAnd [FQBinPred FQEq (FQVar "result$has") (FQVar "_bv_call_mk_1$has"),FQBinPred FQEq (FQVar "result$val") (FQVar "_bv_call_mk_1$val")]]]
+    rhs v:FQInt|FQBinPred FQEq (FQApp "Map_select" [FQVar "result$has",FQVar "k"]) (FQLit 1)
+origin 5 "wd-post" f "/statements/1/post" Just "(map-get result k) needs (map-has result k)" t.llmll
+cid 6
+const 6 ["f","wd-post"] env [5,6,7,8,14,15,16,17,18]
+    lhs v:FQInt|FQAnd [FQAnd [FQNot (FQVar "b"),FQBinPred FQEq (FQApp "Map_select" [FQVar "_bv_call_mk_1$has",FQBinArith FQAdd (FQVar "k") (FQLit 1)]) (FQLit 1)],FQAnd [FQBinPred FQGe (FQVar "k") (FQLit 1),FQAnd [FQBinPred FQEq (FQVar "result$has") (FQVar "_bv_call_mk_1$has"),FQBinPred FQEq (FQVar "result$val") (FQVar "_bv_call_mk_1$val")]]]
+    rhs v:FQInt|FQBinPred FQEq (FQApp "Map_select" [FQVar "result$has",FQVar "k"]) (FQLit 1)
+origin 6 "wd-post" f "/statements/1/post" Just "(map-get result k) needs (map-has result k)" t.llmll
+faithful f
+callpre f
+cid 7
+cone 7 ConeRec {crFacts = [], crGuards = [FQVar "b",FQBinPred FQGe (FQVar "k") (FQLit 1)], crLetBinds = fromList [], crInjected = [], crParams = fromList ["b","k","m","m_has","m_val"], crLenDefs = fromList [], crResultDef = Nothing}
+const 7 ["f","call-pre:mk"] env [5,6,7,8]
+    lhs v:FQInt|FQAnd [FQVar "b",FQBinPred FQGe (FQVar "k") (FQLit 1)]
+    rhs v:FQInt|FQBinPred FQGe (FQVar "k") (FQLit 0)
+origin 7 "call-pre:mk" f "/statements/1/body" Just "($p0 $p1)" t.llmll
+cid 8
+cone 8 ConeRec {crFacts = [], crGuards = [FQNot (FQVar "b"),FQBinPred FQGe (FQVar "k") (FQLit 1)], crLetBinds = fromList [], crInjected = [], crParams = fromList ["b","k","m","m_has","m_val"], crLenDefs = fromList [], crResultDef = Nothing}
+const 8 ["f","call-pre:mk"] env [5,6,7,8]
+    lhs v:FQInt|FQAnd [FQNot (FQVar "b"),FQBinPred FQGe (FQVar "k") (FQLit 1)]
+    rhs v:FQInt|FQBinPred FQGe (FQBinArith FQAdd (FQVar "k") (FQLit 1)) (FQLit 0)
+origin 8 "call-pre:mk" f "/statements/1/body" Just "($p0 (+ $p1 1))" t.llmll
+axioms f []
+binders f [("_bv_call_mk_0",CallBinder {cbCallee = "mk", cbRoot = "_bv_call_mk_0", cbAbstractable = True, cbUnassumed = False, cbLocalFn = False}),("_bv_call_mk_0$has",CallBinder {cbCallee = "mk", cbRoot = "_bv_call_mk_0", cbAbstractable = True, cbUnassumed = False, cbLocalFn = False}),("_bv_call_mk_0$val",CallBinder {cbCallee = "mk", cbRoot = "_bv_call_mk_0", cbAbstractable = True, cbUnassumed = False, cbLocalFn = False}),("_bv_call_mk_1",CallBinder {cbCallee = "mk", cbRoot = "_bv_call_mk_1", cbAbstractable = True, cbUnassumed = False, cbLocalFn = False}),("_bv_call_mk_1$has",CallBinder {cbCallee = "mk", cbRoot = "_bv_call_mk_1", cbAbstractable = True, cbUnassumed = False, cbLocalFn = False}),("_bv_call_mk_1$val",CallBinder {cbCallee = "mk", cbRoot = "_bv_call_mk_1", cbAbstractable = True, cbUnassumed = False, cbLocalFn = False})]
+counter 2
+=== body mixtail
+-- mk
+bytes mk []
+bid 0
+bind 0 k v:FQInt|FQTrue
+bid 1
+bind 1 m$has v:FQMapArr|FQTrue
+bid 2
+bind 2 m$val v:FQMapArr|FQTrue
+quals []
+bid 3
+bind 3 result$has v:FQMapArr|FQTrue
+bid 4
+bind 4 result$val v:FQMapArr|FQTrue
+cid 0
+const 0 ["mk","body-post"] env [0,1,2,3,4]
+    lhs result:FQInt|FQAnd [FQBinPred FQEq (FQVar "result$has") (FQApp "Map_store" [FQVar "m$has",FQVar "k",FQLit 1]),FQBinPred FQEq (FQVar "result$val") (FQApp "Map_store" [FQVar "m$val",FQVar "k",FQLit 0])]
+    rhs result:FQInt|FQBinPred FQEq (FQApp "Map_select" [FQVar "result$has",FQVar "k"]) (FQLit 1)
+origin 0 "body-post" mk "/statements/0/body" Nothing t.llmll
+faithful mk
+counter 0
+-- f
+bytes f []
+bid 5
+bind 5 k v:FQInt|FQTrue
+bid 6
+bind 6 b v:FQBool|FQTrue
+bid 7
+bind 7 m$has v:FQMapArr|FQTrue
+bid 8
+bind 8 m$val v:FQMapArr|FQTrue
+quals []
+bytes f []
+fallback f FallbackMixedMapTail []
+diag SevWarning Just "W-BODY-FALLBACK" "W-BODY-FALLBACK: 'f' fell back from body-faithful verification (mixed-map-tail), so its post is assumed and not proved. Refused by: unclassified."
+counter 1
+=== body unread
+-- f
+bytes f []
+bid 0
+bind 0 b v:FQBool|FQTrue
+quals [FQQualifier {qualName = "Q_f_post_41", qualParams = [("v",FQInt),("result",FQInt)], qualBody = FQBinPred FQLt (FQVar "result") (FQLit 4)}]
+bytes f []
+fallback f FallbackBody ["payload-sub"]
+diag SevWarning Just "W-BODY-FALLBACK" "W-BODY-FALLBACK: 'f' fell back from body-faithful verification (body-outside-fragment), so its post is assumed and not proved. Refused by: payload-sub."
+counter 2
+=== body noread
+-- g
+bytes g []
+bid 0
+bind 0 cap v:FQInt|FQTrue
+quals [FQQualifier {qualName = "Q_g_post_41", qualParams = [("v",FQInt),("result",FQInt)], qualBody = FQBinPred FQGe (FQVar "result") (FQLit 0)}]
+bytes g []
+det DetPending {dpName = "g", dpEnv = [0], dpSort = FQInt, dpPre = Nothing, dpPost = FQBinPred FQGe (FQVar "result") (FQLit 0), dpStmt = 0}
+bid 1
+bind 1 result v:FQInt|FQTrue
+cid 0
+cone 0 ConeRec {crFacts = [], crGuards = [], crLetBinds = fromList [], crInjected = [], crParams = fromList ["cap","r"], crLenDefs = fromList [], crResultDef = Just (FQLit 0)}
+const 0 ["g","body-post"] env [0,1]
+    lhs result:FQInt|FQBinPred FQEq (FQVar "result") (FQLit 0)
+    rhs result:FQInt|FQBinPred FQGe (FQVar "result") (FQLit 0)
+origin 0 "body-post" g "/statements/0/body" Nothing t.llmll
+faithful g
+axioms g []
+binders g []
+counter 0
+-- f
+bytes f []
+bid 2
+bind 2 n v:FQInt|FQTrue
+quals [FQQualifier {qualName = "Q_f_post_41", qualParams = [("v",FQInt),("result",FQInt)], qualBody = FQBinPred FQGe (FQVar "result") (FQLit 0)}]
+bytes f []
+det DetPending {dpName = "f", dpEnv = [2], dpSort = FQInt, dpPre = Nothing, dpPost = FQBinPred FQGe (FQVar "result") (FQLit 0), dpStmt = 1}
+bid 3
+bind 3 _bv_call_g_0 v:FQInt|FQBinPred FQEq (FQVar "v") (FQVar "_bv_call_g_0")
+bid 4
+bind 4 result v:FQInt|FQTrue
+cid 1
+cone 1 ConeRec {crFacts = [FQBinPred FQGe (FQVar "_bv_call_g_0") (FQLit 0)], crGuards = [], crLetBinds = fromList [3], crInjected = [], crParams = fromList ["n","q"], crLenDefs = fromList [], crResultDef = Just (FQVar "_bv_call_g_0")}
+const 1 ["f","body-post"] env [2,3,4]
+    lhs result:FQInt|FQAnd [FQBinPred FQGe (FQVar "_bv_call_g_0") (FQLit 0),FQBinPred FQEq (FQVar "result") (FQVar "_bv_call_g_0")]
+    rhs result:FQInt|FQBinPred FQGe (FQVar "result") (FQLit 0)
+origin 1 "body-post" f "/statements/1/body" Nothing t.llmll
+faithful f
+axioms f []
+binders f [("_bv_call_g_0",CallBinder {cbCallee = "g", cbRoot = "_bv_call_g_0", cbAbstractable = True, cbUnassumed = False, cbLocalFn = False})]
+cid 2
+const 2 ["f","payload-sub-blind:g"] env [2]
+    lhs v:FQInt|FQTrue
+    rhs v:FQInt|FQFalse
+origin 2 "payload-sub-blind:g" f "/statements/1/body" Nothing t.llmll
+counter 1
+=== body paydesc
+-- g
+bytes g []
+quals [FQQualifier {qualName = "Q_g_post_41", qualParams = [("v",FQInt),("result",FQInt)], qualBody = FQBinPred FQGe (FQVar "result") (FQLit 0)}]
+bytes g []
+det DetPending {dpName = "g", dpEnv = [], dpSort = FQInt, dpPre = Nothing, dpPost = FQBinPred FQGe (FQVar "result") (FQLit 0), dpStmt = 0}
+bid 0
+bind 0 result v:FQInt|FQTrue
+cid 0
+cone 0 ConeRec {crFacts = [], crGuards = [], crLetBinds = fromList [], crInjected = [], crParams = fromList ["r"], crLenDefs = fromList [], crResultDef = Just (FQLit 0)}
+const 0 ["g","body-post"] env [0]
+    lhs result:FQInt|FQBinPred FQEq (FQVar "result") (FQLit 0)
+    rhs result:FQInt|FQBinPred FQGe (FQVar "result") (FQLit 0)
+origin 0 "body-post" g "/statements/0/body" Nothing t.llmll
+faithful g
+axioms g []
+binders g []
+counter 0
+-- f
+bytes f []
+bid 1
+bind 1 n v:FQInt|FQTrue
+quals [FQQualifier {qualName = "Q_f_pre_36", qualParams = [("v",FQInt),("n",FQInt)], qualBody = FQBinPred FQGe (FQVar "n") (FQLit 0)},FQQualifier {qualName = "Q_f_post_41", qualParams = [("v",FQInt),("result",FQInt)], qualBody = FQBinPred FQGe (FQVar "result") (FQLit 0)}]
+cid 1
+const 1 ["f","decreases"] env [1]
+    lhs v:FQInt|FQBinPred FQGe (FQVar "n") (FQLit 0)
+    rhs v:FQInt|FQBinPred FQGe (FQVar "n") (FQLit 0)
+origin 1 "decreases" f "/statements/1/decreases" Nothing t.llmll
+bytes f []
+det DetPending {dpName = "f", dpEnv = [1], dpSort = FQInt, dpPre = Just (FQBinPred FQGe (FQVar "n") (FQLit 0)), dpPost = FQBinPred FQGe (FQVar "result") (FQLit 0), dpStmt = 1}
+bid 2
+bind 2 _bv_call_g_0 v:FQInt|FQBinPred FQEq (FQVar "v") (FQVar "_bv_call_g_0")
+bid 3
+bind 3 result v:FQInt|FQTrue
+cid 2
+cone 2 ConeRec {crFacts = [FQBinPred FQGe (FQVar "_bv_call_g_0") (FQLit 0)], crGuards = [FQBinPred FQEq (FQVar "n") (FQLit 0),FQBinPred FQGe (FQVar "n") (FQLit 0)], crLetBinds = fromList [2], crInjected = [], crParams = fromList ["n","q"], crLenDefs = fromList [], crResultDef = Just (FQVar "_bv_call_g_0")}
+const 2 ["f","body-post-then"] env [1,2,3]
+    lhs result:FQInt|FQAnd [FQAnd [FQBinPred FQEq (FQVar "n") (FQLit 0),FQBinPred FQGe (FQVar "_bv_call_g_0") (FQLit 0)],FQAnd [FQBinPred FQGe (FQVar "n") (FQLit 0),FQBinPred FQEq (FQVar "result") (FQVar "_bv_call_g_0")]]
+    rhs result:FQInt|FQBinPred FQGe (FQVar "result") (FQLit 0)
+origin 2 "body-post-then" f "/statements/1/body" Nothing t.llmll
+bid 4
+bind 4 _bv_call_f_1 v:FQInt|FQBinPred FQEq (FQVar "v") (FQVar "_bv_call_f_1")
+bid 5
+bind 5 result v:FQInt|FQTrue
+cid 3
+cone 3 ConeRec {crFacts = [FQBinPred FQGe (FQVar "_bv_call_f_1") (FQLit 0)], crGuards = [FQNot (FQBinPred FQEq (FQVar "n") (FQLit 0)),FQBinPred FQGe (FQVar "n") (FQLit 0)], crLetBinds = fromList [4], crInjected = [], crParams = fromList ["n","q"], crLenDefs = fromList [], crResultDef = Just (FQVar "_bv_call_f_1")}
+const 3 ["f","body-post-else"] env [1,4,5]
+    lhs result:FQInt|FQAnd [FQAnd [FQNot (FQBinPred FQEq (FQVar "n") (FQLit 0)),FQBinPred FQGe (FQVar "_bv_call_f_1") (FQLit 0)],FQAnd [FQBinPred FQGe (FQVar "n") (FQLit 0),FQBinPred FQEq (FQVar "result") (FQVar "_bv_call_f_1")]]
+    rhs result:FQInt|FQBinPred FQGe (FQVar "result") (FQLit 0)
+origin 3 "body-post-else" f "/statements/1/body" Nothing t.llmll
+faithful f
+callpre f
+cid 4
+cone 4 ConeRec {crFacts = [], crGuards = [FQNot (FQBinPred FQEq (FQVar "n") (FQLit 0)),FQBinPred FQGe (FQVar "n") (FQLit 0)], crLetBinds = fromList [], crInjected = [], crParams = fromList ["n","q"], crLenDefs = fromList [], crResultDef = Nothing}
+const 4 ["f","call-pre:f"] env [1]
+    lhs v:FQInt|FQAnd [FQNot (FQBinPred FQEq (FQVar "n") (FQLit 0)),FQBinPred FQGe (FQVar "n") (FQLit 0)]
+    rhs v:FQInt|FQBinPred FQGe (FQBinArith FQSub (FQVar "n") (FQLit 1)) (FQLit 0)
+origin 4 "call-pre:f" f "/statements/1/body" Just "($p0 (- $p1 1))" t.llmll
+cid 5
+cone 5 ConeRec {crFacts = [], crGuards = [FQNot (FQBinPred FQEq (FQVar "n") (FQLit 0)),FQBinPred FQGe (FQVar "n") (FQLit 0)], crLetBinds = fromList [], crInjected = [], crParams = fromList ["n","q"], crLenDefs = fromList [], crResultDef = Nothing}
+const 5 ["f","descent"] env [1]
+    lhs v:FQInt|FQAnd [FQNot (FQBinPred FQEq (FQVar "n") (FQLit 0)),FQBinPred FQGe (FQVar "n") (FQLit 0)]
+    rhs v:FQInt|FQBinPred FQLt (FQBinArith FQSub (FQVar "n") (FQLit 1)) (FQVar "n")
+origin 5 "descent" f "/statements/1/decreases" Nothing t.llmll
+axioms f []
+binders f [("_bv_call_g_0",CallBinder {cbCallee = "g", cbRoot = "_bv_call_g_0", cbAbstractable = True, cbUnassumed = False, cbLocalFn = False}),("_bv_call_f_1",CallBinder {cbCallee = "f", cbRoot = "_bv_call_f_1", cbAbstractable = True, cbUnassumed = False, cbLocalFn = False})]
+cid 6
+const 6 ["f","payload-sub-blind:g"] env [1]
+    lhs v:FQInt|FQTrue
+    rhs v:FQInt|FQBinPred FQLt (FQVar "v") (FQLit 4)
+origin 6 "payload-sub-blind:g" f "/statements/1/body" Nothing t.llmll
+counter 2
+=== body cap
+-- f
+bytes f []
+bid 0
+bind 0 x v:FQInt|FQTrue
+quals [FQQualifier {qualName = "Q_f_post_41", qualParams = [("v",FQInt),("result",FQInt)], qualBody = FQBinPred FQGe (FQVar "result") (FQLit 0)}]
+bytes f []
+fallback f FallbackPathCap []
+diag SevWarning Nothing "body VC for 'f' exceeded 4096 path limit \8212 falling back to contract-only verification"
+counter 0
+=== body mr_cap
+-- f
+bytes f []
+bid 0
+bind 0 x v:FQInt|FQTrue
+bid 1
+bind 1 m$has v:FQMapArr|FQTrue
+bid 2
+bind 2 m$val v:FQMapArr|FQTrue
+quals []
+fallback f FallbackPathCap []
+diag SevWarning Nothing "body VC for 'f' exceeded 4096 path limit \8212 falling back to contract-only verification"
+counter 0
+=== body p257
+-- f
+bytes f []
+quals [FQQualifier {qualName = "Q_f_post_41", qualParams = [("v",FQInt),("result",FQInt)], qualBody = FQBinPred FQGe (FQVar "result") (FQLit 0)}]
+bytes f []
+diag SevWarning Nothing "body VC for 'f' has 512 paths (high path count may slow solver)"
+det DetPending {dpName = "f", dpEnv = [0], dpSort = FQInt, dpPre = Nothing, dpPost = FQBinPred FQGe (FQVar "result") (FQLit 0), dpStmt = 0}
+faithful f
+axioms f []
+binders f []
+counter 0
+=== contracts legacy
+-- f
+bytes f []
+bid 0
+bind 0 k v:FQInt|FQTrue
+bid 1
+bind 1 x v:FQInt|FQTrue
+bid 2
+bind 2 m$has v:FQMapArr|FQTrue
+bid 3
+bind 3 m$val v:FQMapArr|FQTrue
+quals []
+cid 0
+ground f ["bool-value-range"]
+const 0 ["f","pre"] env [0,1,2,3]
+    lhs v:FQInt|FQAnd [FQBinPred FQGe (FQApp "Map_select" [FQVar "m$val",FQVar "k"]) (FQLit 0),FQBinPred FQLe (FQApp "Map_select" [FQVar "m$val",FQVar "k"]) (FQLit 1)]
+    rhs v:FQInt|FQAnd [FQBinPred FQGe (FQVar "x") (FQLit 0),FQAnd [FQBinPred FQEq (FQApp "Map_select" [FQVar "m$has",FQVar "k"]) (FQLit 1),FQBinPred FQEq (FQApp "Map_select" [FQVar "m$val",FQVar "k"]) (FQLit 1)]]
+emitted-pre f
+origin 0 "pre" f "/statements/0/pre" Nothing t.llmll
+cid 1
+bid 4
+bind 4 result v:FQInt|FQTrue
+ground f ["bool-value-range"]
+const 1 ["f","post"] env [0,1,2,3,4]
+    lhs result:FQInt|FQAnd [FQBinPred FQGe (FQApp "Map_select" [FQVar "m$val",FQVar "k"]) (FQLit 0),FQBinPred FQLe (FQApp "Map_select" [FQVar "m$val",FQVar "k"]) (FQLit 1)]
+    rhs result:FQInt|FQOr [FQNot (FQBinPred FQEq (FQApp "Map_select" [FQVar "m$val",FQVar "k"]) (FQLit 1)),FQBinPred FQGe (FQVar "result") (FQLit 0)]
+emitted-post f
+origin 1 "post" f "/statements/0/post" Nothing t.llmll
+cid 2
+ground f ["bool-value-range"]
+const 2 ["f","decreases"] env [0,1,2,3]
+    lhs v:FQInt|FQAnd [FQBinPred FQGe (FQApp "Map_select" [FQVar "m$val",FQVar "k"]) (FQLit 0),FQAnd [FQBinPred FQLe (FQApp "Map_select" [FQVar "m$val",FQVar "k"]) (FQLit 1),FQAnd [FQBinPred FQGe (FQVar "x") (FQLit 0),FQAnd [FQBinPred FQEq (FQApp "Map_select" [FQVar "m$has",FQVar "k"]) (FQLit 1),FQBinPred FQEq (FQApp "Map_select" [FQVar "m$val",FQVar "k"]) (FQLit 1)]]]]
+    rhs v:FQInt|FQBinPred FQGe (FQVar "x") (FQLit 0)
+origin 2 "decreases" f "/statements/0/decreases" Nothing t.llmll
+counter 0
+-- g
+bytes g []
+bid 5
+bind 5 x v:FQInt|FQTrue
+quals []
+skip g
+skip g
+counter 0
+=== contracts bm_post
+-- f
+bytes f []
+bid 0
+bind 0 k v:FQInt|FQTrue
+bid 1
+bind 1 m$has v:FQMapArr|FQTrue
+bid 2
+bind 2 m$val v:FQMapArr|FQTrue
+quals []
+cid 0
+ground f ["bool-value-range"]
+const 0 ["f","pre"] env [0,1,2]
+    lhs v:FQInt|FQAnd [FQBinPred FQGe (FQApp "Map_select" [FQVar "m$val",FQVar "k"]) (FQLit 0),FQBinPred FQLe (FQApp "Map_select" [FQVar "m$val",FQVar "k"]) (FQLit 1)]
+    rhs v:FQInt|FQAnd [FQBinPred FQEq (FQApp "Map_select" [FQVar "m$has",FQVar "k"]) (FQLit 1),FQBinPred FQNeq (FQApp "Map_select" [FQVar "m$val",FQVar "k"]) (FQLit 1)]
+emitted-pre f
+origin 0 "pre" f "/statements/0/pre" Nothing t.llmll
+cid 1
+bid 3
+bind 3 result v:FQInt|FQTrue
+ground f ["bool-value-range"]
+const 1 ["f","post"] env [0,1,2,3]
+    lhs result:FQInt|FQAnd [FQBinPred FQGe (FQApp "Map_select" [FQVar "m$val",FQVar "k"]) (FQLit 0),FQBinPred FQLe (FQApp "Map_select" [FQVar "m$val",FQVar "k"]) (FQLit 1)]
+    rhs result:FQInt|FQBinPred FQEq (FQApp "Map_select" [FQVar "m$val",FQVar "k"]) (FQLit 0)
+emitted-post f
+origin 1 "post" f "/statements/0/post" Nothing t.llmll
+counter 0
+=== contracts bm_floor
+-- f
+bytes f []
+bid 0
+bind 0 k v:FQInt|FQTrue
+bid 1
+bind 1 n v:FQInt|FQTrue
+bid 2
+bind 2 m$has v:FQMapArr|FQTrue
+bid 3
+bind 3 m$val v:FQMapArr|FQTrue
+quals [FQQualifier {qualName = "Q_f_post_41", qualParams = [("v",FQInt),("result",FQInt)], qualBody = FQBinPred FQGe (FQVar "result") (FQLit 0)}]
+cid 0
+ground f ["bool-value-range"]
+const 0 ["f","pre"] env [0,1,2,3]
+    lhs v:FQInt|FQAnd [FQBinPred FQGe (FQApp "Map_select" [FQVar "m$val",FQVar "k"]) (FQLit 0),FQBinPred FQLe (FQApp "Map_select" [FQVar "m$val",FQVar "k"]) (FQLit 1)]
+    rhs v:FQInt|FQAnd [FQBinPred FQGe (FQVar "n") (FQLit 0),FQAnd [FQBinPred FQEq (FQApp "Map_select" [FQVar "m$has",FQVar "k"]) (FQLit 1),FQBinPred FQEq (FQApp "Map_select" [FQVar "m$val",FQVar "k"]) (FQLit 1)]]
+emitted-pre f
+origin 0 "pre" f "/statements/0/pre" Nothing t.llmll
+cid 1
+bid 4
+bind 4 result v:FQInt|FQTrue
+const 1 ["f","post"] env [0,1,2,3,4]
+    lhs result:FQInt|FQTrue
+    rhs result:FQInt|FQBinPred FQGe (FQVar "result") (FQLit 0)
+emitted-post f
+origin 1 "post" f "/statements/0/post" Nothing t.llmll
+cid 2
+ground f ["bool-value-range"]
+const 2 ["f","decreases"] env [0,1,2,3]
+    lhs v:FQInt|FQAnd [FQBinPred FQGe (FQApp "Map_select" [FQVar "m$val",FQVar "k"]) (FQLit 0),FQAnd [FQBinPred FQLe (FQApp "Map_select" [FQVar "m$val",FQVar "k"]) (FQLit 1),FQAnd [FQBinPred FQGe (FQVar "n") (FQLit 0),FQAnd [FQBinPred FQEq (FQApp "Map_select" [FQVar "m$has",FQVar "k"]) (FQLit 1),FQBinPred FQEq (FQApp "Map_select" [FQVar "m$val",FQVar "k"]) (FQLit 1)]]]]
+    rhs v:FQInt|FQBinPred FQGe (FQVar "n") (FQLit 0)
+origin 2 "decreases" f "/statements/0/decreases" Nothing t.llmll
+counter 0
+=== contracts bm_mapret
+-- nn
+bytes nn []
+bid 0
+bind 0 k v:FQInt|FQTrue
+bid 1
+bind 1 m$has v:FQMapArr|FQTrue
+bid 2
+bind 2 m$val v:FQMapArr|FQTrue
+quals [FQQualifier {qualName = "Q_nn_post_41", qualParams = [("v",FQInt),("result",FQInt)], qualBody = FQBinPred FQGe (FQVar "result") (FQLit 0)}]
+cid 0
+ground nn ["bool-value-range"]
+const 0 ["nn","pre"] env [0,1,2]
+    lhs v:FQInt|FQAnd [FQBinPred FQGe (FQApp "Map_select" [FQVar "m$val",FQVar "k"]) (FQLit 0),FQBinPred FQLe (FQApp "Map_select" [FQVar "m$val",FQVar "k"]) (FQLit 1)]
+    rhs v:FQInt|FQAnd [FQBinPred FQEq (FQApp "Map_select" [FQVar "m$has",FQVar "k"]) (FQLit 1),FQBinPred FQEq (FQApp "Map_select" [FQVar "m$val",FQVar "k"]) (FQLit 1)]
+emitted-pre nn
+origin 0 "pre" nn "/statements/0/pre" Nothing t.llmll
+cid 1
+bid 3
+bind 3 result v:FQInt|FQTrue
+const 1 ["nn","post"] env [0,1,2,3]
+    lhs result:FQInt|FQTrue
+    rhs result:FQInt|FQBinPred FQGe (FQVar "result") (FQLit 0)
+emitted-post nn
+origin 1 "post" nn "/statements/0/post" Nothing t.llmll
+counter 0
+-- g
+bytes g []
+bid 4
+bind 4 k v:FQInt|FQTrue
+bid 5
+bind 5 m$has v:FQMapArr|FQTrue
+bid 6
+bind 6 m$val v:FQMapArr|FQTrue
+quals []
+cid 2
+ground g ["bool-value-range"]
+const 2 ["g","pre"] env [4,5,6]
+    lhs v:FQInt|FQAnd [FQBinPred FQGe (FQApp "Map_select" [FQVar "m$val",FQVar "k"]) (FQLit 0),FQBinPred FQLe (FQApp "Map_select" [FQVar "m$val",FQVar "k"]) (FQLit 1)]
+    rhs v:FQInt|FQAnd [FQBinPred FQEq (FQApp "Map_select" [FQVar "m$has",FQVar "k"]) (FQLit 1),FQBinPred FQEq (FQApp "Map_select" [FQVar "m$val",FQVar "k"]) (FQLit 1)]
+emitted-pre g
+origin 2 "pre" g "/statements/1/pre" Nothing t.llmll
+cid 3
+bid 7
+bind 7 result v:FQInt|FQTrue
+ground g ["bool-value-range"]
+const 3 ["g","post"] env [4,5,6,7]
+    lhs result:FQInt|FQAnd [FQBinPred FQGe (FQApp "Map_select" [FQVar "result$val",FQVar "k"]) (FQLit 0),FQBinPred FQLe (FQApp "Map_select" [FQVar "result$val",FQVar "k"]) (FQLit 1)]
+    rhs result:FQInt|FQAnd [FQBinPred FQEq (FQApp "Map_select" [FQVar "result$has",FQVar "k"]) (FQLit 1),FQBinPred FQEq (FQApp "Map_select" [FQVar "result$val",FQVar "k"]) (FQLit 1)]
+emitted-post g
+origin 3 "post" g "/statements/1/post" Nothing t.llmll
+counter 0
+-- f
+bytes f []
+bid 8
+bind 8 k v:FQInt|FQTrue
+bid 9
+bind 9 m$has v:FQMapArr|FQTrue
+bid 10
+bind 10 m$val v:FQMapArr|FQTrue
+quals []
+cid 4
+ground f ["bool-value-range"]
+const 4 ["f","pre"] env [8,9,10]
+    lhs v:FQInt|FQAnd [FQBinPred FQGe (FQApp "Map_select" [FQVar "m$val",FQVar "k"]) (FQLit 0),FQBinPred FQLe (FQApp "Map_select" [FQVar "m$val",FQVar "k"]) (FQLit 1)]
+    rhs v:FQInt|FQAnd [FQBinPred FQEq (FQApp "Map_select" [FQVar "m$has",FQVar "k"]) (FQLit 1),FQBinPred FQEq (FQApp "Map_select" [FQVar "m$val",FQVar "k"]) (FQLit 1)]
+emitted-pre f
+origin 4 "pre" f "/statements/2/pre" Nothing t.llmll
+cid 5
+bid 11
+bind 11 result v:FQInt|FQTrue
+const 5 ["f","post"] env [8,9,10,11]
+    lhs result:FQInt|FQTrue
+    rhs result:FQInt|FQBinPred FQEq (FQApp "Map_select" [FQVar "result$has",FQVar "k"]) (FQLit 1)
+emitted-post f
+origin 5 "post" f "/statements/2/post" Nothing t.llmll
+counter 0
+=== contracts floor_skip
+-- f
+bytes f []
+bid 0
+bind 0 m v:FQInt|FQTrue
+bid 1
+bind 1 n v:FQInt|FQTrue
+quals [FQQualifier {qualName = "Q_f_pre_36", qualParams = [("v",FQInt),("m",FQInt)], qualBody = FQBinPred FQGe (FQVar "m") (FQLit 0)},FQQualifier {qualName = "Q_f_pre_36", qualParams = [("v",FQInt),("n",FQInt)], qualBody = FQBinPred FQGe (FQVar "n") (FQLit 0)},FQQualifier {qualName = "Q_f_post_41", qualParams = [("v",FQInt),("result",FQInt)], qualBody = FQBinPred FQGe (FQVar "result") (FQLit 0)}]
+cid 0
+const 0 ["f","pre"] env [0,1]
+    lhs v:FQInt|FQTrue
+    rhs v:FQInt|FQAnd [FQBinPred FQGe (FQVar "m") (FQLit 0),FQBinPred FQGe (FQVar "n") (FQLit 0)]
+emitted-pre f
+origin 0 "pre" f "/statements/0/pre" Nothing t.llmll
+cid 1
+bid 2
+bind 2 result v:FQInt|FQTrue
+const 1 ["f","post"] env [0,1,2]
+    lhs result:FQInt|FQTrue
+    rhs result:FQInt|FQBinPred FQGe (FQVar "result") (FQLit 0)
+emitted-post f
+origin 1 "post" f "/statements/0/post" Nothing t.llmll
+cid 2
+const 2 ["f","decreases"] env [0,1]
+    lhs v:FQInt|FQAnd [FQBinPred FQGe (FQVar "m") (FQLit 0),FQBinPred FQGe (FQVar "n") (FQLit 0)]
+    rhs v:FQInt|FQBinPred FQGe (FQVar "m") (FQLit 0)
+origin 2 "decreases" f "/statements/0/decreases" Nothing t.llmll
+skip f
+counter 0
+=== contracts floor_neg
+-- f
+bytes f []
+bid 0
+bind 0 n v:FQInt|FQTrue
+quals [FQQualifier {qualName = "Q_f_pre_36", qualParams = [("v",FQInt),("n",FQInt)], qualBody = FQBinPred FQGe (FQVar "n") (FQLit 0)},FQQualifier {qualName = "Q_f_post_41", qualParams = [("v",FQInt),("result",FQInt)], qualBody = FQBinPred FQGe (FQVar "result") (FQLit 0)}]
+cid 0
+const 0 ["f","pre"] env [0]
+    lhs v:FQInt|FQTrue
+    rhs v:FQInt|FQBinPred FQGe (FQVar "n") (FQLit 0)
+emitted-pre f
+origin 0 "pre" f "/statements/0/pre" Nothing t.llmll
+cid 1
+bid 1
+bind 1 result v:FQInt|FQTrue
+const 1 ["f","post"] env [0,1]
+    lhs result:FQInt|FQTrue
+    rhs result:FQInt|FQBinPred FQGe (FQVar "result") (FQLit 0)
+emitted-post f
+origin 1 "post" f "/statements/0/post" Nothing t.llmll
+cid 2
+const 2 ["f","decreases"] env [0]
+    lhs v:FQInt|FQBinPred FQGe (FQVar "n") (FQLit 0)
+    rhs v:FQInt|FQFalse
+origin 2 "decreases" f "/statements/0/decreases" Nothing t.llmll
+counter 0
+=== contracts noparam
+-- f
+bytes f []
+quals [FQQualifier {qualName = "Q_f_post_41", qualParams = [("v",FQInt),("result",FQInt)], qualBody = FQBinPred FQGe (FQVar "result") (FQLit 0)}]
+cid 0
+bid 0
+bind 0 result v:FQInt|FQTrue
+const 0 ["f","post"] env [0]
+    lhs result:FQInt|FQTrue
+    rhs result:FQInt|FQBinPred FQGe (FQVar "result") (FQLit 0)
+emitted-post f
+origin 0 "post" f "/statements/0/post" Nothing t.llmll
+counter 0
+-- g
+bytes g []
+counter 0
+-- h
+bytes h []
+bid 1
+bind 1 x v:FQInt|FQTrue
+quals [FQQualifier {qualName = "Q_h_pre_36", qualParams = [("v",FQInt),("x",FQInt)], qualBody = FQBinPred FQGe (FQVar "x") (FQLit 0)}]
+cid 1
+const 1 ["h","pre"] env [1]
+    lhs v:FQInt|FQTrue
+    rhs v:FQInt|FQBinPred FQGe (FQVar "x") (FQLit 0)
+emitted-pre h
+origin 1 "pre" h "/statements/2/pre" Nothing t.llmll
+counter 0
+-- k
+bytes k []
+bid 2
+bind 2 x v:FQInt|FQTrue
+quals []
+skip k
+counter 0
+=== body closed_chain
+-- w
+bytes w []
+bid 0
+bind 0 k v:FQInt|FQTrue
+bid 1
+bind 1 m$has v:FQMapArr|FQTrue
+bid 2
+bind 2 m$val v:FQMapArr|FQTrue
+quals [FQQualifier {qualName = "Q_w_pre_36", qualParams = [("v",FQInt),("k",FQInt)], qualBody = FQBinPred FQGe (FQVar "k") (FQLit 0)}]
+bid 3
+bind 3 result$has v:FQMapArr|FQTrue
+bid 4
+bind 4 result$val v:FQMapArr|FQTrue
+cid 0
+const 0 ["w","body-post"] env [0,1,2,3,4]
+    lhs result:FQInt|FQAnd [FQBinPred FQGe (FQVar "k") (FQLit 0),FQAnd [FQBinPred FQEq (FQVar "result$has") (FQApp "Map_store" [FQVar "m$has",FQVar "k",FQLit 1]),FQBinPred FQEq (FQVar "result$val") (FQApp "Map_store" [FQVar "m$val",FQVar "k",FQLit 1])]]
+    rhs result:FQInt|FQBinPred FQEq (FQApp "Map_select" [FQVar "result$has",FQVar "k"]) (FQLit 1)
+origin 0 "body-post" w "/statements/0/body" Nothing t.llmll
+faithful w
+counter 0
+-- f
+bytes f []
+bid 5
+bind 5 k v:FQInt|FQTrue
+bid 6
+bind 6 m$has v:FQMapArr|FQTrue
+bid 7
+bind 7 m$val v:FQMapArr|FQTrue
+quals [FQQualifier {qualName = "Q_f_pre_36", qualParams = [("v",FQInt),("k",FQInt)], qualBody = FQBinPred FQGe (FQVar "k") (FQLit 1)}]
+callpre f
+bid 8
+bind 8 a$has v:FQMapArr|FQTrue
+bid 9
+bind 9 a$val v:FQMapArr|FQTrue
+bid 10
+bind 10 b$has v:FQMapArr|FQTrue
+bid 11
+bind 11 b$val v:FQMapArr|FQTrue
+bid 12
+bind 12 result$has v:FQMapArr|FQTrue
+bid 13
+bind 13 result$val v:FQMapArr|FQTrue
+cid 1
+const 1 ["f","call-pre:w"] env [5,6,7,8,9,10,11]
+    lhs v:FQInt|FQBinPred FQGe (FQVar "k") (FQLit 1)
+    rhs v:FQInt|FQBinPred FQGe (FQVar "k") (FQLit 0)
+origin 1 "call-pre:w" f "/statements/1/body" Just "($p0 $p1)" t.llmll
+cid 2
+const 2 ["f","call-pre:w"] env [5,6,7,8,9,10,11]
+    lhs v:FQInt|FQAnd [FQBinPred FQGe (FQVar "k") (FQLit 1),FQBinPred FQEq (FQApp "Map_select" [FQVar "a$has",FQVar "k"]) (FQLit 1)]
+    rhs v:FQInt|FQBinPred FQGe (FQLit 0) (FQLit 0)
+origin 2 "call-pre:w" f "/statements/1/body" Just "(a 0)" t.llmll
+cid 3
+const 3 ["f","body-post"] env [5,6,7,8,9,10,11,12,13]
+    lhs result:FQInt|FQAnd [FQBinPred FQGe (FQVar "k") (FQLit 1),FQAnd [FQBinPred FQEq (FQApp "Map_select" [FQVar "a$has",FQVar "k"]) (FQLit 1),FQAnd [FQBinPred FQEq (FQApp "Map_select" [FQVar "b$has",FQLit 0]) (FQLit 1),FQAnd [FQBinPred FQEq (FQVar "result$has") (FQApp "Map_store" [FQVar "b$has",FQVar "k",FQLit 1]),FQBinPred FQEq (FQVar "result$val") (FQApp "Map_store" [FQVar "b$val",FQVar "k",FQLit 1])]]]]
+    rhs result:FQInt|FQBinPred FQEq (FQApp "Map_select" [FQVar "result$has",FQVar "k"]) (FQLit 1)
+origin 3 "body-post" f "/statements/1/body" Nothing t.llmll
+faithful f
+counter 0
+=== body letrec_floor
+-- r
+bytes r []
+bid 0
+bind 0 n v:FQInt|FQTrue
+quals [FQQualifier {qualName = "Q_r_pre_36", qualParams = [("v",FQInt),("n",FQInt)], qualBody = FQBinPred FQGe (FQVar "n") (FQLit 0)}]
+cid 0
+const 0 ["r","decreases"] env [0]
+    lhs v:FQInt|FQBinPred FQGe (FQVar "n") (FQLit 0)
+    rhs v:FQInt|FQBinPred FQGe (FQVar "n") (FQLit 0)
+origin 0 "decreases" r "/statements/0/decreases" Nothing t.llmll
+counter 0
+=== contracts letrec_floor
+-- r
+bytes r []
+bid 0
+bind 0 n v:FQInt|FQTrue
+quals [FQQualifier {qualName = "Q_r_pre_36", qualParams = [("v",FQInt),("n",FQInt)], qualBody = FQBinPred FQGe (FQVar "n") (FQLit 0)}]
+cid 0
+const 0 ["r","pre"] env [0]
+    lhs v:FQInt|FQTrue
+    rhs v:FQInt|FQBinPred FQGe (FQVar "n") (FQLit 0)
+emitted-pre r
+origin 0 "pre" r "/statements/0/pre" Nothing t.llmll
+cid 1
+const 1 ["r","decreases"] env [0]
+    lhs v:FQInt|FQBinPred FQGe (FQVar "n") (FQLit 0)
+    rhs v:FQInt|FQBinPred FQGe (FQVar "n") (FQLit 0)
+origin 1 "decreases" r "/statements/0/decreases" Nothing t.llmll
+counter 0

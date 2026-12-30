@@ -1,0 +1,3 @@
+;; EMITTER-STRUCTURE-1. A payload refinement with no reading at the call.
+(def-shell g [cap: int r: Result[(where [s: int] (< s cap)), string]] -> int (post (>= result 0)) 0)
+(def-shell f [q: Result[int, string] n: int] -> int (post (>= result 0)) (g (+ n 1) q))

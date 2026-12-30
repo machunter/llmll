@@ -178,6 +178,7 @@ test-suite llmll-test
   other-modules:
       DeterminacySpec
       DivSpec
+      EmitOrderSpec
       EmitStructureSpec
       ModuleSpec
       ProductSpec

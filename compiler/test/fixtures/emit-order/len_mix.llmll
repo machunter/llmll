@@ -1,0 +1,3 @@
+;; EMITTER-STRUCTURE-1. Descent between measures of different length: no obligation.
+(def-shell f [m: int n: int] -> int (pre (and (>= m 0) (>= n 0))) (post (>= result 0)) (decreases m n) (if (= m 0) 0 (g (- m 1))))
+(def-shell g [p: int] -> int (pre (>= p 0)) (post (>= result 0)) (decreases p) (if (= p 0) 0 (f p (- p 1))))

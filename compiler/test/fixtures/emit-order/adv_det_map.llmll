@@ -1,0 +1,3 @@
+;; EMITTER-STRUCTURE-1. A map result through a call on the general path: no determinacy record.
+(def-shell g [m: map[int,int] k: int] -> map[int,int] (post (map-has result k)) (map-put m k 1))
+(def-shell f [m: map[int,int] k: int x: int] -> map[int,int] (post (map-has result k)) (if (> x 0) (g m k) (g m k)))

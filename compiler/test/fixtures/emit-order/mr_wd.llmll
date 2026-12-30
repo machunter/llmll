@@ -1,0 +1,2 @@
+;; EMITTER-STRUCTURE-1. The definedness of the post of a map return.
+(def-shell f [m: map[int,int] k: int] -> map[int,int] (post (= (map-get result k) (map-get result k))) (map-put m k 1))

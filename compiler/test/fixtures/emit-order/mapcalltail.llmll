@@ -1,0 +1,3 @@
+;; EMITTER-STRUCTURE-1. Both arms end in a map-returning call: the result in two components.
+(def-shell mk [m: map[int,int] k: int] -> map[int,int] (pre (>= k 0)) (post (map-has result k)) (map-put m k 0))
+(def-shell f [m: map[int,int] k: int b: bool] -> map[int,int] (pre (>= k 1)) (post (= (map-get result k) (map-get result k))) (if b (mk m k) (mk m (+ k 1))))

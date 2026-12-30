@@ -1,0 +1,2 @@
+;; EMITTER-STRUCTURE-1. A bool-valued map: its 0..1 range fact on the body post (and on the legacy pre and post).
+(def f [m: map[int,bool] k: int] -> int (pre (and (map-has m k) (!= (map-get m k) true))) (post (= (map-get m k) false)) 0)

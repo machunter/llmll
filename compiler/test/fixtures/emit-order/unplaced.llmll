@@ -1,0 +1,4 @@
+;; EMITTER-STRUCTURE-1. A return leaf that cannot be placed: a fallback, no body post.
+(type Pos (where [n: int] (> n 0)))
+(def-shell mk [n: int] -> Result[int, string] (post true) (ok n))
+(def-shell f [q: Result[int, string]] -> Result[Pos, string] (post true) q)

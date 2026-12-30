@@ -1,0 +1,2 @@
+;; EMITTER-STRUCTURE-1. A map return with two leaves, a read of the map and a let.
+(def-shell f [m: map[int,int] k: int j: int] -> map[int,int] (pre (map-has m k)) (post (map-has result k)) (let [[v (map-get m k)] [u (+ v 1)] [w (map-get m k)]] (if (> j 0) (map-put m k u) (map-put m k w))))

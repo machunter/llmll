@@ -1,0 +1,2 @@
+;; EMITTER-STRUCTURE-1. A floor that is closed and false.
+(def-shell f [n: int] -> int (pre (>= n 0)) (post (>= result 0)) (decreases -1) (if (= n 0) 0 (f (- n 1))))

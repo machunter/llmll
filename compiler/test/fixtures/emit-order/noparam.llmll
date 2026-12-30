@@ -1,0 +1,5 @@
+;; EMITTER-STRUCTURE-1. The early exits: no parameter, no post, a hole, a post that does not translate.
+(def-shell f [] -> int (post (>= result 0)) 0)
+(def-shell g [s: string] -> string s)
+(def-shell h [x: int] -> int (pre (>= x 0)) x)
+(def-shell k [x: int] -> int (post (>= (/ result 0) 0)) ?hole)
