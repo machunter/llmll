@@ -131,6 +131,9 @@ module LLMLL.AbstractionVerdict
   , applyTabulateGenVerdict
   , tabulateGenConstruct
   , tabulateGenRepair
+    -- * EMITTER-STRUCTURE-1: the partition of a clause tag (exported for testing)
+  , partitionOf
+  , Partition(..)
   ) where
 
 import Data.Text (Text)
@@ -145,6 +148,7 @@ import LLMLL.Syntax (Name)
 import LLMLL.FixpointEmit (EmitResult(..), FallbackCause(..), renderFallbackCause, abstractedBuiltins)
 import LLMLL.FixpointIR (FQConstraintId)
 import LLMLL.DiagnosticFQ (FQVerifyResult(..), ConstraintOrigin(..), isWdClause, WdFailKind(..), WdReportCtx(..))
+import LLMLL.Emit.Tag (ClauseTag(..), WdClause(..))
 import LLMLL.Diagnostic (Diagnostic(..), mkBodyFallbackWarning, mkDecreasesUndischarged, mkWarning, mkBodyFallbackProduct, ProductWhy(..))
 import qualified LLMLL.ProductNF as PNF
 
@@ -331,11 +335,18 @@ data Reclass = Reclass
 data Partition = PWd | PMeas | PTruth
   deriving (Eq)
 
-partitionOf :: Text -> Partition
-partitionOf c
-  | isWdClause c                      = PWd
-  | c `elem` ["descent", "decreases"] = PMeas
-  | otherwise                         = PTruth
+partitionOf :: ClauseTag -> Partition
+partitionOf tag = case tag of
+  ClauseWd _              -> PWd
+  ClauseDecreases         -> PMeas
+  ClauseDescent           -> PMeas
+  ClausePre               -> PTruth
+  ClausePost              -> PTruth
+  ClauseBodyPost _        -> PTruth
+  ClauseCallPre _         -> PTruth
+  ClauseReturnPayload _   -> PTruth
+  ClausePayloadSub _      -> PTruth
+  ClausePayloadSubBlind _ -> PTruth
 
 -- | Apply the rule to one solver answer. 'FQSafe', 'FQError' and
 -- 'FQResourceLimit' pass through unchanged, with empty sets.
@@ -541,7 +552,19 @@ reclassifyEmit table rs er = er
            else w : wds
                   ++ [ mkDecreasesUndischarged f cause i | Just i <- [lookup f (erMeasuredRecursive er)] ]
     welldefWarning notChecked f o =
-      let clause = if coClause o == "wd-pre" then "pre" else "post"
+      let clause = case coClause o of
+            ClauseWd WdPre          -> "pre"
+            ClauseWd WdPost         -> "post"
+            -- 'rcWdIds' holds definedness ids only: the rest do not reach here
+            ClausePre               -> "post"
+            ClausePost              -> "post"
+            ClauseDecreases         -> "post"
+            ClauseDescent           -> "post"
+            ClauseBodyPost _        -> "post"
+            ClauseCallPre _         -> "post"
+            ClauseReturnPayload _   -> "post"
+            ClausePayloadSub _      -> "post"
+            ClausePayloadSubBlind _ -> "post"
           why | notChecked = ". Its truth was not checked, because the body is outside the fragment. The clause is kept and checked at run time."
               | otherwise  = ". Its truth was proved, but on the path that reaches it the verifier did not assume every fact of a call it makes, so the clause is kept and checked at run time."
           msg = "W-CLAUSE-WELLDEF-UNPROVED: the " <> clause <> " of '" <> f

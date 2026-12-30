@@ -117,15 +117,15 @@ data FQSort
   -- JSON-1: the sealed JSON carrier. Same shape as FQList and for the same
   -- reason: no json-* builtin is reflected, so nothing ever constructs a term
   -- at this sort. It exists so a Json binder is declared at an OPAQUE sort
-  -- rather than falling through typeToSort's `_ -> FQInt` default, which
-  -- declared it as an integer.
+  -- rather than taking the int that typeToSort gives a type it has no sort
+  -- for ('LLMLL.Emit.Sort.legacyIntSort'), which declared it as an integer.
   | FQJson           -- ^ opaque JSON carrier (uninterpreted Jsn sort)
   -- FLOAT-LIT-1 (D3): the float carrier, on the JSON-1 pattern. float is
   -- outside Sigma_auto (LLMLL.md §5.3.3) and nothing reflects a float term:
   -- 'buildSortEnv' declares no float binder and a used float payload falls
   -- back (match-payload-sort). The sort exists so a float payload field or
-  -- binder is declared at an OPAQUE sort, not at int as typeToSort's default
-  -- declared it. Probe: a .fq with a Flt field and binder is accepted bare.
+  -- binder is declared at an OPAQUE sort, not at int as typeToSort
+  -- once declared it. Probe: a .fq with a Flt field and binder is accepted bare.
   | FQFloat          -- ^ opaque float carrier (uninterpreted Flt sort)
   | FQData Text      -- ^ named ADT sort, e.g. Color
   | FQDataApp Text [FQSort]  -- ^ PAIR-RET: applied (parametric) datatype sort, e.g. (Pair2 int int)

@@ -20,6 +20,7 @@ module LLMLL.PatchApply
   , PatchResult(..)
   , PatchedFn(..)        -- PATCH-PROOF-1
   , CalleePreUnmet(..)   -- DEMO-COMP (§3.3)
+  , calleePreUnmet       -- EMITTER-STRUCTURE-1: exported for testing
   , VerifyUnavailable(..) -- PATCH-FAILOPEN-1: why step 6.5 reached no verdict
   , applyPatch
   , applyPatchWithMode    -- cascading: refine reuses the patch lifecycle with a relaxed scope
@@ -67,6 +68,7 @@ import LLMLL.ProductRecheck (recheckVerdict)
 import LLMLL.Specialize (specializeWithRet, unverifiedGenerics)
 import LLMLL.TrustReport (collectDeclaredRequires)
 import LLMLL.DiagnosticFQ (solveFQText, resourceStopText, fqResultToReportWD, FQVerifyResult(..), ConstraintOrigin(..), ConstraintTable)
+import LLMLL.Emit.Tag (CallPreKind(..), callPreKind, callPreSlotOf, callPreContractName)
 import qualified Data.Map.Strict as Map
 import qualified Data.Vector as V
 import Data.List (find, nub)
@@ -1001,22 +1003,20 @@ patchedOutcomes wanted emitR =
 -- body-post / pre / post failure), keeping those as a bare 'PatchVerifyError'.
 calleePreUnmet :: [Statement] -> ConstraintTable -> [Int] -> Maybe CalleePreUnmet
 calleePreUnmet stmts table failedIds =
-  case find isCallPre failedOrigins of
-    Just o  ->
-      let callee = T.drop (T.length "call-pre:") (coClause o)
-          -- BYTES-TABULATE-1: T2 and T3 carry a ':gen-pre:<g>' or
-          -- ':byte-range:<g>' suffix after the builtin's name.
-          preOf  | "bytes-tabulate:" `T.isPrefixOf` callee = "bytes-tabulate"
-                 | otherwise                                = callee
+  case failedCallPres of
+    (o, callee) : _ ->
+      -- BYTES-TABULATE-1: T2 and T3 carry a ':gen-pre:<g>' or
+      -- ':byte-range:<g>' suffix after the builtin's name.
+      let preOf = callPreContractName callee
       in Just CalleePreUnmet
            { cpuCallee          = callee
            , cpuRequiredPre     = fromMaybe preOf (maybe (calleePreText preOf) Just (divisorPreText o callee))
            , cpuCallSitePointer = coJsonPtr o
            }
-    Nothing -> Nothing
+    [] -> Nothing
   where
-    failedOrigins = [ o | cid <- failedIds, Just o <- [Map.lookup cid table] ]
-    isCallPre o = "call-pre:" `T.isPrefixOf` coClause o
+    failedCallPres = [ (o, slot) | cid <- failedIds, Just o <- [Map.lookup cid table]
+                                 , Just slot <- [callPreSlotOf (coClause o)] ]
     -- Render the callee's own precondition (the predicate the caller failed to
     -- discharge). The predicate text is NOT in the failed-id table, so it is
     -- re-derived from the callee's contract — re-derived, not solver-witnessed.
@@ -1024,9 +1024,12 @@ calleePreUnmet stmts table failedIds =
     -- printed with the divisor of the failing division: the one whose call
     -- site ('coSite') matches, else the first one with that operator in the
     -- enclosing function's body.
-    divisorPreText o op
-      | op `notElem` ["/", "mod"] = Nothing
-      | otherwise =
+    divisorPreText o slot = case callPreKind slot of
+      CalleePre _         -> Nothing
+      TabulateLength      -> Nothing
+      TabulateGenPre _    -> Nothing
+      TabulateByteRange _ -> Nothing
+      DivisorAtLeast1 op  ->
           case [ (params, ds) | stmt <- stmts
                               , Just (nm, params, _, _, body) <- [normalizeDefStmt stmt]
                               , nm == coFunction o

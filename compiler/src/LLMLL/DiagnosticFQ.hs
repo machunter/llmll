@@ -31,7 +31,7 @@ module LLMLL.DiagnosticFQ
   , pathTag
   , fqResultToReport
     -- * CLAUSE-WELLDEF-1: definedness obligations in the report
-  , isWdClause
+  , isWdClause   -- re-exported from "LLMLL.Emit.Tag"
   , WdFailKind(..)
   , WdReportCtx(..)
   , emptyWdReportCtx
@@ -64,6 +64,9 @@ import qualified Crypto.Hash.SHA256 as SHA
 import qualified Data.ByteString as BS
 
 import LLMLL.FixpointIR (FQConstraintId)
+import LLMLL.Emit.Tag
+  ( ClauseTag(..), BodyArm(..), WdClause(..), CallPreKind(..), renderClauseTag
+  , callPreKind, callPreSlotOf, isWdClause, isBodyPost, isMeasureClause )
 import LLMLL.SolverGuard (ResourceStop(..), SolverLimits(..), renderStopKind, runSolverGuarded, solverFormText)
 import Control.Exception (IOException, SomeException, bracket, try)
 import System.Directory (getTemporaryDirectory, makeAbsolute, removeFile)
@@ -80,7 +83,7 @@ import LLMLL.Diagnostic
 -- | Where in the LLMLL source a given constraint originated.
 data ConstraintOrigin = ConstraintOrigin
   { coFunction   :: Text      -- ^ enclosing def-logic / letrec name
-  , coClause     :: Text      -- ^ "pre" | "post" | "decreases" | "body-post" | "call-pre:<callee>"
+  , coClause     :: ClauseTag -- ^ the clause or obligation; 'renderClauseTag' gives its text
   , coJsonPtr    :: Text      -- ^ JSON Pointer: "/statements/2/pre"
   , coSourceFile :: FilePath  -- ^ original .llmll or .ast.json path
   , coSite       :: Maybe Text
@@ -96,13 +99,6 @@ data ConstraintOrigin = ConstraintOrigin
 
 -- | Map from constraint ID to its origin in the LLMLL source.
 type ConstraintTable = Map FQConstraintId ConstraintOrigin
-
--- | CLAUSE-WELLDEF-1: the clause tags of the definedness constraints,
--- @wd-pre@ and @wd-post@. The one predicate every consumer reads (the verdict
--- partition, the diagnostics, the obligation channel); the emit result
--- carries no separate field.
-isWdClause :: Text -> Bool
-isWdClause c = "wd-" `T.isPrefixOf` c
 
 -- | CLAUSE-WELLDEF-1: how a function's failing definedness ids failed. A
 -- complete id is a disproof; a marked one (its environment lost an authored
@@ -558,26 +554,30 @@ fqResultToReportWD _fp _table _ (FQError txt) =
 -- a bytes-tabulate obligation, by its clause tag: @call-pre:bytes-tabulate@
 -- (T1), @call-pre:bytes-tabulate:gen-pre:<g>@ (T2) and
 -- @call-pre:bytes-tabulate:byte-range:<g>@ (T3). 'Nothing' for any other tag.
-tabulateObligationText :: Text -> Text -> Maybe Text
-tabulateObligationText fn clause = case T.stripPrefix "call-pre:bytes-tabulate" clause of
-  Just "" -> Just ("the length of bytes-tabulate in '" <> fn <> "' may be negative (T1)")
-  Just rest
-    | Just g <- T.stripPrefix ":gen-pre:" rest ->
-        Just ("the pre of generator '" <> g <> "' is not proved at every index 0 ≤ i < n of bytes-tabulate in '"
-              <> fn <> "' (T2)")
-    | Just g <- T.stripPrefix ":byte-range:" rest ->
-        Just ("a value of generator '" <> g <> "' is not proved to lie in 0..255 at every index of bytes-tabulate in '"
-              <> fn <> "' (T3); its post must bound the result")
-  _ -> Nothing
+tabulateObligationText :: Text -> ClauseTag -> Maybe Text
+tabulateObligationText fn tag = callPreSlotOf tag >>= \slot -> case callPreKind slot of
+  TabulateLength -> Just ("the length of bytes-tabulate in '" <> fn <> "' may be negative (T1)")
+  TabulateGenPre g ->
+    Just ("the pre of generator '" <> g <> "' is not proved at every index 0 ≤ i < n of bytes-tabulate in '"
+          <> fn <> "' (T2)")
+  TabulateByteRange g ->
+    Just ("a value of generator '" <> g <> "' is not proved to lie in 0..255 at every index of bytes-tabulate in '"
+          <> fn <> "' (T3); its post must bound the result")
+  DivisorAtLeast1 _ -> Nothing
+  CalleePre _       -> Nothing
 
 -- | DIV-VAR-1 (finding 14): the text of the @d >= 1@ obligation of a body
 -- division, by its clause tag @call-pre:/@ or @call-pre:mod@. 'Nothing' for
 -- any other tag.
-divisionObligationText :: Text -> Text -> Maybe Text
-divisionObligationText fn clause = case T.stripPrefix "call-pre:" clause of
-  Just o | o `elem` ["/", "mod"] ->
-    Just ("the divisor of '" <> o <> "' in '" <> fn <> "' is not proved to be at least 1 (" <> clause <> ")")
-  _ -> Nothing
+divisionObligationText :: Text -> ClauseTag -> Maybe Text
+divisionObligationText fn tag = callPreSlotOf tag >>= \slot -> case callPreKind slot of
+  DivisorAtLeast1 o ->
+    Just ("the divisor of '" <> o <> "' in '" <> fn <> "' is not proved to be at least 1 ("
+          <> renderClauseTag tag <> ")")
+  TabulateLength      -> Nothing
+  TabulateGenPre _    -> Nothing
+  TabulateByteRange _ -> Nothing
+  CalleePre _         -> Nothing
 
 -- | One Diagnostic per failed constraint id. An unmarked id carries
 -- @diagKind = Just "lh-unsafe"@ (the kind 'fallbackUnsafeDiag' uses), or
@@ -600,75 +600,85 @@ toDiag fp table wctx cid =
           tl   = ": the counterexample uses a value the verifier knows only in part"
                  <> maybe "" (\k -> " (" <> k <> ")") (Map.lookup cid (wrMarkCause wctx))
                  <> ", so no run may reach it (constraint #" <> T.pack (show cid) <> ")"
-          msg = case coClause orig of
-                  clause | clause `elem` ["body-post", "body-post-then", "body-post-else"] ->
-                    "body verification of '" <> fn <> "' may fail" <> tl
-                  -- BYTES-TABULATE-1: T1, T2 and T3 are named here too.
-                  clause | Just t <- tabulateObligationText fn clause -> t <> tl
-                  -- DIV-VAR-1: the divisor of a body division.
-                  clause | Just t <- divisionObligationText fn clause -> t <> tl
-                  clause | "call-pre:" `T.isPrefixOf` clause ->
-                    "call-site precondition of '" <> T.drop 9 clause <> "' may not hold in '" <> fn <> "'" <> tl
+          tag  = coClause orig
+          -- the tags with no text of their own
+          generic = renderClauseTag tag <> "-condition of '" <> fn <> "' may fail" <> tl
+          msg = case tag of
+                  ClauseBodyPost _ -> "body verification of '" <> fn <> "' may fail" <> tl
+                  ClauseCallPre slot
+                    -- BYTES-TABULATE-1: T1, T2 and T3 are named here too.
+                    | Just t <- tabulateObligationText fn tag -> t <> tl
+                    -- DIV-VAR-1: the divisor of a body division.
+                    | Just t <- divisionObligationText fn tag -> t <> tl
+                    | otherwise ->
+                        "call-site precondition of '" <> slot <> "' may not hold in '" <> fn <> "'" <> tl
                   -- PAYLOAD-RETURN-CHECK-1 (AoC B2c): a returned constructor's payload.
-                  clause | Just c <- T.stripPrefix "return-payload:" clause ->
+                  ClauseReturnPayload c ->
                     "the payload of the returned '" <> c <> "' in '" <> fn <> "' may not satisfy its declared refinement" <> tl
-                  clause -> clause <> "-condition of '" <> fn <> "' may fail" <> tl
+                  ClausePre               -> generic
+                  ClausePost              -> generic
+                  ClauseDecreases         -> generic
+                  ClauseDescent           -> generic
+                  ClausePayloadSub _      -> generic
+                  ClausePayloadSubBlind _ -> generic
+                  ClauseWd _              -> generic   -- the guard above excludes it
       in Just (mkWarning Nothing msg) { diagPointer = Just (coJsonPtr orig), diagKind = Just "lh-may-fail" }
     Just orig ->
-      let msg = case coClause orig of
-                  "body-post"      -> "body verification of '" <> coFunction orig
+      let tag = coClause orig
+          -- the tags with no text of their own
+          generic = renderClauseTag tag <> "-condition of '" <> coFunction orig <> "' not verified"
+          msg = case tag of
+                  ClauseBodyPost BodyWhole -> "body verification of '" <> coFunction orig
                                       <> "' failed — implementation does not satisfy postcondition"
-                  "body-post-then" -> "body verification of '" <> coFunction orig
+                  ClauseBodyPost BodyThen  -> "body verification of '" <> coFunction orig
                                       <> "' failed (then-branch does not satisfy postcondition)"
-                  "body-post-else" -> "body verification of '" <> coFunction orig
+                  ClauseBodyPost BodyElse  -> "body verification of '" <> coFunction orig
                                       <> "' failed (else-branch does not satisfy postcondition)"
-                  -- BYTES-TABULATE-1: a failed T1, T2 or T3 names which one.
-                  clause | Just t <- tabulateObligationText (coFunction orig) clause -> t
-                  -- DIV-VAR-1: a failed d >= 1 names the divisor's operator.
-                  clause | Just t <- divisionObligationText (coFunction orig) clause -> t
-                  clause | "call-pre:" `T.isPrefixOf` clause ->
-                    let callee = T.drop 9 clause  -- drop "call-pre:"
-                    in "call-site precondition of '" <> callee
-                       <> "' not satisfied in '" <> coFunction orig
-                       <> "' — caller does not prove callee's precondition"
+                  ClauseCallPre callee
+                    -- BYTES-TABULATE-1: a failed T1, T2 or T3 names which one.
+                    | Just t <- tabulateObligationText (coFunction orig) tag -> t
+                    -- DIV-VAR-1: a failed d >= 1 names the divisor's operator.
+                    | Just t <- divisionObligationText (coFunction orig) tag -> t
+                    | otherwise ->
+                        "call-site precondition of '" <> callee
+                        <> "' not satisfied in '" <> coFunction orig
+                        <> "' — caller does not prove callee's precondition"
                   -- PAYLOAD-RETURN-CHECK-1 (AoC B2c): a returned constructor's
                   -- payload does not satisfy the declared payload refinement.
-                  clause | Just c <- T.stripPrefix "return-payload:" clause ->
+                  ClauseReturnPayload c ->
                     "body verification of '" <> coFunction orig
                     <> "' failed — the payload of the returned '" <> c
                     <> "' does not satisfy its declared refinement"
-                  clause | "payload-sub:" `T.isPrefixOf` clause ->
-                    let callee = T.drop 12 clause  -- drop "payload-sub:"
-                    in "payload subtyping for call to '" <> callee
-                       <> "' not satisfied in '" <> coFunction orig
-                       <> "' — argument's payload does not satisfy the callee param's declared refinement (COMP-4 b)"
+                  ClausePayloadSub callee ->
+                    "payload subtyping for call to '" <> callee
+                    <> "' not satisfied in '" <> coFunction orig
+                    <> "' — argument's payload does not satisfy the callee param's declared refinement (COMP-4 b)"
                   -- CLAUSE-WELLDEF-1: a definedness obligation names the
                   -- clause and the guard it needs. A marked one is "not
                   -- proved defined": its environment lost an authored
                   -- hypothesis, so it is not a disproof.
-                  clause | isWdClause clause ->
-                    "the " <> (if clause == "wd-pre" then "pre" else "post")
+                  ClauseWd wd ->
+                    "the " <> (case wd of { WdPre -> "pre"; WdPost -> "post" })
                     <> " of '" <> coFunction orig <> "' is "
                     <> (if marked then "not proved defined" else "not defined")
                     <> " where it is evaluated"
                     <> maybe "" (": " <>) (coSite orig)
-                  _                -> coClause orig <> "-condition of '" <> coFunction orig
-                                      <> "' not verified"
-                                      -- DECREASES-MSG-1: say which half of the
-                                      -- termination rule failed (§5.3.3).
-                                      <> (case coClause orig of
-                                            "decreases" -> ": the measure may be negative where the pre holds (each component must be >= 0 under the pre)"
-                                            "descent"   -> ": the measure does not decrease at a recursive call"
-                                            _           -> "")
+                  -- DECREASES-MSG-1: say which half of the termination rule
+                  -- failed (§5.3.3).
+                  ClauseDecreases -> generic <> ": the measure may be negative where the pre holds (each component must be >= 0 under the pre)"
+                  ClauseDescent   -> generic <> ": the measure does not decrease at a recursive call"
+                  ClausePre               -> generic
+                  ClausePost              -> generic
+                  ClausePayloadSubBlind _ -> generic
                 <> qualifier
                 <> " (constraint #" <> T.pack (show cid) <> ")"
           marked = cid `Set.member` wrMarkedIds wctx
-          isWd   = isWdClause (coClause orig)
+          isWd   = isWdClause tag
           -- N5: a refutation or measure failure of a function with a failing
           -- definedness id may rest on a junk read.
           qualifier
             | isWd = ""
-            | not (coClause orig `elem` ["body-post", "body-post-then", "body-post-else", "descent", "decreases"]) = ""
+            | not (isBodyPost tag || isMeasureClause tag) = ""
             | otherwise = case Map.lookup (coFunction orig) (wrWdFailing wctx) of
                 Just WdComplete   -> "; the counter-example may sit at a point where the clause is undefined; fix the ill-defined clause first"
                 Just WdMarkedOnly -> "; the counter-example may sit at a point where the clause is not proved defined"

@@ -54,6 +54,7 @@ module LLMLL.ProductRecheck
   , recheckProductsWith
   , recheckCandidates
   , Partition(..)
+  , partitionOf          -- EMITTER-STRUCTURE-1: exported for testing
     -- * The callers' step
   , recheckVerdict
   , counterexampleLine
@@ -86,7 +87,8 @@ import System.Exit (ExitCode(..))
 
 import LLMLL.FixpointIR
 import LLMLL.FixpointEmit (EmitResult(..))
-import LLMLL.DiagnosticFQ (FQVerifyResult(..), ConstraintOrigin(..), isWdClause)
+import LLMLL.DiagnosticFQ (FQVerifyResult(..), ConstraintOrigin(..))
+import LLMLL.Emit.Tag (ClauseTag(..))
 import qualified LLMLL.ProductNF as PNF
 import LLMLL.SolverGuard (runSolverGuardedInput)
 import LLMLL.AbstractionVerdict (AbstractionOutcome(..), applyAbstractionVerdict, applyTabulateGenVerdict)
@@ -432,11 +434,18 @@ readAnswer q _code out err =
 data Partition = PTruth | PDefinedness | PMeasure
   deriving (Show, Eq, Ord)
 
-partitionOf :: Text -> Partition
-partitionOf c
-  | isWdClause c                      = PDefinedness
-  | c `elem` ["descent", "decreases"] = PMeasure
-  | otherwise                         = PTruth
+partitionOf :: ClauseTag -> Partition
+partitionOf tag = case tag of
+  ClauseWd _              -> PDefinedness
+  ClauseDecreases         -> PMeasure
+  ClauseDescent           -> PMeasure
+  ClausePre               -> PTruth
+  ClausePost              -> PTruth
+  ClauseBodyPost _        -> PTruth
+  ClauseCallPre _         -> PTruth
+  ClauseReturnPayload _   -> PTruth
+  ClausePayloadSub _      -> PTruth
+  ClausePayloadSubBlind _ -> PTruth
 
 -- | The ids to recheck, per function and partition, in id order, at most
 -- 'recheckBudget' each: a failing id that carries the product mark and no

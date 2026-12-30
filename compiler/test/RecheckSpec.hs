@@ -23,6 +23,7 @@ import LLMLL.Parser (parseTopLevel)
 import LLMLL.FixpointIR
 import LLMLL.FixpointEmit (EmitResult(..), EmitOptions(..), FallbackCause(..), emitFixpointWith)
 import LLMLL.DiagnosticFQ (FQVerifyResult(..), ConstraintOrigin(..))
+import LLMLL.Emit.Tag (ClauseTag(..), WdClause(..))
 import LLMLL.AbstractionVerdict (AbstractionOutcome(..), applyAbstractionVerdict, productRepair)
 import qualified LLMLL.ProductNF as PNF
 import qualified LLMLL.ProductFacts as PF
@@ -63,11 +64,11 @@ readOne t = case parseSexps t of
   Right _ -> Left "not one form"
   Left e -> Left e
 
-origin :: Text -> Text -> ConstraintOrigin
+origin :: Text -> ClauseTag -> ConstraintOrigin
 origin f cl = ConstraintOrigin f cl "/statements/0" "x.llmll" Nothing
 
 -- | An emit result with only the fields the budget reads set.
-budgetEmit :: EmitResult -> [(FQConstraintId, Text, Text)] -> EmitResult
+budgetEmit :: EmitResult -> [(FQConstraintId, Text, ClauseTag)] -> EmitResult
 budgetEmit er rows = er
   { erProductMarked = Set.fromList [ i | (i, _, _) <- rows ]
   , erConstraintTable = Map.fromList [ (i, origin f cl) | (i, f, cl) <- rows ]
@@ -380,8 +381,8 @@ recheckSpec = describe "MUL-VAR-1 product pass, mark and native recheck" $ do
   describe "the budget" $ do
     it "rechecks at most 8 ids per function per partition, in id order" $ do
       er0 <- emitSrc w3Src
-      let rows = [ (i, "f", "post") | i <- [100 .. 119] ] ++ [ (i, "f", "wd-post") | i <- [200 .. 202] ]
-                 ++ [ (i, "g", "post") | i <- [300 .. 309] ]
+      let rows = [ (i, "f", ClausePost) | i <- [100 .. 119] ] ++ [ (i, "f", ClauseWd WdPost) | i <- [200 .. 202] ]
+                 ++ [ (i, "g", ClausePost) | i <- [300 .. 309] ]
           er = budgetEmit er0 rows
           cands = recheckCandidates er (FQUnsafe (map (\(i, _, _) -> i) rows))
       map (length . snd) cands `shouldSatisfy` all (<= 8)
@@ -390,7 +391,7 @@ recheckSpec = describe "MUL-VAR-1 product pass, mark and native recheck" $ do
       lookup ("g", PTruth) cands `shouldBe` Just [300 .. 307]
     it "stops each partition at its first validated id, and runs the other partitions" $ do
       er0 <- emitSrc w3Src
-      let rows = [ (i, "f", "post") | i <- [100 .. 119] ] ++ [ (i, "f", "wd-post") | i <- [200 .. 209] ]
+      let rows = [ (i, "f", ClausePost) | i <- [100 .. 119] ] ++ [ (i, "f", ClauseWd WdPost) | i <- [200 .. 209] ]
           er = budgetEmit er0 rows
       calls <- newIORef []
       let run i = do
@@ -403,7 +404,7 @@ recheckSpec = describe "MUL-VAR-1 product pass, mark and native recheck" $ do
       filter (>= 200) cs `shouldBe` [200 .. 207]
     it "does not recheck an id that carries another mark as well" $ do
       er0 <- emitSrc w3Src
-      let er = (budgetEmit er0 [(100, "f", "post"), (101, "f", "post")]) { erAbstracted = Map.fromList [(100, "g")] }
+      let er = (budgetEmit er0 [(100, "f", ClausePost), (101, "f", ClausePost)]) { erAbstracted = Map.fromList [(100, "g")] }
       recheckCandidates er (FQUnsafe [100, 101]) `shouldBe` [(("f", PTruth), [101])]
     it "with no z3, every mark stays" $ do
       er <- emitSrc w3Src
@@ -516,7 +517,7 @@ recheckSpec = describe "MUL-VAR-1 product pass, mark and native recheck" $ do
     it "F11: a definedness-only product fallback gets the product repair, not \"two calls to ''\"" $ do
       er0 <- emitSrc w3Src
       let c = productGoal er0
-          er = er0 { erConstraintTable = Map.adjust (\o -> o { coClause = "wd-post" }) (conId c) (erConstraintTable er0) }
+          er = er0 { erConstraintTable = Map.adjust (\o -> o { coClause = ClauseWd WdPost }) (conId c) (erConstraintTable er0) }
           av = applyAbstractionVerdict Set.empty er (FQUnsafe [conId c])
           msgs = bodyFallbackMsgs (aoEmit av)
       aoWelldefUnproved av `shouldBe` [("mv-w3", "welldef:abstraction:nonlinear:*")]

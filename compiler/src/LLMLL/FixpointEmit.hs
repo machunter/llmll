@@ -244,6 +244,9 @@ module LLMLL.FixpointEmit
   , resolveQualCtors
     -- * INT-1 (v0.10.8): overflow taint scan
   , bodyHasOverflowArith
+    -- * EMITTER-STRUCTURE-1: the readers of a clause tag (exported for testing)
+  , divDefsOf
+  , productRefusalCause
   ) where
 
 import Data.Text (Text)
@@ -269,6 +272,7 @@ import Data.Functor.Identity (Identity(..))
 import LLMLL.Syntax
 import LLMLL.Emit.BodyVC  -- EMITTER-STRUCTURE-1: the body-VC tree
 import LLMLL.Emit.Env  -- EMITTER-STRUCTURE-1: the argument records and the types they hold
+import LLMLL.Emit.Sort  -- EMITTER-STRUCTURE-1: the sort of a type and of a term
 import LLMLL.Resolve (Resolved(..), resolveProgram, resolveExprIn, resolveApplied, assertResolved)
 -- ADMIT-SHARED: the shared alias normalization + type-admissibility predicates.
 -- Re-exported below (AliasMap, buildAliasMap, isIntLike, resolveAliasTy) so this
@@ -281,6 +285,9 @@ import qualified LLMLL.ProductNF as PNF
 import qualified LLMLL.ProductFacts as PF
 import LLMLL.ProductFacts (hasProduct, hasVarDiv)
 import LLMLL.DiagnosticFQ (ConstraintOrigin(..), ConstraintTable, isWdClause, FQVerifyResult(..))
+import LLMLL.Emit.Tag
+  ( ClauseTag(..), BodyArm(..), WdClause(..), CallPreKind(..), renderClauseTag
+  , callPreKind, callPreSlotOf, isBlindPayload, genPrePart, byteRangePart )
 import LLMLL.AbstractionCone (ConeRec(..), emptyConeRec, coneHits, payloadConeHits, PostFlows, valueSymbols, atomsOf, exactLengthBuiltins, lengthHeads, clause1SeedUFs, clause1SeedOwner)
 import LLMLL.Diagnostic (Diagnostic(..), mkWarning, mkError, mkBodyFallbackWarning, mkDecreasesUndischarged, mkBodyFallbackProduct, ProductWhy(..))
 import LLMLL.HoleAnalysis (buildCallGraph, tabulateGensScoped)
@@ -1338,10 +1345,10 @@ emitFixpointWithCache opts0 srcFile cache0 retTypes0 stmts0 = do
           Just factPred -> do
             paramBinds <- mapM (emitParamBind aliases freshBid addBind) scalarPs
             cid <- freshCid
-            let cpTag = "call-pre:" <> psBuiltin ps
+            let cpTag = ClauseCallPre (psBuiltin ps)
                 lhs   = FQReft "v" FQInt (fromMaybe FQTrue mPre)
                 rhs   = FQReft "v" FQInt factPred
-            addConst (FQConstraint cid (map bindId paramBinds) lhs rhs [d, cpTag])
+            addConst (FQConstraint cid (map bindId paramBinds) lhs rhs [d, renderClauseTag cpTag])
             addCallPre d
             addOrigin cid (ConstraintOrigin d cpTag ("/statements/" <> T.pack (show di) <> "/body") srcFile Nothing)
   -- RESP-FACT-1: the checker prints these on `check`; verify prints only
@@ -1376,7 +1383,7 @@ emitFixpointWithCache opts0 srcFile cache0 retTypes0 stmts0 = do
   -- came, so a product-free file prints byte-identical .fq.
   -- DIV-WD-REFUTE-LOST-1: the call-pre constraints, which may keep a
   -- refute-only copy when a limit refuses them.
-  let callPreIds = Map.keysSet (Map.filter (("call-pre:" `T.isPrefixOf`) . coClause) table)
+  let callPreIds = Map.keysSet (Map.filter (isJust . callPreSlotOf . coClause) table)
       pp      = productPass callPreIds (Map.keysSet table) (Map.fromList [ (bindId b, b) | b <- binds0 ]) nextBid consts0
       binds   = binds0 ++ ppBinds pp
       consts  = ppConstraints pp
@@ -1527,7 +1534,7 @@ emitFixpointWithCache opts0 srcFile cache0 retTypes0 stmts0 = do
       -- construct payload-sub) rather than refuted.
       blindRouted = Set.fromList
         [ coFunction o | c <- consts, Just o <- [Map.lookup (conId c) table]
-                       , "payload-sub-blind:" `T.isPrefixOf` coClause o ]
+                       , isBlindPayload (coClause o) ]
         Set.\\ (collRouted `Set.union` collapseRouted)
       routed     = Map.keysSet freeByFn `Set.union` collRouted `Set.union` prodRouted
                      `Set.union` collapseRouted `Set.union` blindRouted
@@ -1857,7 +1864,7 @@ emitFixpointWithCache opts0 srcFile cache0 retTypes0 stmts0 = do
     , erMeasuredRecursive  =
         [ (n, i) | (n, i) <- Map.toList measuredIdx, n `Set.member` recursiveNames ]
     , erTabulateGens       = tabulateGensOf cache stmts
-    , erDivDefs            = divDefsOf consts0
+    , erDivDefs            = divDefsOf table consts0
     , erRefuteOnlyIds      = refuteOnly
       -- IMAGE-LIB-1: a function the guards above routed is not body-faithful,
       -- so its determinacy VC is dropped with it.
@@ -1960,15 +1967,38 @@ exactPostsOf candidates owners mResult =
 -- | DIV-VAR-1 ('erDivDefs'): the divisor of each definedness constraint of a
 -- division. Only 'partialPre' @PDivVar@ gives a goal of the form @d >= 1@ under
 -- one of these tags.
-divDefsOf :: [FQConstraint] -> Map FQConstraintId PNF.Poly
-divDefsOf cs = Map.fromList
+divDefsOf :: ConstraintTable -> [FQConstraint] -> Map FQConstraintId PNF.Poly
+divDefsOf table cs = Map.fromList
   [ (conId c, p)
   | c <- cs
-  , any isDivTag (conTag c)
+  , Just o <- [Map.lookup (conId c) table]
+  , isDivTag (coClause o) || legacyDivName (coFunction o)
   , FQBinPred FQGe d (FQLit 1) <- [reftPred (conRhs c)]
   , Right p <- [PNF.toPoly d] ]
   where
-    isDivTag t = isWdClause t || t `elem` [ "call-pre:" <> op | op <- Set.toList exactDivBuiltins ]
+    isDivTag tag = case tag of
+      ClauseWd _              -> True
+      ClauseCallPre slot      -> isDivisor (callPreKind slot)
+      ClausePre               -> False
+      ClausePost              -> False
+      ClauseDecreases         -> False
+      ClauseDescent           -> False
+      ClauseBodyPost _        -> False
+      ClauseReturnPayload _   -> False
+      ClausePayloadSub _      -> False
+      ClausePayloadSubBlind _ -> False
+    isDivisor kind = case kind of
+      DivisorAtLeast1 _   -> True
+      TabulateLength      -> False
+      TabulateGenPre _    -> False
+      TabulateByteRange _ -> False
+      CalleePre _         -> False
+    -- A function whose NAME reads like one of these tags makes every one of its
+    -- constraints count, which can lose a refutation. This is wrong and is kept
+    -- on purpose: EMITTER-STRUCTURE-1 changes no verdict. See the bugs that its
+    -- run 1c reports for verdict-fixes-2.
+    legacyDivName n = "wd-" `T.isPrefixOf` n
+      || n `elem` [ renderClauseTag (ClauseCallPre op) | op <- Set.toList exactDivBuiltins ]
 
 -- | BYTES-TABULATE-1 ('erTabulateGens'): each entry function's generators.
 -- A generator defined in the entry module is marked 'Nothing'; its verdict is
@@ -2365,11 +2395,12 @@ emitFnConstraints
             cid  <- freshCid
             let lhs = FQReft "v" FQInt FQTrue   -- no lhs restriction
                 rhs = FQReft "v" FQInt pred
-                c   = FQConstraint cid envIds lhs rhs [name, "pre"]
+                tag = ClausePre
+                c   = FQConstraint cid envIds lhs rhs [name, renderClauseTag tag]
             addConst c
             addEmittedPre name  -- v0.8.0: track that this pre actually emitted
             let ptr = "/statements/" <> T.pack (show stmtIdx) <> "/pre"
-            addOrigin cid (ConstraintOrigin name "pre" ptr srcFile Nothing)
+            addOrigin cid (ConstraintOrigin name tag ptr srcFile Nothing)
 
     -- Emit standalone post-condition constraint (legacy, non-body-VC mode only)
     -- PAIR-RET-2: a non-sortable pair component would mis-sort the result binder
@@ -2388,11 +2419,12 @@ emitFnConstraints
             addBind resultBind
             let lhs = FQReft "result" retSort FQTrue
                 rhs = FQReft "result" retSort pred
-                c   = FQConstraint cid (envIds ++ [rbid]) lhs rhs [name, "post"]
+                tag = ClausePost
+                c   = FQConstraint cid (envIds ++ [rbid]) lhs rhs [name, renderClauseTag tag]
             addConst c
             addEmittedPost name  -- v0.8.0: track that this post actually emitted
             let ptr = "/statements/" <> T.pack (show stmtIdx) <> "/post"
-            addOrigin cid (ConstraintOrigin name "post" ptr srcFile Nothing)
+            addOrigin cid (ConstraintOrigin name tag ptr srcFile Nothing)
 
     -- Emit well-foundedness constraints: pre ⟹ eᵢ ≥ 0, ONE PER measure component.
     -- REC-DESCENT lexicographic: a def-shell's FULL tuple comes from 'measureMap'
@@ -2421,10 +2453,11 @@ emitFnConstraints
           let wfGoal = FQBinPred FQGe decPred (FQLit 0)
               lhs = FQReft "v" FQInt (fromMaybe FQTrue mWfPre)
               rhs = FQReft "v" FQInt (if evalClosedFQ wfGoal == Just False then FQFalse else wfGoal)
-              c   = FQConstraint cid envIds lhs rhs [name, "decreases"]
+              tag = ClauseDecreases
+              c   = FQConstraint cid envIds lhs rhs [name, renderClauseTag tag]
           addConst c
           let ptr = "/statements/" <> T.pack (show stmtIdx) <> "/decreases"
-          addOrigin cid (ConstraintOrigin name "decreases" ptr srcFile Nothing)
+          addOrigin cid (ConstraintOrigin name tag ptr srcFile Nothing)
 
     -- v0.8.0: Emit body-faithful verification conditions
     -- Body VCs prove: P ∧ (result = ⟦body⟧) ⟹ Q
@@ -2525,7 +2558,7 @@ emitFnConstraints
             -- follows the RESP-FACT-1 rule: true is not emitted (liquid-
             -- fixpoint rejects a `true` RHS), false is emitted as `false`.
             let wdPtr k = "/statements/" <> T.pack (show stmtIdx) <> "/" <> k
-                emitWd tag envs hyps o = case evalClosedFQ (woGoal o) of
+                emitWd wd envs hyps o = case evalClosedFQ (woGoal o) of
                   Just True -> pure ()
                   -- EXAMPLES-VERIFY-REGRESS-1: a goal that is already a
                   -- conjunct of its hypotheses or context (the guarded
@@ -2535,13 +2568,14 @@ emitFnConstraints
                   _ | wdGoalInContext (hyps ++ woCtx o) (woGoal o) -> pure ()
                   closed -> do
                     wcid <- freshCid
-                    let goal = if closed == Just False then FQFalse else woGoal o
+                    let tag  = ClauseWd wd
+                        goal = if closed == Just False then FQFalse else woGoal o
                         wc   = FQConstraint wcid envs
                                  (FQReft "v" FQInt (conjoinAll (hyps ++ woCtx o)))
-                                 (FQReft "v" FQInt goal) [name, tag]
+                                 (FQReft "v" FQInt goal) [name, renderClauseTag tag]
                     addConst wc
                     addOrigin wcid (ConstraintOrigin name tag
-                                     (wdPtr (if tag == "wd-pre" then "pre" else "post"))
+                                     (wdPtr (case wd of { WdPre -> "pre"; WdPost -> "post" }))
                                      srcFile (Just (wdSiteTextR o)))
                 -- The walk reads the same clause forms 'mPre' and 'postPred'
                 -- were translated from, so its terms are theirs.
@@ -2558,7 +2592,7 @@ emitFnConstraints
                                                         `Set.union` Map.keysSet cenv)
                                     . dsAll)
             unless (hasHole body) $
-              forM_ (wdObls (contractPre contract)) (emitWd "wd-pre" envIds wdPreHyps)
+              forM_ (wdObls (contractPre contract)) (emitWd WdPre envIds wdPreHyps)
             -- Build SortEnv from int-typed parameters
             -- COMP-3b-general: desugar enum match + ctor values. UPPER-BINDER-VERIFY-1
             -- (D8): then mark constructor references ('markBodyCtorRefs').
@@ -2852,9 +2886,9 @@ emitFnConstraints
                         allPosts  = last stepPosts
                         getObls = [ o | (st, prior) <- zip steps stepPosts
                                       , o <- case st of
-                                          MRGet _ pres _ _ -> [(pres, "call-pre:map-get", prior, Nothing)]
+                                          MRGet _ pres _ _ -> [(pres, ClauseCallPre (builtinSpelling BMapGet), prior, Nothing)]
                                           MRCall _ f (Just q) _ _ as ->
-                                            [ (q, "call-pre:" <> f, prior
+                                            [ (q, ClauseCallPre f, prior
                                               , if null as then Nothing else Just (renderCallSite params as)) ]
                                           _ -> [] ]
                     forM_ getObls $ \(pres, otag, prior, oSite) -> do
@@ -2862,7 +2896,7 @@ emitFnConstraints
                       let olhs = FQReft "v" FQInt (conjoinAll (maybe [] (:[]) mPre ++ guards ++ prior))
                           orhs = FQReft "v" FQInt pres
                           oc = FQConstraint ocid (envIds ++ stepBindIds) olhs orhs
-                                 [name, otag]
+                                 [name, renderClauseTag otag]
                       addConst oc
                       let optr = "/statements/" <> T.pack (show stmtIdx) <> "/body"
                       addOrigin ocid (ConstraintOrigin name otag optr srcFile oSite)
@@ -2878,11 +2912,11 @@ emitFnConstraints
                         lhsPred = conjoinAll (maybe [] (:[]) mPre ++ guards ++ allPosts ++ pins)
                         lhs = FQReft "result" FQInt lhsPred
                         rhs = FQReft "result" FQInt postPred
-                        tag = case prov of
-                                Nothing    -> "body-post"
-                                Just True  -> "body-post-then"
-                                Just False -> "body-post-else"
-                        c = FQConstraint cid (envIds ++ stepBindIds ++ [rhbid, rvbid]) lhs rhs [name, tag]
+                        tag = ClauseBodyPost $ case prov of
+                                Nothing    -> BodyWhole
+                                Just True  -> BodyThen
+                                Just False -> BodyElse
+                        c = FQConstraint cid (envIds ++ stepBindIds ++ [rhbid, rvbid]) lhs rhs [name, renderClauseTag tag]
                     -- POST-TRUE-1: see the generic path below.
                     unless (evalClosedFQ postPred == Just True) $ do
                       addConst c
@@ -2891,7 +2925,7 @@ emitFnConstraints
                     -- CLAUSE-WELLDEF-1: the post's definedness on this leaf,
                     -- with the truth constraint's environment and hypotheses.
                     forM_ wdPostObls $
-                      emitWd "wd-post" (envIds ++ stepBindIds ++ [rhbid, rvbid]) [lhsPred]
+                      emitWd WdPost (envIds ++ stepBindIds ++ [rhbid, rvbid]) [lhsPred]
                   addBodyFaithful name
               -- FALLBACK-CENSUS-1: a hole body reaches here when its post
               -- translates. It is a scaffold, not a body outside the fragment.
@@ -3026,7 +3060,7 @@ emitFnConstraints
                     -- resolves tau_ret to `map[k$1,int]`, which
                     -- 'syntEncodableMapTy' (:2027) refuses because it
                     -- enumerates concrete keys only, so 'calleeRetSort' (:3510)
-                    -- falls through 'typeToSort' (no TMap clause) to FQInt and
+                    -- gets FQInt from 'typeToSort' ('legacyIntSort') and
                     -- the marker is never split. A concrete `-> map[int,int]`
                     -- on the caller still reflects the post as a map read, and
                     -- the constraint then carries `Map_select result$val` with
@@ -3124,13 +3158,13 @@ emitFnConstraints
                       -- outermost branch side this path descends from), not a
                       -- path-index midpoint — the midpoint mislabeled the refuted
                       -- arm under unbalanced nesting (unequal then/else path counts).
-                      let tag = case prov of
-                                  Nothing    -> "body-post"
-                                  Just True  -> "body-post-then"
-                                  Just False -> "body-post-else"
+                      let tag = ClauseBodyPost $ case prov of
+                                  Nothing    -> BodyWhole
+                                  Just True  -> BodyThen
+                                  Just False -> BodyElse
                       cid <- freshCid
                       let allEnvIds = envIds ++ extraBindIds ++ lbBindIds ++ resultBindIds
-                          c = FQConstraint cid allEnvIds lhs rhs [name, tag]
+                          c = FQConstraint cid allEnvIds lhs rhs [name, renderClauseTag tag]
                       -- CALL-RESULT-MARK-1 (C1): this constraint's facts are the
                       -- call posts on its path and its own let binders; the
                       -- branch guards and the pre are path atoms. AoC B5
@@ -3166,14 +3200,14 @@ emitFnConstraints
                       -- body-post constraint of this path.
                       forM_ (fromMaybe [] rpPlan) $ \(rpCtor, psort, rpE, pFQ) -> do
                         rcid <- freshCid
-                        let rpTag = "return-payload:" <> rpCtor
+                        let rpTag = ClauseReturnPayload rpCtor
                             rpLhs = conjoinAll $ [guard | guard /= FQTrue]
                                                ++ maybe [] (:[]) mPre
                                                ++ [FQBinPred FQEq (FQVar "_bv_payload") rpE]
                             rc = FQConstraint rcid allEnvIds
                                    (FQReft "_bv_payload" psort rpLhs)
                                    (FQReft "_bv_payload" psort pFQ)
-                                   [name, rpTag]
+                                   [name, renderClauseTag rpTag]
                         addConeRec rcid emptyConeRec
                           { crFacts    = postAtoms
                           , crGuards   = guardAtoms ++ maybe [] atomsOf mPre
@@ -3185,7 +3219,7 @@ emitFnConstraints
                         addOrigin rcid (ConstraintOrigin name rpTag rptr srcFile Nothing)
                       -- CLAUSE-WELLDEF-1: the post's definedness on this path,
                       -- with the truth constraint's environment and hypotheses.
-                      forM_ wdPostObls $ emitWd "wd-post" allEnvIds [lhsPred]
+                      forM_ wdPostObls $ emitWd WdPost allEnvIds [lhsPred]
                     -- Mark as body-faithful, unless MAP-RET-POST-1's reflection
                     -- scope check refused the post above.
                     if unboundMapResult
@@ -3280,7 +3314,7 @@ emitFnConstraints
                           addBind (FQBind bid dv (FQReft "v" ds FQTrue))
                           return bid) cpBinders
                         cid <- freshCid
-                        let cpTag = "call-pre:" <> callee
+                        let cpTag = ClauseCallPre callee
                             ctxPosts = [ post | (_, _, post) <- ctxCalls, post /= FQTrue ]
                             -- LHS: path guard ∧ caller pre ∧ prior-call assumed posts
                             lhsPred = conjoinAll $ [pathGuard | pathGuard /= FQTrue]
@@ -3289,7 +3323,7 @@ emitFnConstraints
                             lhs = FQReft "v" FQInt lhsPred
                             -- RHS: callee's precondition (PROVE polarity — caller must prove this)
                             rhs = FQReft "v" FQInt prePred
-                            c = FQConstraint cid (envIds ++ extraBindIds ++ ctxBindIds ++ lbCtxBindIds ++ poBindIds) lhs rhs [name, cpTag]
+                            c = FQConstraint cid (envIds ++ extraBindIds ++ ctxBindIds ++ lbCtxBindIds ++ poBindIds) lhs rhs [name, renderClauseTag cpTag]
                         -- CALL-RESULT-MARK-1 (C1): the walk already keeps the
                         -- path guard apart from the prior calls' posts.
                         addConeRec cid emptyConeRec
@@ -3392,7 +3426,8 @@ emitFnConstraints
                                         -- DECREASES-LIT-COMPONENT-1: closed comparisons
                                         -- folded; a closed-false descent is rhs false.
                                         rhs = FQReft "v" FQInt (foldClosedFQ (lexLess gMeasSubsts fMeasPreds))
-                                        dc  = FQConstraint dcid (envIds ++ extraBindIds ++ ctxBindIds ++ lbCtxBindIds) lhs rhs [name, "descent"]
+                                        dTag = ClauseDescent
+                                        dc  = FQConstraint dcid (envIds ++ extraBindIds ++ ctxBindIds ++ lbCtxBindIds) lhs rhs [name, renderClauseTag dTag]
                                     -- CALL-RESULT-MARK-1 (C1): as at the call-pre site.
                                     addConeRec dcid emptyConeRec
                                       { crFacts    = concatMap atomsOf ctxPosts
@@ -3402,7 +3437,7 @@ emitFnConstraints
                                       , crLenDefs  = coneLenDefs }
                                     addConst dc
                                     let dptr = "/statements/" <> T.pack (show stmtIdx) <> "/decreases"
-                                    addOrigin dcid (ConstraintOrigin name "descent" dptr srcFile Nothing)
+                                    addOrigin dcid (ConstraintOrigin name dTag dptr srcFile Nothing)
 
                     -- COMP-4 (b) intro-side: payload-subtyping obligations. For
                     -- each call passing an arg to a refined-payload Result/ADT
@@ -3501,9 +3536,9 @@ emitFnConstraints
                                         pArgFQ   = case mArgRef of
                                           Just (xbA, pA) -> fromMaybe FQTrue (exprToPredR (renameVar xbA "v" pA))
                                           Nothing        -> FQTrue
-                                        subTag   = (if blind then "payload-sub-blind:" else "payload-sub:") <> callee
+                                        subTag   = (if blind then ClausePayloadSubBlind else ClausePayloadSub) callee
                                     scid <- freshCid
-                                    let sc = FQConstraint scid envIds (FQReft "v" psort pArgFQ) (FQReft "v" psort pParamFQ) [name, subTag]
+                                    let sc = FQConstraint scid envIds (FQReft "v" psort pArgFQ) (FQReft "v" psort pParamFQ) [name, renderClauseTag subTag]
                                     addConst sc
                                     let sptr = "/statements/" <> T.pack (show stmtIdx) <> "/body"
                                     addOrigin scid (ConstraintOrigin name subTag sptr srcFile Nothing)
@@ -3664,11 +3699,6 @@ bytesOpNames = ["bytes-length", "bytes-get", "bytes-set", "bytes-zero"
 -- | The reflected map-op family (stage A2).
 mapOpNames :: [Name]
 mapOpNames = ["map-has", "map-get", "map-put", "map-empty"]
-
--- | The bytes[n] lowering: int-indexed, int-element SMT array (elements are
--- byte values 0–255; the range is a ground fact per read, injectRangeFacts).
-byteArraySort :: FQSort
-byteArraySort = FQArr FQInt FQInt
 
 -- FACT-AG-LEN (Stage 3): @bytesLenReft@ lived here — the family-1 length as a
 -- BINDER refinement, @bytesLen(v) = n@ on a @bytes[n]@ param. Stage 1 dropped the
@@ -3943,25 +3973,6 @@ mapValArraySort am t = case (mapStrKeyedTy am t, mapStrValuedTy am t) of
   (True,  False) -> FQArr FQStr FQInt       -- string keys, int/bool values
   (True,  True)  -> FQArr FQStr FQStr       -- string keys, string values
 
--- | A2.2-string (residue lift): the string-map marker/component sort. Mirrors
--- the int-map convention where the whole-map RETURN marker equals the component
--- sort ('mapArraySort' = FQMapArr): a string-valued map return is marked
--- @FQArr FQInt FQStr@ — distinct from FQMapArr (int/bool maps) and from
--- byteArraySort (FQArr FQInt FQInt) — and its $val component carries the same
--- sort. Every marker-dispatch site widens via 'isMapArrRetSort'.
-strMapArraySort :: FQSort
-strMapArraySort = FQArr FQInt FQStr
-
--- | A2.2-string (residue lift): is this sort a map-return marker (int/bool map
--- OR string-valued map)? The widened guard for every `== mapArraySort` return-
--- dispatch site; bytes returns (byteArraySort) remain excluded.
-isMapArrRetSort :: FQSort -> Bool
-isMapArrRetSort s =
-     s == mapArraySort            -- int keys, int/bool values (FQMapArr)
-  || s == strMapArraySort         -- int keys, string values
-  || s == FQArr FQStr FQInt       -- string keys, int/bool values
-  || s == FQArr FQStr FQStr       -- string keys, string values
-
 -- | A2.2-string (residue lift): the $val component sort a map-return marker
 -- implies (marker = $val sort, the established convention).
 markerValSort :: FQSort -> FQSort
@@ -3996,11 +4007,6 @@ syntMapRetSort (TMap TString TInt)    = FQArr FQStr FQInt   -- A2.2-string keys
 syntMapRetSort (TMap TString TBool)   = FQArr FQStr FQInt   -- A2.2-string keys
 syntMapRetSort (TMap TString TString) = FQArr FQStr FQStr   -- A2.2-string keys
 syntMapRetSort _                      = mapArraySort
-
--- | The component-array sort of the two-array map encoding (int keys, int-0/1
--- presence / int values). One sort for both components in the v1 class.
-mapArraySort :: FQSort
-mapArraySort = FQMapArr
 
 -- | LEVER-A2 crash-class guard for map-op-bearing contract clauses. Blocks (→
 -- whole-contract fallback) when a reflection would reference binders that were
@@ -4277,30 +4283,6 @@ scalarIntTerm env se = go
       | b `elem` [BAdd, BSub], Just bop <- lookupArithOp (builtinSpelling b)
       = FQBinArith bop <$> go l <*> go r
     go _ = Nothing
-
--- | A2.2-string: does this value-array term have a Str element sort — a $val
--- binder declared (Map_t int Str), through any Map_store chain? Recovered from
--- the SortEnv, so the body channel needs no AliasMap. A Map_default-rooted array
--- (map-empty) is int-sorted, so a string put onto an empty map is NOT Str-rooted
--- and correctly falls back (Stage-1 defers string map-empty construction).
-strValArrTerm :: SortEnv -> FQPred -> Bool
-strValArrTerm se (FQVar n) = case Map.lookup n se of
-  Just (FQArr _ FQStr) -> True
-  _                    -> False
-strValArrTerm se (FQApp "Map_store" (a:_)) = strValArrTerm se a
--- A2.2-string (map-empty lift): a Str-DEFAULTED empty root (the type-directed
--- default is self-identifying) — so a get over an empty-rooted string chain
--- sorts its result var Str.
-strValArrTerm _  (FQApp "Map_default" [FQApp n []])
-  | "strlit_" `T.isPrefixOf` n = True
-strValArrTerm _  _ = False
-
--- | A2.2-string: the element (range) sort a map-get yields from a value array —
--- Str for a (Map_t int Str) $val, else int. Sorts the fresh map-get result
--- binder to match the Map_select (replacing the FQInt hardwire at the map-get
--- CallVC), so a string-valued get is well-sorted end to end.
-mapSelValSort :: SortEnv -> FQPred -> FQSort
-mapSelValSort se vl = if strValArrTerm se vl then FQStr else FQInt
 
 -- | A2.2-string: extract a map-put value as a Str-sorted term — a string literal
 -- (interned via 'strlitConst', reflecting exactly as STRLIT does elsewhere) or a
@@ -4785,73 +4767,6 @@ moduleConstructsResult am = any stmtConstructs
         go (EAwait e)        = go e
         go _                 = False
 
-typeToSort :: Type -> FQSort
-typeToSort TInt    = FQInt
-typeToSort TBool   = FQBool
-typeToSort TString = FQStr            -- NIW: opaque carrier for string measures
-typeToSort (TList _) = FQList         -- NIW: opaque carrier for list measures
--- JSON-1: without this clause TCustom "Json" falls through to the `_ -> FQInt`
--- default below and a Json binder is declared at sort int. Nothing can exploit
--- that today (the type checker rejects int predicates over Json, and JSON-NOEQ
--- rejects equality), but a binder whose declared sort disagrees with its type is
--- a trap for the next arm that reflects a json-* name.
-typeToSort (TCustom "Json") = FQJson
--- FLOAT-LIT-1 (D3): float lowered to FQInt through the default below. The
--- fallback firewall kept that from mattering (no float binder is declared and
--- a used float payload falls back), but the declared sort disagreed with the
--- type, the trap JSON-1 names above.
-typeToSort TFloat = FQFloat
-typeToSort (TDependent _ base _) = typeToSort base
--- PAIR-RET: a pair lowers to the parametric product sort `(Pair2 s0 s1)`, recursively
--- (nested pairs nest the applied sort — spike-confirmed). This is unconditional so the
--- binder sort always agrees with exprToPred's (sort-blind) selector emission; the
--- discharging *scope* is QF-LIA-scalar components (int/bool/string-measure), enforced
--- per-operator by exprToPred — a non-scalar projection used outside Σ_auto falls back.
-typeToSort (TPair a b) = FQDataApp "Pair2" [typeToSort a, typeToSort b]
--- BYTES-UNSIZED-1 (byte-io-proposal P6, D6): both byte types are the byte array.
--- A `bytes[n]` constructor field used to be declared `int` through the default.
-typeToSort (TBytes _) = byteArraySort
-typeToSort TBytesU    = byteArraySort
-typeToSort _     = FQInt  -- conservative default
-
--- | COMP-4 (a): alias-aware sort. An admissible sum lowers to its native FQData
--- sort so constructor/selector terms type-check; everything else (int-tag enum,
--- refinement alias, base type) falls through to 'typeToSort' unchanged.
-typeToSortA :: AliasMap -> Type -> FQSort
-typeToSortA am t = case t of
-  -- PAIR-RET-2: alias-AWARE pair lowering — a component is mapped through
-  -- typeToSortA (not the alias-unaware typeToSort), so an admissible sum component
-  -- `(int, Box)` lowers to `(Pair2 int Box)` instead of collapsing Box to int.
-  -- (The non-admissible case is firewalled by sigPairUnsafe before emission.)
-  TPair a b -> FQDataApp "Pair2" [typeToSortA am a, typeToSortA am b]
-  -- COMP-4-RESULT: a constructed Result lowers to the native polymorphic datatype
-  -- `(Result a b)` so `(ok e)`/`(err e)` reflect (closing the COMP-4 (a) drift —
-  -- ok/err are lowercase builtins the uppercase-ctor guard misses). The non-admissible
-  -- payload case is firewalled by resultReturnUnsafe before emission; opaque/received
-  -- Results (param scrutinees) stay on the skolem path (disjoint binders).
-  TResult a b -> FQDataApp "Result" [typeToSortA am a, typeToSortA am b]
-  TCustom n | Just (TSumType ctors) <- Map.lookup n am
-            , admissibleDatatype am (TSumType ctors)
-            , hasRealPayload ctors -> FQData n
-  -- a resolved (anonymous) TSumType return: reverse-lookup its decl name
-  TSumType ctors
-    | admissibleDatatype am t
-    , hasRealPayload ctors
-    , (n:_) <- [ nm | (nm, TSumType c) <- Map.toList am, c == ctors ] -> FQData n
-  -- PAIR-ALIAS-PARAM-1: an alias (refined or not) whose expansion is a pair
-  -- takes the pair's applied sort. It fell to typeToSort's FQInt default, so a
-  -- `-> Pt` result binder was int while its body built a Pair2 term (a solver
-  -- crash), and a `Pt` param missed 'pairParamSorts'.
-  _ | TPair a b <- resolveAliasTy am t -> FQDataApp "Pair2" [typeToSortA am a, typeToSortA am b]
-  _ -> typeToSort t
-  where
-    -- A pure nullary enum (all unit/empty payloads) is int-tag-desugared
-    -- (COMP-3c) → keep FQInt; only a sum with a real payload field uses the
-    -- native FQData sort. Mirrors typeSorts' fieldsOf (unit is not a field).
-    hasRealPayload cs = any realField cs
-    realField (_, Just pt) = resolveAliasTy am pt /= TUnit
-    realField (_, Nothing) = False
-
 -- | PAIR-RET-2: is a pair component faithfully representable as an FQSort that
 -- AGREES with its reflected term? Scalars (int/bool/string carrier), lists (Lst
 -- carrier), nested pairs, nullary enums (int-tag, COMP-3c), and admissible payload
@@ -4965,27 +4880,6 @@ admissiblePayload am t = case resolveAliasTy am t of
   TString -> True
   _       -> False
 
--- | COMP-4 (a) §5: a sum type is admissible for the native FQData path iff its
--- reachable type-closure is ACYCLIC (transitive-closure acyclicity, Rev 3) — a
--- recursive datatype (Tree = Node Tree Tree) is EXCLUDED so z3's datatype theory
--- stays decidable. Conservative: a payload that is neither a base type nor an
--- acyclically-reachable sum is treated as a non-sum leaf.
-admissibleDatatype :: AliasMap -> Type -> Bool
-admissibleDatatype am = go Set.empty
-  where
-    go seen t = case sumOf t of
-      Nothing -> True   -- base / non-sum payload: a leaf, fine
-      Just (nm, ctors)
-        | nm `Set.member` seen -> False                       -- cycle → inadmissible
-        | otherwise -> all (go (Set.insert nm seen)) [ pt | (_, Just pt) <- ctors ]
-    sumOf t = case t of
-      TSumType ctors -> Just ("", ctors)
-      TCustom n      -> case Map.lookup n am of
-                          Just (TSumType ctors) -> Just (n, ctors)
-                          Just other            -> sumOf other
-                          Nothing               -> Nothing
-      _              -> Nothing
-
 -- | CTOR-FIELD-SORT-1: the second argument is the set of sums this file
 -- declares ('fieldSort'), so a field sort never names an undeclared datatype.
 typeSorts :: AliasMap -> Set.Set Name -> Name -> Type -> [FQDataDecl]
@@ -5000,41 +4894,6 @@ typeSorts am localSums name owner@(TSumType ctors)
     fieldsOf (Just pt) | resolveAliasTy am pt /= TUnit = [fieldSort am localSums owner pt]
     fieldsOf _                                         = []
 typeSorts _ _ _ _ = []
-
--- | CTOR-FIELD-SORT-1: the declared sort of a constructor field of type @pt@
--- in the sum @owner@. It is the sort a term of that type gets everywhere else
--- ('typeToSortA': a payload sum is its 'FQData', a pair or a 'Result' its
--- applied sort), so building or projecting the constructor type-checks in the
--- solver. The alias-unaware 'typeToSort' declared such a field @int@, and every
--- term that built one crashed liquid-fixpoint.
---
--- Two cases keep today's 'typeToSort':
---
---   * the owner reaches recursion ('reachesRecursion'). A sum recursive through
---     a pair or 'Result' carrier keeps its collapsed field sorts on purpose:
---     ADT-CARRIER-COLLAPSE-1 pins them as unreachable (ModuleSpec ACR-5 to
---     ACR-10), and the precise sort would put a recursive datatype into the
---     @.fq@, which 'admissibleDatatype' forbids;
---   * the sort names a user datatype that this file does not declare (the
---     set passed in: the entry module's sums and the imported sums the entry
---     reaches, 'reachedImportedSums'). Any other imported sum has no @data@
---     declaration in this file's .fq.
---
--- 'typeSorts' and 'buildCtorSums' both call this, so the declaration and the
--- match translator's field map cannot disagree.
-fieldSort :: AliasMap -> Set.Set Name -> Type -> Type -> FQSort
-fieldSort am declared owner pt
-  | reachesRecursion am owner = typeToSort pt
-  | all (`Set.member` declared) (dataNames precise) = precise
-  | otherwise = typeToSort pt
-  where
-    precise = typeToSortA am pt
-    dataNames s = case s of
-      FQData n -> [n]
-      FQDataApp n ss | n `elem` ["Pair2", "Result"] -> concatMap dataNames ss
-                     | otherwise                    -> n : concatMap dataNames ss
-      FQArr a b -> dataNames a ++ dataNames b
-      _ -> []
 
 -- | CTOR-FIELD-SORT-1: does any emitted field sort name the 'Result' datatype?
 -- Then its declaration is emitted even when no function constructs a 'Result'.
@@ -5067,31 +4926,6 @@ buildCtorTagMap am =
                 , (i, (c, _)) <- zip [0 ..] ctors ]
       grouped = Map.fromListWith (++) [ (c, [i]) | (c, i) <- perEnum ]
   in Map.fromList [ (c, i) | (c, [i]) <- Map.toList grouped ]  -- unambiguous only
-
--- | MATCH-DEAD-PAYLOAD: does a type reach a named type that reaches itself,
--- through ANY constructor (pairs, lists, maps, Result and function types
--- included)? 'admissibleDatatype' treats a carrier as a leaf, so a `Tree`
--- recursive only through `list[Tree]` passes it; this check does not. A
--- sealed opaque type (`Json`) has no body and holds no user type, so it is a
--- leaf. Any other unknown named type counts as recursive, which keeps the
--- firewall closed.
-reachesRecursion :: AliasMap -> Type -> Bool
-reachesRecursion am = go Set.empty
-  where
-    go path t = case t of
-      TCustom n
-        | n `elem` opaqueSealedNames -> False
-        | n `Set.member` path -> True
-        | otherwise -> maybe True (go (Set.insert n path)) (Map.lookup n am)
-      TSumType cs       -> any (go path) [ pt | (_, Just pt) <- cs ]
-      TList a           -> go path a
-      TMap a b          -> go path a || go path b
-      TResult a b       -> go path a || go path b
-      TPair a b         -> go path a || go path b
-      TFn as r          -> any (go path) (r : as)
-      TPromise a        -> go path a
-      TDependent _ a _  -> go path a
-      _                 -> False
 
 -- | ADT-CARRIER-COLLAPSE-1 firewall (AoC B2b step 3, operator amendment "step 3
 -- block"): the constructors, with their declared field count, whose declared
@@ -7942,8 +7776,8 @@ bodyToPredM be@BodyEnv{ beRename = env, beSorts = se, beContracts = cenv } (BCal
                   -- 'FQImplies' is built only for a product fact and the
                   -- range-fact collector does not enter it.
                   implies a b = FQOr [FQNot a, b]
-                  t2    = [ PreObl ("gen-pre:" <> g) [(idx, FQInt)] (implies range p) | Just p <- [preG] ]
-                  t3    = PreObl ("byte-range:" <> g) [(idx, FQInt), (val, FQInt)]
+                  t2    = [ PreObl (genPrePart <> g) [(idx, FQInt)] (implies range p) | Just p <- [preG] ]
+                  t3    = PreObl (byteRangePart <> g) [(idx, FQInt), (val, FQInt)]
                             (implies (conjoinAll (range : maybe [] (: []) preG ++ [postG]))
                                      (FQAnd [ FQBinPred FQLe (FQLit 0) vV, FQBinPred FQLe vV (FQLit 255) ]))
                   parts = [ ("lemma", FQBinPred FQEq (FQApp "bytesLen" [FQVar r]) nP) ]
@@ -11061,52 +10895,6 @@ isIdentityCont :: Name -> BodyVC -> Bool
 isIdentityCont rVar (SimpleVC [] (FQVar x)) = x == rVar
 isIdentityCont _ _ = False
 
--- | LET-CALL-CONT-1: the sort of a let-RHS leaf result, for the leaf-graft
--- binder. The sort env must already hold everything the path above the leaf
--- declares. 'Nothing' when undecided (the caller falls back) — never a guess,
--- since a wrong sort is a solver crash. A map-return marker sort is
--- undecided here: its $has/$val components are only seeded on the alias path.
-leafSort :: SortEnv -> FQPred -> Maybe FQSort
-leafSort se p = case p of
-  FQTrue            -> Just FQBool
-  FQFalse           -> Just FQBool
-  FQNot _           -> Just FQBool
-  FQAnd _           -> Just FQBool
-  FQOr _            -> Just FQBool
-  FQBinPred _ _ _   -> Just FQBool
-  FQLit _           -> Just FQInt
-  FQBinArith _ _ _  -> Just FQInt
-  FQVar x           -> case Map.lookup x se of
-                         Just s | not (isMapArrRetSort s) -> Just s
-                         _ -> Nothing
-  FQIte _ a b       -> leafSort se a <|> leafSort se b
-  FQApp f _ | f `elem` ["bytesLen", "listLen", "strLen"] -> Just FQInt
-  FQApp "Map_select" [arr, _] -> Just (mapSelValSort se arr)
-  FQApp n [] | "strlit_" `T.isPrefixOf` n -> Just FQStr
-  -- PAIR-LET-SORT-1: a selector's sort is its argument's Pair2 component.
-  FQApp "pair2_0" [q] | Just (FQDataApp "Pair2" [s0, _]) <- leafSort se q -> Just s0
-  FQApp "pair2_1" [q] | Just (FQDataApp "Pair2" [_, s1]) <- leafSort se q -> Just s1
-  -- PAIR-LET-LIT-1: a pair literal is sorted at both of its components.
-  FQApp "pair2" [a, b] | Just sa <- leafSort se a, Just sb <- leafSort se b -> Just (FQDataApp "Pair2" [sa, sb])
-  _                 -> Nothing
-
--- | Infer the FQSort of a predicate result.
--- In BODY-VC-0, we only support int-typed results.
-predSortOf :: FQPred -> FQSort
-predSortOf (FQLit _)         = FQInt
-predSortOf (FQVar _)         = FQInt  -- in BODY-VC-0, all vars in SortEnv are FQInt
-predSortOf (FQBinArith _ _ _) = FQInt
-predSortOf (FQBinPred _ _ _) = FQBool  -- comparisons return bool
-predSortOf FQTrue            = FQBool
-predSortOf FQFalse           = FQBool
-predSortOf (FQNot _)         = FQBool
-predSortOf (FQAnd _)         = FQBool
-predSortOf (FQOr _)          = FQBool
-predSortOf (FQKVar _ _)      = FQInt  -- fallback
-predSortOf (FQApp _ _)       = FQInt  -- NIW: measures are integer-valued
-predSortOf (FQIte _ a _)     = predSortOf a  -- MINMAX-FRAG-1: int-valued branches
-predSortOf (FQImplies _ _)   = FQBool  -- MUL-VAR-1: a product fact
-
 -- | Build a SortEnv from function parameters (int-typed only for BODY-VC-0).
 -- v0.8.0: uses isIntLike with alias map to resolve type aliases.
 buildSortEnv :: AliasMap -> [(Name, Type)] -> SortEnv
@@ -11869,14 +11657,27 @@ productPass callPres withOrigin bmap next0 cs0 = go next0 Map.empty cs0 (Product
 -- refused constraint of a function whose pre holds a product and whose body
 -- holds none is a pre outside the fragment (the pre rides in its @lhs@), and
 -- any other is a body outside the fragment.
-productRefusalCause :: Bool -> [(Text, PNF.Refusal, FQConstraint)] -> FallbackCause
+productRefusalCause :: Bool -> [(ClauseTag, PNF.Refusal, FQConstraint)] -> FallbackCause
 productRefusalCause preOnly rs
-  | any (\(cl, _, _) -> cl `elem` ["pre", "wd-pre"]) rs = FallbackContractPre
+  | any (\(cl, _, _) -> aboutPre cl) rs = FallbackContractPre
   | any (\(_, _, c) -> nonLin (reftPred (conRhs c))) rs = FallbackContractPost
   -- finding 4: the product rides in the lhs from the pre, not the body
   | preOnly = FallbackContractPre
   | otherwise = FallbackBody
-  where nonLin p = hasProduct p || hasVarDiv p
+  where
+    nonLin p = hasProduct p || hasVarDiv p
+    aboutPre tag = case tag of
+      ClausePre               -> True
+      ClauseWd WdPre          -> True
+      ClauseWd WdPost         -> False
+      ClausePost              -> False
+      ClauseDecreases         -> False
+      ClauseDescent           -> False
+      ClauseBodyPost _        -> False
+      ClauseCallPre _         -> False
+      ClauseReturnPayload _   -> False
+      ClausePayloadSub _      -> False
+      ClausePayloadSubBlind _ -> False
 
 -- | DIV-WD-REFUTE-LOST-1 ("Prefix rule"): the constraint with its goal cut to
 -- the conjuncts before the first one that holds a product or a refused
