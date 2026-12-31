@@ -25,6 +25,7 @@ import System.Directory (createDirectoryIfMissing, findExecutable, doesFileExist
 import System.Environment (lookupEnv)
 import Data.Maybe (fromMaybe, isJust, mapMaybe, listToMaybe)
 import System.Process (readProcessWithExitCode)
+import Control.Exception (IOException)
 import Control.Monad (unless, forM_, when, foldM, filterM)
 import Numeric (showFFloat)
 import qualified Data.Text as T
@@ -64,7 +65,7 @@ import LLMLL.Diagnostic
   ( DiagnosticReport(..), Diagnostic(..), Severity(..)
   , formatDiagnostic, formatDiagnosticSExp, formatParseDiagSExp, formatDiagnosticJson, writeFileUtf8
   , formatReportJson, megaparsecToDiagnostic, mkSpecWeakness, mkCandidateUnvalidated
-  , mkReuseWarning, decodeSourceUtf8, importNeedsFile)
+  , mkError, mkReuseWarning, decodeSourceUtf8, importNeedsFile)
 -- D4: liquid-fixpoint verification backend
 import LLMLL.FixpointEmit (emitFixpoint, emitFixpointWith, emitFixpointWithCache, EmitResult(..), FallbackCause(..), renderFallbackCause, EmitOptions(..), defaultEmitOptions, buildAliasMap, augmentContractPost, AliasMap, BuiltinAxiom(..), exactPostsOf)
 import LLMLL.DiagnosticFQ (solveFQText, resourceStopText, resourceStopValue, fqPathFor, runDirFor, llmllTempRoot, fqResultToReportWD, FQVerifyResult(..), ConstraintOrigin(..), nonSafeHeadline)
@@ -83,7 +84,7 @@ import LLMLL.DivergenceCheck
   ( Fill(..), FillStatus(..), ClassifiedFill(..), DivergenceContext(..)
   , DivergenceReport(..), buildDivergenceReport, divergenceReportJson )
 import LLMLL.Contracts (ContractsMode(..), instrumentClosure, applyContractsMode, buildFuncEnv)
-import LLMLL.VerifiedCache (saveVerified, saveVerifiedWith, saveVerifiedWithAxioms, loadVerified, verifiedPath, demotePositiveRecords)
+import LLMLL.VerifiedCache (saveVerifiedWithAxioms, loadVerified, verifiedPath, demotePositiveRecords)
 import LLMLL.EvidenceKey (evidenceKey, evidenceKeys, moduleKeyEnv)  -- HASH-PRE-ASYM; TRUST-REPORT-GATE-1
 -- GENERICS-1 (S5): the verifier reads the specialized program.
 import LLMLL.Specialize (specializeWithRet, GenericStats(..), gsDefinitions, gsInstances, unreadGenerics, unverifiedGenerics)
@@ -726,23 +727,41 @@ doTest json gm fp emitOnly mSeed = do
           -- Singleton head-position contracted callee lifts to DLTested n;
           -- multi-subject / skipped / failed produce diagnostics, no lift.
           let (pbtCS, pbtDiags) = pbtTrustWritebackWith renameSubject subjectKeyOf stmts cache result
-          unless (Map.null pbtCS) $ do
+          -- SIDECAR-WRITE-FAIL-1: the results print also when the file cannot
+          -- be written; the message follows them, and the exit is 1.
+          saved <- if Map.null pbtCS then pure (Right ()) else do
             existing <- loadVerified fp
             -- pbtCS on the sidecar side so DLTested upgrades any DLAsserted;
             -- an existing DLVerified is preserved by evidenceCovers — DLTested
             -- does not cover it.
-            saveVerified fp (Map.unionWith mergeCS pbtCS existing)
+            saveVerifiedWithAxioms fp (Map.unionWith mergeCS pbtCS existing) [] Map.empty
+          let notSaved = [ sidecarNotWritten fp err (tshow (Map.size pbtCS)
+                             <> " PBT witness(es) are not recorded")
+                         | Left err <- [saved] ]
           if json
-            then TIO.putStrLn (pbtResultJson fp result pbtDiags)
+            then TIO.putStrLn (pbtResultJson fp result (pbtDiags ++ map diagMessage notSaved))
             else do
               printPbtResult fp result
               unless (null pbtDiags) $ do
                 TIO.putStrLn "   .verified.json write-back diagnostics:"
                 mapM_ (\d -> TIO.putStrLn ("     ⚠ " <> d)) pbtDiags
-              unless (Map.null pbtCS) $
+              unless (Map.null pbtCS || not (null notSaved)) $
                 TIO.putStrLn $ "   .verified.json updated: "
                             <> tshow (Map.size pbtCS) <> " PBT witness(es) recorded"
-          if pbtFailed result > 0 then exitFailure else exitSuccess
+              mapM_ (TIO.putStrLn . sidecarNotWrittenLine) notSaved
+          if pbtFailed result > 0 || not (null notSaved) then exitFailure else exitSuccess
+
+-- | SIDECAR-WRITE-FAIL-1: a sidecar that cannot be written is one diagnostic.
+-- The last argument says what the file does not hold because of it.
+sidecarNotWritten :: FilePath -> IOException -> T.Text -> Diagnostic
+sidecarNotWritten fp err consequence =
+  (mkError Nothing ("sidecar-not-written: " <> T.pack (verifiedPath fp)
+                    <> " could not be written: " <> consequence <> " (" <> tshow err <> ")"))
+    { diagKind = Just "sidecar-not-written" }
+
+-- | Its line in text mode.
+sidecarNotWrittenLine :: Diagnostic -> T.Text
+sidecarNotWrittenLine d = "   ERROR: " <> diagMessage d
 
 printPbtResult :: FilePath -> PBTResult -> IO ()
 printPbtResult fp r = do
@@ -1468,12 +1487,27 @@ doVerify json gm fp mFqOut lsOpts trustReportArg weaknessCheckArg obligations sp
       envVerdict <- newIORef ([] :: [(T.Text, Value)])
       envNested  <- newIORef ([] :: [(T.Text, T.Text)])
       envSolver  <- newIORef ("not-run" :: T.Text)
+      -- SIDECAR-WRITE-FAIL-1: set when this run could not write the sidecar.
+      -- 'finishVerify' reads it, so no exit of a run that lost its evidence is 0.
+      envNotSaved <- newIORef False
       let nest k raw = modifyIORef' envNested (\xs -> filter ((/= k) . fst) xs ++ [(k, raw)])
           objectFields v = case v of
             Object o -> [ (K.toText k, x) | (k, x) <- KM.toList o ]
             _        -> []
+          -- The verdict stays; the diagnostic joins it, and 'success' is false
+          -- because the run did not do all of its work.
+          reportNotSaved err consequence = do
+            let d = sidecarNotWritten fp err consequence
+                add ("diagnostics", Array ds) = ("diagnostics", Array (ds <> pure (toJSON d)))
+                add ("success", _)            = ("success", Bool False)
+                add kv                        = kv
+            writeIORef envNotSaved True
+            if json then modifyIORef' envVerdict (map add)
+                    else TIO.putStrLn (sidecarNotWrittenLine d)
           finishVerify :: ExitCode -> IO a
-          finishVerify code = do
+          finishVerify verdictCode = do
+            notSaved <- readIORef envNotSaved
+            let code = if notSaved && verdictCode == ExitSuccess then ExitFailure 1 else verdictCode
             when json $ do
               vfs <- readIORef envVerdict
               nfs <- readIORef envNested
@@ -2158,8 +2192,12 @@ doVerify json gm fp mFqOut lsOpts trustReportArg weaknessCheckArg obligations sp
                   obReport       = buildTrustReport _cache trStmts written
                   obligationJson = concatMap (map callerObligationJson . teCallerObligations)
                                              (trEntries obReport)
-              saveVerifiedWithAxioms fp written obligationJson builtinAxiomMap
-              unless json $ TIO.putStrLn $ "   .verified.json written to " <> T.pack (verifiedPath fp)
+              saved <- saveVerifiedWithAxioms fp written obligationJson builtinAxiomMap
+              case saved of
+                Left err -> reportNotSaved err
+                  "the results of this run are not saved, so an import or a later report reads the earlier file, or none"
+                Right () -> unless json $
+                  TIO.putStrLn $ "   .verified.json written to " <> T.pack (verifiedPath fp)
               -- 'provenCS' (this run's solver records only) stays the CDP
               -- oracle below, unchanged; 'written' is what is on disk.
               pure (provenCS, written)
@@ -2178,10 +2216,16 @@ doVerify json gm fp mFqOut lsOpts trustReportArg weaknessCheckArg obligations sp
                       | Just fns <- mapM (\i -> coFunction <$> Map.lookup i (erConstraintTable emitR)) ids
                       -> Just (Set.fromList fns)
                     _ -> Nothing
-              demoted <- demotePositiveRecords fp refutedFns
-              unless (json || null demoted) $
-                TIO.putStrLn $ "   .verified.json: positive records demoted to asserted: "
-                  <> T.intercalate ", " demoted
+              demotion <- demotePositiveRecords fp refutedFns
+              case demotion of
+                Left (err, kept, gone) -> reportNotSaved err $ T.intercalate "; " $
+                  [ "the old verified record is still there for " <> T.intercalate ", " kept
+                  | not (null kept) ]
+                  ++ [ "the file can be damaged, and has no verified record for " <> T.intercalate ", " gone
+                     | not (null gone) ]
+                Right demoted -> unless (json || null demoted) $
+                  TIO.putStrLn $ "   .verified.json: positive records demoted to asserted: "
+                    <> T.intercalate ", " demoted
               pure (Map.empty, Map.empty)
 
           -- v0.3.5: Weakness check — only runs on SAFE results
@@ -2319,8 +2363,12 @@ doVerify json gm fp mFqOut lsOpts trustReportArg weaknessCheckArg obligations sp
           -- the post-solver render below exits on the verdict, so the prover must
           -- run first or '--leanstral --trust-report' would skip it. A fallback
           -- obligation never sets the exit status, so this adds no exit (§3.1).
+          -- SIDECAR-WRITE-FAIL-1: a run that could not write the sidecar stops
+          -- short of the prover, as it did when the write threw: its proof cache
+          -- goes to the same folder, and there is no record to re-stamp.
+          sidecarLost <- readIORef envNotSaved
           case fqResult of
-            FQSafe -> do
+            FQSafe | not sidecarLost -> do
               when (lsMock lsOpts || isJust (lsCmd lsOpts) || lsLeanstral lsOpts) $
                 runLeanstralPipeline json fp stmts (erBodyFallback emitR) (erFallbackConstructs emitR) lsOpts
               -- Leanstral demo (FIX B, trust surface 1): the '.verified.json'
@@ -2339,9 +2387,12 @@ doVerify json gm fp mFqOut lsOpts trustReportArg weaknessCheckArg obligations sp
                 let obReport'       = buildTrustReport _cache trStmts upgraded
                     obligationJson' = concatMap (map callerObligationJson . teCallerObligations)
                                                 (trEntries obReport')
-                saveVerifiedWithAxioms fp upgraded obligationJson' builtinAxiomMap
-                unless json $ TIO.putStrLn
-                  "   .verified.json re-stamped: leanstral proof(s) → verified-lean"
+                restamped <- saveVerifiedWithAxioms fp upgraded obligationJson' builtinAxiomMap
+                case restamped of
+                  Left err -> reportNotSaved err
+                    "the leanstral proof(s) of this run are not in it as verified-lean"
+                  Right () -> unless json $ TIO.putStrLn
+                    "   .verified.json re-stamped: leanstral proof(s) → verified-lean"
             _ -> pure ()
 
           -- LT-CDP (v0.11): the trust report renders here, after the solver, so

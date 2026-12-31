@@ -22,6 +22,76 @@
 
 ## G1 (P1) — The verdict: soundness and disclosure
 
+### PBT-WITNESS-SCOPE-1
+
+**PBT-WITNESS-SCOPE-1** (a `tested` record survives a change of its property outside the body, and survives a run in which the property fails) `[CT]`
+
+**Group:** G1 (P1) — The verdict: soundness and disclosure · **Marker:** PLAN · **Filed:** 2026-12-31
+
+#### Status
+
+**OPEN, HIGH.** Filed 2026-12-31 from the `XMOD-PBT-STALE-1` adversary pass (loop run `verdict-fixes-2a`, step 2, F1); older than that change. The witness hash covers the property's body only, and nothing lowers a record when its property fails. Witness: `(def-shell inc [x: int] -> int (post (> result x)) (* x 2))`, `(type Pos (where [v: int] (> v 0)))`, `(check "solo" (for-all [x: Pos] (> (inc x) x)))`. After `llmll test`, change `x: Pos` to `x: int`: `trust-report` still says `tested (100 samples)`. `llmll test` then fails with `x = 0`, and `trust-report` still says `tested`. The same holds for an edited alias predicate, an edited helper that the property calls, and a changed `:subject`, in the entry file and through an import. Two smaller parts: a record in the importer's own sidecar is kept by the same property text in another module, and `(open lib)` shows a record with one subject as `tested-joint`.
+
+#### Next action
+
+**PLAN:** Hash the binders with their types, the refinements and helpers they reach and the subjects together with the body, and lower a record when its property fails. This invalidates every `tested` record once.
+
+### ZERO-DIVISOR-MODEL-1
+
+**ZERO-DIVISOR-MODEL-1** (`verify` reports a failing function as not proved, exit 0, when the solver's example divides by 0) `[CT]`
+
+**Group:** G1 (P1) — The verdict: soundness and disclosure · **Marker:** PLAN · **Filed:** 2026-12-31
+
+#### Status
+
+**OPEN, HIGH.** Filed 2026-12-31 from the `DIV-BRANCH-REFUTE-1` adversary pass (loop run `verdict-fixes-2a`, step 1, ADV-A1-1); older than that change. It never gives a false `verified`. Witness: `(def-shell m [x: int e: int] -> int (post (or (< x 1) (= result (mod e x)))) (if (>= x 1) (mod e x) 0))` and `(def-shell f [x: int e: int] -> int (pre (>= x 0)) (post (>= 0 result)) (- 1 (m x e)))`: `verify` says `partial` and `Native z3 found no counterexample`; `llmll test` finds `e = 0, x = 0`. `evalPred` in `ProductRecheck.hs` evaluates every part of an `or`, also the part that the run time skips. Two kinds: another input fails too, so a query without zero divisors finds it, but it is asked only when the constraint has a proved divisor; or the only failure is at divisor 0. Asking that query always was tried in step 1 and taken back: it hid the unproved divisor in the message of `patch` (`test_dv_e3b`), and refuted two programs that hold on the grid. Low, in the same place: the message says that z3 found no counterexample also when z3 crashed or did not answer.
+
+#### Next action
+
+**PLAN:** Let `or` and `and` ignore an unreadable part when another part decides the value, then measure false refutations on generated programs. Say in the message when z3 did not answer.
+
+### TEST-AXIOM-ERASE-1
+
+**TEST-AXIOM-ERASE-1** (`llmll test` erases the disclosed builtin axioms from the sidecar, so an importer's trust report no longer shows them) `[CT]`
+
+**Group:** G1 (P1) — The verdict: soundness and disclosure · **Marker:** PLAN · **Filed:** 2026-12-31
+
+#### Status
+
+**OPEN, MEDIUM.** Filed 2026-12-31 from the `SIDECAR-WRITE-FAIL-1` adversary pass (loop run `verdict-fixes-2a`, step 3, F4); older than that change. For a `lib` with a verified `f` that calls `bytes-make`, `verify lib.llmll` writes `builtin_axioms {"f": ["bytes-make"]}`. `llmll test lib.llmll` then writes the key empty, and `caller_obligations` too, but keeps `axiom_disclosure_version`, which says that the set was recorded. `verify main.llmll --trust-report` on an importer then has no `inherited_axioms`. `doTest` in `compiler/app/Main.hs` saves empty values for both.
+
+#### Next action
+
+**PLAN:** Carry both keys over in `doTest`, as `demotePositiveRecords` does. Test: `verify`, then `test`, leaves both keys unchanged.
+
+### SIDECAR-IO-1
+
+**SIDECAR-IO-1** (other evidence files that cannot be read or written still end `verify` with a raw exception, and a write that fails part way destroys the old sidecar) `[CT]`
+
+**Group:** G1 (P1) — The verdict: soundness and disclosure · **Marker:** DECIDE · **Filed:** 2026-12-31
+
+#### Status
+
+**OPEN, low.** Filed 2026-12-31 as the residue of `SIDECAR-WRITE-FAIL-1` (loop run `verdict-fixes-2a`, step 3); all fail closed. (1) The proof cache under `--leanstral-mock`, a `--proof-artifact` path that cannot be written and a sidecar that cannot be read end in a raw exception, exit 1, and `--json` prints nothing. (2) A full disk during the write leaves a cut sidecar, and all its records are lost; the message says so. (3) A damaged sidecar of about 200 KB cannot be written again (`file is locked`) until the user deletes it. (4) A refuted `verify --obligation-report` leaves the old `verified` record and does not say so. (5) After a solver crash and a failed write, `--trust-report` still shows `verified`, as the file does.
+
+#### Next action
+
+**DECIDE:** Whether a sidecar is written as a new file and renamed into place. That keeps the old file when a write fails, but a writable sidecar in a read-only folder can then no longer be written.
+
+### LET-BOOL-PARAM-1
+
+**LET-BOOL-PARAM-1** (a `let` that names a `bool` parameter stops the solver, so the file gets no verdict) `[CT]`
+
+**Group:** G1 (P1) — The verdict: soundness and disclosure · **Marker:** PLAN · **Filed:** 2026-12-31
+
+#### Status
+
+**OPEN, low.** Filed 2026-12-31 from the adversary pass of loop run `verdict-fixes-2a` (step 3, F10); older than that run, and it fails closed. `(def-shell f [x: int b: bool] -> int (pre (>= x 0)) (post (>= result 0)) (let [(k b)] (if k 1 0)))` gives `SOLVER ERROR` for the whole file.
+
+#### Next action
+
+**PLAN:** Find where the `let` binder loses the sort of the parameter, and give it the parameter's sort. The change is in the emitter, so it waits for `EMITTER-STRUCTURE-1`.
+
 ### INFER-RET-REFUTE-1
 
 **INFER-RET-REFUTE-1** (`verify` refutes a correct caller of a function whose refined return type is inferred, not declared) `[CT]`
@@ -507,6 +577,8 @@ A second case of the same kind: an imported generic with a `post` and no `pre`, 
 #### Status
 
 **OPEN.** Filed 2026-11-04 from the `CTOR-FIELD-SORT-1` plan. Measured on main `d5eb7b20`: `(type T (\| Big int) (\| Small int))`, `(type TA T)`, and `(def mk [n: int] -> TA (post (= result (Big n))) (Big n))` stop `verify` with "elaborate solver failed". `typeToSortA` (`FixpointEmit.hs:3398-3430`) follows an alias to a pair but not an alias to a sum, so `result` is sorted `int`. A constructor field typed by such an alias has the same defect, because the field sort follows `typeToSortA` on purpose.
+
+**Evidence 2026-12-31** (loop run `verdict-fixes-2a`, on v0.56.0). The defect is wider: a result typed by any alias or refinement whose solver sort is not `int` stops the solver, also in every file that imports such a function. `typeToSortA` is now in `compiler/src/LLMLL/Emit/Sort.hs`. A fix there alone was tried and taken back: `FixpointEmit.hs` sorts the result of a call and the payloads of a sum or a `Result` without the alias map, so seven small programs lost their verdict. Both parts must change together; with both, 17 programs gave the right verdict. That waits for `EMITTER-STRUCTURE-1` (user decision 2026-12-30).
 
 #### Next action
 

@@ -123,6 +123,7 @@ import DivSpec (divSpec, divStep2Spec)
 import DeterminacySpec (determinacySpec)
 import EmitStructureSpec (emitStructureSpec)  -- EMITTER-STRUCTURE-1
 import qualified SortMovedSpec  -- EMITTER-STRUCTURE-1
+import VerdictFixes2Spec (verdictFixes2Spec)
 import LLMLL.EvidenceKey (evidenceKey, evidenceKeys, moduleKeyEnv)  -- HASH-PRE-ASYM; TRUST-REPORT-GATE-1
 import LLMLL.Specialize (specialize, specializeWithRet, GenericStats(..), emptyGenericStats, gsDefinitions, gsInstances, copyTypeArgsSuffix, unreadGenerics, unverifiedGenerics)  -- GENERICS-1 S5
 import LLMLL.CodegenHs (typeParamContext, constraintHsClasses)  -- GENERICS-1 S6
@@ -30744,9 +30745,10 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
     -- CALL-RESULT-MARK-1: 1.3.0 (the lh-may-fail diagnostics kind).
     -- CALLPRE-HEADLINE-JSON-1: 1.4.0 (the call_pre_unchecked key).
     -- SOUNDNESS-2: 1.6.0 (generic_unverified names more generics).
-    it "H-3 trust_report_version is 1.14.0 and verify_json_version is 1.6.0" $ do
+    -- SIDECAR-WRITE-FAIL-1: 1.7.0 (the sidecar-not-written diagnostics kind).
+    it "H-3 trust_report_version is 1.14.0 and verify_json_version is 1.7.0" $ do
       trustReportEmitVersion `shouldBe` "1.14.0"
-      verifyJsonVersion `shouldBe` "1.6.0"
+      verifyJsonVersion `shouldBe` "1.7.0"
 
   -- CLAUSE-WELLDEF-1 (commit 3 of 3): the run-time guard (clause-welldef-
   -- proposal.md Rev 3 §4.6). A partial operation inside a clause check stops
@@ -32872,6 +32874,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
   determinacySpec
   emitStructureSpec
   SortMovedSpec.spec
+  verdictFixes2Spec
 
   -- CALL-RESULT-MARK-1: the clause-1 cone and the H4 rendering
   callResultMarkSpec

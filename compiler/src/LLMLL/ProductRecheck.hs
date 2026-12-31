@@ -75,7 +75,7 @@ import Control.Exception (SomeException, try)
 import Control.Monad (foldM, forM, unless)
 import Data.Char (isDigit, isSpace)
 import Data.IORef
-import Data.List (sortOn, nub)
+import Data.List (sortOn, nub, partition)
 import qualified Data.Map.Strict as Map
 import Data.Map.Strict (Map)
 import qualified Data.Set as Set
@@ -209,47 +209,132 @@ substVar from to = go
 buildQuery :: EmitResult -> FQConstraintId -> Either Text Query
 buildQuery = buildQueryWith Set.empty
 
--- | DIV-VAR-1: the normal form of each divisor @d@ of a function whose
--- definedness the solver proved: a definedness constraint of the function
--- names it ('erDivDefs') and is not in the UNSAFE answer.
-provedDivisors :: EmitResult -> FQVerifyResult -> Text -> Set PNF.Poly
+-- | DIV-VAR-1: each definedness constraint of a function that the solver
+-- proved, with the normal form of its divisor @d@: the constraint names @d@
+-- ('erDivDefs') and is not in the UNSAFE answer. The id stays with the divisor,
+-- because the constraint proves @d >= 1@ only under its own hypotheses
+-- (DIV-BRANCH-REFUTE-1).
+provedDivisors :: EmitResult -> FQVerifyResult -> Text -> Set (FQConstraintId, PNF.Poly)
 provedDivisors er r f = Set.fromList
-  [ d | (i, d) <- Map.toList (erDivDefs er)
-      , not (i `Set.member` unsafe)
-      , Just o <- [Map.lookup i (erConstraintTable er)], coFunction o == f ]
+  [ (i, d) | (i, d) <- Map.toList (erDivDefs er)
+           , not (i `Set.member` unsafe)
+           , Just o <- [Map.lookup i (erConstraintTable er)], coFunction o == f ]
   where unsafe = case r of
           FQUnsafe ids -> Set.fromList ids
           _            -> Set.empty
 
+-- | What a constraint assumes, for the recheck.
+data Premises = Premises
+  { prSorts :: Map Text FQSort   -- ^ each variable it binds
+  , prHyps  :: [FQPred]          -- ^ its environment and @lhs@, without the product facts, expanded
+  }
+
+-- | The premises of a constraint. The @lhs@ and the monomial table are given,
+-- because only a constraint the product pass rewrote has them in the emit
+-- result.
+premisesOf :: Map FQBindId FQBind -> Map Text PNF.Mono -> FQPred -> FQConstraint -> Premises
+premisesOf bmap tbl base c = Premises
+  { prSorts = Map.fromListWith (\_ old -> old) $
+      [ (bindName b, reftSort (bindReft b)) | b <- envBs ]
+        ++ [ (reftVar r, reftSort r) | r <- [conLhs c, conRhs c] ]
+  , prHyps  = map (expandMonos tbl) ([ hypOf b | b <- envBs, reftPred (bindReft b) /= FQTrue ] ++ [base]) }
+  where
+    envBs = [ b | i <- conEnv c, Just b <- [Map.lookup i bmap]
+                , not (any (`T.isPrefixOf` bindName b) emitterSymbolPrefixes) ]
+    hypOf b = let r = bindReft b
+              in if reftVar r == bindName b then reftPred r else substVar (reftVar r) (bindName b) (reftPred r)
+
 -- | 'buildQuery' with the proved divisors of the owning function. Each division
--- pair of the constraint whose divisor is one of them adds the hypothesis
--- @d >= 1@. The validator evaluates it as any hypothesis, so it can only
--- narrow the models that count.
-buildQueryWith :: Set PNF.Poly -> EmitResult -> FQConstraintId -> Either Text Query
-buildQueryWith proved er cid = do
+-- pair of the constraint whose divisor @d@ is one of them adds one hypothesis:
+-- for every constraint @i@ that proved it, @H_i => d >= 1@, where @H_i@ is what
+-- @i@ assumes. A division in one branch so says nothing about another branch
+-- (DIV-BRANCH-REFUTE-1).
+--
+-- * @i@ holds for every value of its variables, so the implication is true
+--   also when the two constraints give one name to two values of one sort.
+-- * A conjunct of @H_i@ that this constraint cannot state is dropped: it names a
+--   variable that is not bound here, or is bound at another sort, or it does
+--   not translate. That only makes the hypothesis stronger, so it can keep a
+--   mark and never clear one.
+-- * A conjunct that this constraint assumes itself is left out. When all are,
+--   the hypothesis is @d >= 1@.
+-- * The conjuncts are nested implications, those with a division last:
+--   'evalPred' stops at the first false one, so a division that the branch of
+--   @i@ guards is not evaluated in a model of another branch.
+-- * An @i@ that is not in the file the solver read proved nothing and adds
+--   nothing.
+buildQueryWith :: Set (FQConstraintId, PNF.Poly) -> EmitResult -> FQConstraintId -> Either Text Query
+buildQueryWith = buildQueryAs WhereProved
+
+-- | Where a query assumes a proved divisor to be positive.
+data DivisorScope
+  = Everywhere   -- ^ @d >= 1@ outright: only models with a positive divisor
+  | WhereProved  -- ^ @H_i => d >= 1@ ('buildQueryWith')
+  | WhereProvedNonZero
+    -- ^ 'WhereProved', and no divisor of the constraint is 0, because
+    -- 'evalPred' has no value for a division by 0
+  deriving (Show, Eq)
+
+buildQueryAs :: DivisorScope -> Set (FQConstraintId, PNF.Poly) -> EmitResult -> FQConstraintId -> Either Text Query
+buildQueryAs scope proved er cid = do
   let file = erFQFile er
-  c <- maybe (Left "no such constraint") Right
-         (lookup cid [ (conId x, x) | x <- fqConstraints file ])
+      cons = Map.fromList [ (conId x, x) | x <- fqConstraints file ]
+      bmap = Map.fromList [ (bindId b, b) | b <- fqBinds file ]
+  c <- maybe (Left "no such constraint") Right (Map.lookup cid cons)
   tbl  <- maybe (Left "no monomial table") Right (Map.lookup cid (erMonoTable er))
   base <- maybe (Left "no lhs without facts") Right (Map.lookup cid (erProductLhs er))
-  let bmap  = Map.fromList [ (bindId b, b) | b <- fqBinds file ]
-      envBs = [ b | i <- conEnv c, Just b <- [Map.lookup i bmap]
-                  , not (any (`T.isPrefixOf` bindName b) emitterSymbolPrefixes) ]
-      hypOf b = let r = bindReft b
-                in if reftVar r == bindName b then reftPred r else substVar (reftVar r) (bindName b) (reftPred r)
-      envHyps = [ hypOf b | b <- envBs, reftPred (bindReft b) /= FQTrue ]
-      divs  = Set.fromList [ d | m <- Map.elems tbl, [a] <- [PNF.monoAtoms m]
-                               , Just (_, d) <- [PNF.isDivAtom a] ]
-      dHyps = [ FQBinPred FQGe (PNF.polyPred (const Nothing) d) (FQLit 1)
-              | d <- Set.toAscList (Set.intersection divs proved) ]
-      hyps  = map (expandMonos tbl) (envHyps ++ [base]) ++ dHyps
-      goal  = expandMonos tbl (reftPred (conRhs c))
-      sortsOfBinds = [ (bindName b, reftSort (bindReft b)) | b <- envBs ]
-                  ++ [ (reftVar (conLhs c), reftSort (conLhs c)) ]
-                  ++ [ (reftVar (conRhs c), reftSort (conRhs c)) ]
-      sortMap = Map.fromListWith (\_ old -> old) sortsOfBinds
-      consts  = Map.fromList [ (fqcName k, k) | k <- fqConstants file ]
-  mkQuery sortMap consts hyps goal
+  let Premises sortMap hyps = premisesOf bmap tbl base c
+      goal   = expandMonos tbl (reftPred (conRhs c))
+      consts = Map.fromList [ (fqcName k, k) | k <- fqConstants file ]
+      divs   = Set.fromList [ d | m <- Map.elems tbl, [a] <- [PNF.monoAtoms m]
+                                , Just (_, d) <- [PNF.isDivAtom a] ]
+      known  = concatMap conjuncts hyps
+      atLeast1 d = FQBinPred FQGe (PNF.polyPred (const Nothing) d) (FQLit 1)
+      mine    = [ (d, i) | (i, d) <- Set.toAscList proved, d `Set.member` divs ]
+      dHyps   = case scope of
+        Everywhere  -> [ atLeast1 d | d <- Set.toAscList (Set.fromList (map fst mine)) ]
+        WhereProved -> conditional
+        WhereProvedNonZero -> conditional ++
+          [ FQBinPred FQNeq (PNF.polyPred (const Nothing) d) (FQLit 0) | d <- Set.toAscList divs ]
+      conditional =
+          [ conj (nub hs)
+          | hs <- Map.elems (Map.fromListWith (flip (++))
+              [ (d, [underPremises pc (atLeast1 d)]) | (d, i) <- mine, Just pc <- [Map.lookup i cons] ]) ]
+      conj [p] = p
+      conj ps  = FQAnd ps
+      underPremises pc atom =
+        let pid = conId pc
+            Premises pSorts pHyps = premisesOf bmap
+              (Map.findWithDefault Map.empty pid (erMonoTable er))
+              (Map.findWithDefault (reftPred (conLhs pc)) pid (erProductLhs er)) pc
+            sameSort x = Map.lookup x pSorts == Map.lookup x sortMap
+            statable p = all sameSort (predVarsOf p)
+                           && either (const False) (const True) (mkQuery sortMap consts [p] FQTrue)
+            kept = [ p | p <- nub (concatMap conjuncts pHyps), p `notElem` known, statable p ]
+            (divided, plain) = partition hasDivision kept
+        in foldr FQImplies atom (plain ++ divided)
+  mkQuery sortMap consts (hyps ++ dHyps) goal
+
+-- | The conjuncts of a predicate, nested @and@s flattened, without @true@.
+conjuncts :: FQPred -> [FQPred]
+conjuncts = \case
+  FQAnd ps -> concatMap conjuncts ps
+  FQTrue   -> []
+  p        -> [p]
+
+-- | Does an expanded predicate hold a division or a @mod@?
+hasDivision :: FQPred -> Bool
+hasDivision = \case
+  FQBinArith op l r -> op `elem` [FQDiv, FQMod] || any hasDivision [l, r]
+  FQBinPred _ l r   -> any hasDivision [l, r]
+  FQAnd ps          -> any hasDivision ps
+  FQOr ps           -> any hasDivision ps
+  FQNot p           -> hasDivision p
+  FQKVar _ as       -> any hasDivision as
+  FQApp _ as        -> any hasDivision as
+  FQIte c a b       -> any hasDivision [c, a, b]
+  FQImplies a b     -> any hasDivision [a, b]
+  _                 -> False
 
 -- | Assemble a query: declare each variable the predicates name, and each
 -- free function they apply, or abstain.
@@ -473,9 +558,22 @@ recheckProducts Nothing er r =
 recheckProducts (Just z3) er r = recheckProductsWith run er r
   where
     proved = maybe Set.empty (provedDivisors er r . coFunction) . (`Map.lookup` erConstraintTable er)
-    run i = case buildQueryWith (proved i) er i of
-      Left why -> pure (RAbstain why)
-      Right q  -> recheckQuery z3 q
+    ask = either (pure . RAbstain) (recheckQuery z3)
+    -- DIV-BRANCH-REFUTE-1: first the models in which each proved divisor is
+    -- positive everywhere. There SMT-LIB and Haskell agree on the division, so
+    -- 'evalPred' can read the model. When none is validated, every model that
+    -- the proofs allow: a divisor may be below 1 where no proof covers it. When
+    -- that model divides by 0, once more without such models. The first answer
+    -- is kept unless a later query validates a model.
+    run i = do
+      let query scope = buildQueryAs scope (proved i) er i
+          narrow = query Everywhere
+          wide   = query WhereProved
+      a <- ask narrow
+      if isValidated a || wide == narrow then pure a else do
+        b <- ask wide
+        c <- if b == RSatUnreadable divisionByZero then ask (query WhereProvedNonZero) else pure b
+        pure (if isValidated c then c else a)
 
 -- | 'recheckProducts' with the runner given: each partition stops at its
 -- first validated id.

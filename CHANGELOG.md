@@ -4,6 +4,42 @@
 
 <a id="Latest"></a>
 
+## Unreleased: a failure hidden by a guarded division is refuted; an imported test result needs its property (2026-12-31)
+
+**Not released. A program that `verify` or `patch` accepts today can be refused after this change: its
+failure was there before and was reported as "not proved", with exit 0. `verify_json_version` is 1.7.0. No
+`verified` record changes, and `checker_soundness_version` stays 25.**
+
+### Verification
+
+- **A division guarded in one branch no longer hides a failure in another** (`DIV-BRANCH-REFUTE-1`). The
+  search for a counterexample assumed that a proved divisor is at least 1 everywhere, not only under the
+  condition that proved it. `(if (>= d 1) (/ x d) (h x d))`, where `h` can return -1, was `SAFE`, partial,
+  exit 0, and `patch` reported `PatchSuccess`; both now refuse it. A function name such as `wd-f` had the same
+  effect. On 1,600 generated programs 35 verdicts changed, all from "not proved" to `REFUTED`, and each of the
+  35 fails when it is run on small inputs. `4ce0d2ca`.
+- **Still "not proved":** a failure can stay unreported when the solver's example divides by 0. Filed as
+  `ZERO-DIVISOR-MODEL-1`.
+
+### Trust
+
+- **An imported `tested` record needs a live property in the module that owns it** (`XMOD-PBT-STALE-1`), as a
+  record of the entry file does. Before, an importer still saw `tested` after the property was deleted or its
+  body was edited, and `(trust f :level tested)` gave no warning. `check`, `trust-report`, `spec-coverage`,
+  `verify` and the proof artifact now read `asserted`, and `stale_downgrades` names `module.function`.
+  `cdb6741d`.
+- **Not covered:** the check reads the body of the property only. Filed as `PBT-WITNESS-SCOPE-1`.
+
+### `verify` and `test`
+
+- **A `.verified.json` file that cannot be written is a message, not a raw exception**
+  (`SIDECAR-WRITE-FAIL-1`). The verdict or the test results print first, then `sidecar-not-written`; the exit
+  is 1, also when the proof succeeded, because importers read that file. Before, `--json` printed nothing. The
+  JSON document keeps `solver_verdict` and has `success: false`. After a refuted run the message names the
+  functions whose old `verified` record is still in the file. `eb796f20`.
+- **Filed, all older than this change:** `PBT-WITNESS-SCOPE-1`, `ZERO-DIVISOR-MODEL-1`,
+  `TEST-AXIOM-ERASE-1`, `SIDECAR-IO-1`, `LET-BOOL-PARAM-1`.
+
 ## v0.56.0: `patch` names the calls that nothing checked; repeated `string-length` calls are shared again (2026-12-30)
 
 **No verdict, exit code, sidecar or version stamp changes, and no built program gives a different result.
