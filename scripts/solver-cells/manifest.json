@@ -187,6 +187,10 @@
    "passed": 6,
    "seconds": 0.8
   },
+  "test_emitter_structure_1_payload_arms.py": {
+   "passed": 8,
+   "seconds": 1.6
+  },
   "test_emitter_structure_1_payload_len_defs.py": {
    "passed": 2,
    "seconds": 0.5

@@ -2030,8 +2030,27 @@ tabulateGensOf cache stmts = Map.fromList
 
 -- | EMITTER-STRUCTURE-1: the head gives each field the local name the body
 -- uses. 'skConst' is @addConst0@: the body defines its own @addConst@ over it.
--- An obligation family in its own module gets @fn@, whose sink holds that
--- @addConst@.
+-- An obligation family gets @fn@, whose sink holds that @addConst@.
+--
+-- This function decides what is emitted; the families emit the constraints. The
+-- order is part of the output: constraint ids and binder ids are counters, and
+-- the fallback records, marks and warnings keep the order in which they are
+-- made. So do not reorder:
+--
+--   1. The parameter binders, then the qualifiers.
+--   2. 'emitStandalonePre', 'emitStandalonePost' (only without body VCs).
+--   3. 'emitFloor'.
+--   4. With body VCs: the fallback for a clause, or 'emitWelldef' for the pre
+--      and the translation of the body. Then one of 5, 6 and 7.
+--   5. A map return: over the path cap, the fallback, then its warning; else
+--      'emitMapReturn', then the body-faithful mark.
+--   6. No translation, over the path cap, a mixed map tail or an unread
+--      payload: the fallback, then its warning (a hole has none).
+--   7. Else: the warning for many paths; the match binders; 'emitBodyPost',
+--      unless the result or a returned payload has no reading; the
+--      body-faithful mark, or the fallback and its warning; 'emitCallPre';
+--      'emitDescent'; the two disclosure records (builtin axioms, call
+--      binders); 'emitPayloadSubtyping'.
 emitFnConstraints :: ProgEnv -> Sink -> FnInput -> IO ()
 emitFnConstraints
     ProgEnv
@@ -2039,9 +2058,8 @@ emitFnConstraints
       , peDeclaredSums = declaredSums, peContracts = cenvAll
       , peMeasures = measureMap, peRespRefs = respRefs }
     sink@Sink
-      { skFreshCid = freshCid, skFreshBid = freshBid
+      { skFreshBid = freshBid
       , skBind = addBind, skConst = addConst0, skQuals = addQuals
-      , skOrigin = addOrigin
       , skBodyFaithful = addBodyFaithful, skBodyFallback = addBodyFallback
       , skDiag = addDiag
       , skOverflowTainted = addOverflowTainted
@@ -3002,28 +3020,6 @@ emitFnConstraints
                       (\f -> fmap (traverse measureToPredR) <$> Map.lookup f measureMap)
                       (collectDescentSites bvc)
 
-                    -- COMP-4 (b) intro-side: payload-subtyping obligations. For
-                    -- each call passing an arg to a refined-payload Result/ADT
-                    -- param, emit ∀v. p_arg(v) ⟹ p_param(v) as a standalone
-                    -- refinement-subtyping constraint (Vazou ICFP14; liquid-
-                    -- fixpoint's native operation). Syntactic-reflexivity fast-
-                    -- path: NO constraint when the arg's payload refinement equals
-                    -- the param's, both read in the caller's scope ('calleeRefAt';
-                    -- the param-forwarding case). A forwarded-param
-                    -- arg sources p_arg from its declared type or refEnv. AoC B2c
-                    -- (plan D3/D6): a call result (directly, or through let
-                    -- aliases) is reflexive too when its callee is in cenv, is not
-                    -- a function-typed parameter (R1), declares the identical
-                    -- payload refinement on its return type (R2) and has a post
-                    -- (R3), because PAYLOAD-RETURN-CHECK-1 obliges that return in
-                    -- the callee's own body VC: the fact is exactly as trusted as
-                    -- the callee's post (refuted → depends-on-refuted, fallback or
-                    -- unproved import → strict failure). Any other arg (a
-                    -- constructor literal, a let-bound constructor, an aliased
-                    -- parameter, a no-post callee) has no payload fact → the
-                    -- payload-sub-blind route sends the caller to fallback (sound).
-                    -- The declaration-driven obligation makes the elim-side
-                    -- assumption (Stage 1b) sound.
                     -- TRUST-AXIOM: record the sealed-builtin axioms this body
                     -- VC assumed. This runs on the same 'bvc' the constraints
                     -- were emitted from, so the disclosure cannot disagree with
@@ -3036,75 +3032,126 @@ emitFnConstraints
                     let rpFnParams = Map.keysSet (fnParamCallees aliases params)
                     addCallBinders name (collectCallBindersIn rpFnParams bvc)
 
-                    -- AoC B2c (plan D6): the D3 maps, built once per function
-                    -- (rpCalls/rpLets/rpRoot above), and the R1 exclusion.
-                    forM_ (collectCallSites bvc) $ \(callee, callArgs) ->
-                      case Map.lookup callee cenv of
-                        Nothing -> return ()
-                        Just (calleeParams, _, _) ->
-                          forM_ (zip calleeParams callArgs) $ \((_, pt), argPred) ->
-                            forM_ (payloadArms aliases pt) $ \(armKey, payT) ->
-                              case payloadRefinementR aliases payT of
-                                Nothing -> return ()
-                                Just refP -> do
-                                  -- PAYLOAD-INTRO-PATH-BLIND (step 9 run 5): a forwarded
-                                  -- parameter's payload refinement is read from its
-                                  -- DECLARED type (refEnv has no key for an inadmissible
-                                  -- arm), then from refEnv.
-                                  let declRef a = do
-                                        ta <- lookup a params
-                                        pt' <- lookup armKey (payloadArms aliases ta)
-                                        payloadRefinementR aliases pt'
-                                      mArgRef = case argPred of
-                                        FQVar a -> declRef a <|> Map.lookup (a <> armKey) refEnv
-                                        _       -> Nothing
-                                      -- PAYLOAD-REFL-DEPENDENT: the callee's
-                                      -- refinement as it reads at THIS call. One that
-                                      -- names a callee parameter is compared only
-                                      -- after the call's arguments replace the
-                                      -- parameters, never as written. The type of a
-                                      -- function-typed parameter's own argument is
-                                      -- written in the caller's scope already.
-                                      atParam
-                                        | callee `Set.member` rpFnParams = Just
-                                        | otherwise = calleeRefAt (Set.fromList (map fst params)) cenv callee callArgs
-                                      mParamRef = atParam refP
-                                      reflexiveParam = fromMaybe False (sameRef <$> mArgRef <*> mParamRef)
-                                      -- AoC B2c (plan D6): a CALL result, directly or through
-                                      -- let aliases, whose callee passes D3 R1-R3 against the
-                                      -- callee parameter's type. Only a CALL root: a let alias
-                                      -- of a parameter, a constructor literal or a let-bound
-                                      -- constructor stays blind, as on v0.47.0.
-                                      reflexiveCall = case argPred of
-                                        FQVar a | RootCall _ _ <- rpRoot a ->
-                                          payloadSourceReflexive aliases params cenv
-                                            rpFnParams rpCalls rpLets (pt, atParam) a
-                                        _ -> False
-                                      reflexive = reflexiveParam || reflexiveCall
-                                      -- This constraint sees neither the body's path, its
-                                      -- match arms nor its pre, so a non-reflexive obligation
-                                      -- is not decidable here: an argument that is not a
-                                      -- forwarded parameter has no payload fact at all, and a
-                                      -- forwarded one may be passed only under a guard (step 9
-                                      -- run 6 F1: Result[Nat, _] passed to Result[Pos, _] under
-                                      -- (if (> x 0) ...)). The clause tag routes the caller to
-                                      -- fallback (payload-sub), never to a refutation.
-                                      blind = True
-                                  unless reflexive $ do
-                                    let psort    = typeToSort (resolveAliasTy aliases payT)
-                                        -- no reading at this call: nothing shows it
-                                        pParamFQ = case mParamRef of
-                                          Just (xbP, pP) -> fromMaybe FQFalse (exprToPredR (renameVar xbP "v" pP))
-                                          Nothing        -> FQFalse
-                                        pArgFQ   = case mArgRef of
-                                          Just (xbA, pA) -> fromMaybe FQTrue (exprToPredR (renameVar xbA "v" pA))
-                                          Nothing        -> FQTrue
-                                        subTag   = (if blind then ClausePayloadSubBlind else ClausePayloadSub) callee
-                                    scid <- freshCid
-                                    let sc = FQConstraint scid envIds (FQReft "v" psort pArgFQ) (FQReft "v" psort pParamFQ) [name, renderClauseTag subTag]
-                                    addConst sc
-                                    let sptr = "/statements/" <> T.pack (show stmtIdx) <> "/body"
-                                    addOrigin scid (ConstraintOrigin name subTag sptr srcFile Nothing)
+                    -- The declared refinement of each payload that a call passes
+                    -- ('emitPayloadSubtyping').
+                    emitPayloadSubtyping fn aliases params cenv refEnv rpFnParams
+                      rpCalls rpLets rpRoot (collectCallSites bvc)
+
+-- | COMP-4 (b) intro-side: payload-subtyping obligations. For
+-- each call passing an arg to a refined-payload Result/ADT
+-- param, emit ∀v. p_arg(v) ⟹ p_param(v) as a standalone
+-- refinement-subtyping constraint (Vazou ICFP14; liquid-
+-- fixpoint's native operation). Syntactic-reflexivity fast-
+-- path: NO constraint when the arg's payload refinement equals
+-- the param's, both read in the caller's scope ('calleeRefAt';
+-- the param-forwarding case). A forwarded-param
+-- arg sources p_arg from its declared type or refEnv. AoC B2c
+-- (plan D3/D6): a call result (directly, or through let
+-- aliases) is reflexive too when its callee is in cenv, is not
+-- a function-typed parameter (R1), declares the identical
+-- payload refinement on its return type (R2) and has a post
+-- (R3), because PAYLOAD-RETURN-CHECK-1 obliges that return in
+-- the callee's own body VC: the fact is exactly as trusted as
+-- the callee's post (refuted → depends-on-refuted, fallback or
+-- unproved import → strict failure). Any other arg (a
+-- constructor literal, a let-bound constructor, an aliased
+-- parameter, a no-post callee) has no payload fact → the
+-- payload-sub-blind route sends the caller to fallback (sound).
+-- The declaration-driven obligation makes the elim-side
+-- assumption (Stage 1b) sound.
+--
+-- EMITTER-STRUCTURE-1: the last obligation family. It takes no 'Sink' but the
+-- one in 'FnScope', as the families in "LLMLL.Emit.Oblig" do. It stays in this
+-- module because it translates refinements that it finds during its own walk
+-- ('exprToPredR', 'payloadRefinementR', 'payloadSourceReflexive'). Its own
+-- module waits for clause translation to leave this one.
+--
+-- AoC B2c (plan D6): @rpCalls@, @rpLets@ and @rpRoot@ are the D3 maps, which
+-- 'emitFnConstraints' builds once per function, and @rpFnParams@ is the R1
+-- exclusion. @refEnv@ holds the declared refinement of each parameter payload,
+-- and @callSites@ is the result of 'collectCallSites'.
+emitPayloadSubtyping
+  :: FnScope
+  -> AliasMap -> [(Name, Type)] -> ContractEnv
+  -> Map Name (Name, Expr)
+  -> Set.Set Name
+  -> Map Name (Name, [FQPred]) -> Map Name FQPred -> (Name -> AliasRoot)
+  -> [(Name, [FQPred])]
+  -> IO ()
+emitPayloadSubtyping
+    FnScope
+      { fsSink = Sink
+          { skFreshCid = freshCid, skConst = addConst, skOrigin = addOrigin }
+      , fsName = name, fsStmtIdx = stmtIdx, fsSrcFile = srcFile
+      , fsEnvIds = envIds }
+    aliases params cenv refEnv rpFnParams rpCalls rpLets rpRoot callSites =
+  forM_ callSites $ \(callee, callArgs) ->
+    case Map.lookup callee cenv of
+      Nothing -> return ()
+      Just (calleeParams, _, _) ->
+        forM_ (zip calleeParams callArgs) $ \((_, pt), argPred) ->
+          forM_ (payloadArms aliases pt) $ \(armKey, payT) ->
+            case payloadRefinementR aliases payT of
+              Nothing -> return ()
+              Just refP -> do
+                -- PAYLOAD-INTRO-PATH-BLIND (step 9 run 5): a forwarded
+                -- parameter's payload refinement is read from its
+                -- DECLARED type (refEnv has no key for an inadmissible
+                -- arm), then from refEnv.
+                let declRef a = do
+                      ta <- lookup a params
+                      pt' <- lookup armKey (payloadArms aliases ta)
+                      payloadRefinementR aliases pt'
+                    mArgRef = case argPred of
+                      FQVar a -> declRef a <|> Map.lookup (a <> armKey) refEnv
+                      _       -> Nothing
+                    -- PAYLOAD-REFL-DEPENDENT: the callee's
+                    -- refinement as it reads at THIS call. One that
+                    -- names a callee parameter is compared only
+                    -- after the call's arguments replace the
+                    -- parameters, never as written. The type of a
+                    -- function-typed parameter's own argument is
+                    -- written in the caller's scope already.
+                    atParam
+                      | callee `Set.member` rpFnParams = Just
+                      | otherwise = calleeRefAt (Set.fromList (map fst params)) cenv callee callArgs
+                    mParamRef = atParam refP
+                    reflexiveParam = fromMaybe False (sameRef <$> mArgRef <*> mParamRef)
+                    -- AoC B2c (plan D6): a CALL result, directly or through
+                    -- let aliases, whose callee passes D3 R1-R3 against the
+                    -- callee parameter's type. Only a CALL root: a let alias
+                    -- of a parameter, a constructor literal or a let-bound
+                    -- constructor stays blind, as on v0.47.0.
+                    reflexiveCall = case argPred of
+                      FQVar a | RootCall _ _ <- rpRoot a ->
+                        payloadSourceReflexive aliases params cenv
+                          rpFnParams rpCalls rpLets (pt, atParam) a
+                      _ -> False
+                    reflexive = reflexiveParam || reflexiveCall
+                    -- This constraint sees neither the body's path, its
+                    -- match arms nor its pre, so a non-reflexive obligation
+                    -- is not decidable here: an argument that is not a
+                    -- forwarded parameter has no payload fact at all, and a
+                    -- forwarded one may be passed only under a guard (step 9
+                    -- run 6 F1: Result[Nat, _] passed to Result[Pos, _] under
+                    -- (if (> x 0) ...)). The clause tag routes the caller to
+                    -- fallback (payload-sub), never to a refutation.
+                    blind = True
+                unless reflexive $ do
+                  let psort    = typeToSort (resolveAliasTy aliases payT)
+                      -- no reading at this call: nothing shows it
+                      pParamFQ = case mParamRef of
+                        Just (xbP, pP) -> fromMaybe FQFalse (exprToPredR (renameVar xbP "v" pP))
+                        Nothing        -> FQFalse
+                      pArgFQ   = case mArgRef of
+                        Just (xbA, pA) -> fromMaybe FQTrue (exprToPredR (renameVar xbA "v" pA))
+                        Nothing        -> FQTrue
+                      subTag   = (if blind then ClausePayloadSubBlind else ClausePayloadSub) callee
+                  scid <- freshCid
+                  let sc = FQConstraint scid envIds (FQReft "v" psort pArgFQ) (FQReft "v" psort pParamFQ) [name, renderClauseTag subTag]
+                  addConst sc
+                  let sptr = "/statements/" <> T.pack (show stmtIdx) <> "/body"
+                  addOrigin scid (ConstraintOrigin name subTag sptr srcFile Nothing)
 
 -- NIW (v0.12): alias-aware so a refinement-aliased param (e.g. `w : Word`)
 -- gets its carrier sort (Str/Lst) rather than the typeToSort default (int).
