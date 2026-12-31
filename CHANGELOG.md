@@ -4,10 +4,10 @@
 
 <a id="Latest"></a>
 
-## Unreleased: a failure hidden by a guarded division is refuted; an imported test result needs its property; a callback given to a Haskell library gets evaluated arguments (2026-12-31)
+## v0.57.0: a failure hidden by a guarded division is refuted; an imported test result needs its property; a callback given to a Haskell library gets evaluated arguments (2026-12-31)
 
-**Not released. A program that `verify` or `patch` accepts today can be refused after this change: its
-failure was there before and was reported as "not proved", with exit 0. `verify_json_version` is 1.7.0. No
+**A program that `verify` or `patch` accepted before can be refused by this release: its failure was there
+before and was reported as "not proved", with exit 0. `verify_json_version` is 1.7.0. No
 `verified` record changes, and `checker_soundness_version` stays 25. A built program that passes a function to
 a `haskell.*` import can now stop with a failure that it lost before.**
 
@@ -54,6 +54,21 @@ a `haskell.*` import can now stop with a failure that it lost before.**
   and none for building a list. **Known and not fixed:** a fold whose callback calls a function accumulator at
   each step and returns it unchanged takes quadratic time (29 times the instructions at 20,000 entries). A
   program that passes no function to a `haskell.*` import is generated as before.
+
+### Known problem
+
+- **`verify` can report `SAFE` from an old `verified` record** (`EVIDENCE-KEY-SIG-1`; older than this release,
+  not fixed in it). The key of a record does not hold the types in the function's own signature. When a
+  refinement inside a `Result` parameter or return type changes, or a sum type that the function returns with
+  no return type written, the old record still counts, also under `--strict-verified-core`. **Until it is
+  fixed, run `llmll verify` on a file after you change a type in it, and then on the files that import it.**
+
+### Internal
+
+- **Each family of proof obligations is emitted by its own function, in its own module**
+  (`EMITTER-STRUCTURE-1`, step 5 of 9). No verdict or solver input changes: on 2,055 programs of the
+  repository the output is the same before and after. `9164ffe3`.
+- **Tests:** hspec 4269 → 4340, 0 failures; pytest 3942 → 4029 passed, 39 skipped.
 
 ## v0.56.0: `patch` names the calls that nothing checked; repeated `string-length` calls are shared again (2026-12-30)
 
