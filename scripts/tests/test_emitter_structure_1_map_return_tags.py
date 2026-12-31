@@ -9,6 +9,7 @@ swapped arm or a wrong callee name keeps the verdict and misdirects the reader.
 from __future__ import annotations
 
 import os
+import re
 import shlex
 import shutil
 import subprocess
@@ -54,3 +55,43 @@ def test_adv_es1c_s4_2_map_return_call_pre_names_the_callee(tmp_path: Path, body
         f"(def-shell f {SIG} {POST} {body})\n",
     )
     assert "call-site precondition of 'needm' not satisfied in 'f'" in out, out
+
+
+def test_adv_es1d_s6_string_map_return_component_sorts(tmp_path: Path) -> None:
+    """ADV-ES1D-S6-1: `emitMapReturn` takes the sorts of `result$has` and
+    `result$val` as a pair. Only a map with string keys or values tells the two
+    apart. This fails when `result$val` gets the sort of `result$has`, and when
+    the pair is swapped."""
+    (tmp_path / "s.llmll").write_text(
+        "(def-shell f [m: map[int,string] k: int x: int] -> map[int,string]\n"
+        "  (pre (map-has m k))\n"
+        "  (post (and (map-has result k) (= (map-get result k) (map-get m k))))\n"
+        "  (let [[v (map-get m k)]] (if (> x 0) (map-put m k v) m)))\n")
+    p = subprocess.run(
+        shlex.split(os.environ["LLMLL_BIN"]) + ["verify", "s.llmll", "--fq-out", "s.fq"],
+        cwd=tmp_path, capture_output=True, text=True, timeout=120,
+    )
+    assert p.returncode == 0, p.stdout + p.stderr
+    fq = (tmp_path / "s.fq").read_text()
+    sorts = re.findall(r"^bind \d+ (result_has|result_val) : \{ v : (.+?) \| true \}", fq, re.M)
+    # one pair of binders per leaf
+    assert sorts == [("result_has", "(Map_t int int)"), ("result_val", "(Map_t int Str)")] * 2, fq
+
+
+def test_adv_es1d_s6_string_map_return_call_step_sorts(tmp_path: Path) -> None:
+    """ADV-ES1D-S6-2: a call step of a map-return chain binds the components of
+    the callee's result, `q$has` and `q$val`, at two sorts. The twin of
+    ADV-ES1D-S6-1. This fails when one of them gets the sort of the other."""
+    sig = "[m: map[int,string] k: int s: string] -> map[int,string]"
+    contract = "(pre (map-has m k)) (post (and (map-has result k) (= (map-get result k) s)))"
+    (tmp_path / "c.llmll").write_text(
+        f"(def-shell g {sig} {contract} (map-put m k s))\n"
+        f"(def-shell f {sig} {contract} (let [[q (g m k s)]] (map-put q k s)))\n")
+    p = subprocess.run(
+        shlex.split(os.environ["LLMLL_BIN"]) + ["verify", "c.llmll", "--fq-out", "c.fq"],
+        cwd=tmp_path, capture_output=True, text=True, timeout=120,
+    )
+    assert p.returncode == 0, p.stdout + p.stderr
+    fq = (tmp_path / "c.fq").read_text()
+    sorts = re.findall(r"^bind \d+ (q_has|q_val) : \{ v : (.+?) \| true \}", fq, re.M)
+    assert sorts == [("q_has", "(Map_t int int)"), ("q_val", "(Map_t int Str)")], fq

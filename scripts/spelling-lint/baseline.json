@@ -51,6 +51,14 @@
     "retired": 3,
     "table": 0
   },
+  "compiler/src/LLMLL/Emit/Oblig/MapReturn.hs": {
+    "retired": 2,
+    "table": 0
+  },
+  "compiler/src/LLMLL/Emit/Oblig/Welldef.hs": {
+    "retired": 0,
+    "table": 1
+  },
   "compiler/src/LLMLL/Feasibility.hs": {
     "retired": 1,
     "table": 13
@@ -60,8 +68,8 @@
     "table": 1
   },
   "compiler/src/LLMLL/FixpointEmit.hs": {
-    "retired": 40,
-    "table": 207
+    "retired": 38,
+    "table": 206
   },
   "compiler/src/LLMLL/FixpointIR.hs": {
     "retired": 1,

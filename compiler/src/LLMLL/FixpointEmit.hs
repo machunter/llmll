@@ -278,6 +278,8 @@ import LLMLL.Emit.Oblig.CallPre (emitCallPre)
 import LLMLL.Emit.Oblig.ContractOnly (emitStandalonePre, emitStandalonePost)  -- EMITTER-STRUCTURE-1: one module per obligation family
 import LLMLL.Emit.Oblig.Descent (emitDescent)
 import LLMLL.Emit.Oblig.Floor (emitFloor)
+import LLMLL.Emit.Oblig.MapReturn (emitMapReturn)
+import LLMLL.Emit.Oblig.Welldef (WdGoal(..), emitWelldef, wdGoalInContext)
 import LLMLL.Emit.Pred  -- EMITTER-STRUCTURE-1: operations on solver predicates
 import LLMLL.Emit.Sort  -- EMITTER-STRUCTURE-1: the sort of a type and of a term
 import LLMLL.Resolve (Resolved(..), resolveProgram, resolveExprIn, resolveApplied, assertResolved)
@@ -2041,7 +2043,7 @@ emitFnConstraints
       , skOrigin = addOrigin
       , skBodyFaithful = addBodyFaithful, skBodyFallback = addBodyFallback
       , skDiag = addDiag
-      , skCallPre = addCallPre, skOverflowTainted = addOverflowTainted
+      , skOverflowTainted = addOverflowTainted
       , skBuiltinAxioms = addBuiltinAxioms, skCallBinders = addCallBinders
       , skPayloadSeeds = addPayloadSeeds, skGroundFacts = addGroundFacts
       , skBytesArrs = addBytesArrs, skConeRec = addConeRec, skDet = addDet
@@ -2503,33 +2505,11 @@ emitFnConstraints
             -- on each path of a body VC, one `wd-post` constraint per
             -- occurrence in its effective post. A hole body emits none (§4.2
             -- lists a hole among the functions with no WD constraint).
-            -- 'emitWd' adds one obligation `H ∧ C ⟹ π_f`. A closed goal
-            -- follows the RESP-FACT-1 rule: true is not emitted (liquid-
-            -- fixpoint rejects a `true` RHS), false is emitted as `false`.
-            let wdPtr k = "/statements/" <> T.pack (show stmtIdx) <> "/" <> k
-                emitWd wd envs hyps o = case evalClosedFQ (woGoal o) of
-                  Just True -> pure ()
-                  -- EXAMPLES-VERIFY-REGRESS-1: a goal that is already a
-                  -- conjunct of its hypotheses or context (the guarded
-                  -- `(and (map-has m k) ... (map-get m k))` shape) is a
-                  -- propositional tautology; emitting it made blur.llmll's
-                  -- .fq 800x larger and the solver run out of memory.
-                  _ | wdGoalInContext (hyps ++ woCtx o) (woGoal o) -> pure ()
-                  closed -> do
-                    wcid <- freshCid
-                    let tag  = ClauseWd wd
-                        goal = if closed == Just False then FQFalse else woGoal o
-                        wc   = FQConstraint wcid envs
-                                 (FQReft "v" FQInt (conjoinAll (hyps ++ woCtx o)))
-                                 (FQReft "v" FQInt goal) [name, renderClauseTag tag]
-                    addConst wc
-                    addOrigin wcid (ConstraintOrigin name tag
-                                     (wdPtr (case wd of { WdPre -> "pre"; WdPost -> "post" }))
-                                     srcFile (Just (wdSiteTextR o)))
-                -- The walk reads the same clause forms 'mPre' and 'postPred'
+            let -- The walk reads the same clause forms 'mPre' and 'postPred'
                 -- were translated from, so its terms are theirs.
-                wdObls mc = maybe [] snd (mc >>= exprToPredWDR [])
-                wdPostObls = if hasHole body then [] else wdObls (contractPost contract)
+                wdGoals mc = [ WdGoal { wgCtx = woCtx o, wgGoal = woGoal o, wgSite = wdSiteTextR o }
+                             | o <- maybe [] snd (mc >>= exprToPredWDR []) ]
+                wdPostGoals = if hasHole body then [] else wdGoals (contractPost contract)
                 -- `wd-pre`'s hypotheses: the parameter facts only (§4.2), i.e.
                 -- the folded parameter refinements through the same desugaring
                 -- and marking as the effective pre, plus the binder facts the
@@ -2541,7 +2521,7 @@ emitFnConstraints
                                                         `Set.union` Map.keysSet cenv)
                                     . dsAll)
             unless (hasHole body) $
-              forM_ (wdObls (contractPre contract)) (emitWd WdPre envIds wdPreHyps)
+              forM_ (wdGoals (contractPre contract)) (emitWelldef fn WdPre envIds wdPreHyps)
             -- Build SortEnv from int-typed parameters
             -- COMP-3b-general: desugar enum match + ctor values. UPPER-BINDER-VERIFY-1
             -- (D8): then mark constructor references ('markBodyCtorRefs').
@@ -2764,6 +2744,9 @@ emitFnConstraints
             unless (Map.null paySeeds) $ addPayloadSeeds name (paySeeds, maybe [] callPostFlows mBodyVC1)
             forM_ mBodyVC $ \bvc ->
               addBytesArrs name (bytesArrsOfVC aliases cenv bytesSeed bvc)
+            -- A call with no arguments has no site.
+            let callSite as | null as   = Nothing
+                            | otherwise = Just (renderCallSite params as)
             case (mMapRetPair, mBodyVC) of
               (Just tree, _) -> do
                 -- F-011.3: flatten the guarded map-return tree; each leaf is one
@@ -2775,10 +2758,6 @@ emitFnConstraints
                 -- (§6.1): a pathological branch fan-out falls back whole rather
                 -- than emitting past the cap.
                 let leaves = flattenMapRetTree tree
-                    isMRGet MRGet{} = True
-                    -- AoC B5 (D13 (b)): a call step with a pre owes it too.
-                    isMRGet (MRCall _ _ (Just _) _ _ _) = True
-                    isMRGet _       = False
                 if length (take 4097 leaves) > 4096
                   then do
                     addBodyFallback name FallbackPathCap []
@@ -2786,95 +2765,10 @@ emitFnConstraints
                       "body VC for '" <> name <> "' exceeded 4096 path limit — "
                       <> "falling back to contract-only verification"
                   else do
-                  -- Record the call-pre marker once per function (any leaf with a
-                  -- chain get emits a presence obligation); 'addCallPre' appends,
-                  -- so keep it out of the per-leaf loop to avoid duplicate entries.
-                  when (any (\(steps, _, _, _) -> any isMRGet steps) leaves)
-                       (addCallPre name)
-                  forM_ leaves $ \(steps, guards, (hT, vT), prov) -> do
-                    -- LEVER-A2.1: chain-step binders — pins ride the binder
-                    -- refinement (the F-NIW-4b discipline), so both the presence
-                    -- obligations and the final constraint see them via the env.
-                    stepBindIdss <- forM steps $ \st -> do
-                      bid <- freshBid
-                      case st of
-                        -- A2.2-string: the get-step binder carries the chain's value
-                        -- sort (Str for a string-map read) so the pin is well-sorted.
-                        MRGet v _ sel vSort -> do
-                          addBind (FQBind bid v (selfEqReft vSort sel))
-                          return [bid]
-                        MRDef v t -> do
-                          addBind (FQBind bid v (selfEqReft FQInt t))
-                          return [bid]
-                        -- AoC B5 (D13 (b)): the call result's fresh components,
-                        -- unconstrained; the callee post is a hypothesis of the
-                        -- obligations after this step and of the final constraint.
-                        MRCall v _ _ _ ms _ -> do
-                          addBind (FQBind bid (v <> "$has") (FQReft "v" (markerHasSort ms) FQTrue))
-                          vbid <- freshBid
-                          addBind (FQBind vbid (v <> "$val") (FQReft "v" (markerValSort ms) FQTrue))
-                          return [bid, vbid]
-                    let stepBindIds = concat stepBindIdss
-                    -- A2.2-string: result$val threads the return type's value-array
-                    -- sort ((Map_t int Str) for a string-valued map return).
-                    rhbid <- freshBid
-                    addBind (FQBind rhbid "result$has"
-                              (FQReft "v" (maybe mapArraySort (mapHasArraySort aliases) mRet) FQTrue))
-                    rvbid <- freshBid
-                    addBind (FQBind rvbid "result$val"
-                              (FQReft "v" (maybe mapArraySort (mapValArraySort aliases) mRet) FQTrue))
-                    -- LEVER-A2.1: PROVE-polarity presence obligation per chain get.
-                    -- F-011.3: the path guard gates each obligation — a shared get
-                    -- ahead of a branch is proven under g and under ¬g (jointly
-                    -- unconditional); an arm-local get only under its arm's guard.
-                    -- AoC B5 (D13 (b)): a call step's pre is proved the same
-                    -- way, tag "call-pre:<callee>". Each obligation assumes the
-                    -- posts of the call steps BEFORE it only, in chain order.
-                    let stepPosts = [ [ q | MRCall _ _ _ (Just q) _ _ <- take i steps ]
-                                    | i <- [0 .. length steps] ]
-                        allPosts  = last stepPosts
-                        getObls = [ o | (st, prior) <- zip steps stepPosts
-                                      , o <- case st of
-                                          MRGet _ pres _ _ -> [(pres, ClauseCallPre (builtinSpelling BMapGet), prior, Nothing)]
-                                          MRCall _ f (Just q) _ _ as ->
-                                            [ (q, ClauseCallPre f, prior
-                                              , if null as then Nothing else Just (renderCallSite params as)) ]
-                                          _ -> [] ]
-                    forM_ getObls $ \(pres, otag, prior, oSite) -> do
-                      ocid <- freshCid
-                      let olhs = FQReft "v" FQInt (conjoinAll (maybe [] (:[]) mPre ++ guards ++ prior))
-                          orhs = FQReft "v" FQInt pres
-                          oc = FQConstraint ocid (envIds ++ stepBindIds) olhs orhs
-                                 [name, renderClauseTag otag]
-                      addConst oc
-                      let optr = "/statements/" <> T.pack (show stmtIdx) <> "/body"
-                      addOrigin ocid (ConstraintOrigin name otag optr srcFile oSite)
-                    cid <- freshCid
-                    -- F-011.3: the else-arm's `result$has = m$has ∧ result$val = m$val`
-                    -- for a returned param map is the body-VC aliasing of `result`
-                    -- to ⟦body⟧ (component-pin discipline), NOT a surface `(= result m)`
-                    -- of two independently-built maps — so it does not trip the
-                    -- whole-structure-`=` firewall (contract channel only). Same
-                    -- discipline MAP-RET-CALL already ships for call tails.
-                    let pins = [ FQBinPred FQEq (FQVar "result$has") hT
-                               , FQBinPred FQEq (FQVar "result$val") vT ]
-                        lhsPred = conjoinAll (maybe [] (:[]) mPre ++ guards ++ allPosts ++ pins)
-                        lhs = FQReft "result" FQInt lhsPred
-                        rhs = FQReft "result" FQInt postPred
-                        tag = ClauseBodyPost $ case prov of
-                                Nothing    -> BodyWhole
-                                Just True  -> BodyThen
-                                Just False -> BodyElse
-                        c = FQConstraint cid (envIds ++ stepBindIds ++ [rhbid, rvbid]) lhs rhs [name, renderClauseTag tag]
-                    -- POST-TRUE-1: see the generic path below.
-                    unless (evalClosedFQ postPred == Just True) $ do
-                      addConst c
-                      let ptr = "/statements/" <> T.pack (show stmtIdx) <> "/body"
-                      addOrigin cid (ConstraintOrigin name tag ptr srcFile Nothing)
-                    -- CLAUSE-WELLDEF-1: the post's definedness on this leaf,
-                    -- with the truth constraint's environment and hypotheses.
-                    forM_ wdPostObls $
-                      emitWd WdPost (envIds ++ stepBindIds ++ [rhbid, rvbid]) [lhsPred]
+                  emitMapReturn fn mPre callSite
+                    ( maybe mapArraySort (mapHasArraySort aliases) mRet
+                    , maybe mapArraySort (mapValArraySort aliases) mRet )
+                    postPred wdPostGoals leaves
                   addBodyFaithful name
               -- FALLBACK-CENSUS-1: a hole body reaches here when its post
               -- translates. It is a scaffold, not a body outside the fragment.
@@ -3174,7 +3068,7 @@ emitFnConstraints
                         addOrigin rcid (ConstraintOrigin name rpTag rptr srcFile Nothing)
                       -- CLAUSE-WELLDEF-1: the post's definedness on this path,
                       -- with the truth constraint's environment and hypotheses.
-                      forM_ wdPostObls $ emitWd WdPost allEnvIds [lhsPred]
+                      forM_ wdPostGoals $ emitWelldef fn WdPost allEnvIds [lhsPred]
                     -- Mark as body-faithful, unless MAP-RET-POST-1's reflection
                     -- scope check refused the post above.
                     if unboundMapResult
@@ -3203,10 +3097,7 @@ emitFnConstraints
                     -- See docs/design/int-2-boundary-shims.md §4.
                     -- when (bodyHasOverflowArith body) (addOverflowTainted name)
 
-                    -- The precondition of each call ('emitCallPre'). A call with no
-                    -- arguments has no site.
-                    let callSite as | null as   = Nothing
-                                    | otherwise = Just (renderCallSite params as)
+                    -- The precondition of each call ('emitCallPre').
                     emitCallPre fn bodyScope callSite (collectCallPreObligations bvc)
 
                     -- REC-DESCENT: each call in the function's cycle makes the
@@ -5573,21 +5464,6 @@ wdArgs c es = do
   pure (map fst rs, concatMap snd rs)
 
 -- | CLAUSE-WELLDEF-1: a total unary application.
--- | EXAMPLES-VERIFY-REGRESS-1: whether every conjunct of a definedness goal
--- is syntactically one of the conjuncts of the given facts (after flattening
--- `and` and removing double negation, which the `=>` and `or` walk adds).
--- Then @facts ⟹ goal@ holds propositionally, so the obligation needs no
--- solver call. Syntactic only: a goal entailed in any other way is emitted.
-wdGoalInContext :: [FQPred] -> FQPred -> Bool
-wdGoalInContext facts goal = all (`elem` known) (conjunctsOf goal)
-  where
-    known = concatMap conjunctsOf facts
-    conjunctsOf p = case p of
-      FQAnd ps         -> concatMap conjunctsOf ps
-      FQNot (FQNot q)  -> conjunctsOf q
-      FQTrue           -> []
-      _                -> [p]
-
 wd1 :: [FQPred] -> Expr -> (FQPred -> FQPred) -> Maybe (FQPred, [WDObl])
 wd1 c a f = (\(x, os) -> (f x, os)) <$> exprToPredWDR c a
 

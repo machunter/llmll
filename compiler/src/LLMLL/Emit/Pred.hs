@@ -55,7 +55,8 @@ conjoinAll = foldr conjoin FQTrue
 -- (@=@, @>=@, @<=@ true; @!=@, @>@, @<@ false), open or not, because every
 -- .fq term is a total function of its symbols. liquid-fixpoint simplifies the
 -- same goal to @true@ and rejects it ("RHS without single conjunct"). The
--- definedness of the terms is not decided here; 'emitWd' checks it.
+-- definedness of the terms is not decided here; 'LLMLL.Emit.Oblig.Welldef.emitWelldef'
+-- checks it.
 evalClosedFQ :: FQPred -> Maybe Bool
 evalClosedFQ p = case p of
   FQTrue          -> Just True

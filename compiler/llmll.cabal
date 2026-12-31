@@ -50,6 +50,8 @@ library
       LLMLL.Emit.Oblig.ContractOnly
       LLMLL.Emit.Oblig.Descent
       LLMLL.Emit.Oblig.Floor
+      LLMLL.Emit.Oblig.MapReturn
+      LLMLL.Emit.Oblig.Welldef
       LLMLL.FixpointEmit
       LLMLL.GuardClassifier
       LLMLL.DiagnosticFQ
