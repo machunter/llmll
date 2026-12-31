@@ -1494,6 +1494,8 @@ to_upper a1 = llmll_full llmll_uS ((Data.Text.unpack :: Data.Text.Text -> String
 
 `llmll_full` forces the whole result when the result is first demanded. LLMLL is call-by-value (§4.7), so that demand is the nearest enclosing argument, `let` binding or `do` step. A failure inside a library result appears there, not later at an unrelated site.
 
+When an entry has a function parameter, the binding passes the library a wrapper that evaluates each argument the library supplies, from left to right, before it calls the LLMLL function, so §4.7 holds for a callback too. If the callback returns a function, that function is wrapped in the same way. The library still decides whether and how often it calls the function, and a result that it never reads is not evaluated.
+
 **Boundary types.** Three type names are valid only inside a `haskell.*` interface entry. Each states the Haskell type an export needs; the caller sees an ordinary LLMLL type.
 
 | Boundary type | Haskell type | Caller sees | Where it may appear |

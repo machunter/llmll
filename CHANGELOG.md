@@ -4,11 +4,12 @@
 
 <a id="Latest"></a>
 
-## Unreleased: a failure hidden by a guarded division is refuted; an imported test result needs its property (2026-12-31)
+## Unreleased: a failure hidden by a guarded division is refuted; an imported test result needs its property; a callback given to a Haskell library gets evaluated arguments (2026-12-31)
 
 **Not released. A program that `verify` or `patch` accepts today can be refused after this change: its
 failure was there before and was reported as "not proved", with exit 0. `verify_json_version` is 1.7.0. No
-`verified` record changes, and `checker_soundness_version` stays 25.**
+`verified` record changes, and `checker_soundness_version` stays 25. A built program that passes a function to
+a `haskell.*` import can now stop with a failure that it lost before.**
 
 ### Verification
 
@@ -39,6 +40,20 @@ failure was there before and was reported as "not proved", with exit 0. `verify_
   functions whose old `verified` record is still in the file. `eb796f20`.
 - **Filed, all older than this change:** `PBT-WITNESS-SCOPE-1`, `ZERO-DIVISOR-MODEL-1`,
   `TEST-AXIOM-ERASE-1`, `SIDECAR-IO-1`, `LET-BOOL-PARAM-1`.
+
+### Built programs
+
+- **A function given to a `haskell.*` import gets evaluated arguments** (`FFI-CALLBACK-LAZY-1`, closed), and
+  so does any function that it returns. A library could call it with an argument that was not evaluated yet,
+  and a failure in that argument was lost: a `foldr` whose callback ignored an accumulator that breaks a `pre`
+  printed a wrong answer and exited 0. It now stops with `Precondition violated`, as `LLMLL.md` §4.7 says.
+  `38a05c50`.
+- **What can change in a program.** A fold that ignored a failing accumulator now stops. A fold whose callback
+  ignores its accumulator now runs every step, so one whose accumulator never ends does not end.
+- **Cost.** Measured on folds over 200,000 entries: 12% more instructions for a sum and 10% more for a filter,
+  and none for building a list. **Known and not fixed:** a fold whose callback calls a function accumulator at
+  each step and returns it unchanged takes quadratic time (29 times the instructions at 20,000 entries). A
+  program that passes no function to a `haskell.*` import is generated as before.
 
 ## v0.56.0: `patch` names the calls that nothing checked; repeated `string-length` calls are shared again (2026-12-30)
 

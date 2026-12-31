@@ -1204,7 +1204,7 @@ A second case of the same kind: an imported generic with a `post` and no `pre`, 
 
 ## G2 (P1) — Crash-freedom of built programs
 
-**Four open rows since 2026-12-29**, when `FFI-CALLBACK-LAZY-1` was filed from the `REPEAT-CALL-COST-1` adversary pass. Before that, three open rows since 2026-12-14, when `RESULT-LIT-ARM-EXHAUST-1` was filed from AoC batch B5 (step 9). Before that, two open rows since 2026-11-16, when `DELEGATE-RUN-1` was filed from the PL-claims documentation audit. Before that, one open row since 2026-11-03, when `PRE-FAIL-EXIT-1` was filed from the FFI buffer record. Before that, no open rows since 2026-10-31, when `XMOD-POST-RT-1` closed (see [Closed `[CT]` rows](../compiler-team-roadmap.md#closed-ct-rows-moved-out-of-active-items-2026-08-09)). Earlier that day there was one, when `XMOD-POST-RT-1` was filed from the Netpbm codec builds. Before that there were none from 2026-10-24, when `INT-INDEX-WRAP-1` and `EXIT-STATUS-DOC-1` closed (see [Closed `[CT]` rows](../compiler-team-roadmap.md#closed-ct-rows-moved-out-of-active-items-2026-08-09)), and none from 2026-10-13, when `RESULT-CTOR-RRW` closed by design, until `INT-INDEX-WRAP-1` was filed on 2026-10-22. A new row enters when `check` passes and a built program crashes, hangs, or runs with a state it did not declare.
+**Three open rows since 2026-12-31**, when `FFI-CALLBACK-LAZY-1` closed. Before that, four since 2026-12-29, when it was filed from the `REPEAT-CALL-COST-1` adversary pass, and three open rows since 2026-12-14, when `RESULT-LIT-ARM-EXHAUST-1` was filed from AoC batch B5 (step 9). Before that, two open rows since 2026-11-16, when `DELEGATE-RUN-1` was filed from the PL-claims documentation audit. Before that, one open row since 2026-11-03, when `PRE-FAIL-EXIT-1` was filed from the FFI buffer record. Before that, no open rows since 2026-10-31, when `XMOD-POST-RT-1` closed (see [Closed `[CT]` rows](../compiler-team-roadmap.md#closed-ct-rows-moved-out-of-active-items-2026-08-09)). Earlier that day there was one, when `XMOD-POST-RT-1` was filed from the Netpbm codec builds. Before that there were none from 2026-10-24, when `INT-INDEX-WRAP-1` and `EXIT-STATUS-DOC-1` closed (see [Closed `[CT]` rows](../compiler-team-roadmap.md#closed-ct-rows-moved-out-of-active-items-2026-08-09)), and none from 2026-10-13, when `RESULT-CTOR-RRW` closed by design, until `INT-INDEX-WRAP-1` was filed on 2026-10-22. A new row enters when `check` passes and a built program crashes, hangs, or runs with a state it did not declare.
 
 ### PRE-FAIL-EXIT-1
 
@@ -1247,20 +1247,6 @@ A second case of the same kind: an imported generic with a `post` and no `pre`, 
 #### Next action
 
 **MEASURE:** Reproduce on v0.49.0 (does `check` accept the shape, and does the built program stop), then make `isResultExhaustive` require irrefutable payloads or emit the catch-all.
-
-### FFI-CALLBACK-LAZY-1
-
-**FFI-CALLBACK-LAZY-1** (a `haskell.*` library can call an LLMLL function with an argument that is not evaluated yet, so a failure in that argument is lost) `[CT]`
-
-**Group:** G2 (P1) — Crash-freedom of built programs · **Marker:** PLAN · **Filed:** 2026-12-29
-
-#### Status
-
-**OPEN.** Filed 2026-12-29, MEDIUM, from the `REPEAT-CALL-COST-1` adversary pass (P1); the same on `b972c682`, before that change. `foldr` is imported from `haskell.containers`, and `use` calls `(foldr (fn [v: string acc: string] (if (= v "b") (need k) "wrong")) "z" m)`, where `m` holds "a" and "b". With a `k` that breaks the `pre` of `need`, the built program prints `wrong` and exits 0. `LLMLL.md` §4.7 says that an argument is evaluated before the call, so it must stop with `Precondition violated in need`. Cause, by reading: `emitFfiBindings` in `CodegenHs.hs` forces the result of an export, and not the arguments that the library gives to a function that it receives. `verify` does not claim a proof here: `use` falls back, and the headline says `partial` and lists `use -> need` as an unchecked call. Only `foldr` was run; every interface entry with a function-typed parameter has the same binding. The comment on `esLengths` in `CodegenHs.hs` relies on arguments being full values; 280 generated callbacks showed no regression from it.
-
-#### Next action
-
-**PLAN:** In `emitFfiBindings`, wrap each function-typed argument so that it forces its own arguments, with the forcer for each type, before it calls the LLMLL function. Adopt `test_ffi_lazy_callback_arg.py` and its fixture from the adversary folder of loop run `repeat-call-cost-1`. Measure the cost on the programs that use `haskell.*`.
 
 ## G3 (P2) — One verdict across `check`, `build` and diagnostics
 

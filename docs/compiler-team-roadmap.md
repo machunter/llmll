@@ -146,14 +146,13 @@ Admission: the row changes what `verify` reports or what the trust report disclo
 
 Admission: `check` passes and the built program crashes, hangs, or runs with a state it did not declare.
 
-> **Four open rows since 2026-12-29**, when `FFI-CALLBACK-LAZY-1` was filed from the `REPEAT-CALL-COST-1` adversary pass. (Full note: [`roadmap/active.md`](roadmap/active.md#g2-p1--crash-freedom-of-built-programs).)
+> **Three open rows since 2026-12-31**, when `FFI-CALLBACK-LAZY-1` closed. (Full note: [`roadmap/active.md`](roadmap/active.md#g2-p1--crash-freedom-of-built-programs).)
 
 | Item | Status | Next action |
 |------|--------|-------------|
 | **PRE-FAIL-EXIT-1** (a failed run-time `pre` can become a value instead of stopping the program) `[CT][SPEC]` | **OPEN** · filed 2026-11-03 · [record](roadmap/active.md#pre-fail-exit-1) | **DECIDE:** Whether a failed run-time `pre` ends the process (flush, then `_exit(1)`, as the FFI buffer record specifies for a kernel), or the two handlers stop catching contract failures only, and how an … |
 | **DELEGATE-RUN-1** (no component dispatches a `?delegate` or `?delegate-async` hole to the named agent; `LLMLL.md` §11.2 describes one) `[CT][SPEC]` | **OPEN** · filed 2026-11-16 · [record](roadmap/active.md#delegate-run-1) | **DECIDE:** Choose between a run-time dispatcher (a transport, a timeout, a type check of the reply) and narrowing §11.2 to compile-time delegation through checkout/patch, with `?delegate-async` refused at … |
 | **RESULT-LIT-ARM-EXHAUST-1** (a `Result` match with `Success` and `Error` arms whose payloads are literals gets no catch-all in the built program, which can stop with a pattern-match failure) `[CT]` | **OPEN** · filed 2026-12-14 · [record](roadmap/active.md#result-lit-arm-exhaust-1) | **MEASURE:** Reproduce on v0.49.0 (does `check` accept the shape, and does the built program stop), then make `isResultExhaustive` require irrefutable payloads or emit the catch-all. |
-| **FFI-CALLBACK-LAZY-1** (a `haskell.*` library can call an LLMLL function with an argument that is not evaluated yet, so a failure in that argument is lost) `[CT]` | **OPEN** · filed 2026-12-29 · [record](roadmap/active.md#ffi-callback-lazy-1) | **PLAN:** In `emitFfiBindings`, wrap each function-typed argument so that it forces its own arguments, with the forcer for each type, before it calls the LLMLL function. |
 
 ### G3 (P2) — One verdict across `check`, `build` and diagnostics
 
