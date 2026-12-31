@@ -1,0 +1,5 @@
+;; EMITTER-STRUCTURE-1. A let binder that reads a prior call result, in a call pre and a descent.
+(def-shell c [x: int] -> int (post (= result x)) x)
+(def-shell need [x: int] -> int (pre (>= x 0)) (post (>= result 0)) x)
+(def-shell f [n: int] -> int (pre (>= n 0)) (post (>= result 0)) (decreases n)
+  (if (= n 0) 0 (let [[a (c n)] [b (- a 1)] [d (need b)]] (f b))))

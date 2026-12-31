@@ -1,0 +1,2 @@
+;; EMITTER-STRUCTURE-1. A closed true post: no body post and no determinacy record.
+(def-shell f [x: int] -> int (post (= 0 0)) x)

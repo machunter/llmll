@@ -1,0 +1,3 @@
+;; EMITTER-STRUCTURE-1. The range fact on a returned payload.
+(type Pos (where [n: int] (> n 0)))
+(def-shell f [m: map[int,bool] k: int] -> Result[Pos, string] (pre (and (map-has m k) (= (map-get m k) true))) (post true) (ok 1))

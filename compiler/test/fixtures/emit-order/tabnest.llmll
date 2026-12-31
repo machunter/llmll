@@ -1,0 +1,4 @@
+;; EMITTER-STRUCTURE-1. The constants of a tabulate obligation, after an earlier call and a let.
+(def id-at [i: int] -> int (pre (and (>= i 0) (< i 256))) (post (= result i)) i)
+(def-shell p1 [x: int] -> int (pre (>= x 0)) (post (>= result x)) x)
+(def-shell f [u: int] -> int (pre (>= u 0)) (post (>= result 0)) (let [(a (p1 u)) (n 3) (r1 (bytes-tabulate n id-at))] (p1 (bytes-length r1))))

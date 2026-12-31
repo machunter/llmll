@@ -114,6 +114,8 @@ library:
     - LLMLL.HubQuery
     # D4: liquid-fixpoint decoupled verification backend
     - LLMLL.FixpointIR
+    # EMITTER-STRUCTURE-1: operations on solver predicates (a leaf)
+    - LLMLL.Emit.Pred
     # EMITTER-STRUCTURE-1: the emitter's argument records and their types
     - LLMLL.Emit.BodyVC
     - LLMLL.Emit.Env
@@ -121,6 +123,15 @@ library:
     - LLMLL.Emit.Tag
     # EMITTER-STRUCTURE-1: the solver sort of a type and of a term
     - LLMLL.Emit.Sort
+    # EMITTER-STRUCTURE-1: one module per obligation family of a function
+    - LLMLL.Emit.Oblig.BodyPost
+    - LLMLL.Emit.Oblig.CallContext
+    - LLMLL.Emit.Oblig.CallPre
+    - LLMLL.Emit.Oblig.ContractOnly
+    - LLMLL.Emit.Oblig.Descent
+    - LLMLL.Emit.Oblig.Floor
+    - LLMLL.Emit.Oblig.MapReturn
+    - LLMLL.Emit.Oblig.Welldef
     - LLMLL.FixpointEmit
     - LLMLL.GuardClassifier
     - LLMLL.DiagnosticFQ

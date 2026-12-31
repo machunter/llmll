@@ -247,6 +247,8 @@ module LLMLL.FixpointEmit
     -- * EMITTER-STRUCTURE-1: the readers of a clause tag (exported for testing)
   , divDefsOf
   , productRefusalCause
+    -- * EMITTER-STRUCTURE-1: one function's effects, in order (exported for testing)
+  , emitFnConstraints
   ) where
 
 import Data.Text (Text)
@@ -257,7 +259,7 @@ import qualified Data.Set as Set
 import LLMLL.Builtin (Builtin(..), builtinSpelling, retiredSpellings, spellingsOf)  -- NAME-RESOLVE-1 A0, A1
 import Data.IORef
 import Data.Maybe (fromMaybe, mapMaybe, isJust, isNothing, catMaybes, listToMaybe)
-import Data.List (nub, nubBy, partition, foldl', sortOn)
+import Data.List (nub, nubBy, foldl', sortOn)
 import Data.Function (on)
 import Control.Monad (forM_, forM, when, unless)
 import Control.Monad.State.Strict (State, evalState, get, put, MonadState)
@@ -270,8 +272,16 @@ import Data.Graph (stronglyConnComp, SCC(..))
 import Data.Functor.Identity (Identity(..))
 
 import LLMLL.Syntax
-import LLMLL.Emit.BodyVC  -- EMITTER-STRUCTURE-1: the body-VC tree
+import LLMLL.Emit.BodyVC  -- EMITTER-STRUCTURE-1: the body-VC tree and the walks over it
 import LLMLL.Emit.Env  -- EMITTER-STRUCTURE-1: the argument records and the types they hold
+import LLMLL.Emit.Oblig.BodyPost (BodyPost(..), emitBodyPost)
+import LLMLL.Emit.Oblig.CallPre (emitCallPre)
+import LLMLL.Emit.Oblig.ContractOnly (emitStandalonePre, emitStandalonePost)  -- EMITTER-STRUCTURE-1: one module per obligation family
+import LLMLL.Emit.Oblig.Descent (emitDescent)
+import LLMLL.Emit.Oblig.Floor (emitFloor)
+import LLMLL.Emit.Oblig.MapReturn (emitMapReturn)
+import LLMLL.Emit.Oblig.Welldef (WdGoal(..), emitWelldef, wdGoalInContext)
+import LLMLL.Emit.Pred  -- EMITTER-STRUCTURE-1: operations on solver predicates
 import LLMLL.Emit.Sort  -- EMITTER-STRUCTURE-1: the sort of a type and of a term
 import LLMLL.Resolve (Resolved(..), resolveProgram, resolveExprIn, resolveApplied, assertResolved)
 -- ADMIT-SHARED: the shared alias normalization + type-admissibility predicates.
@@ -286,9 +296,9 @@ import qualified LLMLL.ProductFacts as PF
 import LLMLL.ProductFacts (hasProduct, hasVarDiv)
 import LLMLL.DiagnosticFQ (ConstraintOrigin(..), ConstraintTable, isWdClause, FQVerifyResult(..))
 import LLMLL.Emit.Tag
-  ( ClauseTag(..), BodyArm(..), WdClause(..), CallPreKind(..), renderClauseTag
+  ( ClauseTag(..), WdClause(..), CallPreKind(..), renderClauseTag
   , callPreKind, callPreSlotOf, isBlindPayload, genPrePart, byteRangePart )
-import LLMLL.AbstractionCone (ConeRec(..), emptyConeRec, coneHits, payloadConeHits, PostFlows, valueSymbols, atomsOf, exactLengthBuiltins, lengthHeads, clause1SeedUFs, clause1SeedOwner)
+import LLMLL.AbstractionCone (ConeRec(..), coneHits, payloadConeHits, PostFlows, valueSymbols, atomsOf, clause1SeedUFs, clause1SeedOwner)
 import LLMLL.Diagnostic (Diagnostic(..), mkWarning, mkError, mkBodyFallbackWarning, mkDecreasesUndischarged, mkBodyFallbackProduct, ProductWhy(..))
 import LLMLL.HoleAnalysis (buildCallGraph, tabulateGensScoped)
 import LLMLL.GuardClassifier (classifyGuardM, lookupPredOp, lookupArithOp, constArithTerm, intBuiltinTag, reflectCompare, isReflectedCompare, reflectMinMaxAbs, projTerm)
@@ -686,22 +696,6 @@ bitExactTerm (BitMask _ n) p = FQBinArith FQMod p (FQLit n)
 -- An untagged constraint is attributed to the empty name and filtered out.
 fnTagOf :: FQConstraint -> Text
 fnTagOf c = case conTag c of { (n:_) -> n; [] -> "" }
-
--- ---------------------------------------------------------------------------
--- Body-VC types (v0.8.0)
--- ---------------------------------------------------------------------------
-
--- | The refinement a let binder is declared with: @v = rhs@ for a
--- 'LetBinding', the fact itself for a 'LetFact' (bound name kept clear of the
--- fact's own names, as 'selfEqReft' does).
-lbReft :: LetBinding -> FQReft
-lbReft (LetBinding _ srt t) = selfEqReft srt t
-lbReft (LetSeed _ srt t _ _) = FQReft "v" srt t
-lbReft (LetFact _ srt t) =
-  let named = predSymbols t
-      w = head [ c | c <- "v" : [ "v" <> T.pack (show i) | i <- [0 :: Int ..] ]
-                   , not (c `Set.member` named) ]
-  in FQReft w srt t
 
 -- ---------------------------------------------------------------------------
 -- Compositional verification types (v0.9.0 COMP-1)
@@ -2036,23 +2030,42 @@ tabulateGensOf cache stmts = Map.fromList
 
 -- | EMITTER-STRUCTURE-1: the head gives each field the local name the body
 -- uses. 'skConst' is @addConst0@: the body defines its own @addConst@ over it.
+-- An obligation family gets @fn@, whose sink holds that @addConst@.
+--
+-- This function decides what is emitted; the families emit the constraints. The
+-- order is part of the output: constraint ids and binder ids are counters, and
+-- the fallback records, marks and warnings keep the order in which they are
+-- made. So do not reorder:
+--
+--   1. The parameter binders, then the qualifiers.
+--   2. 'emitStandalonePre', 'emitStandalonePost' (only without body VCs).
+--   3. 'emitFloor'.
+--   4. With body VCs: the fallback for a clause, or 'emitWelldef' for the pre
+--      and the translation of the body. Then one of 5, 6 and 7.
+--   5. A map return: over the path cap, the fallback, then its warning; else
+--      'emitMapReturn', then the body-faithful mark.
+--   6. No translation, over the path cap, a mixed map tail or an unread
+--      payload: the fallback, then its warning (a hole has none).
+--   7. Else: the warning for many paths; the match binders; 'emitBodyPost',
+--      unless the result or a returned payload has no reading; the
+--      body-faithful mark, or the fallback and its warning; 'emitCallPre';
+--      'emitDescent'; the two disclosure records (builtin axioms, call
+--      binders); 'emitPayloadSubtyping'.
 emitFnConstraints :: ProgEnv -> Sink -> FnInput -> IO ()
 emitFnConstraints
     ProgEnv
       { peOpts = opts, peSrcFile = srcFile, peAliases = aliases
       , peDeclaredSums = declaredSums, peContracts = cenvAll
       , peMeasures = measureMap, peRespRefs = respRefs }
-    Sink
-      { skFreshCid = freshCid, skFreshBid = freshBid
+    sink@Sink
+      { skFreshBid = freshBid
       , skBind = addBind, skConst = addConst0, skQuals = addQuals
-      , skSkip = addSkip, skOrigin = addOrigin
       , skBodyFaithful = addBodyFaithful, skBodyFallback = addBodyFallback
       , skDiag = addDiag
-      , skEmittedPre = addEmittedPre, skEmittedPost = addEmittedPost
-      , skCallPre = addCallPre, skOverflowTainted = addOverflowTainted
+      , skOverflowTainted = addOverflowTainted
       , skBuiltinAxioms = addBuiltinAxioms, skCallBinders = addCallBinders
       , skPayloadSeeds = addPayloadSeeds, skGroundFacts = addGroundFacts
-      , skBytesArrs = addBytesArrs, skConeRec = addConeRec, skDet = addDet
+      , skBytesArrs = addBytesArrs
       , skBodyCounter = bodyCounterRef }
     FnInput
       { fiName = name, fiParams = params, fiRet = mRet, fiContract = contract0
@@ -2364,6 +2377,12 @@ emitFnConstraints
       addBind b
       return b
     let envIds = map bindId paramBinds ++ map bindId mapCompBinds ++ map bindId sumValBinds
+    -- EMITTER-STRUCTURE-1: what the obligation families read. Its 'skConst' is
+    -- the wrapped @addConst@; a family gets no other sink, so none can leave out
+    -- the range facts.
+        fn = FnScope
+          { fsSink = sink { skConst = addConst }, fsName = name
+          , fsStmtIdx = stmtIdx, fsSrcFile = srcFile, fsEnvIds = envIds }
     -- CALL-RESULT-MARK-1 (Rev 2b item 2.5): the parameters are frozen in the
     -- clause-1 cone, in emitted form.
         coneParams = Set.unions (map (predSymbols . FQVar)
@@ -2389,18 +2408,7 @@ emitFnConstraints
     unless (emitBodyVCs opts) $ case contractPre contract of
       Nothing  -> pure ()
       Just pre ->
-        case exprToPredR pre of
-          Nothing   -> addSkip name  -- non-linear: skip with note
-          Just pred -> do
-            cid  <- freshCid
-            let lhs = FQReft "v" FQInt FQTrue   -- no lhs restriction
-                rhs = FQReft "v" FQInt pred
-                tag = ClausePre
-                c   = FQConstraint cid envIds lhs rhs [name, renderClauseTag tag]
-            addConst c
-            addEmittedPre name  -- v0.8.0: track that this pre actually emitted
-            let ptr = "/statements/" <> T.pack (show stmtIdx) <> "/pre"
-            addOrigin cid (ConstraintOrigin name tag ptr srcFile Nothing)
+        emitStandalonePre fn (exprToPredR pre)
 
     -- Emit standalone post-condition constraint (legacy, non-body-VC mode only)
     -- PAIR-RET-2: a non-sortable pair component would mis-sort the result binder
@@ -2408,56 +2416,18 @@ emitFnConstraints
     unless (emitBodyVCs opts || sigPairUnsafe aliases params mRet || resultReturnUnsafe aliases mRet) $ case contractPost contract of
       Nothing   -> pure ()
       Just post ->
-        case exprToPredR post of
-          Nothing   -> addSkip name
-          Just pred -> do
-            cid    <- freshCid
-            -- 'result' binder: type inferred from return annotation
-            let retSort = maybe FQInt sortA1 mRet
-            rbid   <- freshBid
-            let resultBind = FQBind rbid "result" (FQReft "v" retSort FQTrue)
-            addBind resultBind
-            let lhs = FQReft "result" retSort FQTrue
-                rhs = FQReft "result" retSort pred
-                tag = ClausePost
-                c   = FQConstraint cid (envIds ++ [rbid]) lhs rhs [name, renderClauseTag tag]
-            addConst c
-            addEmittedPost name  -- v0.8.0: track that this post actually emitted
-            let ptr = "/statements/" <> T.pack (show stmtIdx) <> "/post"
-            addOrigin cid (ConstraintOrigin name tag ptr srcFile Nothing)
+        -- 'result' binder: type inferred from return annotation
+        let retSort = maybe FQInt sortA1 mRet
+        in emitStandalonePost fn retSort (exprToPredR post)
 
-    -- Emit well-foundedness constraints: pre ⟹ eᵢ ≥ 0, ONE PER measure component.
-    -- REC-DESCENT lexicographic: a def-shell's FULL tuple comes from 'measureMap'
-    -- (a ≥0 floor per component, so the lexicographic order on ℕᵏ is well-founded —
-    -- professor ruling (a)); a letrec's single :decreases still comes from 'mDec'.
-    -- The measure is a TERM (decPred), not a predicate — the constraint proves the
-    -- value is a natural number, well-founding the < order the descent uses. k=1 is
-    -- unchanged (a single ≥0, same constraint-id order → byte-identical .fq).
+    -- The measure floor: one constraint per component ('emitFloor').
     let wfMeasures = case Map.lookup name measureMap of
                        Just (_, decs) -> decs             -- def-shell: full tuple
                        -- letrec: single measure (UPPER-BINDER-VERIFY-1: marked
                        -- with the parameters, as 'measureMap' is)
                        Nothing        -> maybe [] (pure . markCtorRefs ctorSet paramSet) mDec
         mWfPre = contractPre contract >>= exprToPredR
-    forM_ wfMeasures $ \decE ->
-      case measureToPredR decE of
-        Nothing      -> addSkip name  -- untranslatable component: skip (SCC stays partial)
-        -- DECREASES-LIT-COMPONENT-1 (D10): a closed component is decided
-        -- here. A true floor (a literal @0 >= 0@) emits no constraint:
-        -- liquid-fixpoint simplifies it to @true@ and stops ("RHS without
-        -- single conjunct"). A false floor keeps the constraint, rhs
-        -- @false@, same origin, so it is refuted with the same message.
-        Just decPred | evalClosedFQ (FQBinPred FQGe decPred (FQLit 0)) == Just True -> pure ()
-        Just decPred -> do
-          cid  <- freshCid
-          let wfGoal = FQBinPred FQGe decPred (FQLit 0)
-              lhs = FQReft "v" FQInt (fromMaybe FQTrue mWfPre)
-              rhs = FQReft "v" FQInt (if evalClosedFQ wfGoal == Just False then FQFalse else wfGoal)
-              tag = ClauseDecreases
-              c   = FQConstraint cid envIds lhs rhs [name, renderClauseTag tag]
-          addConst c
-          let ptr = "/statements/" <> T.pack (show stmtIdx) <> "/decreases"
-          addOrigin cid (ConstraintOrigin name tag ptr srcFile Nothing)
+    emitFloor fn mWfPre (map measureToPredR wfMeasures)
 
     -- v0.8.0: Emit body-faithful verification conditions
     -- Body VCs prove: P ∧ (result = ⟦body⟧) ⟹ Q
@@ -2554,33 +2524,11 @@ emitFnConstraints
             -- on each path of a body VC, one `wd-post` constraint per
             -- occurrence in its effective post. A hole body emits none (§4.2
             -- lists a hole among the functions with no WD constraint).
-            -- 'emitWd' adds one obligation `H ∧ C ⟹ π_f`. A closed goal
-            -- follows the RESP-FACT-1 rule: true is not emitted (liquid-
-            -- fixpoint rejects a `true` RHS), false is emitted as `false`.
-            let wdPtr k = "/statements/" <> T.pack (show stmtIdx) <> "/" <> k
-                emitWd wd envs hyps o = case evalClosedFQ (woGoal o) of
-                  Just True -> pure ()
-                  -- EXAMPLES-VERIFY-REGRESS-1: a goal that is already a
-                  -- conjunct of its hypotheses or context (the guarded
-                  -- `(and (map-has m k) ... (map-get m k))` shape) is a
-                  -- propositional tautology; emitting it made blur.llmll's
-                  -- .fq 800x larger and the solver run out of memory.
-                  _ | wdGoalInContext (hyps ++ woCtx o) (woGoal o) -> pure ()
-                  closed -> do
-                    wcid <- freshCid
-                    let tag  = ClauseWd wd
-                        goal = if closed == Just False then FQFalse else woGoal o
-                        wc   = FQConstraint wcid envs
-                                 (FQReft "v" FQInt (conjoinAll (hyps ++ woCtx o)))
-                                 (FQReft "v" FQInt goal) [name, renderClauseTag tag]
-                    addConst wc
-                    addOrigin wcid (ConstraintOrigin name tag
-                                     (wdPtr (case wd of { WdPre -> "pre"; WdPost -> "post" }))
-                                     srcFile (Just (wdSiteTextR o)))
-                -- The walk reads the same clause forms 'mPre' and 'postPred'
+            let -- The walk reads the same clause forms 'mPre' and 'postPred'
                 -- were translated from, so its terms are theirs.
-                wdObls mc = maybe [] snd (mc >>= exprToPredWDR [])
-                wdPostObls = if hasHole body then [] else wdObls (contractPost contract)
+                wdGoals mc = [ WdGoal { wgCtx = woCtx o, wgGoal = woGoal o, wgSite = wdSiteTextR o }
+                             | o <- maybe [] snd (mc >>= exprToPredWDR []) ]
+                wdPostGoals = if hasHole body then [] else wdGoals (contractPost contract)
                 -- `wd-pre`'s hypotheses: the parameter facts only (§4.2), i.e.
                 -- the folded parameter refinements through the same desugaring
                 -- and marking as the effective pre, plus the binder facts the
@@ -2592,7 +2540,7 @@ emitFnConstraints
                                                         `Set.union` Map.keysSet cenv)
                                     . dsAll)
             unless (hasHole body) $
-              forM_ (wdObls (contractPre contract)) (emitWd WdPre envIds wdPreHyps)
+              forM_ (wdGoals (contractPre contract)) (emitWelldef fn WdPre envIds wdPreHyps)
             -- Build SortEnv from int-typed parameters
             -- COMP-3b-general: desugar enum match + ctor values. UPPER-BINDER-VERIFY-1
             -- (D8): then mark constructor references ('markBodyCtorRefs').
@@ -2815,6 +2763,9 @@ emitFnConstraints
             unless (Map.null paySeeds) $ addPayloadSeeds name (paySeeds, maybe [] callPostFlows mBodyVC1)
             forM_ mBodyVC $ \bvc ->
               addBytesArrs name (bytesArrsOfVC aliases cenv bytesSeed bvc)
+            -- A call with no arguments has no site.
+            let callSite as | null as   = Nothing
+                            | otherwise = Just (renderCallSite params as)
             case (mMapRetPair, mBodyVC) of
               (Just tree, _) -> do
                 -- F-011.3: flatten the guarded map-return tree; each leaf is one
@@ -2826,10 +2777,6 @@ emitFnConstraints
                 -- (§6.1): a pathological branch fan-out falls back whole rather
                 -- than emitting past the cap.
                 let leaves = flattenMapRetTree tree
-                    isMRGet MRGet{} = True
-                    -- AoC B5 (D13 (b)): a call step with a pre owes it too.
-                    isMRGet (MRCall _ _ (Just _) _ _ _) = True
-                    isMRGet _       = False
                 if length (take 4097 leaves) > 4096
                   then do
                     addBodyFallback name FallbackPathCap []
@@ -2837,95 +2784,10 @@ emitFnConstraints
                       "body VC for '" <> name <> "' exceeded 4096 path limit — "
                       <> "falling back to contract-only verification"
                   else do
-                  -- Record the call-pre marker once per function (any leaf with a
-                  -- chain get emits a presence obligation); 'addCallPre' appends,
-                  -- so keep it out of the per-leaf loop to avoid duplicate entries.
-                  when (any (\(steps, _, _, _) -> any isMRGet steps) leaves)
-                       (addCallPre name)
-                  forM_ leaves $ \(steps, guards, (hT, vT), prov) -> do
-                    -- LEVER-A2.1: chain-step binders — pins ride the binder
-                    -- refinement (the F-NIW-4b discipline), so both the presence
-                    -- obligations and the final constraint see them via the env.
-                    stepBindIdss <- forM steps $ \st -> do
-                      bid <- freshBid
-                      case st of
-                        -- A2.2-string: the get-step binder carries the chain's value
-                        -- sort (Str for a string-map read) so the pin is well-sorted.
-                        MRGet v _ sel vSort -> do
-                          addBind (FQBind bid v (selfEqReft vSort sel))
-                          return [bid]
-                        MRDef v t -> do
-                          addBind (FQBind bid v (selfEqReft FQInt t))
-                          return [bid]
-                        -- AoC B5 (D13 (b)): the call result's fresh components,
-                        -- unconstrained; the callee post is a hypothesis of the
-                        -- obligations after this step and of the final constraint.
-                        MRCall v _ _ _ ms _ -> do
-                          addBind (FQBind bid (v <> "$has") (FQReft "v" (markerHasSort ms) FQTrue))
-                          vbid <- freshBid
-                          addBind (FQBind vbid (v <> "$val") (FQReft "v" (markerValSort ms) FQTrue))
-                          return [bid, vbid]
-                    let stepBindIds = concat stepBindIdss
-                    -- A2.2-string: result$val threads the return type's value-array
-                    -- sort ((Map_t int Str) for a string-valued map return).
-                    rhbid <- freshBid
-                    addBind (FQBind rhbid "result$has"
-                              (FQReft "v" (maybe mapArraySort (mapHasArraySort aliases) mRet) FQTrue))
-                    rvbid <- freshBid
-                    addBind (FQBind rvbid "result$val"
-                              (FQReft "v" (maybe mapArraySort (mapValArraySort aliases) mRet) FQTrue))
-                    -- LEVER-A2.1: PROVE-polarity presence obligation per chain get.
-                    -- F-011.3: the path guard gates each obligation — a shared get
-                    -- ahead of a branch is proven under g and under ¬g (jointly
-                    -- unconditional); an arm-local get only under its arm's guard.
-                    -- AoC B5 (D13 (b)): a call step's pre is proved the same
-                    -- way, tag "call-pre:<callee>". Each obligation assumes the
-                    -- posts of the call steps BEFORE it only, in chain order.
-                    let stepPosts = [ [ q | MRCall _ _ _ (Just q) _ _ <- take i steps ]
-                                    | i <- [0 .. length steps] ]
-                        allPosts  = last stepPosts
-                        getObls = [ o | (st, prior) <- zip steps stepPosts
-                                      , o <- case st of
-                                          MRGet _ pres _ _ -> [(pres, ClauseCallPre (builtinSpelling BMapGet), prior, Nothing)]
-                                          MRCall _ f (Just q) _ _ as ->
-                                            [ (q, ClauseCallPre f, prior
-                                              , if null as then Nothing else Just (renderCallSite params as)) ]
-                                          _ -> [] ]
-                    forM_ getObls $ \(pres, otag, prior, oSite) -> do
-                      ocid <- freshCid
-                      let olhs = FQReft "v" FQInt (conjoinAll (maybe [] (:[]) mPre ++ guards ++ prior))
-                          orhs = FQReft "v" FQInt pres
-                          oc = FQConstraint ocid (envIds ++ stepBindIds) olhs orhs
-                                 [name, renderClauseTag otag]
-                      addConst oc
-                      let optr = "/statements/" <> T.pack (show stmtIdx) <> "/body"
-                      addOrigin ocid (ConstraintOrigin name otag optr srcFile oSite)
-                    cid <- freshCid
-                    -- F-011.3: the else-arm's `result$has = m$has ∧ result$val = m$val`
-                    -- for a returned param map is the body-VC aliasing of `result`
-                    -- to ⟦body⟧ (component-pin discipline), NOT a surface `(= result m)`
-                    -- of two independently-built maps — so it does not trip the
-                    -- whole-structure-`=` firewall (contract channel only). Same
-                    -- discipline MAP-RET-CALL already ships for call tails.
-                    let pins = [ FQBinPred FQEq (FQVar "result$has") hT
-                               , FQBinPred FQEq (FQVar "result$val") vT ]
-                        lhsPred = conjoinAll (maybe [] (:[]) mPre ++ guards ++ allPosts ++ pins)
-                        lhs = FQReft "result" FQInt lhsPred
-                        rhs = FQReft "result" FQInt postPred
-                        tag = ClauseBodyPost $ case prov of
-                                Nothing    -> BodyWhole
-                                Just True  -> BodyThen
-                                Just False -> BodyElse
-                        c = FQConstraint cid (envIds ++ stepBindIds ++ [rhbid, rvbid]) lhs rhs [name, renderClauseTag tag]
-                    -- POST-TRUE-1: see the generic path below.
-                    unless (evalClosedFQ postPred == Just True) $ do
-                      addConst c
-                      let ptr = "/statements/" <> T.pack (show stmtIdx) <> "/body"
-                      addOrigin cid (ConstraintOrigin name tag ptr srcFile Nothing)
-                    -- CLAUSE-WELLDEF-1: the post's definedness on this leaf,
-                    -- with the truth constraint's environment and hypotheses.
-                    forM_ wdPostObls $
-                      emitWd WdPost (envIds ++ stepBindIds ++ [rhbid, rvbid]) [lhsPred]
+                  emitMapReturn fn mPre callSite
+                    ( maybe mapArraySort (mapHasArraySort aliases) mRet
+                    , maybe mapArraySort (mapValArraySort aliases) mRet )
+                    postPred wdPostGoals leaves
                   addBodyFaithful name
               -- FALLBACK-CENSUS-1: a hole body reaches here when its post
               -- translates. It is a scaffold, not a body outside the fragment.
@@ -3016,7 +2878,8 @@ emitFnConstraints
                         -- (@resultLenFact@), i.e. as an ASSUMPTION about the body's
                         -- own result, with nothing discharging it. It is now
                         -- contributed to the effective POSTCONDITION by
-                        -- 'bytesLenRetPost', so it lands in 'rhs' below as a proof
+                        -- 'bytesLenRetPost', so it lands in 'rhs' of
+                        -- "LLMLL.Emit.Oblig.BodyPost" as a proof
                         -- GOAL and callers assume it via assume-guarantee.
                         --
                         -- The shadowing note the old comment carried does not apply
@@ -3043,6 +2906,12 @@ emitFnConstraints
                     -- let fact that names one (a match's '_bv_tagfact_N' tester
                     -- fact on its tag binder) is in scope there too.
                     let branchNames = [ vn | (vn, _, _) <- collectBranchBinders bvc ]
+                        -- EMITTER-STRUCTURE-1: what the body post, call-pre and
+                        -- descent read from the body part, built once per function.
+                        bodyScope = BodyScope
+                          { bsPre = mPre, bsBranchIds = extraBindIds
+                          , bsNames = Set.fromList (map bindName (paramBinds ++ mapCompBinds ++ sumValBinds) ++ branchNames)
+                          , bsConeParams = coneParams, bsLenDefs = coneLenDefs }
                     -- MAP-RET-CALL (F-2): in map-ret mode (map-returning fn whose
                     -- tails are call results — the 1034 guard admitted it), the
                     -- result is pinned COMPONENT-wise; a bare `result` binder is
@@ -3100,126 +2969,20 @@ emitFnConstraints
                                 resultPred
                             | ((_, _, resultPred), _, _) <- taggedPaths ]
                         returnPayloadUnplaced = any isNothing returnPayloadPlans
-                    -- IMAGE-LIB-1 (Part D, "Exact posts"): the determinacy VC,
-                    -- once per function, from the same 'mPre' and 'postPred'
-                    -- as the per-path constraints below and the same parameter
-                    -- environment. It holds no body. Only an int or bool
-                    -- result: a bytes, map, pair or sum result has no
-                    -- constraint, so its post is not exact (fail-closed). A
-                    -- closed-true post emits no body-post constraint and is
-                    -- not exact either.
-                    unless (mapRetMode || unboundMapResult || returnPayloadUnplaced
-                            || retSort `notElem` [FQInt, FQBool]
-                            || evalClosedFQ postPred == Just True) $
-                      addDet DetPending
-                        { dpName = name, dpEnv = envIds, dpSort = retSort
-                        , dpPre = mPre, dpPost = postPred, dpStmt = stmtIdx }
-                    unless (unboundMapResult || returnPayloadUnplaced) $ forM_ (zip3 provs taggedPaths returnPayloadPlans) $ \(prov, ((guard, lbs, resultPred), guardAtoms, postAtoms), rpPlan) -> do
-                      -- Emit binders for each let-binding in this path
-                      lbBindIds <- mapM (\lb -> do
-                        bid <- freshBid
-                        let b = FQBind bid (lbName lb) (lbReft lb)
-                        addBind b
-                        return bid) lbs
-                      -- Emit result binder(s): the scalar result, or (map-ret
-                      -- mode) the split result$has/result$val components at the
-                      -- return type's array sorts.
-                      resultBindIds <- if mapRetMode
-                        then do
-                          rh <- freshBid
-                          addBind (FQBind rh "result$has"
-                                    (FQReft "v" (maybe mapArraySort (mapHasArraySort aliases) mRet) FQTrue))
-                          rv <- freshBid
-                          addBind (FQBind rv "result$val"
-                                    (FQReft "v" (maybe mapArraySort (mapValArraySort aliases) mRet) FQTrue))
-                          return [rh, rv]
-                        else do
-                          rbid <- freshBid
-                          addBind (FQBind rbid "result" (FQReft "v" retSort FQTrue))
-                          return [rbid]
-                      -- Build LHS: guard ∧ pre ∧ (result = body-result), where the
-                      -- map-ret equation is the component pin pair.
-                      let resultEqs = case resultPred of
-                            FQVar v | mapRetMode ->
-                              [ FQBinPred FQEq (FQVar "result$has") (FQVar (v <> "$has"))
-                              , FQBinPred FQEq (FQVar "result$val") (FQVar (v <> "$val")) ]
-                            _ -> [FQBinPred FQEq (FQVar "result") resultPred]
-                          resultDom = case mRet of
+                    -- The post on each path, what a returned payload owes, and
+                    -- the determinacy VC ('emitBodyPost').
+                    unless (unboundMapResult || returnPayloadUnplaced) $
+                      emitBodyPost fn bodyScope BodyPost
+                        { bpPost = postPred, bpWd = wdPostGoals, bpSort = retSort
+                        , bpMap = if mapRetMode
+                            then Just ( maybe mapArraySort (mapHasArraySort aliases) mRet
+                                      , maybe mapArraySort (mapValArraySort aliases) mRet )
+                            else Nothing
+                        , bpDomain = case mRet of
                             Just rt | not mapRetMode
                                     , d@(FQAnd _) <- enumTagDomain aliases "result" rt -> [d]
                             _ -> []
-                          lhsPred  = conjoinAll $ [guard | guard /= FQTrue]
-                                                ++ maybe [] (:[]) mPre
-                                                ++ resultEqs
-                                                ++ resultDom
-                          lhs = FQReft "result" retSort lhsPred
-                          rhs = FQReft "result" retSort postPred
-                      -- Determine tag from structural branch provenance (the
-                      -- outermost branch side this path descends from), not a
-                      -- path-index midpoint — the midpoint mislabeled the refuted
-                      -- arm under unbalanced nesting (unequal then/else path counts).
-                      let tag = ClauseBodyPost $ case prov of
-                                  Nothing    -> BodyWhole
-                                  Just True  -> BodyThen
-                                  Just False -> BodyElse
-                      cid <- freshCid
-                      let allEnvIds = envIds ++ extraBindIds ++ lbBindIds ++ resultBindIds
-                          c = FQConstraint cid allEnvIds lhs rhs [name, renderClauseTag tag]
-                      -- CALL-RESULT-MARK-1 (C1): this constraint's facts are the
-                      -- call posts on its path and its own let binders; the
-                      -- branch guards and the pre are path atoms. AoC B5
-                      -- (amendment 3, part (i)): the plain `result = e`
-                      -- equation is a definition fact; the map-return pin
-                      -- pair and the enum domain atom stay path atoms.
-                      addConeRec cid emptyConeRec
-                        { crFacts    = postAtoms
-                        , crGuards   = guardAtoms ++ maybe [] atomsOf mPre
-                        , crLetBinds = Set.fromList lbBindIds
-                        , crParams   = coneParams
-                        , crLenDefs  = coneLenDefs
-                        , crResultDef = if mapRetMode then Nothing else Just resultPred }
-                      -- POST-TRUE-1: a post that is closed and true, `(post true)`
-                      -- or `(post (>= 0 0))`, has nothing to prove, and
-                      -- liquid-fixpoint's sanitizer rejects a `true` RHS ("RHS
-                      -- without single conjunct"). The call-pre obligations above
-                      -- are still emitted. Same rule as RESP-FACT-1's call-pre case.
-                      -- POST-SELF-EQ-1: a reflexive post, `(= k k)`, is decided too.
-                      unless (evalClosedFQ postPred == Just True) $ do
-                        addConst c
-                        let ptr = "/statements/" <> T.pack (show stmtIdx) <> "/body"
-                        addOrigin cid (ConstraintOrigin name tag ptr srcFile Nothing)
-                      -- PAYLOAD-RETURN-CHECK-1 (plan D2): one constraint per
-                      -- refined constructor leaf, beside the post (never
-                      -- conjoined to it) and emitted even when the post is
-                      -- closed-true. Its lhs is this path's guard, the pre and
-                      -- the payload equation, with no `result` equation (S2).
-                      -- The value variable is the reserved `_bv_payload`,
-                      -- never `v`: guard, pre and payload are over source
-                      -- parameter names, and a parameter named `v` would be
-                      -- captured (B1). Same environment and cone record as the
-                      -- body-post constraint of this path.
-                      forM_ (fromMaybe [] rpPlan) $ \(rpCtor, psort, rpE, pFQ) -> do
-                        rcid <- freshCid
-                        let rpTag = ClauseReturnPayload rpCtor
-                            rpLhs = conjoinAll $ [guard | guard /= FQTrue]
-                                               ++ maybe [] (:[]) mPre
-                                               ++ [FQBinPred FQEq (FQVar "_bv_payload") rpE]
-                            rc = FQConstraint rcid allEnvIds
-                                   (FQReft "_bv_payload" psort rpLhs)
-                                   (FQReft "_bv_payload" psort pFQ)
-                                   [name, renderClauseTag rpTag]
-                        addConeRec rcid emptyConeRec
-                          { crFacts    = postAtoms
-                          , crGuards   = guardAtoms ++ maybe [] atomsOf mPre
-                          , crLetBinds = Set.fromList lbBindIds
-                          , crParams   = coneParams
-                          , crLenDefs  = coneLenDefs }
-                        addConst rc
-                        let rptr = "/statements/" <> T.pack (show stmtIdx) <> "/body"
-                        addOrigin rcid (ConstraintOrigin name rpTag rptr srcFile Nothing)
-                      -- CLAUSE-WELLDEF-1: the post's definedness on this path,
-                      -- with the truth constraint's environment and hypotheses.
-                      forM_ wdPostObls $ emitWd WdPost allEnvIds [lhsPred]
+                        , bpPaths = zip3 provs taggedPaths returnPayloadPlans }
                     -- Mark as body-faithful, unless MAP-RET-POST-1's reflection
                     -- scope check refused the post above.
                     if unboundMapResult
@@ -3248,219 +3011,15 @@ emitFnConstraints
                     -- See docs/design/int-2-boundary-shims.md §4.
                     -- when (bodyHasOverflowArith body) (addOverflowTainted name)
 
-                    -- v0.9.0: Emit call-pre obligations for any CallVC nodes
-                    -- Each obligation is a separate constraint proving the callee's
-                    -- precondition is satisfied at the call site.
-                    let callObligations = collectCallPreObligations bvc
-                    unless (null callObligations) $ do
-                      addCallPre name
-                      forM_ (zip [0::Int ..] callObligations) $ \(cpIdx, (callee, prePred0, pathGuard, ctxCalls, pathLbs, cpArgEs, cpBinders)) ->
-                       -- RESP-FACT-1 (§16 item 7, cell c38; §8 item 21): a callee
-                       -- precondition that is CLOSED after argument substitution and
-                       -- constructor lowering — `(= p Ran)` at `(h Ran x)` becomes
-                       -- `(1 = 1)` — is decided here. Closed-true: nothing to prove,
-                       -- and liquid-fixpoint's sanitizer rejects a `true` RHS ("RHS
-                       -- without single conjunct"), so the constraint is not emitted.
-                       -- Closed-false (`(0 = 1)` from a literal tag that violates the
-                       -- pre): KEPT, as `false`, so the refutation stands. Open: as
-                       -- before. Only a closed predicate changes; the corpus has none
-                       -- that reaches a verdict today (the closed-true case crashed).
-                       -- POST-SELF-EQ-1: a reflexive pre, `(>= y y)`, is decided too.
-                       let mClosed = evalClosedFQ prePred0
-                           prePred = if mClosed == Just False then FQFalse else prePred0
-                       in unless (mClosed == Just True) $ do
-                        -- F-NIW-4: declare the prior-call result vars on this path so
-                        -- a precondition referencing one is not a free variable; their
-                        -- assumed posts join the LHS hypothesis (assume-guarantee).
-                        -- LEVER-A2.1: a map-returning prior call also declares its
-                        -- split components (rv$has/rv$val) — the assumed post and a
-                        -- later map-op obligation root on them.
-                        -- A2.2-string: string-map returns (strMapArraySort marker)
-                        -- split too; $val carries the marker's value sort.
-                        let ctxDecls = concat
-                              [ (rv, rs) : [ (rv <> "$has", markerHasSort rs)
-                                           | isMapArrRetSort rs ]
-                                        ++ [ (rv <> "$val", markerValSort rs)
-                                           | isMapArrRetSort rs ]
-                              | (rv, rs, _) <- ctxCalls ]
-                        ctxBindIds <- mapM (\(dv, ds) -> do
-                          bid <- freshBid
-                          addBind (FQBind bid dv (FQReft "v" ds FQTrue))
-                          return bid) ctxDecls
-                        -- F-NIW-4b: declare the in-scope let-bound non-call values on
-                        -- this path with their defining equality, so a precondition
-                        -- referencing one is provable. Filtered to the subset whose RHS
-                        -- is in scope (params ∪ prior results ∪ branch binders ∪
-                        -- earlier lbs). SCRUT-DEAD-ARM-PRE-1: a match's tag and
-                        -- payload binders are declared in this environment
-                        -- (ARM-CALL-FREEVAR-1, 'extraBindIds'), so a let fact naming
-                        -- one (the match's tester fact) is admitted; without it a
-                        -- call in a dead arm was refuted.
-                        let priorRVars = [ rv | (rv, _, _) <- ctxCalls ]
-                            -- REC-BOOL-LET-1: every binder the env declares,
-                            -- the split map components and sum values too, so a
-                            -- let over `m$has` (a map-has result) is in scope.
-                            scope0     = Set.fromList (map bindName (paramBinds ++ mapCompBinds ++ sumValBinds) ++ priorRVars ++ branchNames)
-                            usableLbs  = inScopeLbs scope0 (nub pathLbs)
-                        lbCtxBindIds <- mapM (\lb -> do
-                          bid <- freshBid
-                          addBind (FQBind bid (lbName lb) (lbReft lb))
-                          return bid) usableLbs
-                        -- BYTES-TABULATE-1: the obligation's own constants (the
-                        -- index and value of T2 and T3), declared at true in this
-                        -- constraint's environment only.
-                        poBindIds <- mapM (\(dv, ds) -> do
-                          bid <- freshBid
-                          addBind (FQBind bid dv (FQReft "v" ds FQTrue))
-                          return bid) cpBinders
-                        cid <- freshCid
-                        let cpTag = ClauseCallPre callee
-                            ctxPosts = [ post | (_, _, post) <- ctxCalls, post /= FQTrue ]
-                            -- LHS: path guard ∧ caller pre ∧ prior-call assumed posts
-                            lhsPred = conjoinAll $ [pathGuard | pathGuard /= FQTrue]
-                                                 ++ maybe [] (:[]) mPre
-                                                 ++ ctxPosts
-                            lhs = FQReft "v" FQInt lhsPred
-                            -- RHS: callee's precondition (PROVE polarity — caller must prove this)
-                            rhs = FQReft "v" FQInt prePred
-                            c = FQConstraint cid (envIds ++ extraBindIds ++ ctxBindIds ++ lbCtxBindIds ++ poBindIds) lhs rhs [name, renderClauseTag cpTag]
-                        -- CALL-RESULT-MARK-1 (C1): the walk already keeps the
-                        -- path guard apart from the prior calls' posts.
-                        addConeRec cid emptyConeRec
-                          { crFacts    = concatMap atomsOf ctxPosts
-                          , crGuards   = atomsOf pathGuard ++ maybe [] atomsOf mPre
-                          , crLetBinds = Set.fromList lbCtxBindIds
-                          , crParams   = coneParams
-                          , crLenDefs  = coneLenDefs }
-                        addConst c
-                        -- OBLIG-D4: the pointer stays on the enclosing BODY —
-                        -- oblig-0-spec §3.2 treats `origin` as separate mutable
-                        -- metadata, and the id is the key. The call-level
-                        -- discriminator rides 'coSite' instead: the call's
-                        -- alpha-normalized surface argument vector, which names
-                        -- the call without naming a position in the body.
-                        --
-                        -- NO ARGUMENT VECTOR, NO SITE. This walk also yields the
-                        -- BUILTIN call-pre nodes (bytes-get, bytes-set, map-get),
-                        -- which carry no surface arguments, and a nullary callee
-                        -- carries none either. An empty vector is the same token
-                        -- at every call, so it discriminates nothing; emitting it
-                        -- would only lengthen the id. Those obligations keep the
-                        -- original un-sited id and stay indistinguishable from a
-                        -- sibling — a real residual limit, not a silent one.
-                        let ptr = "/statements/" <> T.pack (show stmtIdx) <> "/body"
-                            mSite | null cpArgEs = Nothing
-                                  | otherwise    = Just (renderCallSite params cpArgEs)
-                        addOrigin cid (ConstraintOrigin name cpTag ptr srcFile mSite)
+                    -- The precondition of each call ('emitCallPre').
+                    emitCallPre fn bodyScope callSite (collectCallPreObligations bvc)
 
-                    -- REC-DESCENT (v0.14.25): strict-descent obligations. For each
-                    -- intra-cycle call f→g (g in f's OWN SCC, DESCENT-SCC-1) where BOTH f and g declare a k=1 measure,
-                    -- emit  pathGuard ∧ preᶠ ∧ ctxPosts ⟹ eᵍ[a/params_g] < eᶠ
-                    -- (tag "descent"). Common ℕ order (< floored by the ≥0
-                    -- well-foundedness constraint) — sound for different-measure
-                    -- mutual recursion (Floyd ranking; professor Q2). A callee with
-                    -- no measure, or an untranslatable measure, emits no descent
-                    -- constraint (the SCC stays termination_unverified; §3.4.5).
-                    -- REC-DESCENT lexicographic (k≥1): the caller's FULL tuple. Every
-                    -- component must translate (any untranslatable → no descent, the
-                    -- SCC stays termination_unverified; §3.4.5 firewall).
-                    case Map.lookup name measureMap of
-                      Nothing -> pure ()   -- f declares no measure
-                      Just (_fParams, fMeasEs) -> case traverse measureToPredR fMeasEs of
-                        Nothing ->           -- some caller measure component untranslatable
-                          addDiag $ mkWarning Nothing $ "decreases measure of '" <> name
-                            <> "' has a non-linear-arithmetic component; no descent obligation emitted "
-                            <> "(the function stays termination_unverified)."
-                        Just fMeasPreds ->
-                          forM_ (collectDescentSites bvc) $ \(callee, cArgs, pathGuard, ctxCalls, pathLbs) ->
-                            when (Set.member callee sccSet) $
-                              case Map.lookup callee measureMap of
-                                Nothing -> pure ()   -- callee unmeasured → SCC not fully-declared; stays partial
-                                Just (gParams, gMeasEs) -> case traverse measureToPredR gMeasEs of
-                                  Nothing -> pure ()  -- callee component untranslatable → skip (stays partial)
-                                  Just gMeasPreds
-                                    -- EQUAL-LENGTH GATE (professor ruling (b)): a
-                                    -- lexicographic '<' between tuples of DIFFERENT arity is
-                                    -- undefined; refuse cleanly (SCC stays partial). NEVER
-                                    -- prefix-compare/truncate — that is the one unsound move.
-                                    | length gMeasPreds /= length fMeasPreds -> pure ()
-                                    -- DECREASES-LIT-COMPONENT-1 (D10): a descent
-                                    -- whose closed comparisons fold to true is
-                                    -- discharged here (liquid-fixpoint rejects a
-                                    -- goal it simplifies to true).
-                                    | foldClosedFQ (lexLess (map (applySubst (Map.fromList (zip gParams cArgs))) gMeasPreds) fMeasPreds) == FQTrue
-                                      -> pure ()
-                                    | otherwise -> do
-                                    let subst       = Map.fromList (zip gParams cArgs)
-                                        gMeasSubsts = map (applySubst subst) gMeasPreds
-                                        priorRVars  = [ rv | (rv, _, _) <- ctxCalls ]
-                                        -- REC-BOOL-LET-1: as at the call-pre site.
-                                        -- SCRUT-DEAD-ARM-PRE-1: branch binders too.
-                                        scope0      = Set.fromList (map bindName (paramBinds ++ mapCompBinds ++ sumValBinds) ++ priorRVars ++ branchNames)
-                                        usableLbs   = inScopeLbs scope0 (nub pathLbs)
-                                    -- LEVER-A2.1: expand map-returning prior-call
-                                    -- results into their split components (mirrors
-                                    -- the call-pre emission above).
-                                    -- A2.2-string: mirrors the call-pre ctxDecls widening.
-                                    let dCtxDecls = concat
-                                          [ (rv, rs) : [ (rv <> "$has", markerHasSort rs)
-                                                       | isMapArrRetSort rs ]
-                                                    ++ [ (rv <> "$val", markerValSort rs)
-                                                       | isMapArrRetSort rs ]
-                                          | (rv, rs, _) <- ctxCalls ]
-                                    ctxBindIds <- mapM (\(dv, ds) -> do
-                                      bid <- freshBid
-                                      addBind (FQBind bid dv (FQReft "v" ds FQTrue))
-                                      return bid) dCtxDecls
-                                    lbCtxBindIds <- mapM (\lb -> do
-                                      bid <- freshBid
-                                      addBind (FQBind bid (lbName lb) (lbReft lb))
-                                      return bid) usableLbs
-                                    dcid <- freshCid
-                                    let ctxPosts = [ post | (_, _, post) <- ctxCalls, post /= FQTrue ]
-                                        lhsPred = conjoinAll $ [pathGuard | pathGuard /= FQTrue]
-                                                             ++ maybe [] (:[]) mPre
-                                                             ++ ctxPosts
-                                        lhs = FQReft "v" FQInt lhsPred
-                                        -- callee tuple <_lex caller tuple (k=1 → bare '<').
-                                        -- DECREASES-LIT-COMPONENT-1: closed comparisons
-                                        -- folded; a closed-false descent is rhs false.
-                                        rhs = FQReft "v" FQInt (foldClosedFQ (lexLess gMeasSubsts fMeasPreds))
-                                        dTag = ClauseDescent
-                                        dc  = FQConstraint dcid (envIds ++ extraBindIds ++ ctxBindIds ++ lbCtxBindIds) lhs rhs [name, renderClauseTag dTag]
-                                    -- CALL-RESULT-MARK-1 (C1): as at the call-pre site.
-                                    addConeRec dcid emptyConeRec
-                                      { crFacts    = concatMap atomsOf ctxPosts
-                                      , crGuards   = atomsOf pathGuard ++ maybe [] atomsOf mPre
-                                      , crLetBinds = Set.fromList lbCtxBindIds
-                                      , crParams   = coneParams
-                                      , crLenDefs  = coneLenDefs }
-                                    addConst dc
-                                    let dptr = "/statements/" <> T.pack (show stmtIdx) <> "/decreases"
-                                    addOrigin dcid (ConstraintOrigin name dTag dptr srcFile Nothing)
+                    -- REC-DESCENT: each call in the function's cycle makes the
+                    -- measure smaller ('emitDescent').
+                    emitDescent fn bodyScope sccSet
+                      (\f -> fmap (traverse measureToPredR) <$> Map.lookup f measureMap)
+                      (collectDescentSites bvc)
 
-                    -- COMP-4 (b) intro-side: payload-subtyping obligations. For
-                    -- each call passing an arg to a refined-payload Result/ADT
-                    -- param, emit ∀v. p_arg(v) ⟹ p_param(v) as a standalone
-                    -- refinement-subtyping constraint (Vazou ICFP14; liquid-
-                    -- fixpoint's native operation). Syntactic-reflexivity fast-
-                    -- path: NO constraint when the arg's payload refinement equals
-                    -- the param's, both read in the caller's scope ('calleeRefAt';
-                    -- the param-forwarding case). A forwarded-param
-                    -- arg sources p_arg from its declared type or refEnv. AoC B2c
-                    -- (plan D3/D6): a call result (directly, or through let
-                    -- aliases) is reflexive too when its callee is in cenv, is not
-                    -- a function-typed parameter (R1), declares the identical
-                    -- payload refinement on its return type (R2) and has a post
-                    -- (R3), because PAYLOAD-RETURN-CHECK-1 obliges that return in
-                    -- the callee's own body VC: the fact is exactly as trusted as
-                    -- the callee's post (refuted → depends-on-refuted, fallback or
-                    -- unproved import → strict failure). Any other arg (a
-                    -- constructor literal, a let-bound constructor, an aliased
-                    -- parameter, a no-post callee) has no payload fact → the
-                    -- payload-sub-blind route sends the caller to fallback (sound).
-                    -- The declaration-driven obligation makes the elim-side
-                    -- assumption (Stage 1b) sound.
                     -- TRUST-AXIOM: record the sealed-builtin axioms this body
                     -- VC assumed. This runs on the same 'bvc' the constraints
                     -- were emitted from, so the disclosure cannot disagree with
@@ -3473,75 +3032,126 @@ emitFnConstraints
                     let rpFnParams = Map.keysSet (fnParamCallees aliases params)
                     addCallBinders name (collectCallBindersIn rpFnParams bvc)
 
-                    -- AoC B2c (plan D6): the D3 maps, built once per function
-                    -- (rpCalls/rpLets/rpRoot above), and the R1 exclusion.
-                    forM_ (collectCallSites bvc) $ \(callee, callArgs) ->
-                      case Map.lookup callee cenv of
-                        Nothing -> return ()
-                        Just (calleeParams, _, _) ->
-                          forM_ (zip calleeParams callArgs) $ \((_, pt), argPred) ->
-                            forM_ (payloadArms aliases pt) $ \(armKey, payT) ->
-                              case payloadRefinementR aliases payT of
-                                Nothing -> return ()
-                                Just refP -> do
-                                  -- PAYLOAD-INTRO-PATH-BLIND (step 9 run 5): a forwarded
-                                  -- parameter's payload refinement is read from its
-                                  -- DECLARED type (refEnv has no key for an inadmissible
-                                  -- arm), then from refEnv.
-                                  let declRef a = do
-                                        ta <- lookup a params
-                                        pt' <- lookup armKey (payloadArms aliases ta)
-                                        payloadRefinementR aliases pt'
-                                      mArgRef = case argPred of
-                                        FQVar a -> declRef a <|> Map.lookup (a <> armKey) refEnv
-                                        _       -> Nothing
-                                      -- PAYLOAD-REFL-DEPENDENT: the callee's
-                                      -- refinement as it reads at THIS call. One that
-                                      -- names a callee parameter is compared only
-                                      -- after the call's arguments replace the
-                                      -- parameters, never as written. The type of a
-                                      -- function-typed parameter's own argument is
-                                      -- written in the caller's scope already.
-                                      atParam
-                                        | callee `Set.member` rpFnParams = Just
-                                        | otherwise = calleeRefAt (Set.fromList (map fst params)) cenv callee callArgs
-                                      mParamRef = atParam refP
-                                      reflexiveParam = fromMaybe False (sameRef <$> mArgRef <*> mParamRef)
-                                      -- AoC B2c (plan D6): a CALL result, directly or through
-                                      -- let aliases, whose callee passes D3 R1-R3 against the
-                                      -- callee parameter's type. Only a CALL root: a let alias
-                                      -- of a parameter, a constructor literal or a let-bound
-                                      -- constructor stays blind, as on v0.47.0.
-                                      reflexiveCall = case argPred of
-                                        FQVar a | RootCall _ _ <- rpRoot a ->
-                                          payloadSourceReflexive aliases params cenv
-                                            rpFnParams rpCalls rpLets (pt, atParam) a
-                                        _ -> False
-                                      reflexive = reflexiveParam || reflexiveCall
-                                      -- This constraint sees neither the body's path, its
-                                      -- match arms nor its pre, so a non-reflexive obligation
-                                      -- is not decidable here: an argument that is not a
-                                      -- forwarded parameter has no payload fact at all, and a
-                                      -- forwarded one may be passed only under a guard (step 9
-                                      -- run 6 F1: Result[Nat, _] passed to Result[Pos, _] under
-                                      -- (if (> x 0) ...)). The clause tag routes the caller to
-                                      -- fallback (payload-sub), never to a refutation.
-                                      blind = True
-                                  unless reflexive $ do
-                                    let psort    = typeToSort (resolveAliasTy aliases payT)
-                                        -- no reading at this call: nothing shows it
-                                        pParamFQ = case mParamRef of
-                                          Just (xbP, pP) -> fromMaybe FQFalse (exprToPredR (renameVar xbP "v" pP))
-                                          Nothing        -> FQFalse
-                                        pArgFQ   = case mArgRef of
-                                          Just (xbA, pA) -> fromMaybe FQTrue (exprToPredR (renameVar xbA "v" pA))
-                                          Nothing        -> FQTrue
-                                        subTag   = (if blind then ClausePayloadSubBlind else ClausePayloadSub) callee
-                                    scid <- freshCid
-                                    let sc = FQConstraint scid envIds (FQReft "v" psort pArgFQ) (FQReft "v" psort pParamFQ) [name, renderClauseTag subTag]
-                                    addConst sc
-                                    let sptr = "/statements/" <> T.pack (show stmtIdx) <> "/body"
-                                    addOrigin scid (ConstraintOrigin name subTag sptr srcFile Nothing)
+                    -- The declared refinement of each payload that a call passes
+                    -- ('emitPayloadSubtyping').
+                    emitPayloadSubtyping fn aliases params cenv refEnv rpFnParams
+                      rpCalls rpLets rpRoot (collectCallSites bvc)
+
+-- | COMP-4 (b) intro-side: payload-subtyping obligations. For
+-- each call passing an arg to a refined-payload Result/ADT
+-- param, emit ∀v. p_arg(v) ⟹ p_param(v) as a standalone
+-- refinement-subtyping constraint (Vazou ICFP14; liquid-
+-- fixpoint's native operation). Syntactic-reflexivity fast-
+-- path: NO constraint when the arg's payload refinement equals
+-- the param's, both read in the caller's scope ('calleeRefAt';
+-- the param-forwarding case). A forwarded-param
+-- arg sources p_arg from its declared type or refEnv. AoC B2c
+-- (plan D3/D6): a call result (directly, or through let
+-- aliases) is reflexive too when its callee is in cenv, is not
+-- a function-typed parameter (R1), declares the identical
+-- payload refinement on its return type (R2) and has a post
+-- (R3), because PAYLOAD-RETURN-CHECK-1 obliges that return in
+-- the callee's own body VC: the fact is exactly as trusted as
+-- the callee's post (refuted → depends-on-refuted, fallback or
+-- unproved import → strict failure). Any other arg (a
+-- constructor literal, a let-bound constructor, an aliased
+-- parameter, a no-post callee) has no payload fact → the
+-- payload-sub-blind route sends the caller to fallback (sound).
+-- The declaration-driven obligation makes the elim-side
+-- assumption (Stage 1b) sound.
+--
+-- EMITTER-STRUCTURE-1: the last obligation family. It takes no 'Sink' but the
+-- one in 'FnScope', as the families in "LLMLL.Emit.Oblig" do. It stays in this
+-- module because it translates refinements that it finds during its own walk
+-- ('exprToPredR', 'payloadRefinementR', 'payloadSourceReflexive'). Its own
+-- module waits for clause translation to leave this one.
+--
+-- AoC B2c (plan D6): @rpCalls@, @rpLets@ and @rpRoot@ are the D3 maps, which
+-- 'emitFnConstraints' builds once per function, and @rpFnParams@ is the R1
+-- exclusion. @refEnv@ holds the declared refinement of each parameter payload,
+-- and @callSites@ is the result of 'collectCallSites'.
+emitPayloadSubtyping
+  :: FnScope
+  -> AliasMap -> [(Name, Type)] -> ContractEnv
+  -> Map Name (Name, Expr)
+  -> Set.Set Name
+  -> Map Name (Name, [FQPred]) -> Map Name FQPred -> (Name -> AliasRoot)
+  -> [(Name, [FQPred])]
+  -> IO ()
+emitPayloadSubtyping
+    FnScope
+      { fsSink = Sink
+          { skFreshCid = freshCid, skConst = addConst, skOrigin = addOrigin }
+      , fsName = name, fsStmtIdx = stmtIdx, fsSrcFile = srcFile
+      , fsEnvIds = envIds }
+    aliases params cenv refEnv rpFnParams rpCalls rpLets rpRoot callSites =
+  forM_ callSites $ \(callee, callArgs) ->
+    case Map.lookup callee cenv of
+      Nothing -> return ()
+      Just (calleeParams, _, _) ->
+        forM_ (zip calleeParams callArgs) $ \((_, pt), argPred) ->
+          forM_ (payloadArms aliases pt) $ \(armKey, payT) ->
+            case payloadRefinementR aliases payT of
+              Nothing -> return ()
+              Just refP -> do
+                -- PAYLOAD-INTRO-PATH-BLIND (step 9 run 5): a forwarded
+                -- parameter's payload refinement is read from its
+                -- DECLARED type (refEnv has no key for an inadmissible
+                -- arm), then from refEnv.
+                let declRef a = do
+                      ta <- lookup a params
+                      pt' <- lookup armKey (payloadArms aliases ta)
+                      payloadRefinementR aliases pt'
+                    mArgRef = case argPred of
+                      FQVar a -> declRef a <|> Map.lookup (a <> armKey) refEnv
+                      _       -> Nothing
+                    -- PAYLOAD-REFL-DEPENDENT: the callee's
+                    -- refinement as it reads at THIS call. One that
+                    -- names a callee parameter is compared only
+                    -- after the call's arguments replace the
+                    -- parameters, never as written. The type of a
+                    -- function-typed parameter's own argument is
+                    -- written in the caller's scope already.
+                    atParam
+                      | callee `Set.member` rpFnParams = Just
+                      | otherwise = calleeRefAt (Set.fromList (map fst params)) cenv callee callArgs
+                    mParamRef = atParam refP
+                    reflexiveParam = fromMaybe False (sameRef <$> mArgRef <*> mParamRef)
+                    -- AoC B2c (plan D6): a CALL result, directly or through
+                    -- let aliases, whose callee passes D3 R1-R3 against the
+                    -- callee parameter's type. Only a CALL root: a let alias
+                    -- of a parameter, a constructor literal or a let-bound
+                    -- constructor stays blind, as on v0.47.0.
+                    reflexiveCall = case argPred of
+                      FQVar a | RootCall _ _ <- rpRoot a ->
+                        payloadSourceReflexive aliases params cenv
+                          rpFnParams rpCalls rpLets (pt, atParam) a
+                      _ -> False
+                    reflexive = reflexiveParam || reflexiveCall
+                    -- This constraint sees neither the body's path, its
+                    -- match arms nor its pre, so a non-reflexive obligation
+                    -- is not decidable here: an argument that is not a
+                    -- forwarded parameter has no payload fact at all, and a
+                    -- forwarded one may be passed only under a guard (step 9
+                    -- run 6 F1: Result[Nat, _] passed to Result[Pos, _] under
+                    -- (if (> x 0) ...)). The clause tag routes the caller to
+                    -- fallback (payload-sub), never to a refutation.
+                    blind = True
+                unless reflexive $ do
+                  let psort    = typeToSort (resolveAliasTy aliases payT)
+                      -- no reading at this call: nothing shows it
+                      pParamFQ = case mParamRef of
+                        Just (xbP, pP) -> fromMaybe FQFalse (exprToPredR (renameVar xbP "v" pP))
+                        Nothing        -> FQFalse
+                      pArgFQ   = case mArgRef of
+                        Just (xbA, pA) -> fromMaybe FQTrue (exprToPredR (renameVar xbA "v" pA))
+                        Nothing        -> FQTrue
+                      subTag   = (if blind then ClausePayloadSubBlind else ClausePayloadSub) callee
+                  scid <- freshCid
+                  let sc = FQConstraint scid envIds (FQReft "v" psort pArgFQ) (FQReft "v" psort pParamFQ) [name, renderClauseTag subTag]
+                  addConst sc
+                  let sptr = "/statements/" <> T.pack (show stmtIdx) <> "/body"
+                  addOrigin scid (ConstraintOrigin name subTag sptr srcFile Nothing)
 
 -- NIW (v0.12): alias-aware so a refinement-aliased param (e.g. `w : Word`)
 -- gets its carrier sort (Str/Lst) rather than the typeToSort default (int).
@@ -3973,17 +3583,6 @@ mapValArraySort am t = case (mapStrKeyedTy am t, mapStrValuedTy am t) of
   (True,  False) -> FQArr FQStr FQInt       -- string keys, int/bool values
   (True,  True)  -> FQArr FQStr FQStr       -- string keys, string values
 
--- | A2.2-string (residue lift): the $val component sort a map-return marker
--- implies (marker = $val sort, the established convention).
-markerValSort :: FQSort -> FQSort
-markerValSort s = if isMapArrRetSort s then s else mapArraySort
-
--- | A2.2-string (keys): the $has component sort a map-return marker implies —
--- int-0/1 presence over the marker's KEY sort.
-markerHasSort :: FQSort -> FQSort
-markerHasSort (FQArr FQStr _) = FQArr FQStr FQInt
-markerHasSort _               = mapArraySort
-
 -- | LEVER-A2.2: the SYNTACTIC array-encodable map check used in 'bodyToPredM',
 -- which has no AliasMap (the PAIR-RET-2 precedent): a literal @map[int,int]@ or
 -- @map[int,bool]@ callee return / param. An alias-hidden map return keeps FQInt
@@ -4309,29 +3908,6 @@ mapKeyTerm env se kE = case scalarIntTerm env se kE of
   Just k  -> Just k
   Nothing -> strValTerm env se kE
 
--- | LEVER-A2.1: one peeled step of a straight-line map-returning body chain.
-data MapRetStep
-  = MRGet Name FQPred FQPred FQSort  -- ^ bound var, presence pred (PROVE), value select (pin), value sort (A2.2-string: Str for a string-map read, else int)
-  | MRDef Name FQPred                 -- ^ bound var, defining scalar term (pin)
-  | MRCall Name Name (Maybe FQPred) (Maybe FQPred) FQSort [Expr]
-    -- ^ AoC B5 (MAP-PUT-LET-1, D13 (b)): bound var, contracted callee, its
-    --   substituted pre (PROVE on the chain's path), its substituted post
-    --   (ASSUMED from this step on, over the bound var's fresh components),
-    --   the callee's map-return marker sort, and the surface arguments.
-
--- | F-011.3: a guarded tree of map-return leaves. A 'Leaf' carries the
--- straight-line steps peeled on its path (each 'MRGet' its presence obligation
--- and pin, each 'MRDef' its scalar pin) plus the terminal component pair; a
--- 'Branch' carries the reflected guard and its two arms. Reflecting an @if@
--- through the array-valued result is sound and stays in QF_AUFLIA (same
--- fragment as the straight-line map path): each leaf becomes one component-pin
--- constraint with the path guard conjoined onto its LHS and the arm tag taken
--- from provenance (§6.1 exact-reflection; a branch-free body is a single Leaf,
--- byte-identical to the pre-F-011.3 straight-line emission).
-data MapRetTree
-  = Leaf [MapRetStep] (FQPred, FQPred)
-  | Branch FQPred MapRetTree MapRetTree
-
 -- | LEVER-A2.1 (read-modify-write class): peel a straight-line, ANF'd,
 -- let-expanded map-returning body — a spine of lets whose RHSs are map-gets
 -- or scalar int terms, terminating in a pure map term. Each map-get step
@@ -4452,22 +4028,6 @@ mapRetChainC cenv proved blocked esRet se0 = go se0
     prependStep :: MapRetStep -> MapRetTree -> MapRetTree
     prependStep st (Leaf steps term) = Leaf (st : steps) term
     prependStep st (Branch g l r)    = Branch g (prependStep st l) (prependStep st r)
-
--- | F-011.3: flatten a 'MapRetTree' to one entry per leaf —
--- @(path steps, accumulated guard predicates, terminal component pair,
--- outermost-branch provenance)@. Guards accumulate top-down (@¬g@ on the else
--- arm); provenance is the OUTERMOST branch side (@Nothing@ for a branch-free
--- tree), mirroring 'pathBranchSides' so a refuted arm localizes structurally
--- (@body-post-then@/@body-post-else@) rather than by a path-index midpoint.
-flattenMapRetTree :: MapRetTree -> [([MapRetStep], [FQPred], (FQPred, FQPred), Maybe Bool)]
-flattenMapRetTree = go [] Nothing
-  where
-    go accG prov (Leaf steps term) = [(steps, accG, term, prov)]
-    go accG prov (Branch g l r)    =
-         go (accG ++ [g])       (setProv True  prov) l
-      ++ go (accG ++ [FQNot g]) (setProv False prov) r
-    setProv side Nothing = Just side
-    setProv _    p       = p
 
 -- | LET-PAT-HANG-1: rewrite each pair pattern of a @let@ to projections, before
 -- any pass that reads a @let@ one variable at a time. The binding
@@ -5847,21 +5407,6 @@ wdArgs c es = do
   pure (map fst rs, concatMap snd rs)
 
 -- | CLAUSE-WELLDEF-1: a total unary application.
--- | EXAMPLES-VERIFY-REGRESS-1: whether every conjunct of a definedness goal
--- is syntactically one of the conjuncts of the given facts (after flattening
--- `and` and removing double negation, which the `=>` and `or` walk adds).
--- Then @facts ⟹ goal@ holds propositionally, so the obligation needs no
--- solver call. Syntactic only: a goal entailed in any other way is emitted.
-wdGoalInContext :: [FQPred] -> FQPred -> Bool
-wdGoalInContext facts goal = all (`elem` known) (conjunctsOf goal)
-  where
-    known = concatMap conjunctsOf facts
-    conjunctsOf p = case p of
-      FQAnd ps         -> concatMap conjunctsOf ps
-      FQNot (FQNot q)  -> conjunctsOf q
-      FQTrue           -> []
-      _                -> [p]
-
 wd1 :: [FQPred] -> Expr -> (FQPred -> FQPred) -> Maybe (FQPred, [WDObl])
 wd1 c a f = (\(x, os) -> (f x, os)) <$> exprToPredWDR c a
 
@@ -6116,21 +5661,6 @@ atomicQualifiers sortMap fn clause pred =
     FQAnd ps -> concatMap (atomicQualifiers sortMap fn clause) ps
     FQOr  ps -> concatMap (atomicQualifiers sortMap fn clause) ps
     _ -> []
-
-predVars :: FQPred -> [Text]
-predVars (FQVar v)            = [v]
-predVars (FQLit _)            = []
-predVars FQTrue               = []
-predVars FQFalse              = []
-predVars (FQBinPred _ l r)   = predVars l ++ predVars r
-predVars (FQBinArith _ l r)  = predVars l ++ predVars r
-predVars (FQAnd ps)           = concatMap predVars ps
-predVars (FQOr  ps)           = concatMap predVars ps
-predVars (FQNot p)            = predVars p
-predVars (FQKVar _ args)      = concatMap predVars args
-predVars (FQApp _ args)       = concatMap predVars args  -- NIW: measure args carry the free vars
-predVars (FQIte c a b)        = concatMap predVars [c, a, b]
-predVars (FQImplies a b)      = predVars a ++ predVars b
 
 -- | MAP-RET-POST-1: does this predicate read `result` through the split map
 -- encoding? 'mapPairTermsC' rewrites a map-rooted contract term into the
@@ -6450,25 +5980,6 @@ bodyToPredFromRSC seed be@BodyEnv{ beContracts = cenv } bodyCtx expr =
       in evalState go s
 
 -- | Fresh name generator for alpha-renaming.
--- | FQ-NAME-COLLIDE-1: the refinement @{ v : s | v = t }@ that pins a binder
--- to its defining term. When @t@ names @v@ itself (a parameter called @v@), the
--- bound variable would capture it: @{ v : int | v = (v + 1) }@ is false and
--- makes the whole environment false, and @{ v : int | v = v }@ says nothing.
--- So the bound variable is @v@ unless @t@ names it, and otherwise the first of
--- @v0@, @v1@, ... that @t@ does not name. The text is unchanged whenever no
--- capture was present.
-selfEqReft :: FQSort -> FQPred -> FQReft
-selfEqReft srt t = FQReft w srt (FQBinPred FQEq (FQVar w) t)
-  where
-    -- 'predSymbols' returns printed names, and every candidate is printed as
-    -- itself, so this compares what the solver reads. The list is infinite and
-    -- 'named' finite, so a candidate always exists.
-    named = predSymbols t
-    w = case [ c | c <- "v" : [ "v" <> T.pack (show i) | i <- [0 :: Int ..] ]
-                 , not (c `Set.member` named) ] of
-          (c : _) -> c
-          []      -> "v"
-
 freshName :: MonadState Int m => Name -> m Text
 freshName base = do
   n <- get
@@ -8940,143 +8451,10 @@ guardToPredM :: Map Name Name -> SortEnv -> Expr -> State Int (Maybe FQPred)
 guardToPredM env se = classifyGuardM env se . readerExpr
 
 -- ---------------------------------------------------------------------------
--- Flattening and path counting (v0.8.0)
--- ---------------------------------------------------------------------------
-
--- | Flatten a BodyVC tree into a list of paths.
--- Each path is (guard, let-bindings, result predicate).
--- For SimpleVC, the guard is FQTrue (unconditional).
--- For BranchVC, each branch produces paths with guard conjunction.
-flattenBodyVC :: BodyVC -> [FlatPath]
-flattenBodyVC = map (\(p, _, _) -> p) . flattenBodyVCTagged
-
--- | CALL-RESULT-MARK-1 (byte-io-proposal Rev 2b item 2.3, condition C1): the
--- same paths as 'flattenBodyVC', which is its projection, so the two cannot
--- disagree and the .fq text cannot change. Each path also carries, apart, the
--- atoms of its branch guards and the atoms of the call posts on it.
--- 'flattenBodyVC' merges the two into one path guard, and the clause-1 cone
--- must tell a recorded fact (a post) from a path atom (a guard).
-flattenBodyVCTagged :: BodyVC -> [(FlatPath, [FQPred], [FQPred])]
-flattenBodyVCTagged (SimpleVC lbs result) = [((FQTrue, lbs, result), [], [])]
-flattenBodyVCTagged (BranchVC guard _ thenVC elseVC) =
-  let thenPaths = [ ((conjoin guard g, lbs, r), atomsOf guard ++ gs, ps)
-                  | ((g, lbs, r), gs, ps) <- flattenBodyVCTagged thenVC ]
-      elsePaths = [ ((conjoin (FQNot guard) g, lbs, r), atomsOf (FQNot guard) ++ gs, ps)
-                  | ((g, lbs, r), gs, ps) <- flattenBodyVCTagged elseVC ]
-  in thenPaths ++ elsePaths
--- v0.9.0: Flatten a CallVC by threading postcondition as guard and
--- result variable as let-binding into the continuation paths.
--- The precondition obligation is emitted separately during constraint
--- emission — it is NOT folded into the body-post constraint.
-flattenBodyVCTagged (CallVC CallSite{ cvPostAssumption = mPost, cvResultVar = resultVar, cvResultSort = resultSort } cont) =
-  let contPaths = flattenBodyVCTagged cont
-      -- Add result variable as a let-binding and postcondition as guard
-      resultLB = LetBinding resultVar resultSort (FQVar resultVar)
-      -- LEVER-A2.1: a map-returning callee's result is a SPLIT component pair;
-      -- declare the components (self-eq declaration, the resultLB pattern) so
-      -- the assumed post and downstream map ops that root on them are bound.
-      -- A2.2-string: string-map returns split too; $val at the marker's value sort.
-      compLBs = [ LetBinding (resultVar <> sfx) srt (FQVar (resultVar <> sfx))
-                | isMapArrRetSort resultSort
-                , (sfx, srt) <- [ ("$has", markerHasSort resultSort)
-                                , ("$val", markerValSort resultSort) ] ]
-  in [ ( ( conjoinAll [guard, fromMaybe FQTrue mPost]
-         , resultLB : compLBs ++ lbs
-         , resultPred )
-       , gs
-       , maybe [] atomsOf mPost ++ ps )
-     | ((guard, lbs, resultPred), gs, ps) <- contPaths
-     ]
-
--- | LEVER-A2.1: does any flattened path RETURN an array-sorted let-bound var
--- (a map-returning call's result)? The generic body-post constraint equates
--- `result` (int reft) against the path result — ill-sorted for an array var,
--- so the caller routes to fallback instead (§6.1).
--- MAP-IF-1 (AoC B4, D9 (b)): a path whose result is a split map parameter
--- (the 'markTailArrLeaves' leaf, 'isSplitMapName' over the function's sort
--- env) counts too, so the decision below and 'pinnableTail' stay one.
-arrayResultPath :: SortEnv -> BodyVC -> Bool
-arrayResultPath se bvc = any (arrTail se) (flattenBodyVC bvc)
-
--- | MAP-RET-CALL (A4 F-2): is this flattened path's tail a map-returning
--- CALL-RESULT var (a marker-sorted LetBinding on the path)? Every path must be
--- for the component-pinned tail-call emission. MAP-IF-1 (AoC B4, D9 (b)): a
--- split map parameter tail (declared only as v$has / v$val) is pinnable too,
--- so a parameter leaf beside a call leaf pins each leaf to its own
--- components. A scalar tail, or a map leaf whose type 'mapArrEncodableTy'
--- refuses (it has no split binders), still routes the function to fallback.
-pinnableTail :: SortEnv -> (FQPred, [LetBinding], FQPred) -> Bool
-pinnableTail = arrTail
-
--- | The shared leaf test of 'arrayResultPath' and 'pinnableTail'.
-arrTail :: SortEnv -> (FQPred, [LetBinding], FQPred) -> Bool
-arrTail se (_, lbs, rp) = case rp of
-  FQVar v -> any (\lb -> lbName lb == v && isMapArrRetSort (lbSort lb)) lbs
-             || isSplitMapName se v
-  _       -> False
-
--- | MAP-IF-1 (AoC B4, D9): a split map parameter — declared only through its
--- components @v$has@ / @v$val@, never under its bare name.
-isSplitMapName :: SortEnv -> Name -> Bool
-isSplitMapName se v =
-     Map.notMember v se
-  && Map.member (v <> "$has") se
-  && Map.member (v <> "$val") se
-
--- | Per-path outermost-branch provenance, in the SAME order as 'flattenBodyVC'.
--- For each flattened path: @Just True@ if it descends from the then-subtree of
--- the outermost 'BranchVC', @Just False@ from the else-subtree, @Nothing@ if the
--- tree has no branch (unconditional). Used to localize a refuted arm structurally
--- rather than by a path-index midpoint, which mislabels under unbalanced nesting
--- (unequal then/else path counts). Mirrors 'flattenBodyVC's recursion so the two
--- lists align positionally.
-pathBranchSides :: BodyVC -> [Maybe Bool]
-pathBranchSides (SimpleVC _ _)             = [Nothing]
-pathBranchSides (BranchVC _ _ thenVC elseVC) =
-  [Just True  | _ <- flattenBodyVC thenVC] ++
-  [Just False | _ <- flattenBodyVC elseVC]
-pathBranchSides (CallVC _ cont)  = pathBranchSides cont
-
--- | Count paths in a BodyVC tree with an upper bound.
--- Stops counting once the limit is exceeded (avoids state explosion).
-countPathsBounded :: Int -> BodyVC -> Int
-countPathsBounded limit = go
-  where
-    go (SimpleVC _ _) = 1
-    go (BranchVC _ _ tvc evc) =
-      let tc = go tvc
-      in if tc >= limit then tc
-         else let ec = go evc
-              in min limit (tc + ec)
-    go (CallVC _ cont) = go cont  -- v0.9.0: paths determined by continuation
-
--- | v0.9.0: Collect all call-pre obligations from a BodyVC tree.
--- Returns (calleeName, preconditionPred, pathGuard) for each CallVC
--- that has a non-Nothing precondition obligation.
--- Path guards are accumulated through BranchVC nodes.
--- F-NIW-4: each obligation carries its path's prior-call context — the result var,
--- sort, and assumed post of every CallVC on the path before it. A later call whose
--- precondition references an earlier call's result (e.g. withdraw-twice's
--- `(withdraw after-first second)`) is then provable under the earlier call's
--- assumed post (assume-guarantee; the trust meet over those callees is taken
--- downstream by TrustReport over the syntactic call graph). Without this context
--- the result var is a free variable in the param-scoped call-pre constraint.
--- | COMP-4 (b) intro-side: every (callee, translated-args) call site in the VC
--- tree, for emitting per-call payload-subtyping obligations. Path-independent
--- (the subtyping is a static fact about the arg/param types, not a runtime
--- obligation), so guards/context are not collected.
-collectCallSites :: BodyVC -> [(Name, [FQPred])]
-collectCallSites (SimpleVC _ _)               = []
-collectCallSites (BranchVC _ _ t e)           = collectCallSites t ++ collectCallSites e
-collectCallSites (CallVC CallSite{ cvCallee = c, cvArgs = args } cont) = (c, args) : collectCallSites cont
-
--- ---------------------------------------------------------------------------
 -- PAYLOAD-RETURN-CHECK-1 (AoC B2c, plan Rev 4 D3/D5): a sum or Result return
 -- owes its declared payload refinement at each return leaf.
 -- ---------------------------------------------------------------------------
 
--- | Every call-result binder of the tree, mapped to its callee. Binder names
--- are fresh and unique across the tree, so one whole-tree map is sound.
 -- | AoC B2c (CALLRES-MATCH-PAYLOAD-1): the RefEnv key of a callee's declared
 -- return-payload refinement for arm key @k@ (@$ok@, @$err@, @$<Ctor>@). The
 -- @\@ret:@ prefix cannot spell a source binder or an emitter binder, so no
@@ -9392,19 +8770,6 @@ substVars sub = go
       EAwait a     -> EAwait (go a)
       _            -> e
 
-callResultCallees :: BodyVC -> Map Name (Name, [FQPred])
-callResultCallees (SimpleVC _ _)     = Map.empty
-callResultCallees (BranchVC _ _ t e) = Map.union (callResultCallees t) (callResultCallees e)
-callResultCallees (CallVC CallSite{ cvCallee = c, cvArgs = as, cvResultVar = rv } cont) = Map.insert rv (c, as) (callResultCallees cont)
-
--- | Every let binder of the tree ('LetBinding' only, never a 'LetFact'),
--- mapped to its right-hand side.
-letAliasRhs :: BodyVC -> Map Name FQPred
-letAliasRhs bvc = Map.fromList
-  [ (lbName lb, lbRhs lb)
-  | ((_, lbs, _), _, _) <- flattenBodyVCTagged bvc
-  , lb@LetBinding{} <- lbs ]
-
 -- | Where a value's alias chain ends (D3).
 data AliasRoot
   = RootParam Name    -- ^ a parameter of the current function
@@ -9707,80 +9072,6 @@ collectCallBindersIn locals (CallVC CallSite{ cvCallee = c, cvPostParts = parts,
 builtinBinder :: CallBinder -> Bool
 builtinBinder b = not (cbLocalFn b) && Set.member (cbCallee b) abstractedBuiltins
 
--- | ABSTRACTION-LEN-EXACT-1 (byte-io-proposal Rev 2b item 7): each call of
--- an 'exactLengthBuiltins' arm in the emitted tree, as its result variable and
--- the @"lemma"@ part of the arm that states the result's exact length
--- (@bytesLen(r) = e - s@ for a slice). Read from 'cvPostParts', where the arm
--- tagged it, never from the merged post. The cone counts an entry for a
--- constraint only when the atom is one of that constraint's call-post facts,
--- so the call is on its path (condition C1).
-collectLenDefs :: BodyVC -> Map Name FQPred
-collectLenDefs (SimpleVC _ _)     = Map.empty
-collectLenDefs (BranchVC _ _ t e) = Map.union (collectLenDefs t) (collectLenDefs e)
-collectLenDefs (CallVC CallSite{ cvCallee = c, cvPostParts = parts, cvResultVar = rv } cont) =
-  Map.union here (collectLenDefs cont)
-  where
-    here = Map.fromList $
-      [ (rv, a)
-      | Set.member c exactLengthBuiltins
-      , ("lemma", a@(FQBinPred FQEq (FQApp h [FQVar r]) _)) <- parts
-      , r == rv, Set.member h lengthHeads ]
-      -- AoC B5 (plan D7a): list-tail's Success part, guarded by the match
-      -- tag, keyed by the payload binder its equation defines. The cone
-      -- reads only that equation's length as the payload's length symbol;
-      -- the whole part stays a recorded fact ('LLMLL.AbstractionCone').
-      ++ [ (t, a)
-         | c == "list-tail", Set.member c exactLengthBuiltins
-         , ("lemma", a@(FQOr [FQNot (FQVar _), FQAnd cs])) <- parts
-         , FQBinPred FQEq (FQApp "listLen" [FQVar t]) _ <- cs ]
-
--- OBLIG-D4: each obligation also carries the call's SURFACE argument vector,
--- which names the call site (two calls to one callee from one body are
--- otherwise indistinguishable in the origin table).
---
--- BYTES-TABULATE-1: each 'cvPreParts' entry is one more obligation, its callee
--- slot @<callee>:<poTag>@ (so its clause tag is @call-pre:<callee>:<poTag>@)
--- and its last component the constants its constraint environment declares.
--- Every other obligation declares none.
-collectCallPreObligations :: BodyVC -> [(Name, FQPred, FQPred, [(Text, FQSort, FQPred)], [LetBinding], [Expr], [(Name, FQSort)])]
-collectCallPreObligations = go FQTrue []
-  where
-    go _guard _calls (SimpleVC _ _) = []
-    go guard calls (BranchVC g _ thenVC elseVC) =
-      go (conjoin guard g) calls thenVC ++ go (conjoin guard (FQNot g)) calls elseVC
-    go guard calls (CallVC CallSite{ cvCallee = callee, cvArgExprs = argEs, cvPreObligation = mPre, cvPostAssumption = mPost
-                                   , cvResultVar = rVar, cvResultSort = rSort, cvPreParts = preParts } cont) =
-      let preObligs = (case mPre of
-            -- F-NIW-4b: attach the path's let-bindings (which prependLB has pushed
-            -- into the leaf of `cont`) so a precondition referencing a let-bound
-            -- non-call value (e.g. `(g y)` where `y = x+1`) can be proved under
-            -- that value's defining equality. The emission filters them to the
-            -- subset in scope at the call.
-            Just prePred -> [(callee, prePred, guard, calls, subtreeLbs cont, argEs, [])]
-            Nothing      -> [])
-            ++ [ (callee <> ":" <> poTag po, poPred po, guard, calls, subtreeLbs cont, argEs, poBinders po)
-               | po <- preParts ]
-          -- subsequent obligations may assume this call's post over its result var
-          calls' = calls ++ [(rVar, rSort, fromMaybe FQTrue mPost)]
-          contObligs = go guard calls' cont
-      in preObligs ++ contObligs
-
--- | REC-DESCENT (v0.14.25): like 'collectCallPreObligations', but yields the
--- callee's translated ARGUMENTS (not its precondition) for EVERY 'CallVC' node,
--- so the descent emitter can substitute them into the callee's measure. Same
--- path-guard / prior-call-context threading as the call-pre walk.
-collectDescentSites :: BodyVC -> [(Name, [FQPred], FQPred, [(Text, FQSort, FQPred)], [LetBinding])]
-collectDescentSites = go FQTrue []
-  where
-    go _guard _calls (SimpleVC _ _) = []
-    go guard calls (BranchVC g _ thenVC elseVC) =
-      go (conjoin guard g) calls thenVC ++ go (conjoin guard (FQNot g)) calls elseVC
-    go guard calls (CallVC CallSite{ cvCallee = callee, cvArgs = args, cvPostAssumption = mPost
-                                   , cvResultVar = rVar, cvResultSort = rSort } cont) =
-      let here    = [(callee, args, guard, calls, subtreeLbs cont)]
-          calls'  = calls ++ [(rVar, rSort, fromMaybe FQTrue mPost)]
-      in here ++ go guard calls' cont
-
 -- ---------------------------------------------------------------------------
 -- Surface-expression rendering (OBLIG-D4)
 -- ---------------------------------------------------------------------------
@@ -9825,154 +9116,6 @@ renderCallSite :: [(Name, Type)] -> [Expr] -> Text
 renderCallSite params args =
   let paramSubst = Map.fromList $ zip (map fst params) ["$p" <> T.pack (show i) | i <- [0::Int ..]]
   in "(" <> T.intercalate " " (map (exprToSExpr . alphaCanonExpr paramSubst) args) <> ")"
-
--- | F-NIW-4b: all let-bindings reachable in a BodyVC. `prependLB` parks
--- let-bindings at the leaf SimpleVC of a CallVC continuation, so a call-pre
--- obligation's path lbs are gathered from its continuation subtree.
-subtreeLbs :: BodyVC -> [LetBinding]
-subtreeLbs (SimpleVC lbs _)          = lbs
-subtreeLbs (BranchVC _ _ t e)        = subtreeLbs t ++ subtreeLbs e
-subtreeLbs (CallVC _ cont) = subtreeLbs cont
-
--- | COMP-3b-general: every match-introduced binder (synthetic guard + arm
--- payloads) carried in a 'BranchVC' binder field across the whole VC tree, so the
--- driver can declare them all at trivial refinement FQTrue. This is the SOLE
--- emitter of these binders — it generalizes the former single-shot
--- @extraResultBinds@ from one top-level match to arbitrarily-nested matches.
--- Soundness (professor confirm gate, Q1): each binder is 'freshName'-unique
--- (globally distinct, well-formed flat context) and a payload symbol only occurs
--- in its own arm's path predicates, so a flat FQTrue declaration is vacuous on any
--- constraint where it does not occur — the validity-preserving weakening lemma.
-collectBranchBinders :: BodyVC -> [(Name, FQSort, FQPred)]
-collectBranchBinders (SimpleVC _ _)            = []
-collectBranchBinders (BranchVC _ bs t e)       = bs ++ collectBranchBinders t ++ collectBranchBinders e
-collectBranchBinders (CallVC _ cont) = collectBranchBinders cont
-
--- | F-NIW-4b: the subset of candidate let-bindings whose RHS free variables are
--- all already in scope (params ∪ prior-call results ∪ already-included lbs),
--- to a fixpoint and in dependency order. Out-of-scope lbs (e.g. bound after the
--- call) are excluded — admitting them would re-introduce free variables. Sound:
--- an lb is a let-definition equality, a tautology in context.
--- SCRUT-DEAD-ARM-PRE-1: the call-pre and descent callers put the match branch
--- binders (tag and payload) in the scope: they are declared in every environment
--- (ARM-CALL-FREEVAR-1), so a let fact that names one is in scope.
-inScopeLbs :: Set.Set Text -> [LetBinding] -> [LetBinding]
-inScopeLbs scope lbs0 =
-  let (ok, rest) = partition (\lb -> all (`Set.member` scope) (predVars (lbRhs lb))) lbs0
-  in if null ok
-       then []
-       else ok ++ inScopeLbs (foldr (Set.insert . lbName) scope ok) rest
-
--- ---------------------------------------------------------------------------
--- Predicate helpers (v0.8.0)
--- ---------------------------------------------------------------------------
-
--- | Conjoin two predicates, simplifying FQTrue identity.
-conjoin :: FQPred -> FQPred -> FQPred
-conjoin FQTrue q     = q
-conjoin p      FQTrue = p
-conjoin p      q      = FQAnd [p, q]
-
--- | Conjoin a list of predicates.
-conjoinAll :: [FQPred] -> FQPred
-conjoinAll = foldr conjoin FQTrue
-
--- | RESP-FACT-1: decide a CLOSED predicate (no variable, k-var or application
--- leaf) over int literals. @Nothing@ for an open predicate. Used to fold a
--- closed call-pre RHS (true → not emitted; false → emitted as @false@).
---
--- POST-SELF-EQ-1: a comparison of two structurally equal terms is decided too
--- (@=@, @>=@, @<=@ true; @!=@, @>@, @<@ false), open or not, because every
--- .fq term is a total function of its symbols. liquid-fixpoint simplifies the
--- same goal to @true@ and rejects it ("RHS without single conjunct"). The
--- definedness of the terms is not decided here; 'emitWd' checks it.
-evalClosedFQ :: FQPred -> Maybe Bool
-evalClosedFQ p = case p of
-  FQTrue          -> Just True
-  FQFalse         -> Just False
-  FQAnd ps        -> and <$> mapM evalClosedFQ ps
-  FQOr ps         -> or  <$> mapM evalClosedFQ ps
-  FQNot q         -> not <$> evalClosedFQ q
-  FQBinPred op a b
-    | a == b, op `elem` [FQEq, FQGe, FQLe] -> Just True
-    | a == b, op `elem` [FQNeq, FQGt, FQLt] -> Just False
-  FQBinPred op a b -> do
-    x <- closedInt a
-    y <- closedInt b
-    case op of
-      FQGe  -> Just (x >= y)
-      FQGt  -> Just (x > y)
-      FQLe  -> Just (x <= y)
-      FQLt  -> Just (x < y)
-      FQEq  -> Just (x == y)
-      FQNeq -> Just (x /= y)
-      _     -> Nothing
-  _ -> Nothing
-  where
-    closedInt (FQLit n) = Just n
-    closedInt (FQBinArith op a b) = do
-      x <- closedInt a
-      y <- closedInt b
-      case op of
-        FQAdd -> Just (x + y)
-        FQSub -> Just (x - y)
-        _     -> Nothing
-    closedInt _ = Nothing
-
--- | DECREASES-LIT-COMPONENT-1 (D10): fold the CLOSED comparisons of a goal
--- (both sides integer literals, @+@/@-@ only) to @true@/@false@ and absorb
--- them: a true conjunct and a false disjunct are dropped, a false conjunct
--- makes its conjunction false, a true disjunct makes its disjunction true; an
--- empty conjunction is true and an empty disjunction false. An open atom is
--- left as it is (@x < x@ stays: only literal comparisons are decided here),
--- and a predicate with no closed atom is returned unchanged, so a descent
--- with no closed measure component prints byte-identically.
-foldClosedFQ :: FQPred -> FQPred
-foldClosedFQ p = case p of
-  FQAnd ps ->
-    let qs = map foldClosedFQ ps
-    in if FQFalse `elem` qs then FQFalse
-       else if qs == ps then p
-       else case filter (/= FQTrue) qs of
-              []  -> FQTrue
-              [q] -> q
-              rs  -> FQAnd rs
-  FQOr ps ->
-    let qs = map foldClosedFQ ps
-    in if FQTrue `elem` qs then FQTrue
-       else if qs == ps then p
-       else case filter (/= FQFalse) qs of
-              []  -> FQFalse
-              [q] -> q
-              rs  -> FQOr rs
-  FQNot q -> case foldClosedFQ q of
-    FQTrue  -> FQFalse
-    FQFalse -> FQTrue
-    q'      -> FQNot q'
-  FQBinPred _ a b
-    | closedT a, closedT b -> case evalClosedFQ p of
-        Just True  -> FQTrue
-        Just False -> FQFalse
-        Nothing    -> p
-  _ -> p
-  where
-    closedT (FQLit _) = True
-    closedT (FQBinArith op a b) = op `elem` [FQAdd, FQSub] && closedT a && closedT b
-    closedT _ = False
-
--- | Lexicographic strict-less predicate: gs <_lex fs (callee tuple strictly below
--- caller tuple). REC-DESCENT lexicographic (k>1). k=1 collapses to a bare '<' so a
--- k=1 descent '.fq' is byte-identical to the pre-lexicographic encoding; k>1 is the
--- QF-LIA disjunction ⋁ᵢ (g₀=f₀ ∧ … ∧ g_{i-1}=f_{i-1} ∧ gᵢ<fᵢ), each atom linear.
--- Precondition: length gs == length fs (the caller enforces the equal-length gate;
--- a lexicographic order over differing arities is undefined — professor ruling (b)).
-lexLess :: [FQPred] -> [FQPred] -> FQPred
-lexLess [g] [f] = FQBinPred FQLt g f
-lexLess gs  fs  = FQOr [ mkTerm i | i <- [0 .. length gs - 1] ]
-  where
-    mkTerm i = let eqs = [ FQBinPred FQEq (gs !! j) (fs !! j) | j <- [0 .. i - 1] ]
-                   lt  = FQBinPred FQLt (gs !! i) (fs !! i)
-               in if null eqs then lt else FQAnd (eqs ++ [lt])
 
 -- ---------------------------------------------------------------------------
 -- NIW (v0.12): measure-class emission helpers (REF-META-2 §4 / REF-META-3 §4.2)
@@ -11895,21 +11038,6 @@ nfPredShaped = \case
   FQFalse   -> True
   FQImplies _ _ -> True
   _         -> False
-
--- | Capture-free predicate substitution.
--- Replaces free variables in a FQPred according to the substitution map.
--- Variables not in the map are left unchanged.
-applySubst :: Map Name FQPred -> FQPred -> FQPred
-applySubst subst (FQVar v) = Map.findWithDefault (FQVar v) v subst
-applySubst subst (FQBinPred op l r) = FQBinPred op (applySubst subst l) (applySubst subst r)
-applySubst subst (FQBinArith op l r) = FQBinArith op (applySubst subst l) (applySubst subst r)
-applySubst subst (FQAnd ps) = FQAnd (map (applySubst subst) ps)
-applySubst subst (FQOr ps) = FQOr (map (applySubst subst) ps)
-applySubst subst (FQNot p) = FQNot (applySubst subst p)
-applySubst subst (FQApp f args) = FQApp f (map (applySubst subst) args)  -- NIW: substitute measure args
-applySubst subst (FQIte c a b) = FQIte (applySubst subst c) (applySubst subst a) (applySubst subst b)
-applySubst subst (FQImplies a b) = FQImplies (applySubst subst a) (applySubst subst b)
-applySubst _ p = p  -- FQLit, FQTrue, FQFalse unchanged
 
 -- | Does the postcondition use constructor-dependent reasoning?
 -- If the postcondition contains EMatch on "result", the EMatch encoding

@@ -1,0 +1,5 @@
+;; EMITTER-STRUCTURE-1. A let binder that reads a sum parameter, in a call pre and a descent.
+(type S (| A int) (| B int))
+(def-shell need [x: int] -> int (pre (>= x 0)) (post (>= result 0)) x)
+(def-shell f [r: S n: int] -> S (pre (>= n 0)) (post (= result r)) (decreases n)
+  (if (= n 0) r (let [[s r] [d (need n)]] (f s (- n 1)))))

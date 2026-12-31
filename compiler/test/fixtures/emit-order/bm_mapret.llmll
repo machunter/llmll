@@ -1,0 +1,4 @@
+;; EMITTER-STRUCTURE-1. The range fact on a call pre and the post of a map return.
+(def-shell nn [m: map[int,bool] k: int] -> int (pre (and (map-has m k) (= (map-get m k) true))) (post (>= result 0)) 0)
+(def-shell g [m: map[int,bool] k: int] -> map[int,bool] (pre (and (map-has m k) (= (map-get m k) true))) (post (and (map-has result k) (= (map-get result k) true))) (map-put m k true))
+(def-shell f [m: map[int,bool] k: int] -> map[int,bool] (pre (and (map-has m k) (= (map-get m k) true))) (post (map-has result k)) (let [[q (g m k)]] (map-put q k true)))

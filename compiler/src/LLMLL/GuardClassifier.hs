@@ -40,12 +40,12 @@ import qualified Data.Text as T
 
 import LLMLL.Syntax (Name, Expr(..), PrimSrc(..), PrimForm(..), Literal(..), ConstArith(..), groundInt, constArith)
 import LLMLL.FixpointIR (FQPred(..), FQBinOp(..), FQSort(..), strlitConst)
--- F1: SortEnv is a type alias defined in FixpointEmit. We import it
+-- F1: SortEnv is a type alias defined in LLMLL.Emit.Sort. We import it
 -- as Map Name FQSort directly since it's just a type alias.
--- The canonical import path is LLMLL.FixpointEmit.SortEnv.
+-- The canonical import path is LLMLL.Emit.Sort.SortEnv.
 
 -- | SortEnv maps variable names to their FQ sorts.
--- Duplicated from FixpointEmit to avoid circular imports.
+-- Duplicated from the time when FixpointEmit, which imports this module, defined it.
 -- Both definitions are identical: @type SortEnv = Map Name FQSort@.
 type SortEnv = Map Name FQSort
 

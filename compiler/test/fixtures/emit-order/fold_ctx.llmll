@@ -1,0 +1,3 @@
+;; EMITTER-STRUCTURE-1. As fold_true, with a let binder in the context of each call.
+(def-shell f [m: int] -> int (pre (>= m 0)) (post (>= result 0)) (decreases 1) (if (= m 0) 0 (let [[d (- m 1)]] (g d))))
+(def-shell g [p: int] -> int (pre (>= p 0)) (post (>= result 0)) (decreases 0) (if (= p 0) 0 (let [[d (- p 1)]] (f d))))

@@ -1,0 +1,2 @@
+;; EMITTER-STRUCTURE-1. A measure component that does not translate: skipped in the floor, a warning for the descent.
+(def-shell f [m: int n: int] -> int (pre (and (>= m 0) (>= n 0))) (post (>= result 0)) (decreases m (* n n)) (if (= m 0) 0 (f (- m 1) n)))

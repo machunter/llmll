@@ -122,6 +122,7 @@ import RecheckSpec (recheckSpec)
 import DivSpec (divSpec, divStep2Spec)
 import DeterminacySpec (determinacySpec)
 import EmitStructureSpec (emitStructureSpec)  -- EMITTER-STRUCTURE-1
+import EmitOrderSpec (emitOrderSpec)  -- EMITTER-STRUCTURE-1
 import qualified SortMovedSpec  -- EMITTER-STRUCTURE-1
 import VerdictFixes2Spec (verdictFixes2Spec)
 import LLMLL.EvidenceKey (evidenceKey, evidenceKeys, moduleKeyEnv)  -- HASH-PRE-ASYM; TRUST-REPORT-GATE-1
@@ -32892,6 +32893,7 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
   divStep2Spec
   determinacySpec
   emitStructureSpec
+  emitOrderSpec
   SortMovedSpec.spec
   verdictFixes2Spec
 

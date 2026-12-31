@@ -1,0 +1,4 @@
+;; EMITTER-STRUCTURE-1. A let binder that reads a map component, in a call pre and a descent.
+(def-shell need [x: int b: bool] -> int (pre (and b (>= x 0))) (post (>= result 0)) x)
+(def-shell f [m: map[int,int] n: int] -> int (pre (and (>= n 0) (map-has m 0))) (post (>= result 0)) (decreases n)
+  (if (= n 0) 0 (let [[b (map-has m 0)] [d (need n b)]] (if b (f m (- n 1)) 0))))

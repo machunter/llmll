@@ -1410,7 +1410,7 @@ injectOpenedAliases entryStmts allCS =
 -- (REFINED-PARAM-UNCHECKED-1: 'collectDeclaredRequires'), or a sized bytes[n]
 -- parameter (LAMBDA-BYTES-LEN-1). Call-site pre
 -- obligations come only from a built body VC
--- ('FixpointEmit.collectCallPreObligations'), so nothing proved the callee's
+-- ('Emit.BodyVC.collectCallPreObligations'), so nothing proved the callee's
 -- pre at these sites; the runtime assertion is the only check. 'faithful' is
 -- the emitter's body-faithful list.
 --
@@ -1932,7 +1932,7 @@ entryHeadlineLevel e = demoteJointTested e $ case teEffectivePostLevel e of
 --
 -- The 'requires' predicate a caller must establish to invoke a function
 -- soundly. Sourced from the function's OWN 'csPre' contract (the same 'FQPred'
--- the per-call-site obligation reads in 'FixpointEmit.collectCallPreObligations'
+-- the per-call-site obligation reads in 'Emit.BodyVC.collectCallPreObligations'
 -- — this is the per-FUNCTION-contract dual), NOT the caller-side 'erCallPreFns'.
 --
 -- An obligation is on F's axis iff:

@@ -1,0 +1,2 @@
+;; EMITTER-STRUCTURE-1. A match payload whose refinement does not translate: a fallback.
+(def-shell f [y: Result[(where [s: int] (< (abs s) 4)), string] b: bool] -> int (post (< result 4)) (if b 1 (match y ((Success k) k) ((Error e) 0))))

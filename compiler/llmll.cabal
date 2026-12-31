@@ -40,10 +40,19 @@ library
       LLMLL.Hub
       LLMLL.HubQuery
       LLMLL.FixpointIR
+      LLMLL.Emit.Pred
       LLMLL.Emit.BodyVC
       LLMLL.Emit.Env
       LLMLL.Emit.Tag
       LLMLL.Emit.Sort
+      LLMLL.Emit.Oblig.BodyPost
+      LLMLL.Emit.Oblig.CallContext
+      LLMLL.Emit.Oblig.CallPre
+      LLMLL.Emit.Oblig.ContractOnly
+      LLMLL.Emit.Oblig.Descent
+      LLMLL.Emit.Oblig.Floor
+      LLMLL.Emit.Oblig.MapReturn
+      LLMLL.Emit.Oblig.Welldef
       LLMLL.FixpointEmit
       LLMLL.GuardClassifier
       LLMLL.DiagnosticFQ
@@ -178,6 +187,7 @@ test-suite llmll-test
   other-modules:
       DeterminacySpec
       DivSpec
+      EmitOrderSpec
       EmitStructureSpec
       ModuleSpec
       ProductSpec

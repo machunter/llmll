@@ -1,0 +1,2 @@
+;; EMITTER-STRUCTURE-1. The range fact on a definedness obligation of the pre.
+(def-shell f [m: map[int,bool] k: int j: int] -> int (pre (and (and (map-has m k) (= (map-get m k) true)) (= (map-get m j) true))) (post (>= result 0)) 0)

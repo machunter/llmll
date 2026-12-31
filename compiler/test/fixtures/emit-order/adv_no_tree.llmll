@@ -1,0 +1,3 @@
+;; EMITTER-STRUCTURE-1. No body VC: the fallback record comes before its warning. A hole body has no warning.
+(def-shell g [xs: list[int]] -> int (post (>= result 0)) (list-fold xs 0 (fn [a: int b: int] (+ a b))))
+(def-shell h [x: int] -> int (post (>= result 0)) ?later)
