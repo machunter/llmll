@@ -1,0 +1,14 @@
+;; FFI-CALLBACK-LAZY-1: the accumulator of foldr is a function. For "b" the callback fails in (need k), k being 0, before it returns a function; for "a" it returns a function that does not call the accumulator. The wrapper must evaluate the accumulator when it has the callback's two arguments, not wait for the argument of the returned function.
+(import wasi.io (capability stdout :deterministic false))
+(import haskell.containers (interface [
+  [foldr (fn [f: (fn [string (fn [string] -> string)] -> (fn [string] -> string)) z: (fn [string] -> string) m: map[string, string] x: string] -> string)]]))
+(def-shell need [n: int] -> string (pre (> n 0)) (post true) "ok")
+(def-shell m2 [u: unit] -> map[string, string] (post true) (map-put (map-put (map-empty) "1" "a") "2" "b"))
+(def-shell run [k: int] -> string (post true)
+  (foldr (fn [v: string acc: (fn [string] -> string)]
+           (if (= v "b") (let [[s (need k)]] (fn [x: string] (string-concat s x)))
+                         (fn [x: string] (string-concat "<" x))))
+         (fn [x: string] x) (m2 ()) "q"))
+(def-main :mode console
+  :init (pair 0 (wasi.io.stdout ""))
+  :step (fn [k: int line: string _r: Response] (pair k (wasi.io.stdout (run k)))))

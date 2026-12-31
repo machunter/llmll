@@ -1,0 +1,28 @@
+;; FFI-CALLBACK-LAZY-1: containers calls the callback with an accumulator it has not evaluated. In each form a call of (need k) or (spin k) is that accumulator, and the next call of the callback ignores it. The input line selects the form; k is 0, so (need k) fails its pre and (spin k) never ends.
+(import wasi.io (capability stdout :deterministic false))
+(import haskell.containers (interface [
+  [foldr (fn [f: (fn [string string] -> string) z: string m: map[string, string]] -> string)]
+  [foldl (fn [f: (fn [string string] -> string) z: string m: map[string, string]] -> string)]
+  [foldr-with-key (fn [f: (fn [string string list[string]] -> list[string]) z: list[string] m: map[string, string]] -> list[string])]
+  [foldl-with-key (fn [f: (fn [int string string] -> int) z: int m: map[string, string]] -> int)]
+  [map-accum (fn [f: (fn [string string] -> (string, string)) z: string m: map[string, string]] -> (string, map[string, string]))]]))
+(def-shell need [n: int] -> string (pre (> n 0)) (post true) "ok")
+(def-shell need-l [n: int] -> list[string] (pre (> n 0)) (post true) (list-prepend "ok" (list-empty)))
+(def-shell other [n: int] -> string (pre (> n 0)) (post true) "ok")
+(def-shell spin [n: int] -> string (post true) (if (> n 0) "ok" (spin (- n 1))))
+(def-shell named [v: string acc: string] -> string (post true) (if (= v "b") "x" "wrong"))
+(def-shell m2 [u: unit] -> map[string, string] (post true) (map-put (map-put (map-empty) "1" "a") "2" "b"))
+(def-shell pick [k: int form: string] -> string (post true)
+  (match form
+    ("foldr" (foldr (fn [v: string acc: string] (if (= v "b") (need k) "wrong")) "z" (m2 ())))
+    ("foldl" (foldl (fn [acc: string v: string] (if (= v "a") (need k) "wrong")) "z" (m2 ())))
+    ("foldr-with-key" (int-to-string (list-length (foldr-with-key (fn [key: string v: string acc: list[string]] (if (= v "b") (need-l k) (list-empty))) (list-empty) (m2 ())))))
+    ("foldl-with-key" (int-to-string (foldl-with-key (fn [acc: int key: string v: string] (if (= v "a") (string-length (need k)) 7)) 0 (m2 ()))))
+    ("body-order" (foldr (fn [v: string acc: string] (if (= v "b") (need k) (other k))) "z" (m2 ())))
+    ("endless" (foldr (fn [v: string acc: string] (if (= v "b") (spin k) "wrong")) "z" (m2 ())))
+    ("named" (foldr named (need k) (m2 ())))
+    ("map-accum" (first (map-accum (fn [acc: string v: string] (if (= v "a") (pair (need k) v) (pair "wrong" v))) "z" (m2 ()))))
+    (_ "unknown")))
+(def-main :mode console
+  :init (pair 0 (wasi.io.stdout ""))
+  :step (fn [k: int line: string _r: Response] (pair k (wasi.io.stdout (pick k line)))))

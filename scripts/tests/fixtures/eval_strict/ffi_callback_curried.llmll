@@ -1,0 +1,21 @@
+;; FFI-CALLBACK-LAZY-1: the callback is declared in curried form. It returns a function, and containers, for which (fn [a] -> (fn [b] -> c)) is a function of two arguments, calls that returned function with an accumulator it has not evaluated. For "b" (need k), k being 0, fails its pre; for "a" the accumulator is ignored. In curried-ok nothing fails. In stored the callback returns a function that it was given, a value of the map. foldrWithKey and foldr-withKey are the export of foldr-with-key again, under names that can have another type. The input line selects the form.
+(import wasi.io (capability stdout :deterministic false))
+(import haskell.containers (interface [
+  [foldr (fn [f: (fn [string] -> (fn [string] -> string)) z: string m: map[string, string]] -> string)]
+  [foldr-with-key (fn [f: (fn [string] -> (fn [string] -> (fn [list[string]] -> list[string]))) z: list[string] m: map[string, string]] -> list[string])]
+  [foldrWithKey (fn [f: (fn [string string] -> (fn [list[string]] -> list[string])) z: list[string] m: map[string, string]] -> list[string])]
+  [foldr-withKey (fn [f: (fn [string (fn [string] -> string)] -> (fn [string] -> string)) z: string m: map[string, (fn [string] -> string)]] -> string)]]))
+(def-shell need [n: int] -> string (pre (> n 0)) (post true) "ok")
+(def-shell need-l [n: int] -> list[string] (pre (> n 0)) (post true) (list-prepend "ok" (list-empty)))
+(def-shell m2 [u: unit] -> map[string, string] (post true) (map-put (map-put (map-empty) "1" "a") "2" "b"))
+(def-shell pick [k: int form: string] -> string (post true)
+  (match form
+    ("curried" (foldr (fn [v: string] (fn [acc: string] (if (= v "b") (need k) "wrong"))) "z" (m2 ())))
+    ("curried-three" (int-to-string (list-length (foldr-with-key (fn [key: string] (fn [v: string] (fn [acc: list[string]] (if (= v "b") (need-l k) (list-empty))))) (list-empty) (m2 ())))))
+    ("cur-key" (int-to-string (list-length (foldrWithKey (fn [key: string v: string] (fn [acc: list[string]] (if (= v "b") (need-l k) (list-empty)))) (list-empty) (m2 ())))))
+    ("stored" (foldr-withKey (fn [key: string g: (fn [string] -> string)] g) "z" (map-put (map-put (map-empty) "1" (fn [x: string] "wrong")) "2" (fn [x: string] (need k)))))
+    ("curried-ok" (foldr (fn [v: string] (fn [acc: string] (string-concat v acc))) "z" (m2 ())))
+    (_ "unknown")))
+(def-main :mode console
+  :init (pair 0 (wasi.io.stdout ""))
+  :step (fn [k: int line: string _r: Response] (pair k (wasi.io.stdout (pick k line)))))

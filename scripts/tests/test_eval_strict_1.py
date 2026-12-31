@@ -14,7 +14,9 @@ v0.26.17 as well and says so in its docstring. The EVAL-ORDER-1 cells were run
 against v0.54.0. Edge case 2, the five first-failure cells, the six
 constructor-match cells, nine of the cells whose arms fail (seven in
 eo_failing_arms, two in eo_unreachable_arm) and the ten eo_lazy_ops cells
-passed there and are regression guards; the others failed there.
+passed there and are regression guards; the others failed there. The
+FFI-CALLBACK-LAZY-1 cells were run against v0.56.0; three of them passed there,
+and their docstrings say so.
 
 Failures are made to fail with a message rather than diverge wherever the
 proposal allows it, because a message can be graded and a divergence can only
@@ -276,6 +278,79 @@ def test_eo_length_keeps_the_order(build, form, first):
     p = _run(build("eo_length"), form + "\n")
     assert p.returncode != 0 and f"Precondition violated in {first}" in p.stderr, (
         f"{form}: got rc={p.returncode}, stdout={p.stdout!r}, stderr={p.stderr[-300:]!r}"
+    )
+
+
+# -------------------------------------------------- FFI-CALLBACK-LAZY-1 --
+#
+# A haskell.* library may call an LLMLL function with an argument it has not
+# evaluated. The binding evaluates the argument before the call.
+
+@pytest.mark.parametrize("form,lazy", [
+    ("foldr", "printed wrong"),
+    ("foldl", "printed wrong"),
+    ("foldr-with-key", "printed 0"),
+    ("foldl-with-key", "printed 7"),
+    ("body-order", "reported `Precondition violated in other`"),
+])
+def test_ffi_callback_argument_is_evaluated(build, form, lazy):
+    """The callback ignores its accumulator, whose evaluation fails. In
+    body-order the body fails too, and the argument's failure comes first."""
+    p = _run(build("ffi_callback"), form + "\n")
+    assert p.returncode != 0 and "Precondition violated in need" in p.stderr, (
+        f"{form}: got rc={p.returncode}, stdout={p.stdout!r}, stderr={p.stderr[-300:]!r}. "
+        f"v0.56.0 {lazy}."
+    )
+
+
+def test_ffi_callback_argument_that_never_ends(build):
+    """v0.56.0 printed wrong."""
+    _still_running(build("ffi_callback"), "the callback's argument is evaluated", "endless\n")
+
+
+@pytest.mark.parametrize("form", ["named", "map-accum"])
+def test_ffi_callback_other_forms_still_fail(build, form):
+    """A named function as the callback, and an accumulator inside a pair.
+    NOT DISCRIMINATING: v0.56.0 fails in `need` here too."""
+    p = _run(build("ffi_callback"), form + "\n")
+    assert p.returncode != 0 and "Precondition violated in need" in p.stderr, (
+        f"{form}: got rc={p.returncode}, stdout={p.stdout!r}, stderr={p.stderr[-300:]!r}"
+    )
+
+
+def test_ffi_callback_that_returns_a_function(build):
+    """The wrapper has the callback's own two parameters. With a third one, for
+    the argument of the returned function, this prints <q, as v0.56.0 did."""
+    p = _run(build("ffi_callback_fn"))
+    assert p.returncode != 0 and "Precondition violated in need" in p.stderr, (
+        f"got rc={p.returncode}, stdout={p.stdout!r}, stderr={p.stderr[-300:]!r}"
+    )
+
+
+@pytest.mark.parametrize("form,lazy", [
+    ("curried", "wrong"),
+    ("curried-three", "0"),
+    ("cur-key", "0"),
+    ("stored", "wrong"),
+])
+def test_ffi_callback_curried_argument_is_evaluated(build, form, lazy):
+    """containers calls the function that the callback returned with an
+    accumulator it has not evaluated, and the program ignores it. In cur-key
+    the callback has two parameters and the returned function one. In stored
+    the callback returns a function that is a value of the map."""
+    p = _run(build("ffi_callback_curried"), form + "\n")
+    assert p.returncode != 0 and "Precondition violated in need" in p.stderr, (
+        f"{form}: got rc={p.returncode}, stdout={p.stdout!r}, stderr={p.stderr[-300:]!r}. "
+        f"Unwrapped, it prints {lazy}."
+    )
+
+
+def test_ffi_callback_curried_result(build):
+    """No argument fails, so the wrapped returned functions give the fold's
+    value. NOT DISCRIMINATING: v0.56.0 prints it too."""
+    p = _run(build("ffi_callback_curried"), "curried-ok\n")
+    assert p.returncode == 0 and "abz" in p.stdout, (
+        f"got rc={p.returncode}, stdout={p.stdout!r}, stderr={p.stderr[-300:]!r}"
     )
 
 
