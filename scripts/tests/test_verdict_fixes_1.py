@@ -641,7 +641,7 @@ def test_an_imported_generic_is_the_library_s_own_result(tmp_path):
 def test_the_published_schema_admits_what_verify_prints(tmp_path):
     props = json.loads(SCHEMA.read_text(encoding="utf-8"))["properties"]
     _, doc = _generic_json(tmp_path, "c_g1")
-    assert doc["verify_json_version"] == props["verify_json_version"]["const"] == "1.6.0"
+    assert doc["verify_json_version"] == props["verify_json_version"]["const"] == "1.7.0"
     assert props["generic_unverified"]["items"] == {"type": "string"}
     # step 4's construct; the 1.4.0 pattern rejected it
     _, doc = _json(tmp_path, "c_p3")

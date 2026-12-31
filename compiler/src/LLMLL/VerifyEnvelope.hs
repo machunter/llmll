@@ -75,8 +75,11 @@ data VerifyEnvelope = VerifyEnvelope
 -- that has a @decreases@, a hole, or a call to something with a precondition,
 -- and a generic with an instance that is also used where its type is not known;
 -- no key is added.
+-- SIDECAR-WRITE-FAIL-1 (1.7.0): a @diagnostics@ item may carry the kind
+-- @sidecar-not-written@, an error. 'solver_verdict' and 'all_proved' keep the
+-- verdict; 'success' is false and 'exit_code' is not 0. No key is added.
 verifyJsonVersion :: Text
-verifyJsonVersion = "1.6.0"
+verifyJsonVersion = "1.7.0"
 
 -- | The fixed key of each nested report, in emit order (design §3.3).
 nestedReportKeys :: [Text]

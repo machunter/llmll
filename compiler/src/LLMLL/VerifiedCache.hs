@@ -25,16 +25,18 @@ module LLMLL.VerifiedCache
   , erFromJSON
   ) where
 
+import Control.Exception (IOException, throwIO, try)
 import Data.Aeson (Value(..), (.=), object)
 import qualified Data.Aeson as A
 import qualified Data.Aeson.Key as AK
 import qualified Data.Aeson.KeyMap as KM
+import qualified Data.ByteString as BS
 import qualified Data.ByteString.Lazy as BL
 import Data.Map.Strict (Map)
 import Data.Set (Set)
 import qualified Data.Set as Set
 import qualified Data.Map.Strict as Map
-import Data.List (nub)
+import Data.List (nub, partition)
 import Data.Text (Text)
 import qualified Data.Text as T
 import qualified Data.Text.IO as TIO
@@ -595,15 +597,18 @@ reservedBuiltinAxiomsKey = "builtin_axioms"
 -- deliberate inverse of the non-persisted 'refuted' verdict.
 saveVerifiedWith :: FilePath -> Map Name ContractStatus -> [Value] -> IO ()
 saveVerifiedWith fp statuses obligations =
-  saveVerifiedWithAxioms fp statuses obligations Map.empty
+  saveVerifiedWithAxioms fp statuses obligations Map.empty >>= either throwIO pure
 
 -- | TRUST-AXIOM: 'saveVerifiedWith' plus the per-def sealed-builtin axiom sets.
 --
 -- The map is emitted only when non-empty, so a bytes-free and map-free module's
 -- sidecar keeps its previous shape apart from the one unconditional marker.
 -- 'axiomDisclosureVersion' is what makes that omission readable; see its note.
+--
+-- SIDECAR-WRITE-FAIL-1: a file that cannot be written is a 'Left', so the
+-- commands can still print their results. The two wrappers above throw it.
 saveVerifiedWithAxioms
-  :: FilePath -> Map Name ContractStatus -> [Value] -> Map Name [Text] -> IO ()
+  :: FilePath -> Map Name ContractStatus -> [Value] -> Map Name [Text] -> IO (Either IOException ())
 saveVerifiedWithAxioms fp statuses obligations axioms = do
   let path = verifiedPath fp
       pairs = [ AK.fromText k .= csToJSON cs | (k, cs) <- Map.toList statuses ]
@@ -616,23 +621,26 @@ saveVerifiedWithAxioms fp statuses obligations axioms = do
       axKey = [ AK.fromText reservedBuiltinAxiomsKey
                   .= object [ AK.fromText n .= bs | (n, bs) <- Map.toList axioms ]
               | not (Map.null axioms) ]
-  BL.writeFile path (A.encode (object (pairs ++ obKey ++ csKey ++ adKey ++ axKey)))
+  try $ BL.writeFile path (A.encode (object (pairs ++ obKey ++ csKey ++ adKey ++ axKey)))
 
 -- | HASH-PRE-ASYM S4 (docs/design/hash-pre-asym-proposal.md Rev 3): after a
 -- @verify@ that did not end SAFE, demote the positive records of the named
 -- functions to @asserted@, in place. 'Nothing' names every function: the
 -- failure could not be attributed. Every reserved top-level key and every other
 -- record is kept as written. A missing or unreadable sidecar is left alone.
--- Returns the functions demoted.
+-- Returns the functions demoted. SIDECAR-WRITE-FAIL-1: when the file cannot be
+-- written, 'Left' has those whose positive record is still in it, then those
+-- whose record is not. The file is read again for this, because a write that
+-- fails part way (a full disk) leaves a cut file, which holds no record.
 --
 -- A refuted verdict is still not persisted. What this removes is a positive
 -- tier that the same run just contradicted, which an importer would otherwise
 -- keep reading (measured on v0.27.1: docs/design/hash-pre-asym-witness.md, F2).
-demotePositiveRecords :: FilePath -> Maybe (Set Name) -> IO [Name]
+demotePositiveRecords :: FilePath -> Maybe (Set Name) -> IO (Either (IOException, [Name], [Name]) [Name])
 demotePositiveRecords fp mFns = do
   let path = verifiedPath fp
   exists <- doesFileExist path
-  if not exists then pure [] else do
+  if not exists then pure (Right []) else do
     bs <- BL.readFile path
     case A.decode bs of
       Just (Object top) -> do
@@ -653,13 +661,23 @@ demotePositiveRecords fp mFns = do
                       cs' = cs { csPre = dm (csPre cs), csPost = dm (csPost cs) }
                   in (KM.insert key (csToJSON cs') acc, AK.toText key : hit)
               | otherwise = (acc, hit)
-            (top', demoted) = foldl step (top, []) (KM.toList top)
-        if null demoted
-          then pure []
+            demoteAll o = reverse <$> foldl step (o, []) (KM.toList o)
+            (top', names) = demoteAll top
+        if null names
+          then pure (Right [])
           else do
-            BL.writeFile path (A.encode (Object top'))
-            pure (reverse demoted)
-      _ -> pure []
+            written <- try (BL.writeFile path (A.encode (Object top')))
+            case written of
+              Right () -> pure (Right names)
+              Left err -> do
+                left <- try (BS.readFile path) :: IO (Either IOException BS.ByteString)
+                let stillThere = case A.decodeStrict <$> left of
+                      Left _                -> names  -- not known: the safe answer
+                      Right (Just (Object o)) -> snd (demoteAll o)
+                      Right _               -> []
+                    (kept, gone) = partition (`elem` stillThere) names
+                pure (Left (err, kept, gone))
+      _ -> pure (Right [])
 
 -- | TRUST-AXIOM: read the per-def sealed-builtin axiom sets from a sidecar.
 --

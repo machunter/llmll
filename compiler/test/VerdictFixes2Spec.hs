@@ -8,7 +8,9 @@ import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
 import Data.Text (Text)
 import qualified Data.Text as T
-import System.Directory (findExecutable)
+import Control.Exception (bracket)
+import System.Directory (createDirectory, findExecutable, getPermissions, getTemporaryDirectory, removeDirectoryRecursive, removeFile, setOwnerWritable, setPermissions, writable)
+import System.IO (hClose, openTempFile)
 import Test.Hspec
 
 import LLMLL.DiagnosticFQ (ConstraintOrigin(..), FQVerifyResult(..))
@@ -23,6 +25,7 @@ import LLMLL.ProductRecheck
 import LLMLL.Syntax
 import LLMLL.TrustReport (TrustReport(..), buildTrustReport, checkCacheEvidence)
 import LLMLL.TypeCheck (emptyEnv)
+import LLMLL.VerifiedCache (demotePositiveRecords, loadVerified, saveVerified, saveVerifiedWithAxioms, verifiedPath)
 
 emitSrc :: Text -> IO EmitResult
 emitSrc = emitFixpointWith (EmitOptions True Nothing Set.empty False) "vf2.llmll" . parsed
@@ -71,6 +74,16 @@ branchSrc pre thenE = T.unlines
   , "    (if (>= d 1) (/ x d) (- 0 1)))"
   , "  (def-shell f [x: int d: int] -> int (pre " <> pre <> ") (post (>= result 0))"
   , "    (if (>= d 1) " <> thenE <> " (h x d))))" ]
+
+-- | A new empty folder under the temporary root.
+freshDir :: IO FilePath
+freshDir = do
+  tmp <- getTemporaryDirectory
+  (name, h) <- openTempFile tmp "vf2-a4"
+  hClose h
+  removeFile name
+  createDirectory name
+  pure name
 
 positive :: FQPred
 positive = FQBinPred FQGe (FQVar "d") (FQLit 1)
@@ -121,3 +134,23 @@ verdictFixes2Spec = describe "VERDICT-FIXES-2" $ do
     it "VF2-A2-2 a live property that names an import qualified matches the hash `llmll test` writes" $ do
       let body f = "(check \"p\" :subject inc (for-all [x: int] (or (> (inc x) x) (> (" <> f <> " x) x))))"
       importedInc (libCache (body "dep.dbl") (propOf (body "dbl"))) `shouldBe` (Just (DLTested 100), [])
+  describe "A4 SIDECAR-WRITE-FAIL-1: a sidecar that cannot be written is a value" $
+    it "VF2-A4-1 the save and the demotion return the I/O error, and the demotion names the records it left" $
+      bracket freshDir removeDirectoryRecursive $ \dir -> do
+        let fp       = dir <> "/g.llmll"
+            verified = EvidenceRecord (DLVerified "liquid-fixpoint") True Nothing [] False Nothing Nothing False Nothing False []
+            statuses = Map.singleton "f" (ContractStatus Nothing (Just verified) [])
+            failed   = either (const True) (const False)
+        saveVerifiedWithAxioms (dir <> "/absent/g.llmll") statuses [] Map.empty >>= (`shouldSatisfy` failed)
+        saveVerified (dir <> "/absent/g.llmll") statuses `shouldThrow` anyIOException
+        saveVerifiedWithAxioms fp statuses [] Map.empty >>= (`shouldSatisfy` (not . failed))
+        let path = verifiedPath fp
+        perms <- getPermissions path
+        setPermissions path (setOwnerWritable False perms)
+        locked <- not . writable <$> getPermissions path
+        if not locked then pendingWith "this user can write a read-only file" else do
+          demotePositiveRecords fp Nothing >>= either (\(_, kept, gone) -> (kept, gone) `shouldBe` (["f"], []))
+            (\ns -> expectationFailure ("demoted " <> show ns))
+          (Map.lookup "f" <$> loadVerified fp) >>= (`shouldSatisfy` (/= Nothing))
+          setPermissions path perms
+          demotePositiveRecords fp Nothing >>= either (fail . show) (`shouldBe` ["f"])

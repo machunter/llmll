@@ -30745,9 +30745,10 @@ holeAnalysisV033Tests = describe "v0.3.3 Agent Orchestration" $ do
     -- CALL-RESULT-MARK-1: 1.3.0 (the lh-may-fail diagnostics kind).
     -- CALLPRE-HEADLINE-JSON-1: 1.4.0 (the call_pre_unchecked key).
     -- SOUNDNESS-2: 1.6.0 (generic_unverified names more generics).
-    it "H-3 trust_report_version is 1.14.0 and verify_json_version is 1.6.0" $ do
+    -- SIDECAR-WRITE-FAIL-1: 1.7.0 (the sidecar-not-written diagnostics kind).
+    it "H-3 trust_report_version is 1.14.0 and verify_json_version is 1.7.0" $ do
       trustReportEmitVersion `shouldBe` "1.14.0"
-      verifyJsonVersion `shouldBe` "1.6.0"
+      verifyJsonVersion `shouldBe` "1.7.0"
 
   -- CLAUSE-WELLDEF-1 (commit 3 of 3): the run-time guard (clause-welldef-
   -- proposal.md Rev 3 §4.6). A partial operation inside a clause check stops
