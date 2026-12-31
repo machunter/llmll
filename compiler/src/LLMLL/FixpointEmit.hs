@@ -274,6 +274,7 @@ import Data.Functor.Identity (Identity(..))
 import LLMLL.Syntax
 import LLMLL.Emit.BodyVC  -- EMITTER-STRUCTURE-1: the body-VC tree and the walks over it
 import LLMLL.Emit.Env  -- EMITTER-STRUCTURE-1: the argument records and the types they hold
+import LLMLL.Emit.Oblig.BodyPost (BodyPost(..), emitBodyPost)
 import LLMLL.Emit.Oblig.CallPre (emitCallPre)
 import LLMLL.Emit.Oblig.ContractOnly (emitStandalonePre, emitStandalonePost)  -- EMITTER-STRUCTURE-1: one module per obligation family
 import LLMLL.Emit.Oblig.Descent (emitDescent)
@@ -295,9 +296,9 @@ import qualified LLMLL.ProductFacts as PF
 import LLMLL.ProductFacts (hasProduct, hasVarDiv)
 import LLMLL.DiagnosticFQ (ConstraintOrigin(..), ConstraintTable, isWdClause, FQVerifyResult(..))
 import LLMLL.Emit.Tag
-  ( ClauseTag(..), BodyArm(..), WdClause(..), CallPreKind(..), renderClauseTag
+  ( ClauseTag(..), WdClause(..), CallPreKind(..), renderClauseTag
   , callPreKind, callPreSlotOf, isBlindPayload, genPrePart, byteRangePart )
-import LLMLL.AbstractionCone (ConeRec(..), emptyConeRec, coneHits, payloadConeHits, PostFlows, valueSymbols, atomsOf, clause1SeedUFs, clause1SeedOwner)
+import LLMLL.AbstractionCone (ConeRec(..), coneHits, payloadConeHits, PostFlows, valueSymbols, atomsOf, clause1SeedUFs, clause1SeedOwner)
 import LLMLL.Diagnostic (Diagnostic(..), mkWarning, mkError, mkBodyFallbackWarning, mkDecreasesUndischarged, mkBodyFallbackProduct, ProductWhy(..))
 import LLMLL.HoleAnalysis (buildCallGraph, tabulateGensScoped)
 import LLMLL.GuardClassifier (classifyGuardM, lookupPredOp, lookupArithOp, constArithTerm, intBuiltinTag, reflectCompare, isReflectedCompare, reflectMinMaxAbs, projTerm)
@@ -2046,7 +2047,7 @@ emitFnConstraints
       , skOverflowTainted = addOverflowTainted
       , skBuiltinAxioms = addBuiltinAxioms, skCallBinders = addCallBinders
       , skPayloadSeeds = addPayloadSeeds, skGroundFacts = addGroundFacts
-      , skBytesArrs = addBytesArrs, skConeRec = addConeRec, skDet = addDet
+      , skBytesArrs = addBytesArrs
       , skBodyCounter = bodyCounterRef }
     FnInput
       { fiName = name, fiParams = params, fiRet = mRet, fiContract = contract0
@@ -2859,7 +2860,8 @@ emitFnConstraints
                         -- (@resultLenFact@), i.e. as an ASSUMPTION about the body's
                         -- own result, with nothing discharging it. It is now
                         -- contributed to the effective POSTCONDITION by
-                        -- 'bytesLenRetPost', so it lands in 'rhs' below as a proof
+                        -- 'bytesLenRetPost', so it lands in 'rhs' of
+                        -- "LLMLL.Emit.Oblig.BodyPost" as a proof
                         -- GOAL and callers assume it via assume-guarantee.
                         --
                         -- The shadowing note the old comment carried does not apply
@@ -2886,8 +2888,8 @@ emitFnConstraints
                     -- let fact that names one (a match's '_bv_tagfact_N' tester
                     -- fact on its tag binder) is in scope there too.
                     let branchNames = [ vn | (vn, _, _) <- collectBranchBinders bvc ]
-                        -- EMITTER-STRUCTURE-1: what call-pre and descent read
-                        -- from the body part, built once per function.
+                        -- EMITTER-STRUCTURE-1: what the body post, call-pre and
+                        -- descent read from the body part, built once per function.
                         bodyScope = BodyScope
                           { bsPre = mPre, bsBranchIds = extraBindIds
                           , bsNames = Set.fromList (map bindName (paramBinds ++ mapCompBinds ++ sumValBinds) ++ branchNames)
@@ -2949,126 +2951,20 @@ emitFnConstraints
                                 resultPred
                             | ((_, _, resultPred), _, _) <- taggedPaths ]
                         returnPayloadUnplaced = any isNothing returnPayloadPlans
-                    -- IMAGE-LIB-1 (Part D, "Exact posts"): the determinacy VC,
-                    -- once per function, from the same 'mPre' and 'postPred'
-                    -- as the per-path constraints below and the same parameter
-                    -- environment. It holds no body. Only an int or bool
-                    -- result: a bytes, map, pair or sum result has no
-                    -- constraint, so its post is not exact (fail-closed). A
-                    -- closed-true post emits no body-post constraint and is
-                    -- not exact either.
-                    unless (mapRetMode || unboundMapResult || returnPayloadUnplaced
-                            || retSort `notElem` [FQInt, FQBool]
-                            || evalClosedFQ postPred == Just True) $
-                      addDet DetPending
-                        { dpName = name, dpEnv = envIds, dpSort = retSort
-                        , dpPre = mPre, dpPost = postPred, dpStmt = stmtIdx }
-                    unless (unboundMapResult || returnPayloadUnplaced) $ forM_ (zip3 provs taggedPaths returnPayloadPlans) $ \(prov, ((guard, lbs, resultPred), guardAtoms, postAtoms), rpPlan) -> do
-                      -- Emit binders for each let-binding in this path
-                      lbBindIds <- mapM (\lb -> do
-                        bid <- freshBid
-                        let b = FQBind bid (lbName lb) (lbReft lb)
-                        addBind b
-                        return bid) lbs
-                      -- Emit result binder(s): the scalar result, or (map-ret
-                      -- mode) the split result$has/result$val components at the
-                      -- return type's array sorts.
-                      resultBindIds <- if mapRetMode
-                        then do
-                          rh <- freshBid
-                          addBind (FQBind rh "result$has"
-                                    (FQReft "v" (maybe mapArraySort (mapHasArraySort aliases) mRet) FQTrue))
-                          rv <- freshBid
-                          addBind (FQBind rv "result$val"
-                                    (FQReft "v" (maybe mapArraySort (mapValArraySort aliases) mRet) FQTrue))
-                          return [rh, rv]
-                        else do
-                          rbid <- freshBid
-                          addBind (FQBind rbid "result" (FQReft "v" retSort FQTrue))
-                          return [rbid]
-                      -- Build LHS: guard ∧ pre ∧ (result = body-result), where the
-                      -- map-ret equation is the component pin pair.
-                      let resultEqs = case resultPred of
-                            FQVar v | mapRetMode ->
-                              [ FQBinPred FQEq (FQVar "result$has") (FQVar (v <> "$has"))
-                              , FQBinPred FQEq (FQVar "result$val") (FQVar (v <> "$val")) ]
-                            _ -> [FQBinPred FQEq (FQVar "result") resultPred]
-                          resultDom = case mRet of
+                    -- The post on each path, what a returned payload owes, and
+                    -- the determinacy VC ('emitBodyPost').
+                    unless (unboundMapResult || returnPayloadUnplaced) $
+                      emitBodyPost fn bodyScope BodyPost
+                        { bpPost = postPred, bpWd = wdPostGoals, bpSort = retSort
+                        , bpMap = if mapRetMode
+                            then Just ( maybe mapArraySort (mapHasArraySort aliases) mRet
+                                      , maybe mapArraySort (mapValArraySort aliases) mRet )
+                            else Nothing
+                        , bpDomain = case mRet of
                             Just rt | not mapRetMode
                                     , d@(FQAnd _) <- enumTagDomain aliases "result" rt -> [d]
                             _ -> []
-                          lhsPred  = conjoinAll $ [guard | guard /= FQTrue]
-                                                ++ maybe [] (:[]) mPre
-                                                ++ resultEqs
-                                                ++ resultDom
-                          lhs = FQReft "result" retSort lhsPred
-                          rhs = FQReft "result" retSort postPred
-                      -- Determine tag from structural branch provenance (the
-                      -- outermost branch side this path descends from), not a
-                      -- path-index midpoint — the midpoint mislabeled the refuted
-                      -- arm under unbalanced nesting (unequal then/else path counts).
-                      let tag = ClauseBodyPost $ case prov of
-                                  Nothing    -> BodyWhole
-                                  Just True  -> BodyThen
-                                  Just False -> BodyElse
-                      cid <- freshCid
-                      let allEnvIds = envIds ++ extraBindIds ++ lbBindIds ++ resultBindIds
-                          c = FQConstraint cid allEnvIds lhs rhs [name, renderClauseTag tag]
-                      -- CALL-RESULT-MARK-1 (C1): this constraint's facts are the
-                      -- call posts on its path and its own let binders; the
-                      -- branch guards and the pre are path atoms. AoC B5
-                      -- (amendment 3, part (i)): the plain `result = e`
-                      -- equation is a definition fact; the map-return pin
-                      -- pair and the enum domain atom stay path atoms.
-                      addConeRec cid emptyConeRec
-                        { crFacts    = postAtoms
-                        , crGuards   = guardAtoms ++ maybe [] atomsOf mPre
-                        , crLetBinds = Set.fromList lbBindIds
-                        , crParams   = coneParams
-                        , crLenDefs  = coneLenDefs
-                        , crResultDef = if mapRetMode then Nothing else Just resultPred }
-                      -- POST-TRUE-1: a post that is closed and true, `(post true)`
-                      -- or `(post (>= 0 0))`, has nothing to prove, and
-                      -- liquid-fixpoint's sanitizer rejects a `true` RHS ("RHS
-                      -- without single conjunct"). The call-pre obligations above
-                      -- are still emitted. Same rule as RESP-FACT-1's call-pre case.
-                      -- POST-SELF-EQ-1: a reflexive post, `(= k k)`, is decided too.
-                      unless (evalClosedFQ postPred == Just True) $ do
-                        addConst c
-                        let ptr = "/statements/" <> T.pack (show stmtIdx) <> "/body"
-                        addOrigin cid (ConstraintOrigin name tag ptr srcFile Nothing)
-                      -- PAYLOAD-RETURN-CHECK-1 (plan D2): one constraint per
-                      -- refined constructor leaf, beside the post (never
-                      -- conjoined to it) and emitted even when the post is
-                      -- closed-true. Its lhs is this path's guard, the pre and
-                      -- the payload equation, with no `result` equation (S2).
-                      -- The value variable is the reserved `_bv_payload`,
-                      -- never `v`: guard, pre and payload are over source
-                      -- parameter names, and a parameter named `v` would be
-                      -- captured (B1). Same environment and cone record as the
-                      -- body-post constraint of this path.
-                      forM_ (fromMaybe [] rpPlan) $ \(rpCtor, psort, rpE, pFQ) -> do
-                        rcid <- freshCid
-                        let rpTag = ClauseReturnPayload rpCtor
-                            rpLhs = conjoinAll $ [guard | guard /= FQTrue]
-                                               ++ maybe [] (:[]) mPre
-                                               ++ [FQBinPred FQEq (FQVar "_bv_payload") rpE]
-                            rc = FQConstraint rcid allEnvIds
-                                   (FQReft "_bv_payload" psort rpLhs)
-                                   (FQReft "_bv_payload" psort pFQ)
-                                   [name, renderClauseTag rpTag]
-                        addConeRec rcid emptyConeRec
-                          { crFacts    = postAtoms
-                          , crGuards   = guardAtoms ++ maybe [] atomsOf mPre
-                          , crLetBinds = Set.fromList lbBindIds
-                          , crParams   = coneParams
-                          , crLenDefs  = coneLenDefs }
-                        addConst rc
-                        let rptr = "/statements/" <> T.pack (show stmtIdx) <> "/body"
-                        addOrigin rcid (ConstraintOrigin name rpTag rptr srcFile Nothing)
-                      -- CLAUSE-WELLDEF-1: the post's definedness on this path,
-                      -- with the truth constraint's environment and hypotheses.
-                      forM_ wdPostGoals $ emitWelldef fn WdPost allEnvIds [lhsPred]
+                        , bpPaths = zip3 provs taggedPaths returnPayloadPlans }
                     -- Mark as body-faithful, unless MAP-RET-POST-1's reflection
                     -- scope check refused the post above.
                     if unboundMapResult

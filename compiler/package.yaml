@@ -124,6 +124,7 @@ library:
     # EMITTER-STRUCTURE-1: the solver sort of a type and of a term
     - LLMLL.Emit.Sort
     # EMITTER-STRUCTURE-1: one module per obligation family of a function
+    - LLMLL.Emit.Oblig.BodyPost
     - LLMLL.Emit.Oblig.CallContext
     - LLMLL.Emit.Oblig.CallPre
     - LLMLL.Emit.Oblig.ContractOnly

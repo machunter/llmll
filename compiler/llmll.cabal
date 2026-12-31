@@ -45,6 +45,7 @@ library
       LLMLL.Emit.Env
       LLMLL.Emit.Tag
       LLMLL.Emit.Sort
+      LLMLL.Emit.Oblig.BodyPost
       LLMLL.Emit.Oblig.CallContext
       LLMLL.Emit.Oblig.CallPre
       LLMLL.Emit.Oblig.ContractOnly

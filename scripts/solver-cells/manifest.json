@@ -187,9 +187,17 @@
    "passed": 6,
    "seconds": 0.8
   },
+  "test_emitter_structure_1_payload_len_defs.py": {
+   "passed": 2,
+   "seconds": 0.5
+  },
   "test_emitter_structure_1_second_arm.py": {
    "passed": 4,
    "seconds": 1.8
+  },
+  "test_emitter_structure_1_unbound_map_result.py": {
+   "passed": 1,
+   "seconds": 0.5
   },
   "test_fallback_attrib_1.py": {
    "passed": 2,
